@@ -51,6 +51,17 @@ function mcpUrl(siteUrl: string): string {
   return new URL('/mcp', siteUrl).toString();
 }
 
+/**
+ * Who an OAuth grant is, in place of a prefix: the host of its client's
+ * metadata document, the one part of it the person recognizes. The column
+ * holds a URL the consent proved, so it parses.
+ */
+function clientHost(token: TokenListing): string {
+  return token.oauthClientId
+    ? new URL(token.oauthClientId).host
+    : `${token.prefix}…`;
+}
+
 function connectCommand(siteUrl: string, token: string): string {
   return `claude mcp add --transport http closet ${mcpUrl(siteUrl)} --header "Authorization: Bearer ${token}"`;
 }
@@ -205,7 +216,7 @@ export function TokensPage(props: TokensPageProps) {
                     {scopeText(token)}
                   </span>
                   <span class="text-xs text-muted">
-                    <code>{token.prefix}…</code>{' '}
+                    <code>{clientHost(token)}</code>{' '}
                     {t('agentAccess.CREATED_ON', {
                       day: day(token.createdAt),
                     })}

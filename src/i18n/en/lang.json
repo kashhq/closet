@@ -474,7 +474,7 @@
   },
   "agentAccess": {
     "TITLE": "Agent access",
-    "INTRO": "A personal access token lets any MCP client (Claude Code, Claude, Meta’s Muse, or another) work on your wardrobe as you: search it, add from links, build outfits and plan days. A token reads only unless you let it make changes, and what it may do is fixed when it is made. A round of suggestions is run by whichever agent holds a token. Changing your password revokes every token.",
+    "INTRO": "A personal access token lets any MCP client (Claude Code, Claude, Meta’s Muse, or another) work on your wardrobe as you: search it, add from links, build outfits and plan days. A token reads only unless you let it make changes, and what it may do is fixed when it is made. A round of suggestions is run by whichever agent holds a token. An agent you connect from its own app is listed here too, by its address, with what you allowed it. Changing your password revokes every token.",
     "NEW": "New token",
     "NAME": "Name",
     "NAME_PLACEHOLDER": "Claude Code on my laptop",

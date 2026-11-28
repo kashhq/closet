@@ -581,6 +581,28 @@ describe('OAuth token endpoint', () => {
       });
       expect(revoke.statusCode).toBe(303);
       expectRefusal(await refresh(first.refresh_token), 'invalid_grant');
+      expect(await opens(first.access_token)).toBe(401);
+    });
+
+    it('lists a grant on Agent Access by its client host, scope and last use, never a prefix', async () => {
+      const first = await connect({ readOnly: false, ownWardrobeOnly: true });
+      const { id, tokenPrefix } = await grantOf(first.access_token);
+      await staticTokens(1);
+      const listed = await t.inject({
+        method: 'GET',
+        url: '/auth/tokens',
+        headers: { cookie },
+      });
+      const item = listed.body
+        .split('<li')
+        .find((li) => li.includes(`/auth/tokens/${id}/revoke`));
+      expect(item).toContain('<code>claude.ai</code>');
+      expect(item).toContain('Can make changes');
+      expect(item).toContain('My wardrobe only');
+      expect(item).toContain('never used');
+      expect(item).not.toContain(tokenPrefix);
+      // A static token keeps its prefix.
+      expect(listed.body).toContain('<code>closet_Stat…</code>');
     });
 
     it(`keeps a grant used ${OAUTH_IDLE_DAYS - 1} days ago and refuses one idle ${OAUTH_IDLE_DAYS + 1}, at refresh and at /mcp alike`, async () => {
