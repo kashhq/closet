@@ -62,14 +62,19 @@ describe('the err serializer', () => {
       'connect ECONNREFUSED postgres://ci:hunter2@10.0.0.5/closet',
     );
     const error = Object.assign(
-      new Error('GET https://api.example/v1?key=s3cret failed, token=abc', {
-        cause,
-      }),
+      new Error(
+        'GET https://api.example/v1?key=s3cret failed, token=t0kenval',
+        {
+          cause,
+        },
+      ),
       { code: 'E_UPSTREAM', status: 502, options: { key: 's3cret' } },
     );
     const err = loggedErr(error);
     const text = JSON.stringify(err);
-    expect(text).not.toMatch(/s3cret|hunter2|abc/);
+    // Secrets no checkout path holds: the stack names this file's path, and
+    // a worktree named `agent-aabc...` once matched a bare `abc`.
+    expect(text).not.toMatch(/s3cret|hunter2|t0kenval/);
     expect(err).toEqual({
       type: 'Error',
       // The cause leads; its URL's redaction takes the separator with it.
