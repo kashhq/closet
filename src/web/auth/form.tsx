@@ -111,10 +111,14 @@ export function InlineErrors<Field extends string>(props: {
   );
 }
 
-/** The one message a refused submission shows above the form. */
+/**
+ * The one message a refused submission shows above the form. It has no
+ * margin or width: every caller is a `centred` page (AccountShell), whose
+ * column stretches it and spaces it by its gap (main.css, #1342).
+ */
 export function ErrorAlert({ message }: { message: string }) {
   return (
-    <div role="alert" class="alert alert-error mb-4 w-full max-w-xs">
+    <div role="alert" class="alert alert-error">
       <Icon
         paths="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"
         class="size-6 shrink-0"
@@ -142,13 +146,14 @@ export interface FieldsetProps {
   children: Child;
 }
 
+/** Sized by the `centred` column it sits in, like ErrorAlert (#1342). */
 export function Fieldset(props: FieldsetProps) {
   return (
     <fieldset
       class={
         props.bare
           ? 'fieldset'
-          : 'fieldset bg-base-200 border-base-300 rounded-box w-full max-w-xs border p-4'
+          : 'fieldset bg-base-200 border-base-300 rounded-box border p-4'
       }
       hx-post={props.validateUrl}
       hx-trigger={props.validateUrl ? 'change' : undefined}
