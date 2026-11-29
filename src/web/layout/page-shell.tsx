@@ -93,8 +93,9 @@ export function regionId(name: string, region: PageRegion): string {
  * `centred` is the standalone page (sign in, register, the invite landing,
  * the offline page): its body is one column centred in the room the bar and
  * the dock leave, from the top once it is taller than that, with no aside
- * and no width (main.css, `.page-shell[data-layout="centred"]`). `AccountShell`
- * is its preset.
+ * and no `width`: the column is always `--container-page-account`, its
+ * children stretched to it, so they bring no `max-w-*` (main.css,
+ * `.page-shell[data-layout="centred"]`, #1342). `AccountShell` is its preset.
  */
 export type PageLayout =
   | {

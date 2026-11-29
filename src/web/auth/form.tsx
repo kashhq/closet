@@ -49,7 +49,7 @@ export function Field(props: FieldProps) {
       <label class="label" for={props.id}>
         {props.label}
       </label>
-      <label class={invalid ? 'input input-error' : 'input'}>
+      <label class={invalid ? 'input input-error w-full' : 'input w-full'}>
         <input
           id={props.id}
           name={props.id}
@@ -114,7 +114,7 @@ export function InlineErrors<Field extends string>(props: {
 /** The one message a refused submission shows above the form. */
 export function ErrorAlert({ message }: { message: string }) {
   return (
-    <div role="alert" class="alert alert-error mb-4 w-full max-w-xs">
+    <div role="alert" class="alert alert-error">
       <Icon
         paths="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"
         class="size-6 shrink-0"
@@ -148,7 +148,7 @@ export function Fieldset(props: FieldsetProps) {
       class={
         props.bare
           ? 'fieldset'
-          : 'fieldset bg-base-200 border-base-300 rounded-box w-full max-w-xs border p-4'
+          : 'fieldset bg-base-200 border-base-300 rounded-box border p-4'
       }
       hx-post={props.validateUrl}
       hx-trigger={props.validateUrl ? 'change' : undefined}

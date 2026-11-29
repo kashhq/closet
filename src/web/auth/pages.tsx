@@ -158,7 +158,7 @@ export function LoginPage(props: {
 /** The sign-in forms' card: the frame their `bare` Fieldset leaves to it. */
 function SignedOutFrame(props: { children: Child }) {
   return (
-    <Card variant="inset" class="w-full max-w-xs p-4">
+    <Card variant="inset" class="p-4">
       {props.children}
     </Card>
   );

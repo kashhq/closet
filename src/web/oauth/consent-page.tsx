@@ -1,6 +1,13 @@
 import { AccountShell } from '../auth/account-shell';
-import { ErrorAlert, Field, ScopeToggle, SubmitButton } from '../auth/form';
+import {
+  ErrorAlert,
+  Field,
+  Fieldset,
+  ScopeToggle,
+  SubmitButton,
+} from '../auth/form';
 import { MAX_ACTIVE_TOKENS } from '../auth/personal-tokens';
+import { Card } from '../card';
 import { PostForm } from '../form';
 import { t, tAround } from '../i18n';
 import type { ViewContext } from '../view-context';
@@ -43,7 +50,10 @@ export function ConsentPage(props: {
   });
   return (
     <AccountShell ctx={props.ctx} title={t('oauth.TITLE')}>
-      <div class="flex w-full max-w-xs flex-col gap-3">
+      {/* The column's blocks, in reading order: who asks; a refusal; Allow's
+          form (what the connection may do and its name, a card; the
+          credentials, framed as the sign-in frames them; Allow); Deny. */}
+      <div class="flex flex-col gap-2">
         <p class="text-lg">
           {before}
           <strong>{redirectHost}</strong>
@@ -78,60 +88,65 @@ export function ConsentPage(props: {
       {props.refusal === 'full' && (
         <ErrorAlert message={t('oauth.FULL', { max: MAX_ACTIVE_TOKENS })} />
       )}
-      <PostForm
-        action={AUTHORIZE_PATH}
-        class="flex w-full max-w-xs flex-col gap-2"
-      >
+      <PostForm action={AUTHORIZE_PATH} class="flex flex-col gap-3">
         <ConsentField field={props.field} decision="allow" />
-        <fieldset class="flex flex-col gap-2 py-1">
-          <legend class="text-sm mb-1">{t('oauth.SCOPE')}</legend>
-          {request.writeRequested && (
+        <Card variant="content" bodyClass="p-4 gap-4">
+          <fieldset class="flex flex-col gap-2">
+            <legend class="mb-2 text-sm font-semibold">
+              {t('oauth.SCOPE')}
+            </legend>
+            {request.writeRequested && (
+              <ScopeToggle
+                name="writes"
+                label={t('agentAccess.WRITES')}
+                hint={t('agentAccess.WRITES_HINT')}
+                checked={form.writes === true}
+              />
+            )}
             <ScopeToggle
-              name="writes"
-              label={t('agentAccess.WRITES')}
-              hint={t('agentAccess.WRITES_HINT')}
-              checked={form.writes === true}
+              name="ownWardrobeOnly"
+              label={t('agentAccess.OWN_ONLY')}
+              hint={t('agentAccess.OWN_ONLY_HINT')}
+              checked={form.ownWardrobeOnly ?? true}
             />
-          )}
-          <ScopeToggle
-            name="ownWardrobeOnly"
-            label={t('agentAccess.OWN_ONLY')}
-            hint={t('agentAccess.OWN_ONLY_HINT')}
-            checked={form.ownWardrobeOnly ?? true}
-          />
-        </fieldset>
-        <label class="flex flex-col gap-1">
-          <span class="text-sm">{t('oauth.NAME')}</span>
-          <input
-            type="text"
-            name="name"
-            class="input input-bordered w-full"
-            value={form.name ?? request.clientName}
-            maxlength={NAME_MAX}
-            autocomplete="off"
-            required
-          />
-        </label>
-        <p class="text-sm">
-          {t('oauth.CONFIRM', { appName: props.ctx.appName })}
-        </p>
-        <Field
-          id="email"
-          label={t('EMAIL')}
-          type="email"
-          autocomplete="username"
-          value={form.email}
-        />
-        <Field
-          id="password"
-          label={t('PASSWORD')}
-          type="password"
-          autocomplete="current-password"
-        />
+          </fieldset>
+          <label class="flex flex-col gap-1">
+            <span class="text-sm font-semibold">{t('oauth.NAME')}</span>
+            <input
+              type="text"
+              name="name"
+              class="input input-bordered w-full"
+              value={form.name ?? request.clientName}
+              maxlength={NAME_MAX}
+              autocomplete="off"
+              required
+            />
+          </label>
+        </Card>
+        <Card variant="inset" class="p-4">
+          <Fieldset
+            legend={t('oauth.CONFIRM', { appName: props.ctx.appName })}
+            bare
+          >
+            <Field
+              id="email"
+              label={t('EMAIL')}
+              type="email"
+              autocomplete="username"
+              value={form.email}
+            />
+            <Field
+              id="password"
+              label={t('PASSWORD')}
+              type="password"
+              autocomplete="current-password"
+            />
+          </Fieldset>
+        </Card>
         <SubmitButton label={t('oauth.ALLOW')} />
       </PostForm>
       {/* Its own form: Allow's fields are required, and Deny needs none. */}
-      <PostForm action={AUTHORIZE_PATH} class="w-full max-w-xs">
+      <PostForm action={AUTHORIZE_PATH}>
         <ConsentField field={props.field} decision="deny" />
         <button type="submit" class="btn btn-ghost w-full">
           {t('oauth.DENY')}
@@ -164,7 +179,7 @@ export function ConsentErrorPage(props: {
 }) {
   return (
     <AccountShell ctx={props.ctx} title={t('oauth.ERROR_TITLE')}>
-      <p class="w-full max-w-xs">{props.message}</p>
+      <p>{props.message}</p>
       {props.returnTo !== undefined && (
         <a href={props.returnTo} class="btn btn-outline" hx-boost="false">
           {t('oauth.RETURN_TO', { host: new URL(props.returnTo).hostname })}

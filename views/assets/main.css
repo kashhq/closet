@@ -297,10 +297,11 @@
 /* Content widths (layout/page-shell.tsx's `width`, a `single` page's):
    `max-w-page-narrow` for forms, reading and single-column lists,
    `max-w-page-wide` for galleries. Every other layout's frame is wide (the
-   page frame below). */
+   page frame below), but `centred`'s column, `--container-page-account`. */
 @theme {
   --container-page-narrow: 40rem;
   --container-page-wide: 80rem;
+  --container-page-account: 28rem;
 }
 
 /* The galleries' least tile width from lg (layout/columns.ts): each grid
@@ -768,8 +769,11 @@ html {
      column centred in the room the bar and the dock leave, from the top once
      it is taller than that (`safe`: nothing ends up under the fixed bar,
      where no scroll reaches it). After the lg block so it wins over its grid.
-     The body carries the sides and the gap; a card in it brings its own
-     `max-w-*`. */
+     The body is the column: its width (`--container-page-account` of
+     content, plus the sides), the sides and the gap, and its children
+     stretch to it, so a heading, a paragraph, a card and a button share one
+     left edge. A child never brings a `max-w-*`: one that forgot it sized
+     to its content up to the 80rem frame, an edge of its own (#1342). */
   .page-shell[data-layout="centred"] {
     display: flex;
     flex-direction: column;
@@ -781,9 +785,9 @@ html {
   .page-shell[data-layout="centred"] > .page-body {
     display: flex;
     flex-direction: column;
-    align-items: center;
     gap: 0.75rem;
     width: 100%;
+    max-width: calc(var(--container-page-account) + 2rem);
   }
   /* Only the padding yields to the gutter (see the split rule above). */
   :where(.page-shell[data-layout="centred"]) > .page-body {

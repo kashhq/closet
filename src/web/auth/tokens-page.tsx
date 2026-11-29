@@ -168,9 +168,7 @@ export function TokensPage(props: TokensPageProps) {
 
       <Card variant="content" class="mb-6" bodyClass="">
         <h2 class="card-title text-lg">{t('agentAccess.NEW')}</h2>
-        <p class="text-sm text-base-content/70">
-          {t('agentAccess.PASSWORD_WHY')}
-        </p>
+        <p class="text-sm text-muted">{t('agentAccess.PASSWORD_WHY')}</p>
         <PostForm action="/auth/tokens" class="flex flex-col gap-2">
           <UsernameTwin email={ctx.user?.email} />
           <label class="flex flex-col gap-1">

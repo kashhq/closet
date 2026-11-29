@@ -1906,3 +1906,9 @@ Consequence: a grant's audience is its kind (`mcp`), so a second resource needs 
 Why: the exchange claimed the code row, then mintToken locked the user row; deleting the account locks the user row, then its cascade takes the codes. Racing, the two deadlocked (40P01, one side a 500).
 Decision: `exchangeCode` locks the code's account FOR UPDATE in a statement of its own (`lockCodeAccount`), then claims the code; the claim still commits whatever refuses after. An expired access token at /mcp stays uncharged but is logged once per address per BEARER_REFUSAL_LIMIT window (`RefusalSummaries.logsOwnLine`); an OAuth grant idle past OAUTH_IDLE_DAYS no longer counts against MAX_ACTIVE_TOKENS nor as a connected agent ("Ask your agent"), and Agent Access lists it as expired.
 Consequence: a new writer of `oauth_authorization_code` takes the user row first; the interleaved spec in `oauth-token.spec.ts` (deletion queued before the exchange) deadlocks on the old order.
+
+## 2026-11-29 — The centred layout owns its column (#1342)
+
+Why: `centred`'s body only centred its children; each block brought its own `w-full max-w-xs`, so one that did not (an alert, the consent error's link, the offline content) sized to its content up to the 80rem frame, and the page's edges were as many as its blocks. The owner saw the consent page flush left and full width at 2000 px.
+Decision: the body is the column, `--container-page-account` (28rem, the issue's) plus its 1rem sides, children stretched; `Field` inputs are `w-full`; no account block carries a width.
+Consequence: a centred page's piece never adds a `max-w-*`; a narrower block inside the column is a design choice to make in main.css, not per page. Phones are unchanged in kind (the column is the screen below 30rem).
