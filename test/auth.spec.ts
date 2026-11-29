@@ -35,6 +35,30 @@ test('register through the form, sign out from Profile, sign back in', async ({
     'the login page names the app',
   ).toContainText(APP_NAME);
 
+  // On a desktop the page is one 28rem column (#1342): the card, its input
+  // and its button share their edges, and the mark is centred over them.
+  const edges = await page.evaluate(() => {
+    const box = (selector: string) => {
+      const { left, right } = document
+        .querySelector(selector)!
+        .getBoundingClientRect();
+      return { left, right };
+    };
+    return {
+      card: box('main .card'),
+      input: box('main .input'),
+      button: box('main .btn-primary'),
+      mark: box('main img[src^="/assets/icon"]'),
+    };
+  });
+  expect(edges.card.right - edges.card.left).toBe(448);
+  expect(edges.input).toEqual(edges.button);
+  expect(edges.input.left).toBe(edges.card.left + 16);
+  expect(edges.input.right).toBe(edges.card.right - 16);
+  expect(edges.mark.left + edges.mark.right).toBe(
+    edges.card.left + edges.card.right,
+  );
+
   // The signed-out shell at phone width (#662): the mark, no dead dock, the
   // one primary button, nothing wider than the screen.
   const desktop = page.viewportSize();

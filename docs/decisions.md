@@ -1910,5 +1910,5 @@ Consequence: a new writer of `oauth_authorization_code` takes the user row first
 ## 2026-11-29 — The centred layout owns its column (#1342)
 
 Why: `centred`'s body only centred its children; each block brought its own `w-full max-w-xs`, so one that did not (an alert, the consent error's link, the offline content) sized to its content up to the 80rem frame, and the page's edges were as many as its blocks. The owner saw the consent page flush left and full width at 2000 px.
-Decision: the body is the column, `--container-page-account` (28rem, the issue's) plus its 1rem sides, children stretched; `Field` inputs are `w-full`; no account block carries a width.
+Decision: the body is the column, `--container-page-account` (28rem, the issue's) plus its 1rem sides, children stretched; the centred layout's `.input` is `width: 100%` in main.css (a `@layer utilities` rule, since daisyUI's layers outrank components), so the shared `Field` keeps daisyUI's 20rem on Agent Access; `ErrorAlert` and `Fieldset` have only centred callers and bring no width or margin.
 Consequence: a centred page's piece never adds a `max-w-*`; a narrower block inside the column is a design choice to make in main.css, not per page. Phones are unchanged in kind (the column is the screen below 30rem).

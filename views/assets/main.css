@@ -795,6 +795,15 @@ html {
   }
 }
 
+/* In the `centred` column an input fills it, as the column's other blocks
+   do; a signed-in page's `.input` keeps daisyUI's 20rem. In utilities:
+   daisyUI's layers rank above components, and this overrides its width. */
+@layer utilities {
+  .page-shell[data-layout="centred"] .input {
+    width: 100%;
+  }
+}
+
 /* Below the rail, the dock's labels give way once they would overflow their
    links: the container's width in rem shrinks as the root font grows, so
    this reads the text size against the labels' own need, not the screen
