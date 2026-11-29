@@ -1907,6 +1907,12 @@ Why: the exchange claimed the code row, then mintToken locked the user row; dele
 Decision: `exchangeCode` locks the code's account FOR UPDATE in a statement of its own (`lockCodeAccount`), then claims the code; the claim still commits whatever refuses after. An expired access token at /mcp stays uncharged but is logged once per address per BEARER_REFUSAL_LIMIT window (`RefusalSummaries.logsOwnLine`); an OAuth grant idle past OAUTH_IDLE_DAYS no longer counts against MAX_ACTIVE_TOKENS nor as a connected agent ("Ask your agent"), and Agent Access lists it as expired.
 Consequence: a new writer of `oauth_authorization_code` takes the user row first; the interleaved spec in `oauth-token.spec.ts` (deletion queued before the exchange) deadlocks on the old order.
 
+## 2026-11-29 — Tailnet-only OAuth consent holds with the Claude app (#1293)
+
+Why: the design put consent on the tailnet-only `SITE_URL` while discovery, the token endpoint and `/mcp` are public on the gate; no spec forbids an authorization endpoint on another host, but only a real client could prove one accepts it.
+Decision: kept as designed. Owner test 2026-11-29 (a Claude custom connector at the public `MCP_PUBLIC_URL`): Claude detected OAuth and CIMD from discovery alone, opened the consent page on the tailnet `SITE_URL`, the CSP's widened form-action let Allow's 303 reach claude.ai's callback, and the connection listed the wardrobe and answered an "Ask your agent" request with write access. #1293's fallback (a public consent page) is not built.
+Consequence: this is the reference shape for agent access in the other household apps (a `mcp` capability, proposed); approving a new connection needs Tailscale on the approving device, using it does not. The consent page's desktop layout is #1342.
+
 ## 2026-11-29 — The centred layout owns its column (#1342)
 
 Why: `centred`'s body only centred its children; each block brought its own `w-full max-w-xs`, so one that did not (an alert, the consent error's link, the offline content) sized to its content up to the 80rem frame, and the page's edges were as many as its blocks. The owner saw the consent page flush left and full width at 2000 px.
