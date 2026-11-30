@@ -34,6 +34,8 @@ import {
   readNeed,
 } from './inbox';
 import { type FinishOutcome, finishRound, type RoundEnd } from './rounds';
+import { namedSessionRefusal } from './session-actions';
+import type { PickSessionRefusal } from './sessions';
 
 type Db = WebOptions['db'];
 
@@ -206,20 +208,38 @@ function sameProductRefusal(same: SuggestedProduct): HttpError {
 const full = () => t('refusal.need.full', { max: MAX_OPTIONS_PER_GROUP });
 const decided = () => t('refusal.need.decided');
 
+/** The session the agent named for a pick, refused: namedSessionRefusal's, or the need's own session named. */
+function pickSessionRefusal(refused: PickSessionRefusal): HttpError {
+  if (refused.reason === 'session') return namedSessionRefusal(refused);
+  return new HttpError(
+    409,
+    t('refusal.session.otherNeed', {
+      id: refused.needId,
+      title: refused.session.title,
+      sessionId: refused.session.id,
+    }),
+  );
+}
+
 /**
  * A new pick's refusals before its product is fetched (suggestionRoom:
- * one statement, no lock): another's or an unknown need is a 404, a need
- * decided or full and a product proposed before a 409. The writer judges
- * again under the owner lock (markSuggestedPick).
+ * one statement, no lock): the session the agent named (`sessionId`, null
+ * for none) refused first (pickSessionRefusal), another's or an unknown
+ * need is a 404, a need decided or full and a product proposed before a
+ * 409. The writer judges again under the owner lock (markSuggestedPick).
  */
 export async function checkSuggestionRoom(
   db: Db,
   actor: Actor,
   groupId: number,
   url: string,
+  sessionId: number | null = null,
 ): Promise<void> {
-  const room = await suggestionRoom(db, actor.userId, groupId, url);
+  const room = await suggestionRoom(db, actor.userId, groupId, url, sessionId);
+  if (room.session?.reason === 'session')
+    throw pickSessionRefusal(room.session);
   if (room.group === 'missing') throw new NotFound('need');
+  if (room.session) throw pickSessionRefusal(room.session);
   if (room.group === 'closed') throw new HttpError(409, decided());
   if (room.group === 'full') throw new HttpError(409, full());
   if (room.same) throw sameProductRefusal(room.same);
@@ -238,6 +258,7 @@ export async function markSuggestedPick(
   garmentId: number,
   provenance: Provenance,
   url: string,
+  sessionId: number | null = null,
 ): Promise<void> {
   const marked = await markSuggestedProduct(
     tx,
@@ -245,8 +266,13 @@ export async function markSuggestedPick(
     garmentId,
     provenance,
     url,
+    sessionId,
   );
-  if (typeof marked === 'object') throw sameProductRefusal(marked.same);
+  if (typeof marked === 'object') {
+    throw 'same' in marked
+      ? sameProductRefusal(marked.same)
+      : pickSessionRefusal(marked);
+  }
   if (marked === 'full') throw new HttpError(409, full());
   if (marked === 'refused') throw new HttpError(409, decided());
 }
@@ -268,7 +294,7 @@ export function logSuggestedPick(
 
 /** The name guard's refusal (sameNameNeedSql) as its 409, naming the need it found. */
 function nameRefusal(
-  refused: Exclude<CreateGroupOutcome, { ok: true }>,
+  refused: Exclude<CreateGroupOutcome, { ok: true } | { reason: 'session' }>,
 ): HttpError {
   if (refused.reason === 'chosen') {
     return new HttpError(409, t('refusal.need.chosen', { id: refused.id }));
@@ -287,8 +313,9 @@ function nameRefusal(
 
 /**
  * A need the agent states for the actor's wardrobe (createOptionGroup):
- * its id, or a 409 naming the need of that name already open, chosen, or
- * set aside (never proposed again).
+ * its id, or the named session's refusal (namedSessionRefusal), or a 409
+ * naming the need of that name already open, chosen, or set aside (never
+ * proposed again).
  */
 export async function createNeed(
   { db, logger }: ActionDeps,
@@ -296,10 +323,15 @@ export async function createNeed(
   need: NeedInput,
 ): Promise<number> {
   const created = await createOptionGroup(db, actor.userId, need);
-  if (!created.ok) throw nameRefusal(created);
+  if (!created.ok) {
+    throw created.reason === 'session'
+      ? namedSessionRefusal(created)
+      : nameRefusal(created);
+  }
   logOp(logger, actor, 'need.created', {
     needId: created.id,
     tokenId: need.tokenId,
+    sessionId: need.sessionId ?? undefined,
   });
   return created.id;
 }

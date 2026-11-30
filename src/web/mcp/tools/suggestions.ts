@@ -35,6 +35,7 @@ import {
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { priceInput, rowId } from './common';
 import { addGarmentFromLink } from './link-import';
+import { sessionIdInput } from './sessions';
 
 /** What the write actions take (#712): the tool's database and the Web logger its op line goes to. */
 const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
@@ -249,20 +250,22 @@ export const suggestionTools = [
   defineTool({
     name: 'create_option_group',
     title: 'Create a need',
-    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again. Answers the need's id.`,
+    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again. Its sessionId (start_session) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished). Answers the need's id.`,
     input: z.object({
       name: needName(),
       budget: needBudget().optional(),
       note: needNote().optional(),
+      sessionId: sessionIdInput(),
     }),
     writes: true,
     idempotent: false,
-    async run({ name, budget, note }, ctx) {
+    async run({ name, budget, note, sessionId }, ctx) {
       const id = await createNeed(deps(ctx), actorOf(ctx), {
         name,
         budget: budget === undefined ? null : budget.toFixed(2),
         note: note ?? null,
         tokenId: ctx.tokenId,
+        sessionId: sessionId ?? null,
       });
       return { id };
     },
@@ -347,10 +350,11 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest a product for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, and a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside. Give price (the listed one) and size (get_sizes has the owner's size per brand) when you know them better than the page. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Give price (the listed one) and size (get_sizes has the owner's size per brand) when you know them better than the page. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
     input: z.object({
       url: z.url({ protocol: /^https?$/ }).max(2048),
       groupId: rowId().describe('The need, from create_option_group.'),
+      sessionId: sessionIdInput(),
       note: z
         .string()
         .trim()
@@ -392,7 +396,14 @@ export const suggestionTools = [
       // The need's room before the rate limit and the fetch, so a refused
       // call spends neither.
       const actor = actorOf(ctx);
-      await checkSuggestionRoom(ctx.db, actor, args.groupId, args.url);
+      const sessionId = args.sessionId ?? null;
+      await checkSuggestionRoom(
+        ctx.db,
+        actor,
+        args.groupId,
+        args.url,
+        sessionId,
+      );
       if (!(await ctx.allowLinkImport())) {
         throw new HttpError(429, t('refusal.rateLimit.linkImport'));
       }
@@ -419,7 +430,14 @@ export const suggestionTools = [
           // lock: a need decided or filled during the fetch, or the same
           // link marked by a call alongside, rolls the garment back.
           withGarment: (tx, garmentId) =>
-            markSuggestedPick(tx, actor, garmentId, provenance, args.url),
+            markSuggestedPick(
+              tx,
+              actor,
+              garmentId,
+              provenance,
+              args.url,
+              sessionId,
+            ),
         },
       );
       logSuggestedPick({ logger: ctx.webLogger }, actor, saved.id, provenance);
@@ -445,7 +463,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already answer it (alreadyProposed, nothing written); as an outfit of the owner's own, or one they declined, are refused. An option set aside cannot be in one.`,
+    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already answer it (alreadyProposed, nothing written); as an outfit of the owner's own, or one they declined, are refused. An option set aside cannot be in one. A sessionId that is not open is refused, writing nothing.`,
     input: z.object({
       garmentIds: z
         .array(rowId())
@@ -460,16 +478,21 @@ export const suggestionTools = [
         .optional()
         .describe('One line: why it works and when to wear it.'),
       name: z.string().trim().min(1).max(OUTFIT_NAME_MAX).optional(),
+      sessionId: sessionIdInput(),
     }),
     writes: true,
     // A retry answers the outfit it proposed (alreadyProposed).
     idempotent: true,
-    async run({ garmentIds, note, name }, ctx) {
+    async run({ garmentIds, note, name, sessionId }, ctx) {
       const proposed = await proposeOutfitTo(
         deps(ctx),
         actorOf(ctx),
         { garmentIds, name: name ?? null },
-        { tokenId: ctx.tokenId, note: note ?? null },
+        {
+          tokenId: ctx.tokenId,
+          note: note ?? null,
+          sessionId: sessionId ?? null,
+        },
       );
       if ('alreadyProposed' in proposed) {
         return { id: proposed.id, alreadyProposed: proposed.alreadyProposed };
@@ -480,7 +503,7 @@ export const suggestionTools = [
   defineTool({
     name: 'finish_round',
     title: 'Finish a round of suggestions',
-    description: `WRITES: ends your round of suggestions, once, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested since your last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's get_suggestion_feedback: what it told you is then not told again (what it did not, a decision made since, still is). With nothing new since your last round there is no card or notification (round: null), and feedbackUntil still ends what you read. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit, with no summary and your feedback told again.`,
+    description: `WRITES: ends your round of suggestions, once, at the end of a conversation: for now one round across all your sessions (it takes no sessionId), filed into your newest open session. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested since your last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's get_suggestion_feedback: what it told you is then not told again (what it did not, a decision made since, still is). With nothing new since your last round there is no card or notification (round: null), and feedbackUntil still ends what you read. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit, with no summary and your feedback told again.`,
     input: z.object({
       summary: z
         .string()

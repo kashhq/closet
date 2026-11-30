@@ -12,6 +12,7 @@ import {
   insertSession,
   readSessions,
   type SessionInput,
+  type SessionRefusal,
   type SessionsPage,
 } from './sessions';
 
@@ -51,6 +52,24 @@ export async function startSession(
     requestId: session.requestId,
   });
   return { id: started.id, alreadyOpen: started.alreadyOpen };
+}
+
+/**
+ * A suggestion write's refusal of the session the agent named (plan section
+ * 4.2): unknown or another owner's is the session's 404, one the owner left
+ * a 409 saying how. Used by createNeed, the pick's checks and
+ * proposeOutfitTo.
+ */
+export function namedSessionRefusal(refused: SessionRefusal): HttpError {
+  if (refused.state === null) return new NotFound('session');
+  return new HttpError(
+    409,
+    t(
+      refused.state === 'set_aside'
+        ? 'refusal.session.setAside'
+        : 'refusal.session.done',
+    ),
+  );
 }
 
 /** The actor's sessions a page at a time (readSessions). */

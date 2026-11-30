@@ -33,6 +33,7 @@ const NOT_FOUND_MESSAGE = {
   outfitRule: 'refusal.notFound.outfitRule',
   repair: 'refusal.notFound.repair',
   selfie: 'refusal.notFound.selfie',
+  session: 'refusal.notFound.session',
   share: 'refusal.notFound.share',
   trip: 'refusal.notFound.trip',
   wardrobe: 'refusal.notFound.wardrobe',

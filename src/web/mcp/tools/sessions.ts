@@ -22,6 +22,18 @@ const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
  * wardrobe, no ownerId, as every suggestion tool (tools/suggestions.ts).
  */
 
+/**
+ * The session a suggestion write belongs to (create_option_group,
+ * suggest_garment, suggest_outfit). Optional until the plan's PR A2 makes
+ * it required and removes the bridge it falls back on (sessionTargetSql).
+ */
+export const sessionIdInput = () =>
+  rowId()
+    .optional()
+    .describe(
+      'The styling session this belongs to, from start_session or list_sessions; refused when it is not open. Pass it whenever you started one: without it, the write goes into your newest open session.',
+    );
+
 /** A Postgres JSON instant as every tool answers one: ISO 8601, UTC. */
 const iso = (instant: string) => new Date(instant).toISOString();
 
@@ -48,7 +60,7 @@ export const sessionTools = [
   defineTool({
     name: 'start_session',
     title: 'Start a styling session',
-    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round. An open session of the same title is answered, not duplicated (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. Refused when the owner has ${MAX_OPEN_SESSIONS} sessions open that hold something: add to one of them (list_sessions) instead.`,
+    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment and suggest_outfit (finish_round still ends your round across every session). An open session of the same title is answered, not duplicated (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. Refused when the owner has ${MAX_OPEN_SESSIONS} sessions open that hold something: add to one of them (list_sessions) instead.`,
     input: z.object({
       title: z
         .string()

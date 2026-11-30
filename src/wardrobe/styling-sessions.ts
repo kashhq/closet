@@ -35,7 +35,7 @@ export const SESSIONS_PAGE_SIZE = 20;
 /**
  * The session drizzle/0079 filed every owner's earlier agent rows into, and
  * the one the A1 bridge opens for a write made with no session open
- * (bridgeSessionSql). Stored data, like a seed persona's names: the app is
+ * (sessionTargetSql). Stored data, like a seed persona's names: the app is
  * English only.
  */
 export const EARLIER_SESSION_TITLE = 'Earlier suggestions';
