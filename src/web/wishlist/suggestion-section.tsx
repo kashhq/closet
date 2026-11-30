@@ -1,5 +1,5 @@
 import { Card } from '../card';
-import { SESSION_SET_ASIDE } from '../../wardrobe/suggestions';
+import { needUndoIsOwners } from '../../wardrobe/suggestions';
 import { t } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
 import { categoryLabel } from '../wardrobe/garment';
@@ -228,8 +228,8 @@ function Decisions(props: {
       ) : null;
     case STATE.needSetAside:
       // A need set aside with its session comes back with its session's
-      // Undo, never its own (decideSuggestion refuses it).
-      return need && need.dismissedReason !== SESSION_SET_ASIDE ? (
+      // Undo, its own only once that kept it (needUndoIsOwners).
+      return need && needUndoIsOwners(need) ? (
         <UndoForm
           action={needUrl(need.id, undefined, '/undo')}
           returnTo={self}

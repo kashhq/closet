@@ -256,7 +256,7 @@ export const Wishlist = Type.Object(
     ),
     sessionSetAside: Type.Array(NeedResource, {
       description:
-        'Needs set aside with their whole styling session (dismissedReason `session_set_aside`): back only with the session’s Undo, their options with them',
+        'Needs set aside with their whole styling session (dismissedReason `session_set_aside`): back with the session’s Undo, their options with them; one that Undo kept set aside (its name or a link stood elsewhere by then) comes back with its own Undo once the session is open',
     }),
   },
   {

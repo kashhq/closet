@@ -15,7 +15,7 @@
  *   change       proposed, loved            revise     written (required)
  *   decline      proposed, revise, loved    declined   written (optional)
  *   repropose    revise, loved              proposed   kept
- *   reconsider   declined                   proposed   cleared
+ *   reconsider   declined (not by Set aside) proposed  cleared
  *   set-aside    proposed, revise, loved    declined   kept
  *   restore      declined, set aside        its from   kept
  *
@@ -39,7 +39,9 @@
  *   where the look was (outfit.set_aside_from) and its note, so restore
  *   puts back exactly that: a look sent back keeps its "Change this" note,
  *   one loved with pieces to buy stays loved. Restore takes only a look a
- *   Set aside declined (its `setAsideFrom`), never one the owner did.
+ *   Set aside declined (its `setAsideFrom`), never one the owner did, and
+ *   reconsider (the Outfits tab's Undo) never one a Set aside did: it comes
+ *   back with its session, as a need does (decideSuggestion's undo-group).
  *
  * Refused on purpose: every self-move (events name the move, so a stale
  * page or a double tap cannot apply one twice).
@@ -110,6 +112,9 @@ export function lookReactionTransition(
     return reaction === 'declined' && setAsideFrom !== null
       ? { ok: true, from: reaction, to: setAsideFrom, note: 'keep' }
       : { ok: false, reaction };
+  }
+  if (event === 'reconsider' && setAsideFrom !== null) {
+    return { ok: false, reaction };
   }
   const edge = EDGES[event];
   return edge.from.includes(reaction)

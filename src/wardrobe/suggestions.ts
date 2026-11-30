@@ -52,9 +52,12 @@ import { toCents } from './money';
  *     group        `session_set_aside` (its          picks show again
  *                  session's Undo)
  *
- * A need set aside with its session comes back only with its session
- * (undo-set-aside-group): undo-group refuses it, so no open need sits in
- * a session the owner left.
+ * A need set aside with its session comes back with its session
+ * (undo-set-aside-group): undo-group refuses it while the session is past,
+ * so no open need sits in a session the owner left. One the session's
+ * Undo kept set aside (a clash) sits in an open session, and is the
+ * owner's own to undo then, clash checks still applying
+ * (needUndoIsOwners); it still teaches nothing.
  *
  * Undo is the owner's for a withdrawal as for their own decision: undo-pick
  * restores a withdrawn pick into an open group, and undo-group on a
@@ -231,6 +234,8 @@ export interface GroupState {
   dismissedReason: DismissReason | null;
   /** When it left `open` (the transaction's time); null while open. */
   decidedAt: Date | null;
+  /** Its styling session is open (needUndoIsOwners). */
+  sessionOpen: boolean;
 }
 
 /** A garment of the group (its picks, and the one that resolved it) as read. */
@@ -745,11 +750,27 @@ function undoPick(
 }
 
 /**
+ * Whether the owner may undo a dismissed need on its own (undoGroup, and
+ * the pages' Undo): any but one set aside with its session while that
+ * session is past, which only the session's Undo brings back. Once the
+ * session is open again, a need its Undo kept set aside (UndoClash) is
+ * the owner's: never stuck.
+ */
+export function needUndoIsOwners(need: {
+  dismissedReason: DismissReason | null;
+  sessionOpen: boolean;
+}): boolean {
+  return need.dismissedReason !== SESSION_SET_ASIDE || need.sessionOpen;
+}
+
+/**
  * A need's decision undone. Only a withdrawn need can clash: the name
  * guard and the product rule held the owner's own decisions' names and
  * links, while a withdrawal freed both. Its room cannot: nothing joins a
  * dismissed need, and its picks were open together. A need set aside with
- * its session is its session's to bring back (undoSetAsideGroup).
+ * its session is its session's to bring back (undoSetAsideGroup), unless
+ * that Undo kept it (needUndoIsOwners): then undoSetAsideGroup's own
+ * checks.
  */
 function undoGroup(
   group: GroupState | undefined,
@@ -758,7 +779,11 @@ function undoGroup(
 ): DecisionOutcome {
   if (!group) return NOT_IN_GROUP;
   if (group.status === 'dismissed') {
-    if (group.dismissedReason === SESSION_SET_ASIDE) return NOT_ALLOWED;
+    if (group.dismissedReason === SESSION_SET_ASIDE) {
+      return needUndoIsOwners(group)
+        ? undoSetAsideGroup(group, picks, clashes)
+        : NOT_ALLOWED;
+    }
     if (group.dismissedReason !== 'withdrawn') {
       return { ok: true, group: REOPENED, dismiss: [], restore: [] };
     }

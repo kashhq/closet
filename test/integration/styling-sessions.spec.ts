@@ -289,10 +289,24 @@ describe('styling sessions: the owner’s moves', () => {
       listed.sessionSetAside.map((need) => need.id).sort((a, b) => a - b),
     ).toEqual([looking, picked].sort((a, b) => a - b));
     expect(listed.setAside.needs.map((need) => need.id)).toEqual([ownAside]);
-    // A need's own Undo refuses one: it comes back with its session.
+    // A need's or an outfit's own Undo refuses one, and the Outfits tab
+    // offers none: it comes back with its session.
     expect(
       (await agent.post(`/wardrobe/wishlist/needs/${picked}/undo`)).statusCode,
     ).toBe(409);
+    expect(
+      (await agent.post(`/outfits/${waitingOutfit}/undo`)).statusCode,
+    ).toBe(409);
+    const tab = await t.inject({
+      method: 'GET',
+      url: '/outfits',
+      headers: { cookie: agent.cookie },
+    });
+    expect(tab.body).toContain(
+      `data-agent-set-aside-outfit="${waitingOutfit}"`,
+    );
+    expect(tab.body).not.toContain(`/outfits/${waitingOutfit}/undo`);
+    expect(tab.body).toContain(`/outfits/${declinedOutfit}/undo`);
 
     const undo = await move(agent, work, 'undo');
     expect(undo.statusCode).toBe(303);
@@ -423,6 +437,19 @@ describe('styling sessions: the owner’s moves', () => {
       ]),
     );
     expect((await needsOf([blazer]))[0].reason).toBe('session_set_aside');
+    // Kept, it is the owner's own to undo now its session is open: refused
+    // while the name stands elsewhere, back once it is free.
+    const ownUndo = () =>
+      agent.post(`/wardrobe/wishlist/needs/${blazer}/undo`, {
+        returnTo: '/wardrobe/wishlist',
+      });
+    expect((await ownUndo()).statusCode).toBe(409);
+    await agent.call('withdraw_suggestion', { needId: again });
+    expect((await ownUndo()).statusCode).toBe(303);
+    expect((await needsOf([blazer]))[0]).toMatchObject({
+      status: 'open',
+      reason: null,
+    });
   });
 
   it('Returned reopens its need unless the agent has a need of its name since (#1367)', async () => {

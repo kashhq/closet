@@ -17,9 +17,12 @@
 -- (household-sized); behind a long reader they give up after 5 s and the boot fails and is
 -- retried (as 0051). Rollback: the previous image (A2) writes every session id, so NOT NULL
 -- holds there; it reads a `session_set_aside` row as set aside with a reason it does not
--- know, and only its Undo of such a need (refused here) would reopen it. The inverse is
--- dropping NOT NULL, the set_aside_from check and column, and recreating the two checks without
--- the reason, once no row holds it.
+-- know, and only its Undo of such a need (refused here) would reopen it. It knows nothing of
+-- set_aside_from, so its reaction write on an outfit set aside with its session (its Undo, a
+-- save of its garments) clears dismissed_reason, leaves the column set and fails
+-- outfit_set_aside_from_check: a 500 that stores nothing wrong. Accepted, as with 0078: no
+-- back-compat before a client ships. The inverse is dropping NOT NULL, the set_aside_from check
+-- and column, and recreating the two checks without the reason, once no row holds it.
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
 -- The agent rows with no session, as (owner, token, when, whether it waits on the owner): a

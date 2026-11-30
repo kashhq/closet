@@ -1,7 +1,13 @@
 import { and, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Queryable } from '../../db/client';
-import { file, garment, optionGroup, user } from '../../db/schema';
+import {
+  file,
+  garment,
+  optionGroup,
+  stylingSession,
+  user,
+} from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import type { BestOutfits, OutfitCount } from '../../wardrobe/goes-with';
 import {
@@ -89,6 +95,8 @@ export interface Need {
   status: OptionGroupStatus;
   resolvedGarmentId: number | null;
   dismissedReason: DismissReason | null;
+  /** Its session is open (needUndoIsOwners: a need its session's Undo kept is the owner's to undo). */
+  sessionOpen: boolean;
   ownerNote: string | null;
   /** The agent, as the reader may see it (agentLabelSql: "Agent" to a grantee). */
   agent: AgentLabel | null;
@@ -232,6 +240,10 @@ function needsSql(
       'status', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
       'dismissedReason', ${optionGroup.dismissedReason},
+      'sessionOpen', exists (
+        select 1 from ${stylingSession}
+        where ${stylingSession.id} = ${optionGroup.sessionId} and ${stylingSession.state} = 'open'
+      ),
       'ownerNote', ${optionGroup.ownerNote},
       'agent', ${agentLabelSql(optionGroup.suggestedByTokenId, viewer)},
       'withdrawnBy', ${withdrawnBySql(optionGroup, viewer)},
@@ -405,7 +417,8 @@ export interface Inbox {
   /**
    * Needs set aside with their session (#1359): the owner's "not this
    * batch", not their word on each, so not in `setAside`; shown with their
-   * session, and back only with its Undo.
+   * session, and back with its Undo, or on their own once it is open
+   * again and its Undo kept them (a clash: needUndoIsOwners).
    */
   sessionSetAside: Need[];
   sharedWardrobes: SharedWardrobe[];

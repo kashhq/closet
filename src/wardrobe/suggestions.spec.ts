@@ -14,6 +14,7 @@ const open: GroupState = {
   status: 'open',
   resolvedGarmentId: null,
   decidedAt: null,
+  sessionOpen: true,
   dismissedReason: null,
 };
 
@@ -56,6 +57,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     expect(
@@ -86,6 +88,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 2,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const outcome = decideSuggestion(chosen, picks, decision);
@@ -102,6 +105,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: 'not_now',
     };
     expect(
@@ -147,6 +151,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const after = [
@@ -177,6 +182,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: 'not_now',
     };
     const reopened = decideSuggestion(dismissed, picks, {
@@ -188,6 +194,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     expect(
@@ -209,6 +216,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     // A different one: the chosen pick 1 and the open 2 both go.
@@ -238,6 +246,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 42,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const after = [
@@ -264,6 +273,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 41,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     // Settled by another different one already (a second phone, a double post).
@@ -288,6 +298,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: 'not_now',
     };
     expect(decideSuggestion(dismissed, picks, different)).toEqual({
@@ -310,6 +321,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const owned = [pick(1, { wanted: false }), pick(2)];
@@ -373,6 +385,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: false,
       dismissedReason: 'session_set_aside',
     };
     expect(
@@ -388,10 +401,27 @@ describe('decideSuggestion', () => {
       dismiss: [],
       restore: [],
     });
-    // The need's own Undo refuses it: it comes back with its session.
+    // The need's own Undo refuses it while its session is past: it comes
+    // back with its session. Kept set aside by that Undo (its session open
+    // again), it is the owner's, the same clash checks applying.
+    const ownUndo = { kind: 'undo-group', groupId: 7 } as const;
+    expect(decideSuggestion(setAside, picks, ownUndo)).toEqual({
+      ok: false,
+      refusal: 'not-allowed',
+    });
+    const kept = { ...setAside, sessionOpen: true };
+    expect(decideSuggestion(kept, picks, ownUndo)).toEqual({
+      ok: true,
+      group: reopened,
+      dismiss: [],
+      restore: [],
+    });
     expect(
-      decideSuggestion(setAside, picks, { kind: 'undo-group', groupId: 7 }),
-    ).toEqual({ ok: false, refusal: 'not-allowed' });
+      decideSuggestion(kept, picks, ownUndo, {
+        nameTaken: true,
+        repeated: new Set(),
+      }),
+    ).toEqual({ ok: false, refusal: 'name-taken' });
     // The session's Undo takes only a need it set aside.
     expect(
       decideSuggestion(
@@ -423,6 +453,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const after = [
@@ -438,6 +469,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const after = [
@@ -463,6 +495,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const after = [
@@ -524,6 +557,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: null,
     };
     const aside = pick(2, {
@@ -547,6 +581,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: 'too_pricey',
     };
     expect(decideSuggestion(dismissed, picks, withdraw(1))).toEqual({
@@ -589,6 +624,7 @@ describe('decideSuggestion', () => {
         status,
         resolvedGarmentId: status === 'resolved' ? 1 : null,
         decidedAt: AT,
+        sessionOpen: true,
         dismissedReason: status === 'dismissed' ? 'not_now' : null,
       };
       expect(
@@ -613,6 +649,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: 'withdrawn',
     };
     const rows = [
@@ -657,6 +694,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      sessionOpen: true,
       dismissedReason: 'withdrawn',
     };
     const rows = [

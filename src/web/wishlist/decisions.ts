@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
-import { garment, optionGroup } from '../../db/schema';
+import { garment, optionGroup, stylingSession } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import { writeAll } from '../../db/write-all';
 import {
@@ -92,6 +92,7 @@ interface GroupRow {
   resolvedGarmentId: number | null;
   dismissedReason: DismissReason | null;
   decidedAt: string | null;
+  sessionOpen: boolean;
 }
 
 interface PickRow {
@@ -167,7 +168,11 @@ export function subjectsReadSql(
         'status', ${subjectGroup.status},
         'resolvedGarmentId', ${subjectGroup.resolvedGarmentId},
         'dismissedReason', ${subjectGroup.dismissedReason},
-        'decidedAt', ${subjectGroup.decidedAt}
+        'decidedAt', ${subjectGroup.decidedAt},
+        'sessionOpen', exists (
+          select 1 from ${stylingSession}
+          where ${stylingSession.id} = ${subjectGroup.sessionId} and ${stylingSession.state} = 'open'
+        )
       ) end,
       'picks', (
         select coalesce(json_agg(json_build_object(
@@ -222,6 +227,7 @@ function groupState(row: GroupRow): GroupState {
     resolvedGarmentId: row.resolvedGarmentId,
     dismissedReason: row.dismissedReason,
     decidedAt: row.decidedAt === null ? null : new Date(row.decidedAt),
+    sessionOpen: row.sessionOpen,
   };
 }
 

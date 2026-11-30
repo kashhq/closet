@@ -74,6 +74,11 @@ describe('look reaction machine', () => {
         ok: false,
         reaction: from,
       });
+      // Its own Undo is refused: it comes back with its session.
+      expect(lookReactionTransition('declined', 'reconsider', from)).toEqual({
+        ok: false,
+        reaction: 'declined',
+      });
     }
   });
 

@@ -283,9 +283,17 @@ export async function adoptProposal(
 ): Promise<boolean> {
   const loved = await reactToOutfit(tx, ownerId, outfitId, { event: 'love' });
   if (loved.ok || loved.reason !== 'not-allowed') return loved.ok;
-  // Set aside: Undo first (the machine's only way back), then Love. Its
-  // result needs no check: Love only refused a set-aside one, which Undo
-  // takes, and the Love after it answers for both.
-  await reactToOutfit(tx, ownerId, outfitId, { event: 'reconsider' });
+  // Set aside: back first, then Love. The owner's Not for me comes back by
+  // Undo (reconsider), a session's Set aside only by restore (the machine
+  // refuses it reconsider): a save of its garments is the owner taking it
+  // after all. Love only refused a set-aside one, so one of the two takes
+  // it; restored to loved, it needs no Love.
+  const undone = await reactToOutfit(tx, ownerId, outfitId, {
+    event: 'reconsider',
+  });
+  const back = undone.ok
+    ? undone
+    : await reactToOutfit(tx, ownerId, outfitId, { event: 'restore' });
+  if (back.ok && back.to === 'loved') return true;
   return (await reactToOutfit(tx, ownerId, outfitId, { event: 'love' })).ok;
 }
