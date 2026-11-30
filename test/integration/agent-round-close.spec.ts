@@ -361,7 +361,9 @@ describe('a round its agent left open', () => {
     const later = new Date(Date.now() + QUIET_PERIOD_MS + 1_000);
     const failure = await run(later).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(QuietCloseFailed);
-    expect((failure as QuietCloseFailed).ownerIds).toEqual([t.owner.id]);
+    expect((failure as QuietCloseFailed).failed).toEqual([
+      { ownerId: t.owner.id, sessionId: session },
+    ]);
     expect(await ownerRounds(t.owner.id)).toBe(before);
     expect(await ownerRounds(otherId)).toBe(1);
     expect(closedLines()).toContain(

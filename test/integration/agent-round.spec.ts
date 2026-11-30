@@ -329,6 +329,42 @@ describe('a round of the agent’s', () => {
       expect(shrunk).toContain('data-agent-needs');
     });
 
+    it('counts every session whose latest round still waits, naming the newest, until PR C’s card per session', async () => {
+      const shirt = await createGarment(t, { name: 'Shirt', category: 'tops' });
+      const skirt = await createGarment(t, {
+        name: 'Skirt',
+        category: 'bottoms',
+      });
+      const weekend = await startSession(t, token, 'Weekend');
+      const office = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
+        garmentIds: [shirt, jeans],
+      });
+      const first = await finish({ summary: 'Office' });
+      const second = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: weekend,
+        garmentIds: [shirt, skirt],
+      });
+      const latest = await tool<Finished>(t, token, 'finish_round', {
+        sessionId: weekend,
+        summary: 'Weekend',
+      });
+
+      const both = await todayHtml();
+      expect(both).toContain(`data-agent-round="${latest.round!.id}"`);
+      expect(both).toContain('Stylist: 2 outfits');
+
+      // All of the second session's decided: the first's still waits.
+      await post(`/outfits/${second.id}/dismiss`, { reason: 'colour' });
+      const after = await todayHtml();
+      expect(after).toContain(`data-agent-round="${first.round!.id}"`);
+      expect(after).toContain('Stylist: 1 outfit');
+      expect(after).toContain('Office');
+
+      await post(`/outfits/${office.id}/dismiss`, { reason: 'colour' });
+      expect(await todayHtml()).not.toContain('data-agent-round');
+    });
+
     it('is the owner’s alone', async () => {
       const cookie = await t.register('round-stranger@example.com');
       const res = await t.inject({

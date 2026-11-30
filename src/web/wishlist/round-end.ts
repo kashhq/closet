@@ -4,7 +4,12 @@ import { OwnerLockTimeout } from '../errors';
 import type { AgentLabel } from '../write-origin';
 import type { DeviceMessage, PushSender } from '../push/sender';
 import { roundCard, roundPushTitle, roundReviewPath } from './round-text';
-import { finishRound, quietRounds, type RoundCounts } from './rounds';
+import {
+  finishRound,
+  type QuietRound,
+  quietRounds,
+  type RoundCounts,
+} from './rounds';
 
 /**
  * How a round of the agent's ends (#337): its one notification, the same
@@ -110,7 +115,7 @@ export async function closeQuietRounds(
     sessionId: number;
     tokenId: number | null;
   })[] = [];
-  const failed: number[] = [];
+  const failed: Pick<QuietRound, 'ownerId' | 'sessionId'>[] = [];
   for (const { ownerId, sessionId, tokenId } of open) {
     const which = `Quiet round of session ${sessionId} of user ${ownerId}`;
     try {
@@ -134,7 +139,7 @@ export async function closeQuietRounds(
         continue;
       }
       deps.logger.error({ err: error }, `${which} not closed`);
-      failed.push(ownerId);
+      failed.push({ ownerId, sessionId });
     }
   }
   const notified = await notifyRounds(deps.push, deps.logger, closed);
@@ -147,14 +152,14 @@ export async function closeQuietRounds(
   return closed.length;
 }
 
-/** A run in which some owners' rounds failed to close (each logged with its error); the others closed. */
+/** A run in which some sessions' rounds failed to close (each logged with its error); the others closed. */
 export class QuietCloseFailed extends Error {
   constructor(
-    readonly ownerIds: readonly number[],
+    readonly failed: readonly Pick<QuietRound, 'ownerId' | 'sessionId'>[],
     open: number,
   ) {
     super(
-      `${ownerIds.length} of ${open} quiet round(s) not closed (users ${ownerIds.join(', ')})`,
+      `${failed.length} of ${open} quiet round(s) not closed (${failed.map((round) => `session ${round.sessionId} of user ${round.ownerId}`).join(', ')})`,
     );
     this.name = 'QuietCloseFailed';
   }

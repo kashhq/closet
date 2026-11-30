@@ -81,13 +81,18 @@ function countsSql(
 }
 
 const latest = sql.identifier('latest');
+const waiting = sql.identifier('waiting');
 
 /**
- * The owner's latest round while any of it still waits (null otherwise),
- * as a scalar subquery: Today reads it beside the day in one statement
- * (todayFor's `needs`, src/web/today/today.ts). Its counts are its
- * session's; a round without one (an image rolled back past 0079 wrote it)
- * counts nothing. The plan's PR C reads a row per session instead.
+ * What the owner's rounds still have waiting (null when nothing), as a
+ * scalar subquery: Today reads it beside the day in one statement
+ * (todayFor's `needs`, src/web/today/today.ts). Each session's latest
+ * round counts its session's rows; the card sums every session whose
+ * latest round still waits, and names the newest of them (its id, agent
+ * and summary), so a session finished after another neither hides the
+ * first's counts nor blanks the card while the first's still wait. A
+ * round without a session (an image rolled back past 0079 wrote it)
+ * counts nothing. The plan's PR C reads a card per session instead.
  */
 export function agentRoundSql(ownerId: number): SQL<AgentRound | null> {
   const counts = countsSql(
@@ -96,24 +101,33 @@ export function agentRoundSql(ownerId: number): SQL<AgentRound | null> {
     sql`${latest}.since`,
     sql`${latest}.finished_at`,
   );
+  // Deduplicated before counting, so only one round per session is counted.
   return sql<AgentRound | null>`(
-    select case when counted.outfits + counted.pieces = 0 then null else json_build_object(
-      'id', counted.id,
-      'agent', counted.agent,
-      'summary', counted.summary,
-      'outfits', counted.outfits,
-      'pieces', counted.pieces
-    ) end
+    select json_build_object(
+      'id', ${waiting}.id,
+      'agent', ${waiting}.agent,
+      'summary', ${waiting}.summary,
+      'outfits', (sum(${waiting}.outfits) over ())::int,
+      'pieces', (sum(${waiting}.pieces) over ())::int
+    )
     from (
-      select ${latest}.id, ${latest}.summary,
+      select ${latest}.id, ${latest}.summary, ${latest}.finished_at,
         ${agentLabelSql(sql`${latest}.token_id`, OWNER_READS)} as agent,
         ${counts.outfits} as outfits,
         ${counts.pieces} as pieces
-      from ${agentRound} as ${latest}
-      where ${latest}.owner_id = ${ownerId}
-      order by ${latest}.finished_at desc, ${latest}.id desc
-      limit 1
-    ) as counted
+      from (
+        select distinct on (${agentRound.sessionId}) ${agentRound.id} as id,
+          ${agentRound.sessionId} as session_id, ${agentRound.tokenId} as token_id,
+          ${agentRound.since} as since, ${agentRound.finishedAt} as finished_at,
+          ${agentRound.summary} as summary
+        from ${agentRound}
+        where ${agentRound.ownerId} = ${ownerId} and ${isNotNull(agentRound.sessionId)}
+        order by ${agentRound.sessionId}, ${agentRound.finishedAt} desc, ${agentRound.id} desc
+      ) as ${latest}
+    ) as ${waiting}
+    where ${waiting}.outfits + ${waiting}.pieces > 0
+    order by ${waiting}.finished_at desc, ${waiting}.id desc
+    limit 1
   )`;
 }
 
