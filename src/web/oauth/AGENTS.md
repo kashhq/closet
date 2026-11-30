@@ -2,7 +2,7 @@
 
 _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds the consent in full: the authorize request's proof order, the page, the signed field and the POST's budgets.
 
-`src/web/oauth/` (#681; design `docs/plans/2026-11-27-mcp-oauth.md`, sections 4.1 to 4.9): hosted MCP clients (the Claude app's custom connectors, ChatGPT's) connect to `/mcp` with OAuth 2.1, per the MCP authorization spec (revision 2026-07-28). Built: discovery (#1289), the consent page and its one-time codes (#1290), the token endpoint (#1291). Agent Access lists each grant by its client's host in place of the prefix, with its scope and last use, revoked by the existing route (#1292; `tokens-page.tsx`).
+`src/web/oauth/` (#681; design `docs/plans/2026-11-27-mcp-oauth.md`, sections 4.1 to 4.9): hosted MCP clients (the Claude app's custom connectors, ChatGPT's) connect to `/mcp` with OAuth 2.1, per the MCP authorization spec (revision 2026-07-28). Built: discovery (#1289), the consent page and its one-time codes (#1290), the token endpoint (#1291). Agent Access lists each grant by its client's host in place of the prefix, with its scope and last use, revoked by the existing route (#1292), and, on, shows `MCP_PUBLIC_URL` as the address to add (`config.oauth.resource`, #1356; `tokens-page.tsx`).
 
 - **On exactly when `MCP_PUBLIC_URL` is set** (`loadConfig`; `WebConfig.oauth`, built once by `oauthDiscovery`, `discovery.ts`). It is `https://<public MCP host>/mcp`: the resource (RFC 8707/9728) and, by its origin, the issuer. The boot refuses a non-https URL, a path other than `/mcp` or with a query, fragment or credentials, a host that is not `SITE_URL`'s or an `ALLOWED_HOSTS` entry, and a non-https `SITE_URL`. The boot logs `OAuth discovery on: ...` or `OAuth off: ...` (logger `OAuth`).
 - **Nothing an agent calls needs the tailnet** (owner, 2026-11-27): `/mcp`, `/oauth/token` and the discovery documents are served on the public MCP host; only `authorization_endpoint` (`SITE_URL/oauth/authorize`, the consent sheet in the person's browser) is on the tailnet. RFC 8414 allows the authorization endpoint on another host than the issuer.
@@ -23,5 +23,4 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds the consent i
 
 - **The e2e server runs OAuth on** wherever SITE_URL is https (`playwright.config.ts` sets `MCP_PUBLIC_URL`), the client's document from `test/support/oauth-client-stub.ts`: `test/oauth-consent.spec.ts` proves Allow's native post reaches the redirect.
 
-- **Production stays off until #1293** sets `MCP_PUBLIC_URL` in the compose, with the gate forwarding the documents and `POST /oauth/token`; set earlier, a connecting client reaches the documents but not the token endpoint.
-- **The gate forwards only `POST /mcp` today**: the documents reach the internet only once homelab's `closet-mcp-gate` forwards their exact paths (#1293).
+- **Production is on** (#1293): homelab's `closet-mcp-gate` forwards `/mcp`, `POST /oauth/token` and the documents' exact paths; a new public route needs its path added there too.

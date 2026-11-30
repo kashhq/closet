@@ -1,5 +1,6 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
+import type { FastifyReply } from 'fastify';
 import { t } from '../i18n';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
@@ -19,7 +20,7 @@ import { verifyPassword } from './passwords';
 import { sessionUserId } from './require-session';
 import { sessionAccount } from './session';
 import { DevicesPage } from './pages';
-import { TokensPage } from './tokens-page';
+import { TokensPage, type TokensPageProps } from './tokens-page';
 import { DEVICES_PATH, revokeNotice, TOKENS_PATH } from './urls';
 import { Password } from './validation';
 
@@ -63,19 +64,31 @@ export const tokenRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   { db, config, logger },
   done,
 ) => {
+  // What every render of Agent Access shares: the household's clock, and the
+  // address an app that signs in adds (MCP_PUBLIC_URL), absent with OAuth off.
+  const tokensPage = (
+    reply: FastifyReply,
+    props: Pick<TokensPageProps, 'tokens' | 'notice' | 'form' | 'created'>,
+  ) => (
+    <TokensPage
+      ctx={viewContext(reply)}
+      timeZone={config.timeZone}
+      now={new Date()}
+      oauthMcpUrl={config.oauth?.resource}
+      {...props}
+    />
+  );
+
   app.get(
     TOKENS_PATH,
     { schema: { querystring: TokensQuery } },
     async (request, reply) =>
       renderPage(
         reply,
-        <TokensPage
-          ctx={viewContext(reply)}
-          tokens={await listTokens(db, sessionUserId(request), 'mcp')}
-          timeZone={config.timeZone}
-          now={new Date()}
-          notice={revokeNotice(request.query.revoked)}
-        />,
+        tokensPage(reply, {
+          tokens: await listTokens(db, sessionUserId(request), 'mcp'),
+          notice: revokeNotice(request.query.revoked),
+        }),
       ),
   );
 
@@ -105,14 +118,11 @@ export const tokenRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       }) =>
         renderPage(
           reply,
-          <TokensPage
-            ctx={viewContext(reply)}
-            tokens={tokens ?? (await listTokens(db, userId, 'mcp'))}
-            timeZone={config.timeZone}
-            now={new Date()}
-            notice={notice}
-            form={{ name: request.body.name, scope, passwordError }}
-          />,
+          tokensPage(reply, {
+            tokens: tokens ?? (await listTokens(db, userId, 'mcp')),
+            notice,
+            form: { name: request.body.name, scope, passwordError },
+          }),
           { status: 400 },
         );
       if (!name) return refuse({ notice: 'name-required' });
@@ -146,13 +156,10 @@ export const tokenRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       reply.header('Cache-Control', 'no-store');
       return renderPage(
         reply,
-        <TokensPage
-          ctx={viewContext(reply)}
-          tokens={result.tokens}
-          timeZone={config.timeZone}
-          now={new Date()}
-          created={{ name, token: result.token }}
-        />,
+        tokensPage(reply, {
+          tokens: result.tokens,
+          created: { name, token: result.token },
+        }),
       );
     },
   );
