@@ -1,6 +1,7 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import type { FastifyReply } from 'fastify';
+import type { SessionEvent } from '../../wardrobe/styling-sessions';
 import { OWNER_DISMISS_REASONS } from '../../wardrobe/suggestions';
 import { sessionUserId } from '../auth/require-session';
 import type { WebOptions } from '../plugin';
@@ -32,6 +33,7 @@ import {
   DECISION_FLAG,
   type DecisionToast,
   decisionToastOf,
+  SESSION_FLAG,
 } from './suggestion-parts';
 import {
   makeDecision,
@@ -39,9 +41,10 @@ import {
   type OwnerDecision,
   requireNeed,
 } from './suggestion-actions';
+import { decideSession } from './session-actions';
 
-/** `?decided=`: a decision's toast (decisionToastOf). */
-const DecidedFlag = Type.Optional(Type.String({ maxLength: 16 }));
+/** `?decided=`: a decision's toast (decisionToastOf); long enough for SESSION_TOASTS'. */
+const DecidedFlag = Type.Optional(Type.String({ maxLength: 32 }));
 
 const InboxQuery = Type.Object({
   ...OwnerQuery.properties,
@@ -55,6 +58,17 @@ const MoreQuery = Type.Object({
 });
 
 const NeedParams = Type.Object({ id: RowId });
+const SessionParams = Type.Object({ id: RowId });
+
+/**
+ * A session move's `?decided=` (B2's toast, whose Undo posts the session's
+ * /undo; plan section 6.3) and its route's last segment.
+ */
+const SESSION_MOVES = [
+  { event: 'set-aside', toast: 'session-set-aside' },
+  { event: 'done', toast: 'session-done' },
+  { event: 'undo', toast: 'session-undo' },
+] as const satisfies readonly { event: SessionEvent; toast: string }[];
 
 const NeedQuery = Type.Object({
   ...OwnerQuery.properties,
@@ -339,6 +353,40 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         },
       ),
   );
+
+  // A styling session's Set aside, Done and Undo (#1359, plan section 6.3):
+  // the owner's alone, one transitionSession each, answering 303 to the
+  // page it was made on with `?decided=` and `session=` for the toast. One
+  // tap, no confirm: the toast's Undo is the safety.
+  for (const { event, toast } of SESSION_MOVES) {
+    app.post(
+      `${WISHLIST_PATH}/sessions/:id/${event}`,
+      {
+        schema: {
+          params: SessionParams,
+          querystring: OwnerQuery,
+          body: DecisionBody,
+        },
+      },
+      async (request, reply) => {
+        const { id } = request.params;
+        await decideSession(
+          { db, logger },
+          actorOf(request),
+          request.query.ownerId,
+          id,
+          event,
+        );
+        return reply.redirect(
+          withParams(safeReturnTo(request.body?.returnTo, WISHLIST_PATH), {
+            [DECISION_FLAG]: toast,
+            [SESSION_FLAG]: id,
+          }),
+          303,
+        );
+      },
+    );
+  }
 
   // Returned it (the garment page's ⋯ menu, an htmx post like Archive): a
   // bought suggestion archived, set aside `returned`, its need open again.

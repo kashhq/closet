@@ -1,6 +1,9 @@
 import type { OutfitCount } from '../../wardrobe/goes-with';
 import { garmentMarks } from '../../wardrobe/marks';
-import { OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
+import {
+  OUTFIT_DISMISS_REASONS,
+  SESSION_SET_ASIDE,
+} from '../../wardrobe/suggestions';
 import { PostForm } from '../form';
 import { imageUrl } from '../files/image-url';
 import { enlargeLabel, PhotoSet, viewerTrigger } from '../files/photo-viewer';
@@ -342,13 +345,16 @@ function SetAside({ outfits }: { outfits: readonly AgentOutfit[] }) {
                 </span>
               )}
             </span>
-            <UndoForm
-              action={`${outfitUrl(item.id)}/undo`}
-              returnTo={RETURN_TO}
-              ariaLabel={t('outfits.agent.UNDO_LABEL', {
-                name: item.name || t('UNTITLED_OUTFIT'),
-              })}
-            />
+            {/* Set aside with its session: its session's Undo brings it back. */}
+            {item.dismissedReason !== SESSION_SET_ASIDE && (
+              <UndoForm
+                action={`${outfitUrl(item.id)}/undo`}
+                returnTo={RETURN_TO}
+                ariaLabel={t('outfits.agent.UNDO_LABEL', {
+                  name: item.name || t('UNTITLED_OUTFIT'),
+                })}
+              />
+            )}
           </li>
         ))}
       </ul>

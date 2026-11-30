@@ -17,6 +17,7 @@ import {
 } from './harness';
 import { interleave } from './interleave';
 import { createAccessToken, tool } from './mcp';
+import { openSession } from './styling-session';
 
 /**
  * The agent's suggestions, phase 1A (#333): the provenance writer's wishlist
@@ -42,7 +43,12 @@ describe('suggestions', () => {
   async function group(name: string): Promise<number> {
     const [row] = await t.db
       .insert(optionGroup)
-      .values({ ownerId, name, suggestedByTokenId: tokenId })
+      .values({
+        ownerId,
+        name,
+        suggestedByTokenId: tokenId,
+        sessionId: await openSession(t.db, ownerId),
+      })
       .returning({ id: optionGroup.id });
     return row.id;
   }
@@ -125,7 +131,11 @@ describe('suggestions', () => {
       const otherId = await userIdOf(t, 'other-suggestions@example.com');
       const [theirs] = await t.db
         .insert(optionGroup)
-        .values({ ownerId: otherId, name: 'Theirs' })
+        .values({
+          ownerId: otherId,
+          name: 'Theirs',
+          sessionId: await openSession(t.db, otherId),
+        })
         .returning({ id: optionGroup.id });
       expect(
         await markSuggestion(t.db, ownerId, wish, {

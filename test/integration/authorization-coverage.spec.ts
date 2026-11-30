@@ -63,6 +63,10 @@ const EXEMPT: Record<RouteKey, string> = {
     'the undo of avoid: it deletes the pair where owner_id is the requester (allowPair, an Actor) and answers 404 when none exists, which the shared fixture must not have (it would change what every ideas read draws); covered by api-ideas.spec.ts "avoids a pair once and allows it again; only between your own garments" (same function; a stranger\'s DELETE is a 404)',
   'GET /api/v1/garments/:id/goes-with':
     '"Goes with my closet" (#194b) has no page route of its own (the wishlist item\'s page draws it for the owner alone, so no page case answers what the API\'s does): covered by authorization-wardrobe.spec.ts "GET /api/v1/garments/:id/goes-with is the owner\'s alone"',
+  'GET /api/v1/styling-sessions':
+    'the styling sessions (#1359) have no page route of their own until PR B2: covered by authorization-wardrobe.spec.ts "the styling sessions are read by whoever reads the wishlist"',
+  'GET /api/v1/styling-sessions/:id':
+    'the styling sessions (#1359) have no page route of their own until PR B2: covered by authorization-wardrobe.spec.ts "the styling sessions are read by whoever reads the wishlist"',
   'DELETE /api/v1/garments/:id/wears/:day':
     'the undo of PUT …/wears/:day (#193a), whose matrix case needs a wear to undo, which the shared fixture must not have (insights lists its garment unworn); covered by authorization-wardrobe.spec.ts "DELETE /api/v1/garments/:id/wears/:day refuses as its PUT does"',
   'PUT /api/v1/looks/:id/pieces':

@@ -5,7 +5,7 @@ import type {
 } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenKind } from '../../src/credential-names';
 import committedSpec from '../../src/web/api/openapi.json';
@@ -14,6 +14,7 @@ import {
   orderItem,
   outfit as outfitTable,
   outfitCalendar,
+  stylingSession,
   tripItem,
   tripOutfit,
   wardrobeShare,
@@ -23,6 +24,7 @@ import type { SuggestionDecision } from '../../src/wardrobe/suggestions';
 import { transitionRequest } from '../../src/web/requests/request-actions';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { transitionSession } from '../../src/web/wishlist/session-transitions';
 import { addOutfitRule, saveStyleProfile } from '../../src/web/style/queries';
 import {
   EMPTY_STYLE_PROFILE,
@@ -64,6 +66,7 @@ import { planEntry, takeSelfie } from './selfies';
 import { startJmapStub } from '../support/jmap-stub';
 import { ownerLinkChecker } from './owner-links';
 import { startWeatherStub } from '../support/weather-stub';
+import { openSession } from './styling-session';
 
 /**
  * The object-level authorization matrix, split by route group into
@@ -152,6 +155,14 @@ export interface Fixture {
   setAsidePickId: number;
   asideNeedId: number;
   boughtPickId: number;
+  /**
+   * Styling sessions (#1359): the need's (open, so Set aside takes it), the
+   * need set aside's (nothing waits: Done takes it), and one set aside
+   * whole (Undo takes it).
+   */
+  sessionId: number;
+  idleSessionId: number;
+  asideSessionId: number;
   /** An archived garment (Restore). */
   archivedId: number;
   archivedName: string;
@@ -384,6 +395,8 @@ const TABLES = [
   'generator_avoid',
   // "Ask your agent" (#681 B1).
   'agent_request',
+  // A styling session's moves (#1359): Done writes the session alone.
+  'styling_session',
 ];
 
 /** The page, or the route's /api/v1 twin (Route.api) with a device token. */
@@ -545,16 +558,43 @@ export function describeMatrix(
       expect(accept.headers.location).toMatch(/^\/wardrobe\?ownerId=\d+$/);
     };
 
+    /**
+     * The previous mutating case's sessions. Every mutating case builds a
+     * fixture with two open sessions holding needs (three once its Undo
+     * reopens the set-aside one), so past MAX_OPEN_SESSIONS the owner's
+     * session Undo would be refused (reopenBarSql): each fixture after the
+     * first (`shared`, which the reads use throughout) ends the one before
+     * it, which nothing reads again. Sessions are not synced, so a raw
+     * update.
+     */
+    let retiring: number[] | undefined;
+
     /** The owner's agent needs and picks (#333), written through the one writers. */
     const agentFixture = async (tag: string) => {
       const ownerId = t.owner.id;
       const cookie = actors.owner.cookie!;
-      const need = async (name: string) => {
+      if (retiring?.length) {
+        await t.db
+          .update(stylingSession)
+          .set({ state: 'done', decidedAt: sql`now()` })
+          .where(
+            and(
+              inArray(stylingSession.id, retiring),
+              eq(stylingSession.state, 'open'),
+            ),
+          );
+      }
+      const need = async (name: string, inSession?: number) => {
         const [row] = await t.db
           .insert(optionGroup)
-          .values({ ownerId, name, budget: '100' })
-          .returning({ id: optionGroup.id });
-        return row.id;
+          .values({
+            ownerId,
+            name,
+            budget: '100',
+            sessionId: inSession ?? (await openSession(t.db, ownerId)),
+          })
+          .returning({ id: optionGroup.id, sessionId: optionGroup.sessionId });
+        return row;
       };
       const pick = async (name: string, groupId: number) => {
         const id = await createWishlistItem(t, { name, price: '90', cookie });
@@ -572,7 +612,7 @@ export function describeMatrix(
         if (!outcome.ok) throw new Error(`${decision.kind}: ${outcome.reason}`);
       };
       const needName = `Need ${tag}`;
-      const needId = await need(needName);
+      const { id: needId, sessionId } = await need(needName);
       const needPickId = await pick(`Pick ${tag}`, needId);
       const setAsidePickId = await pick(`Aside ${tag}`, needId);
       await decided({
@@ -581,17 +621,28 @@ export function describeMatrix(
         reason: 'too_pricey',
         note: null,
       });
-      const asideNeedId = await need(`Aside need ${tag}`);
+      const { id: asideNeedId, sessionId: idleSessionId } = await need(
+        `Aside need ${tag}`,
+      );
       await decided({
         kind: 'dismiss-group',
         groupId: asideNeedId,
         reason: 'not_now',
         note: null,
       });
+      // In the idle session: settled, so nothing of it waits.
       const boughtPickId = await pick(
         `Bought ${tag}`,
-        await need(`Bought need ${tag}`),
+        (await need(`Bought need ${tag}`, idleSessionId)).id,
       );
+      const { sessionId: asideSessionId } = await need(`Set aside ${tag}`);
+      const setAside = await transitionSession(
+        t.db,
+        ownerId,
+        asideSessionId,
+        'set-aside',
+      );
+      if (!setAside.ok) throw new Error(`Set aside ${tag}: ${setAside.reason}`);
       const bought = await setGarmentStatus(t.db, boughtPickId, ownerId, {
         event: 'buy',
         acquiredOn: null,
@@ -599,6 +650,10 @@ export function describeMatrix(
       });
       if (!bought.ok) throw new Error(`Bought ${tag}: ${bought.reason}`);
       await decided({ kind: 'bought', garmentId: boughtPickId });
+      retiring =
+        retiring === undefined
+          ? []
+          : [sessionId, idleSessionId, asideSessionId];
       return {
         needId,
         needName,
@@ -606,6 +661,9 @@ export function describeMatrix(
         setAsidePickId,
         asideNeedId,
         boughtPickId,
+        sessionId,
+        idleSessionId,
+        asideSessionId,
       };
     };
 

@@ -29,6 +29,9 @@ import { priceLabel } from '../wardrobe/garment';
 /** The flag a decision's 303 carries back, read once for its toast (StripFlags). */
 export const DECISION_FLAG = 'decided';
 
+/** `?session=`: the styling session a session move's toast names (its Undo's target, #1359). */
+export const SESSION_FLAG = 'session';
+
 const DECISION_TOASTS = [
   'choose',
   'love',

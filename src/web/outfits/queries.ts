@@ -27,7 +27,11 @@ import type { AwayReason } from '../../wardrobe/availability';
 import type { Occasion } from '../../wardrobe/occasions';
 import type { LookReaction } from '../../wardrobe/look-reaction';
 import type { GarmentStatus } from '../../wardrobe/status';
-import type { OutfitDismissReason } from '../../wardrobe/suggestions';
+import {
+  type OutfitDismissReason,
+  type OutfitSetAsideReason,
+  SESSION_SET_ASIDE,
+} from '../../wardrobe/suggestions';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
 import { ownerTransaction } from '../auth/queries';
 import type { SignablePhotoRef } from '../files/image-url';
@@ -494,7 +498,7 @@ export interface OutfitProposal {
   note: string | null;
   reaction: LookReaction;
   ownerNote: string | null;
-  dismissedReason: OutfitDismissReason | null;
+  dismissedReason: OutfitSetAsideReason | null;
   /** The styling session it belongs to (#1359); null only before 0079 filed it. */
   sessionId: number | null;
   /** The agent: outfits are their owner's alone, so its token's name, or "Agent". */
@@ -1076,7 +1080,10 @@ export type ProposeOutcome =
   | { ok: true; id: number; alreadyProposed: LookReaction }
   /** The garments are an outfit of the owner's own: nothing to propose. */
   | { ok: false; reason: 'owners'; id: number }
-  /** The owner set a proposal of these garments aside: never proposed again. */
+  /**
+   * The owner set a proposal of these garments aside on its own: never
+   * proposed again. One set aside with its session is proposed again.
+   */
   | {
       ok: false;
       reason: 'declined';
@@ -1092,7 +1099,9 @@ export type ProposeOutcome =
  * offered to style with: a new outfit is held by nothing). When the
  * garments are an outfit already, nothing is written and the answer says
  * whose: a proposal not set aside is the answer (a retry creates nothing),
- * the owner's own or one they set aside is refused; a proposal is never
+ * the owner's own or one they set aside is refused, and one set aside
+ * with its session (#1359: "not this batch", never "never again") is
+ * proposed again into the session named (reproposeSetAside); a proposal is never
  * adopted here, only by a person's save (reuseOutfit). A session the agent
  * named that is not the owner's or not open refuses it first. Under the
  * owner lock, as createOutfit.
@@ -1132,6 +1141,10 @@ export function proposeOutfit(
       .select({ reason: outfit.dismissedReason })
       .from(outfit)
       .where(eq(outfit.id, saved.id));
+    if (declined.reason === SESSION_SET_ASIDE) {
+      await reproposeSetAside(tx, saved.id, proposal);
+      return { ok: true, id: saved.id, slots: input.slots.length };
+    }
     return {
       ok: false,
       reason: 'declined',
@@ -1139,6 +1152,42 @@ export function proposeOutfit(
       dismissedReason: declined.reason,
     };
   });
+}
+
+/**
+ * A proposal its session's Set aside declined, proposed again (#1359): the
+ * proposal's mark written afresh as insertOutfitOnce writes it (now, the
+ * token, the note, the session named, which insertOutfitOnce judged open
+ * in its statement), the reaction `proposed` and untouched (no reaction
+ * time, reason, owner's note or set_aside_from), so it reads as the new proposal it is and
+ * its old session's Undo no longer finds it. The proposal writer's, not a
+ * reaction: the machine gives the agent no move from declined. Under
+ * proposeOutfit's owner lock.
+ */
+async function reproposeSetAside(
+  tx: Queryable,
+  outfitId: number,
+  proposal: OutfitProposalInput,
+): Promise<void> {
+  await tx
+    .update(outfit)
+    .set({
+      proposedAt: sql`now()`,
+      addedByTokenId: proposal.tokenId,
+      proposalNote: proposal.note,
+      sessionId: proposal.sessionId,
+      reaction: 'proposed',
+      reactedAt: null,
+      dismissedReason: null,
+      setAsideFrom: null,
+      ownerNote: null,
+    })
+    .where(
+      and(
+        eq(outfit.id, outfitId),
+        eq(outfit.dismissedReason, SESSION_SET_ASIDE),
+      ),
+    );
 }
 
 /**

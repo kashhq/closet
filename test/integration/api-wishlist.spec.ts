@@ -6,6 +6,7 @@ import { markSuggestion } from '../../src/web/wishlist/decisions';
 import { deviceToken, expectProblem } from './api';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import { createTestApp, type TestApp, TEST_PASSWORD } from './harness';
+import { openSession } from './styling-session';
 
 /**
  * The wishlist and the agent's inbox on /api/v1 (#194b): the tab and a need's
@@ -32,7 +33,12 @@ const api = (
 async function need(name: string): Promise<number> {
   const [row] = await t.db
     .insert(optionGroup)
-    .values({ ownerId, name, budget: '100' })
+    .values({
+      ownerId,
+      name,
+      budget: '100',
+      sessionId: await openSession(t.db, ownerId),
+    })
     .returning({ id: optionGroup.id });
   return row.id;
 }

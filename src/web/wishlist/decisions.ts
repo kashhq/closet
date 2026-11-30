@@ -1,16 +1,9 @@
-import {
-  and,
-  type AnyColumn,
-  eq,
-  inArray,
-  isNull,
-  ne,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
-import { garment, optionGroup } from '../../db/schema';
+import { garment, optionGroup, stylingSession } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
+import { writeAll } from '../../db/write-all';
 import {
   type DismissReason,
   type DecisionOutcome,
@@ -21,6 +14,7 @@ import {
   MAX_OPTIONS_PER_GROUP,
   NO_CLASHES,
   productUrlKey,
+  SESSION_SET_ASIDE,
   type SuggestionDecision,
   type UndoClash,
   type UndoClashes,
@@ -39,12 +33,15 @@ import {
   sessionRefused,
   SESSION_WRITABLE,
 } from './sessions';
+import { ownersWord } from './owners-word';
 
 /**
- * The writers of suggestions and option groups (the agent, #333). decide is the
- * one writer of a decision: every This one, Not for me, Bought it's
- * settling of the group, Returned and Undo, and the agent's withdrawals
- * (#1358). markSuggestion is the one writer of provenance,
+ * The writers of suggestions and option groups (the agent, #333). decideMany
+ * is the one writer of a decision, decide its one-item case: every This
+ * one, Not for me, Bought it's settling of the group, Returned and Undo,
+ * the agent's withdrawals (#1358), and a session's Set aside and its Undo
+ * (transitionSession folds its read and writes into its own statements,
+ * #1359). markSuggestion is the one writer of provenance,
  * createOptionGroup of a new need and updateOptionGroup of an open need's
  * words (the agent's tools, #337, #1358). All four hold the owner lock, and so does every other writer of option_group and
  * of a suggestion's columns (only drizzle/0040's migration wrote them
@@ -61,24 +58,29 @@ function subjectOf(decision: SuggestionDecision): DecisionSubject {
     return { groupId: decision.groupId };
   }
   if ('garmentId' in decision) return { garmentId: decision.garmentId };
-  // dismiss-group and undo-group always name their group.
+  // A need's own decisions always name their group.
   throw new Error(`${decision.kind} names no group`);
 }
 
-export type DecideOutcome =
-  | {
-      ok: true;
-      groupId: number | null;
-      dismissed: number[];
-      restored: number[];
-    }
-  | Refusal;
+/** One decision's rows, as decideMany answers them. */
+export interface Decided {
+  groupId: number | null;
+  dismissed: number[];
+  restored: number[];
+}
+
+export type DecideOutcome = ({ ok: true } & Decided) | Refusal;
+
+/** Every decision made, or the first refused (`index` its place), nothing written. */
+export type DecideManyOutcome =
+  | { ok: true; decided: Decided[] }
+  | (Refusal & { index: number });
 
 /** Not the owner's group, or not a suggestion of theirs: a 404 like an unknown id. */
 const NOT_FOUND = { ok: false, reason: 'not-found' } as const;
 /** Not where the decision applies (a stale page, a double tap): a 409. */
 const NOT_ALLOWED = { ok: false, reason: 'not-allowed' } as const;
-type Refusal =
+export type Refusal =
   | typeof NOT_FOUND
   | typeof NOT_ALLOWED
   /** An Undo that would repeat what stands now (UndoClash): a 409 saying which. */
@@ -90,6 +92,7 @@ interface GroupRow {
   resolvedGarmentId: number | null;
   dismissedReason: DismissReason | null;
   decidedAt: string | null;
+  sessionOpen: boolean;
 }
 
 interface PickRow {
@@ -100,87 +103,122 @@ interface PickRow {
   sourceUrl: string | null;
 }
 
-/** The subject's group id, as SQL: named, or the group the garment is a pick of or resolved. */
-function groupIdSql(ownerId: number, subject: DecisionSubject): SQL {
-  if ('groupId' in subject) return sql`${subject.groupId}::integer`;
-  return sql`coalesce(
-    (select ${garment.suggestionGroupId} from ${garment}
-      where ${and(eq(garment.id, subject.garmentId), eq(garment.ownerId, ownerId))}),
-    (select ${optionGroup.id} from ${optionGroup}
-      where ${and(eq(optionGroup.resolvedGarmentId, subject.garmentId), eq(optionGroup.ownerId, ownerId))})
+/** What one subject reads (subjectsReadSql): the machine's inputs. */
+export interface SubjectRead {
+  /** Null when there is none of the owner's. */
+  group: GroupRow | null;
+  /** Its picks, the garment that resolved it, and a lone suggestion named. */
+  picks: PickRow[];
+  /** The decision's garment, the owner's: a purchase must name one bought. */
+  garmentStatus: GarmentStatus | null;
+  /** Another need holds the group's name (the name guard), read only `withClashes`. */
+  nameTaken: boolean;
+}
+
+/** The decisions that ask what the rest of the wardrobe holds (UndoClashes). */
+const CLASH_KINDS: ReadonlySet<SuggestionDecision['kind']> = new Set([
+  'undo-group',
+  'undo-pick',
+  'undo-set-aside-group',
+  'returned',
+]);
+/** Of those, the ones a link may clash for (the product rule). */
+const PRODUCT_KINDS: ReadonlySet<SuggestionDecision['kind']> = new Set([
+  'undo-group',
+  'undo-pick',
+  'undo-set-aside-group',
+]);
+
+/** The subject group's row, aliased: its name and id correlate the reads beside it. */
+const subjectGroup = alias(optionGroup, 'subject_group');
+
+/**
+ * The machine's inputs for every subject of `subjects`, a relation of
+ * (ordinal, group_id, garment_id, by_garment), as one JSON list in ordinal order, for a
+ * statement of the caller's (one selectScalars column). Each subject's group
+ * is the one it names, else the group its garment is a pick of or resolved
+ * (none when it is not the owner's); its garments are the group's picks,
+ * the garment that resolved it, and the named garment when it is a
+ * suggestion of the owner's outside any group. `withClashes` reads whether
+ * another need holds the group's name (sameNameNeedSql, the group left
+ * out); the products a link is matched against are suggestedProductsSql,
+ * read once beside it. decideMany's (a VALUES list) and transitionSession's
+ * (a session's needs) read.
+ */
+export function subjectsReadSql(
+  ownerId: number,
+  subjects: SQL,
+  withClashes: boolean,
+): SQL<SubjectRead[]> {
+  const garmentOf = sql`(select ${garment.suggestionGroupId} from ${garment}
+    where ${garment.id} = subject.garment_id and ${eq(garment.ownerId, ownerId)})`;
+  const resolvedBy = sql`(select ${optionGroup.id} from ${optionGroup}
+    where ${optionGroup.resolvedGarmentId} = subject.garment_id and ${eq(optionGroup.ownerId, ownerId)})`;
+  const nameTaken = withClashes
+    ? sql`exists (${sameNameNeedSql(
+        ownerId,
+        sql`trim(${subjectGroup.name})`,
+        sql`${subjectGroup.id}`,
+      )})`
+    : sql`false`;
+  return sql<SubjectRead[]>`(
+    select coalesce(json_agg(json_build_object(
+      'group', case when ${subjectGroup.id} is null then null else json_build_object(
+        'id', ${subjectGroup.id},
+        'status', ${subjectGroup.status},
+        'resolvedGarmentId', ${subjectGroup.resolvedGarmentId},
+        'dismissedReason', ${subjectGroup.dismissedReason},
+        'decidedAt', ${subjectGroup.decidedAt},
+        'sessionOpen', exists (
+          select 1 from ${stylingSession}
+          where ${stylingSession.id} = ${subjectGroup.sessionId} and ${stylingSession.state} = 'open'
+        )
+      ) end,
+      'picks', (
+        select coalesce(json_agg(json_build_object(
+          'id', ${garment.id},
+          'wanted', ${garment.status} = 'wishlist',
+          'dismissedAt', ${garment.dismissedAt},
+          'dismissedReason', ${garment.dismissedReason},
+          'sourceUrl', ${garment.sourceUrl}
+        ) order by ${garment.id}), '[]')
+        from ${garment}
+        where ${eq(garment.ownerId, ownerId)} and (
+          ${garment.suggestionGroupId} = ${subjectGroup.id}
+          or ${garment.id} = ${subjectGroup.resolvedGarmentId}
+          or (subject.by_garment and ${garment.id} = subject.garment_id and ${garment.suggestedAt} is not null)
+        )
+      ),
+      'garmentStatus', (
+        select ${garment.status} from ${garment}
+        where ${eq(garment.ownerId, ownerId)} and ${garment.id} = subject.garment_id
+      ),
+      'nameTaken', ${subjectGroup.id} is not null and ${nameTaken}
+    ) order by subject.ordinal), '[]')
+    from ${subjects} as subject(ordinal, group_id, garment_id, by_garment)
+    left join ${optionGroup} as subject_group on ${eq(subjectGroup.ownerId, ownerId)}
+      and ${subjectGroup.id} = case when subject.by_garment
+        then coalesce(${garmentOf}, ${resolvedBy})
+        else subject.group_id end
   )`;
 }
 
 /**
- * The group (null when there is none of the owner's) and the garments the
- * machine judges: its picks, the garment that resolved it, and the
- * subject garment when it is a suggestion of the owner's outside any group.
- * For an undo, also what it could repeat (UndoClashes): whether another
- * need holds the group's name (the name guard, the group left out) and
- * the products a link is matched against. One statement.
+ * The decisions' subjects as subjectsReadSql's relation: the group a
+ * decision names, its garment (a purchase's, read for its status, also
+ * "Bought a different one"'s beside its group), and whether the garment is
+ * the subject (its group the one it is a pick of or resolved).
  */
-async function readSubject(
-  tx: Queryable,
-  ownerId: number,
-  subject: DecisionSubject,
-  decision: SuggestionDecision,
-): Promise<{
-  group: GroupRow | null;
-  picks: PickRow[];
-  garmentStatus: GarmentStatus | null;
-  nameTaken: boolean | undefined;
-  products: SuggestedProduct[] | undefined;
-}> {
-  const garmentId = 'garmentId' in decision ? decision.garmentId : undefined;
-  const id = groupIdSql(ownerId, subject);
-  const resolvedOf = sql`(select ${optionGroup.resolvedGarmentId} from ${optionGroup} where ${optionGroup.id} = ${id})`;
-  const undo = decision.kind === 'undo-group' || decision.kind === 'undo-pick';
-  return selectScalars(tx, {
-    nameTaken:
-      decision.kind === 'undo-group'
-        ? sql<boolean>`exists (${sameNameNeedSql(
-            ownerId,
-            sql`(select trim(${optionGroup.name}) from ${optionGroup} where ${optionGroup.id} = ${decision.groupId})`,
-            decision.groupId,
-          )})`
-        : undefined,
-    products: undo ? suggestedProductsSql(ownerId) : undefined,
-    // The decision's garment, the owner's: a purchase must name one bought.
-    garmentStatus: sql<GarmentStatus | null>`(
-      select ${garment.status} from ${garment}
-      where ${eq(garment.ownerId, ownerId)} and ${garment.id} = ${garmentId ?? null}::integer
-    )`,
-    group: sql<GroupRow | null>`(
-      select json_build_object(
-        'id', ${optionGroup.id},
-        'status', ${optionGroup.status},
-        'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
-        'dismissedReason', ${optionGroup.dismissedReason},
-        'decidedAt', ${optionGroup.decidedAt}
-      )
-      from ${optionGroup}
-      where ${optionGroup.id} = ${id} and ${eq(optionGroup.ownerId, ownerId)}
-    )`,
-    picks: sql<PickRow[]>`(
-      select coalesce(json_agg(json_build_object(
-        'id', ${garment.id},
-        'wanted', ${garment.status} = 'wishlist',
-        'dismissedAt', ${garment.dismissedAt},
-        'dismissedReason', ${garment.dismissedReason},
-        'sourceUrl', ${garment.sourceUrl}
-      ) order by ${garment.id}), '[]')
-      from ${garment}
-      where ${eq(garment.ownerId, ownerId)} and (
-        ${garment.suggestionGroupId} = ${id}
-        or ${garment.id} = ${resolvedOf}
-        ${
-          'garmentId' in subject
-            ? sql`or (${garment.id} = ${subject.garmentId} and ${garment.suggestedAt} is not null)`
-            : sql``
-        }
-      )
-    )`,
-  });
+function subjectValues(decisions: readonly SuggestionDecision[]): SQL {
+  return sql`(values ${sql.join(
+    decisions.map((decision, index) => {
+      const subject = subjectOf(decision);
+      const groupId = 'groupId' in subject ? subject.groupId : null;
+      const garmentId = 'garmentId' in decision ? decision.garmentId : null;
+      return sql`(${index}::int, ${groupId}::int, ${garmentId}::int, ${groupId === null}::boolean)`;
+    }),
+    sql`, `,
+  )})`;
 }
 
 function groupState(row: GroupRow): GroupState {
@@ -189,13 +227,18 @@ function groupState(row: GroupRow): GroupState {
     resolvedGarmentId: row.resolvedGarmentId,
     dismissedReason: row.dismissedReason,
     decidedAt: row.decidedAt === null ? null : new Date(row.decidedAt),
+    sessionOpen: row.sessionOpen,
   };
 }
 
-/** What an undo would repeat (UndoClashes); none unless readSubject read it. */
-function clashesOf(read: Awaited<ReturnType<typeof readSubject>>): UndoClashes {
-  const { products } = read;
-  if (products === undefined) return NO_CLASHES;
+/** What an undo would repeat (UndoClashes); none without `products` (not read). */
+function clashesOf(
+  read: SubjectRead,
+  products: readonly SuggestedProduct[] | undefined,
+): UndoClashes {
+  if (products === undefined) {
+    return read.nameTaken ? { ...NO_CLASHES, nameTaken: true } : NO_CLASHES;
+  }
   // A pick never matches itself: set aside by the owner, it is one of the products.
   const repeated = read.picks.filter(
     (pick) =>
@@ -206,7 +249,7 @@ function clashesOf(read: Awaited<ReturnType<typeof readSubject>>): UndoClashes {
       ) !== undefined,
   );
   return {
-    nameTaken: read.nameTaken ?? false,
+    nameTaken: read.nameTaken,
     repeated: new Set(repeated.map((pick) => pick.id)),
   };
 }
@@ -220,91 +263,11 @@ function pickState(row: PickRow): PickState {
   };
 }
 
-/**
- * A decision's dismissals as updates: they share one reason, note and
- * withdrawing token (one pick's, the siblings' chose_another, a need's
- * withdrawn picks), so one update per triple.
- */
-function dismissalWrites(
-  tx: Queryable,
-  ownerId: number,
-  dismiss: Extract<DecisionOutcome, { ok: true }>['dismiss'],
-): SQL[] {
-  const byReason = new Map<string, number[]>();
-  for (const { garmentId, reason, note, withdrawnBy } of dismiss) {
-    const key = JSON.stringify([reason, note, withdrawnBy ?? null]);
-    byReason.set(key, [...(byReason.get(key) ?? []), garmentId]);
-  }
-  return [...byReason].map(([key, ids]) => {
-    const [reason, note, withdrawnBy] = JSON.parse(key) as [
-      DismissReason | null,
-      string | null,
-      number | null,
-    ];
-    return tx
-      .update(garment)
-      .set({
-        dismissedAt: sql`now()`,
-        dismissedReason: reason,
-        dismissedNote: note,
-        withdrawnByTokenId: withdrawnBy,
-      })
-      .where(and(inArray(garment.id, ids), eq(garment.ownerId, ownerId)))
-      .getSQL();
-  });
-}
-
-/**
- * The machine's answer as update statements (the group's, then each
- * dismissal and restore), for decide to send as one statement.
- */
-function outcomeWrites(
-  tx: Queryable,
-  ownerId: number,
-  groupId: number | undefined,
-  outcome: Extract<DecisionOutcome, { ok: true }>,
-): SQL[] {
-  const writes: SQL[] = [];
-  if (outcome.group && groupId !== undefined) {
-    const change = outcome.group;
-    writes.push(
-      tx
-        .update(optionGroup)
-        .set({
-          status: change.status,
-          resolvedGarmentId: change.resolvedGarmentId,
-          decidedAt: change.decided ? sql`now()` : null,
-          dismissedReason: change.dismissedReason,
-          withdrawnByTokenId: change.withdrawnBy ?? null,
-          ...(change.ownerNote !== undefined && {
-            ownerNote: change.ownerNote,
-          }),
-        })
-        .where(eq(optionGroup.id, groupId))
-        .getSQL(),
-    );
-  }
-  writes.push(...dismissalWrites(tx, ownerId, outcome.dismiss));
-  if (outcome.restore.length > 0) {
-    writes.push(
-      tx
-        .update(garment)
-        .set({
-          dismissedAt: null,
-          dismissedReason: null,
-          dismissedNote: null,
-          withdrawnByTokenId: null,
-        })
-        .where(
-          and(
-            inArray(garment.id, outcome.restore),
-            eq(garment.ownerId, ownerId),
-          ),
-        )
-        .getSQL(),
-    );
-  }
-  return writes;
+/** A decision the machine took, with its group (null for a lone suggestion). */
+export interface Judged {
+  decision: SuggestionDecision;
+  groupId: number | null;
+  outcome: Extract<DecisionOutcome, { ok: true }>;
 }
 
 /**
@@ -313,11 +276,10 @@ function outcomeWrites(
  * (the pick just bought, or the different one).
  */
 function refusalOf(
-  subject: DecisionSubject,
   decision: SuggestionDecision,
-  read: Awaited<ReturnType<typeof readSubject>>,
+  read: SubjectRead,
 ): Refusal | undefined {
-  if ('groupId' in subject && !read.group) return NOT_FOUND;
+  if ('groupId' in subjectOf(decision) && !read.group) return NOT_FOUND;
   if (decision.kind !== 'bought' || read.garmentStatus === 'closet') {
     return undefined;
   }
@@ -339,58 +301,208 @@ function machineRefusal(
 }
 
 /**
- * Decides `decision` for the owner, in their owner transaction (joined
- * when the caller holds it: "Bought it", buyWishlistItem).
- * The group is the one the decision names, else its garment's.
- * Dismissals and the group's decided_at are stamped with the
- * transaction's time (now()), so a choice and the siblings it set aside
- * share one instant, which is how its undo finds them. Returned archives
- * the bought garment (setGarmentStatus) in the same transaction.
+ * One decision judged on its subject's read (subjectsReadSql) and the
+ * products (read only for an undo): the writer's own refusals, then the
+ * pure machine's (decideSuggestion).
  */
-export function decide(
+export function judgeDecision(
+  decision: SuggestionDecision,
+  read: SubjectRead,
+  products: readonly SuggestedProduct[] | undefined,
+): Judged | Refusal {
+  const refusal = refusalOf(decision, read);
+  if (refusal) return refusal;
+  const outcome = decideSuggestion(
+    read.group ? groupState(read.group) : undefined,
+    read.picks.map(pickState),
+    decision,
+    clashesOf(read, products),
+  );
+  if (!outcome.ok) return machineRefusal(outcome.refusal);
+  return { decision, groupId: read.group?.id ?? null, outcome };
+}
+
+/**
+ * Rows touched twice in one statement of data-modifying CTEs are
+ * undefined in Postgres, so many decisions must be about distinct needs
+ * and garments: a caller's bug, never the owner's.
+ */
+function assertDisjoint(judged: readonly Judged[]): void {
+  const groups = new Set<number>();
+  const garments = new Set<number>();
+  for (const { decision, groupId, outcome } of judged) {
+    if (groupId !== null && outcome.group) {
+      if (groups.has(groupId)) throw new Error(`Need ${groupId} decided twice`);
+      groups.add(groupId);
+    }
+    for (const id of [
+      ...outcome.dismiss.map((d) => d.garmentId),
+      ...outcome.restore,
+    ]) {
+      if (garments.has(id)) {
+        throw new Error(`Garment ${id} written twice (${decision.kind})`);
+      }
+      garments.add(id);
+    }
+  }
+}
+
+/** Ids by an identical value's key: one update per distinct value, whatever the count. */
+function byKey<T>(
+  items: readonly T[],
+  key: (item: T) => unknown,
+  id: (item: T) => number,
+) {
+  const groups = new Map<string, { item: T; ids: number[] }>();
+  for (const item of items) {
+    const k = JSON.stringify(key(item));
+    const group = groups.get(k);
+    if (group) group.ids.push(id(item));
+    else groups.set(k, { item, ids: [id(item)] });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * The judged decisions as update statements, for one statement of
+ * data-modifying CTEs (writeAll): the groups' changes, one update per
+ * distinct change; the dismissals, one per reason, note and withdrawing
+ * token (a choice's chose_another siblings, a need's withdrawn picks); and
+ * every restore in one. So the count of updates never grows with the
+ * count of needs, only with how many kinds of change they take.
+ */
+export function decisionWrites(
+  tx: Queryable,
+  ownerId: number,
+  judged: readonly Judged[],
+): SQL[] {
+  assertDisjoint(judged);
+  const changes = judged.flatMap(({ groupId, outcome }) =>
+    outcome.group && groupId !== null
+      ? [{ groupId, change: outcome.group }]
+      : [],
+  );
+  const writes = byKey(
+    changes,
+    ({ change }) => change,
+    ({ groupId }) => groupId,
+  ).map(({ item: { change }, ids }) =>
+    tx
+      .update(optionGroup)
+      .set({
+        status: change.status,
+        resolvedGarmentId: change.resolvedGarmentId,
+        decidedAt: change.decided ? sql`now()` : null,
+        dismissedReason: change.dismissedReason,
+        withdrawnByTokenId: change.withdrawnBy ?? null,
+        ...(change.ownerNote !== undefined && {
+          ownerNote: change.ownerNote,
+        }),
+      })
+      .where(
+        and(inArray(optionGroup.id, ids), eq(optionGroup.ownerId, ownerId)),
+      )
+      .getSQL(),
+  );
+  const dismissals = judged.flatMap(({ outcome }) => outcome.dismiss);
+  for (const { item, ids } of byKey(
+    dismissals,
+    ({ reason, note, withdrawnBy }) => [reason, note, withdrawnBy ?? null],
+    ({ garmentId }) => garmentId,
+  )) {
+    writes.push(
+      tx
+        .update(garment)
+        .set({
+          dismissedAt: sql`now()`,
+          dismissedReason: item.reason,
+          dismissedNote: item.note,
+          withdrawnByTokenId: item.withdrawnBy ?? null,
+        })
+        .where(and(inArray(garment.id, ids), eq(garment.ownerId, ownerId)))
+        .getSQL(),
+    );
+  }
+  const restore = judged.flatMap(({ outcome }) => outcome.restore);
+  if (restore.length > 0) {
+    writes.push(
+      tx
+        .update(garment)
+        .set({
+          dismissedAt: null,
+          dismissedReason: null,
+          dismissedNote: null,
+          withdrawnByTokenId: null,
+        })
+        .where(and(inArray(garment.id, restore), eq(garment.ownerId, ownerId)))
+        .getSQL(),
+    );
+  }
+  return writes;
+}
+
+/**
+ * Decides every one of `decisions` for the owner, in their owner
+ * transaction (joined when the caller holds it: "Bought it",
+ * buyWishlistItem), or none: the first refused is the answer and nothing
+ * is written. Each decision's group is the one it names, else its
+ * garment's; they must be about distinct needs and garments. One read
+ * (subjectsReadSql) and one write (decisionWrites) for any count, plus
+ * Returned's archive of each garment it takes back (setGarmentStatus).
+ * Dismissals and the groups' decided_at are stamped with the transaction's
+ * time (now()), so a choice and the siblings it set aside share one
+ * instant, which is how its undo finds them.
+ */
+export function decideMany(
+  db: Queryable,
+  ownerId: number,
+  decisions: readonly SuggestionDecision[],
+): Promise<DecideManyOutcome> {
+  const clashes = decisions.some((d) => CLASH_KINDS.has(d.kind));
+  const products = decisions.some((d) => PRODUCT_KINDS.has(d.kind));
+  return ownerTransaction(db, ownerId, 'decide', async (tx) => {
+    const read = await selectScalars(tx, {
+      subjects: subjectsReadSql(ownerId, subjectValues(decisions), clashes),
+      products: products ? suggestedProductsSql(ownerId) : undefined,
+    });
+    const judged: Judged[] = [];
+    for (const [index, decision] of decisions.entries()) {
+      const one = judgeDecision(decision, read.subjects[index], read.products);
+      if ('ok' in one) return { ...one, index };
+      judged.push(one);
+    }
+    for (const [index, { decision }] of judged.entries()) {
+      if (decision.kind !== 'returned') continue;
+      const archived = await setGarmentStatus(tx, decision.garmentId, ownerId, {
+        event: 'archive',
+      });
+      if (!archived.ok) return { ...NOT_ALLOWED, index };
+    }
+    await writeAll(tx, decisionWrites(tx, ownerId, judged));
+    return {
+      ok: true,
+      decided: judged.map(({ groupId, outcome }) => ({
+        groupId,
+        dismissed: outcome.dismiss.map((d) => d.garmentId),
+        restored: outcome.restore,
+      })),
+    };
+  });
+}
+
+/**
+ * Decides `decision` for the owner: decideMany's one-item case, so there
+ * is one writer of these columns. Returned archives the bought garment in
+ * the same transaction.
+ */
+export async function decide(
   db: Queryable,
   ownerId: number,
   decision: SuggestionDecision,
 ): Promise<DecideOutcome> {
-  const subject = subjectOf(decision);
-  return ownerTransaction(db, ownerId, 'decide', async (tx) => {
-    const read = await readSubject(tx, ownerId, subject, decision);
-    const refusal = refusalOf(subject, decision, read);
-    if (refusal) return refusal;
-    const outcome = decideSuggestion(
-      read.group ? groupState(read.group) : undefined,
-      read.picks.map(pickState),
-      decision,
-      clashesOf(read),
-    );
-    if (!outcome.ok) return machineRefusal(outcome.refusal);
-    if (decision.kind === 'returned') {
-      const archived = await setGarmentStatus(tx, decision.garmentId, ownerId, {
-        event: 'archive',
-      });
-      if (!archived.ok) return NOT_ALLOWED;
-    }
-
-    const writes = outcomeWrites(tx, ownerId, read.group?.id, outcome);
-    // One statement: each write a data-modifying CTE (they touch disjoint
-    // rows), embedded through getSQL(), which Drizzle does not parenthesise.
-    if (writes.length > 0) {
-      await tx.execute(
-        sql`with ${sql.join(
-          writes.map(
-            (write, index) => sql`${sql.raw(`w${index}`)} as (${write})`,
-          ),
-          sql`, `,
-        )} select 1`,
-      );
-    }
-    return {
-      ok: true,
-      groupId: read.group?.id ?? null,
-      dismissed: outcome.dismiss.map((d) => d.garmentId),
-      restored: outcome.restore,
-    };
-  });
+  const outcome = await decideMany(db, ownerId, [decision]);
+  if (!outcome.ok) return { ok: false, reason: outcome.reason };
+  return { ok: true, ...outcome.decided[0] };
 }
 
 /** The group's open options (on the wishlist, not set aside): what MAX_OPTIONS_PER_GROUP bounds. */
@@ -403,9 +515,10 @@ function openOptionsSql(groupId: number): SQL<number> {
 
 /**
  * A product with a link the agent may not suggest again: one it suggested
- * (in any state but withdrawn), or any wishlist garment the owner set
- * aside, whoever added it. A withdrawal is the agent's own and carries no
- * "never again" (#1358).
+ * (in any state but withdrawn, and but an open pick of a need set aside
+ * with its session), or any wishlist garment the owner set aside, whoever
+ * added it. A withdrawal is the agent's own and a session's Set aside "not
+ * this batch": neither carries "never again" (NO_SIGNAL_REASONS).
  */
 export interface SuggestedProduct {
   id: number;
@@ -416,7 +529,7 @@ export interface SuggestedProduct {
 }
 
 /** The owner's products a new suggestion's link is matched against (SuggestedProduct). */
-function suggestedProductsSql(ownerId: number): SQL<SuggestedProduct[]> {
+export function suggestedProductsSql(ownerId: number): SQL<SuggestedProduct[]> {
   return sql<SuggestedProduct[]>`(
     select coalesce(json_agg(json_build_object(
       'id', ${garment.id},
@@ -429,14 +542,15 @@ function suggestedProductsSql(ownerId: number): SQL<SuggestedProduct[]> {
       eq(garment.ownerId, ownerId),
       sql`${garment.sourceUrl} is not null`,
       sql`(${garment.suggestedAt} is not null or ${garment.dismissedAt} is not null)`,
-      notWithdrawn(garment.dismissedReason),
+      ownersWord(garment.dismissedReason),
+      // An open pick hidden with its need's session: its own state is no word.
+      sql`(${garment.dismissedAt} is not null or not exists (
+        select 1 from ${optionGroup}
+        where ${optionGroup.id} = ${garment.suggestionGroupId}
+          and ${optionGroup.dismissedReason} = ${SESSION_SET_ASIDE}
+      ))`,
     )}
   )`;
-}
-
-/** Not withdrawn by the agent: the readers of the owner's word skip a withdrawal (#1358). */
-export function notWithdrawn(reason: AnyColumn): SQL {
-  return sql`${reason} is distinct from 'withdrawn'`;
 }
 
 /** The product `url` would repeat (productUrlKey): one set aside first, else one suggested. */
@@ -660,15 +774,16 @@ interface SameNameRow {
  * is open, chosen and not bought yet, or set aside, open ones first, then
  * the newest; a reworded need passes, and the owner's reasons are the
  * agent's to heed. A need settled by a purchase is history and may come
- * round again, and so may one the agent withdrew (#1358). `exceptId`
- * leaves out the need being renamed (updateOptionGroup) or brought back
- * (the owner's Undo of a withdrawal, readSubject; `name` its stored name
- * as SQL, trimmed). A CTE body of id, status, dismissed_reason.
+ * round again, and so may one the agent withdrew (#1358) or one set aside
+ * with its session (#1359). `exceptId` leaves out the need being renamed
+ * (updateOptionGroup) or brought back (an Undo, or Returned's reopen,
+ * subjectsReadSql; `name` its stored name as SQL, trimmed). A CTE body of
+ * id, status, dismissed_reason.
  */
 function sameNameNeedSql(
   ownerId: number,
   name: string | SQL,
-  exceptId?: number,
+  exceptId?: number | SQL,
 ): SQL {
   return sql`
     select ${optionGroup.id} as id, ${optionGroup.status} as status,
@@ -678,7 +793,7 @@ function sameNameNeedSql(
       eq(optionGroup.ownerId, ownerId),
       exceptId === undefined ? undefined : ne(optionGroup.id, exceptId),
       sql`lower(trim(${optionGroup.name})) = lower(${name})`,
-      notWithdrawn(optionGroup.dismissedReason),
+      ownersWord(optionGroup.dismissedReason),
       sql`(${optionGroup.status} <> 'resolved' or exists (
         select 1 from ${garment}
         where ${garment.id} = ${optionGroup.resolvedGarmentId}

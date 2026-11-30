@@ -1,9 +1,11 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import type { FastifyRequest } from 'fastify';
+import { SESSION_STATES } from '../../wardrobe/styling-sessions';
 import { apiResponses } from '../api/contract';
 import type { ApiOptions } from '../api/plugin';
 import { refusedBody } from '../api/refused-body';
+import { literals } from '../api/resource';
 import { goesWithCloset } from '../gallery/ideas';
 import { GarmentParams, RowId } from '../schemas';
 import { actorOf, authorizeWardrobe } from '../sharing/access';
@@ -12,6 +14,20 @@ import { OwnerId } from '../wardrobe/garment-api-input';
 import { readPrice } from '../wardrobe/garment-input';
 import { readInbox } from './inbox';
 import { buyWishlistItem } from './purchase';
+import {
+  decideSession,
+  readWardrobeSessions,
+  requireSession,
+} from './session-actions';
+import {
+  SESSION_DECISIONS,
+  SessionDecisionInput,
+  SessionDecisionMade,
+  StylingSessionDetail,
+  StylingSessionsPage,
+  toSessionDetailResource,
+  toSessionsPage,
+} from './session-resource';
 import {
   makeDecision,
   markNeedsSeen,
@@ -38,6 +54,15 @@ import {
 const WishlistQuery = Type.Object({ ownerId: OwnerId });
 const NeedParams = Type.Object({ id: RowId });
 const NEED_PATH = '/wishlist/needs/:id';
+const SessionParams = Type.Object({ id: RowId });
+const SESSION_PATH = '/styling-sessions/:id';
+
+/** The sessions' list: lenient as list_sessions (an unknown `before` ends it). */
+const SessionsQuery = Type.Object({
+  ownerId: OwnerId,
+  state: Type.Optional(literals(SESSION_STATES)),
+  before: Type.Optional(RowId),
+});
 
 /** A pick's decisions without a reason, as decide() names them. */
 const PICK_DECISIONS = { choose: 'choose', undo: 'undo-pick' } as const;
@@ -53,8 +78,8 @@ function noteOf(note: string | undefined): string | null {
  * (operations.ts names the twin): readInbox and requireNeed for the tab and
  * a need's screen, makeDecision for every decision the owner makes,
  * buyWishlistItem for "Bought it", markNeedsSeen for "New from the agent",
- * goesWithCloset for a wishlist item's "Goes with my closet". Each refuses
- * itself. The wishlist is shared like the rest of the wardrobe
+ * goesWithCloset for a wishlist item's "Goes with my closet", and the
+ * styling sessions' reads and decideSession (#1359). Each refuses itself. The wishlist is shared like the rest of the wardrobe
  * (src/web/wishlist/AGENTS.md): a VIEW share reads it and the agent's notes, a
  * MANAGE share buys, and every decision, the unlocks and goes-with are the
  * owner's alone. A new item is POST /garments with `destination`
@@ -286,6 +311,91 @@ export const wishlistApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         { kind: 'returned', garmentId: id },
       );
       return outcome.groupId === null ? {} : { needId: outcome.groupId };
+    },
+  );
+
+  // Styling sessions (#1359, plan section 10): read by whoever reads the
+  // wishlist, moved by the owner alone.
+  app.get(
+    '/styling-sessions',
+    {
+      schema: {
+        operationId: 'listStylingSessions',
+        tags: ['wishlist'],
+        summary: 'Your agent’s styling sessions',
+        description:
+          'The sessions that hold something: open first, newest first, then past ones by when you decided them, newest first; `next` back as `before` for more (an id not of this wardrobe ends the list), `state` to filter. A share reads the owner’s.',
+        querystring: SessionsQuery,
+        response: apiResponses({ 200: StylingSessionsPage }),
+      },
+    },
+    async (request) => {
+      const { ownerId, state = null, before = null } = request.query;
+      const { page } = await readWardrobeSessions(
+        db,
+        actorOf(request),
+        ownerId,
+        { state, before },
+      );
+      return toSessionsPage(page);
+    },
+  );
+
+  app.get(
+    SESSION_PATH,
+    {
+      schema: {
+        operationId: 'getStylingSession',
+        tags: ['wishlist'],
+        summary: 'A styling session',
+        description:
+          'The session, every round it reported (newest first) and its needs in the Wishlist’s sections, for the owner each option with its unlocks. A session outside the wardrobe, or one holding nothing, is a 404.',
+        params: SessionParams,
+        querystring: WishlistQuery,
+        response: apiResponses({ 200: StylingSessionDetail }),
+      },
+    },
+    async (request) => {
+      const view = await requireSession(db, actorOf(request), {
+        id: request.params.id,
+        ownerId: request.query.ownerId,
+      });
+      logger.debug(
+        `Session ${request.params.id} of wardrobe ${view.access.ownerId} (API): ${view.inbox.counted} options counted in ${view.inbox.searchMs.toFixed(0)}ms`,
+      );
+      return toSessionDetailResource(view);
+    },
+  );
+
+  app.post(
+    `${SESSION_PATH}/decisions`,
+    {
+      schema: {
+        operationId: 'decideStylingSession',
+        tags: ['wishlist'],
+        summary: 'Sets a styling session aside, finishes it, or undoes that',
+        description:
+          '`set_aside` while something of it waits on you: its open needs and waiting outfits set aside with it, at one instant ("not this batch": the agent may suggest them again elsewhere); `done` once nothing waits; `undo` a past session (a Set aside\'s items back, but a need whose name or option the agent has suggested again since: `kept`). The owner\'s alone (a share is a 403). A session outside the wardrobe is a 404; a move its state does not take, or Done while something waits and Set aside while nothing does, a 409.',
+        params: SessionParams,
+        querystring: WishlistQuery,
+        body: SessionDecisionInput,
+        response: apiResponses({ 200: SessionDecisionMade }),
+      },
+    },
+    async (request) => {
+      const outcome = await decideSession(
+        { db, logger },
+        actorOf(request),
+        request.query.ownerId,
+        request.params.id,
+        SESSION_DECISIONS[request.body.event],
+      );
+      return {
+        state: outcome.state,
+        needs: outcome.needs,
+        outfits: outcome.outfits,
+        kept: outcome.kept,
+      };
     },
   );
 

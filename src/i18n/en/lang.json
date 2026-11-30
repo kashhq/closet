@@ -410,6 +410,10 @@
       "tooMany": "The owner has {max} sessions open. Add to one of them (list_sessions) or ask them to finish one.",
       "setAside": "The owner set this session aside: start a new session for new work",
       "done": "The owner finished this session: start a new session for new work",
+      "nothingWaiting": "Nothing in this session waits on you: Done finishes it",
+      "stillWaiting": "Decide or set aside what is still open first",
+      "titleOpen": "Another open session has this title now: finish or set that one aside first",
+      "reopenTooMany": "You have {max} sessions open: finish or set one aside first",
       "otherNeed": "Need {id} is in the session \"{title}\" (id {sessionId}): pass that sessionId, or create the need in this session."
     },
     "form": {
@@ -1143,6 +1147,7 @@
       "chose_another": "Chose another",
       "returned": "Returned",
       "withdrawn": "Withdrawn",
+      "session_set_aside": "Set aside with its session",
       "none": "Not this one"
     },
     "NEED": "Need",

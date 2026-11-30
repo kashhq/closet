@@ -160,6 +160,10 @@ function toOwnItem(item: OwnItem): WishlistGarment {
 const NeedResource = Type.Object(
   {
     id: Type.Integer(),
+    sessionId: Type.Integer({
+      description:
+        'The styling session it belongs to (GET /styling-sessions/{id}): the named piece of work the agent brought it in',
+    }),
     name: Type.String(),
     /** Per piece, as the agent set it. */
     budget: Type.Optional(Money),
@@ -190,6 +194,7 @@ type NeedResource = Static<typeof NeedResource>;
 function toNeed(need: Need): NeedResource {
   return withoutNulls({
     id: need.id,
+    sessionId: need.sessionId,
     name: need.name,
     budget: need.budget,
     note: need.note,
@@ -249,6 +254,10 @@ export const Wishlist = Type.Object(
           'What the agent withdrew, each with its Undo; a withdrawn need’s options come back with it',
       },
     ),
+    sessionSetAside: Type.Array(NeedResource, {
+      description:
+        'Needs set aside with their whole styling session (dismissedReason `session_set_aside`): back with the session’s Undo, their options with them; one that Undo kept set aside (its name or a link stood elsewhere by then) comes back with its own Undo once the session is open',
+    }),
   },
   {
     title: 'Wishlist',
@@ -290,6 +299,7 @@ export function toWishlistResource(inbox: Inbox): Static<typeof Wishlist> {
     stillLooking: inbox.stillLooking.map(toNeed),
     setAside: toSetAside(inbox.setAside),
     withdrawn: toSetAside(inbox.withdrawn),
+    sessionSetAside: inbox.sessionSetAside.map(toNeed),
   };
 }
 

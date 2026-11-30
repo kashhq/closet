@@ -100,10 +100,15 @@ export const READ_COVERAGE: readonly CoverageRow[] = [
       "generated on the server (the seeded generator, the forecast), and the avoided pairs are not synced; the outfit rules are the feed's styleProfile",
   },
   {
-    what: 'The wishlist: the agent’s inbox and needs',
-    reads: ['getWishlist', 'getWishlistNeed'],
+    what: 'The wishlist: the agent’s inbox, needs and styling sessions',
+    reads: [
+      'getWishlist',
+      'getWishlistNeed',
+      'listStylingSessions',
+      'getStylingSession',
+    ],
     onlineOnly:
-      "the needs and suggestions are not synced; its garments are the feed's garment",
+      "the needs, suggestions and styling sessions are not synced; its garments are the feed's garment, and an outfit's session is its id",
   },
   {
     what: 'Saved looks and their photos',

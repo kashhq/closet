@@ -16,7 +16,7 @@ import type {
 } from '../../wardrobe/suggestions';
 import { OWNER_LOCK_TIMEOUT_MS } from '../../db/owner-lock';
 import { privateColumns } from '../wardrobe/private-fields';
-import { notWithdrawn } from './decisions';
+import { ownersWord } from './owners-word';
 
 /**
  * What the owner decided about the agent's work since the agent last
@@ -30,7 +30,9 @@ import { notWithdrawn } from './decisions';
  * - a purchase at `garment.bought_at` (setGarmentStatus' buy), with the
  *   price paid: a pick, or "a different one" that settled a need;
  * - an outfit's reaction at `outfit.reacted_at` (Love, Not for me, Undo);
- * - never a withdrawal (#1358): the agent's own act, not the owner's word;
+ * - never a withdrawal (#1358), the agent's own act, nor a session's Set
+ *   aside (#1359), "not this batch": neither is the owner's word
+ *   (ownersWord); the agent reads a session's verdict from list_sessions;
  * - and every bought suggestion's wears, whatever the cursor: the signal
  *   that grows.
  *
@@ -210,7 +212,7 @@ function needsSql(
     where ${and(
       eq(optionGroup.ownerId, ownerId),
       ne(optionGroup.status, 'open'),
-      notWithdrawn(optionGroup.dismissedReason),
+      ownersWord(optionGroup.dismissedReason),
       after(since, sql`${optionGroup.decidedAt}`),
       inSession(sql`${optionGroup.sessionId}`, sessionId),
     )}
@@ -240,7 +242,7 @@ function picksSetAsideSql(
       eq(garment.ownerId, ownerId),
       isNotNull(garment.suggestedAt),
       isNotNull(garment.dismissedAt),
-      notWithdrawn(garment.dismissedReason),
+      ownersWord(garment.dismissedReason),
       after(since, sql`${garment.dismissedAt}`),
       inSession(sql`${optionGroup.sessionId}`, sessionId),
     )}
@@ -299,6 +301,7 @@ function outfitsSql(
       isNotNull(outfit.proposedAt),
       // Untouched since the agent proposed it: nothing to tell.
       sql`(${outfit.reaction} <> 'proposed' or ${outfit.reactedAt} is not null)`,
+      ownersWord(outfit.dismissedReason),
       after(since, sql`${outfit.reactedAt}`),
       inSession(sql`${outfit.sessionId}`, sessionId),
     )}

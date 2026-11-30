@@ -5,7 +5,7 @@ import { photoRefJson } from '../files/queries';
 import type { SignablePhotoRef } from '../files/image-url';
 import type { OutfitCount } from '../../wardrobe/goes-with';
 import type { LookReaction } from '../../wardrobe/look-reaction';
-import type { OutfitDismissReason } from '../../wardrobe/suggestions';
+import type { OutfitSetAsideReason } from '../../wardrobe/suggestions';
 import { unlocksOf } from '../gallery/ideas';
 import {
   goesWithManyInputsSql,
@@ -53,7 +53,7 @@ export interface AgentOutfit {
   note: string | null;
   reaction: LookReaction;
   ownerNote: string | null;
-  dismissedReason: OutfitDismissReason | null;
+  dismissedReason: OutfitSetAsideReason | null;
   /** The agent: outfits are their owner's alone, so its token's name, or "Agent". */
   agent: AgentLabel | null;
   pieces: AgentPiece[];

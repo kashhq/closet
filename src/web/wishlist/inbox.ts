@@ -1,12 +1,19 @@
 import { and, eq, isNotNull, isNull, type SQL, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Queryable } from '../../db/client';
-import { file, garment, optionGroup, user } from '../../db/schema';
+import {
+  file,
+  garment,
+  optionGroup,
+  stylingSession,
+  user,
+} from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import type { BestOutfits, OutfitCount } from '../../wardrobe/goes-with';
-import type {
-  DismissReason,
-  OptionGroupStatus,
+import {
+  type DismissReason,
+  type OptionGroupStatus,
+  SESSION_SET_ASIDE,
 } from '../../wardrobe/suggestions';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
@@ -30,6 +37,7 @@ import {
 import { priceJsonPair } from '../wardrobe/private-fields';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
+import { type SessionDetail, sessionDetailSql } from './sessions';
 import {
   type AgentLabel,
   agentLabelSql,
@@ -77,8 +85,8 @@ export interface AgentPick {
 /** One need (an option group) with its picks still on the wishlist. */
 export interface Need {
   id: number;
-  /** Its styling session (#1359); null only for a row an image rolled back past 0079 wrote. */
-  sessionId: number | null;
+  /** Its styling session (#1359). */
+  sessionId: number;
   name: string;
   /** Per piece, '300.00'; null when the agent set none. */
   budget: string | null;
@@ -87,6 +95,8 @@ export interface Need {
   status: OptionGroupStatus;
   resolvedGarmentId: number | null;
   dismissedReason: DismissReason | null;
+  /** Its session is open (needUndoIsOwners: a need its session's Undo kept is the owner's to undo). */
+  sessionOpen: boolean;
   ownerNote: string | null;
   /** The agent, as the reader may see it (agentLabelSql: "Agent" to a grantee). */
   agent: AgentLabel | null;
@@ -230,6 +240,10 @@ function needsSql(
       'status', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
       'dismissedReason', ${optionGroup.dismissedReason},
+      'sessionOpen', exists (
+        select 1 from ${stylingSession}
+        where ${stylingSession.id} = ${optionGroup.sessionId} and ${stylingSession.state} = 'open'
+      ),
       'ownerNote', ${optionGroup.ownerNote},
       'agent', ${agentLabelSql(optionGroup.suggestedByTokenId, viewer)},
       'withdrawnBy', ${withdrawnBySql(optionGroup, viewer)},
@@ -400,6 +414,13 @@ export interface Inbox {
    * none; a withdrawn need's picks show under it, never as rows.
    */
   withdrawn: SetAsideRow[];
+  /**
+   * Needs set aside with their session (#1359): the owner's "not this
+   * batch", not their word on each, so not in `setAside`; shown with their
+   * session, and back with its Undo, or on their own once it is open
+   * again and its Undo kept them (a clash: needUndoIsOwners).
+   */
+  sessionSetAside: Need[];
   sharedWardrobes: SharedWardrobe[];
   /** The owner's size in each brand: their own inbox only. */
   brandSizes: BrandSizeLookup | undefined;
@@ -464,8 +485,10 @@ function sortGroups(
  * per open pick; logged with its time by the route). `groupsOnly`: the
  * next page's cards (GET /wardrobe/wishlist/more), which read the needs and
  * the unlocks alone. The switcher only with `switcher`: the page's, never
- * its next pages', the API's or MCP's. `sessionId`: list_suggestions'
- * scope (#1359, inboxScope).
+ * its next pages', the API's or MCP's. `sessionId`: one session's needs
+ * (#1359, inboxScope: list_suggestions' scope, a session's read); with
+ * `sessionDetail`, the session itself in the same statement
+ * (sessionDetailSql: null when it is not the owner's or holds nothing).
  */
 export async function readInbox(
   db: Db,
@@ -476,6 +499,7 @@ export async function readInbox(
     groupsOnly = false,
     switcher,
     sessionId,
+    sessionDetail = false,
   }: {
     ownerId: number;
     viewerId: number;
@@ -483,11 +507,19 @@ export async function readInbox(
     groupsOnly?: boolean;
     switcher?: boolean;
     sessionId?: number;
+    sessionDetail?: boolean;
   },
-): Promise<Inbox & { searchMs: number; counted: number }> {
+): Promise<
+  Inbox & {
+    searchMs: number;
+    counted: number;
+    session: SessionDetail | null | undefined;
+  }
+> {
   const isOwner = role === 'OWN';
   const viewer = { viewerId, ownsWardrobe: isOwner };
   const scope = inboxScope(sessionId);
+  const reader = isOwner ? OWNER_READS : viewer;
   const row = await selectScalars(db, {
     needs: needsSql(ownerId, scope.needs, viewer, role),
     own:
@@ -497,6 +529,10 @@ export async function readInbox(
     unlocks: isOwner
       ? goesWithManyInputsSql(ownerId, scope.unlocks)
       : undefined,
+    session:
+      sessionDetail && sessionId !== undefined
+        ? sessionDetailSql(ownerId, sessionId, reader)
+        : undefined,
   });
   const started = performance.now();
   const inputs = row.unlocks && readManyGoesWithInputs(row.unlocks);
@@ -508,6 +544,7 @@ export async function readInbox(
     brandSizes: row.brandSizes && brandSizeLookup(row.brandSizes),
     searchMs,
     counted: inputs?.items.length ?? 0,
+    session: row.session,
   };
 }
 
@@ -541,15 +578,23 @@ function sectionsOf(
   unlocks: Map<number, OutfitCount> | undefined,
 ): Pick<
   Inbox,
-  'readyToBuy' | 'groups' | 'own' | 'stillLooking' | 'setAside' | 'withdrawn'
+  | 'readyToBuy'
+  | 'groups'
+  | 'own'
+  | 'stillLooking'
+  | 'setAside'
+  | 'withdrawn'
+  | 'sessionSetAside'
 > {
   const open = needs.filter((need) => need.status === 'open');
   const groups = sortGroups(open, unlocks);
   const withOptions = new Set(groups.map((group) => group.need.id));
+  const withSession = (need: Need) =>
+    need.dismissedReason === SESSION_SET_ASIDE;
   // Every row set aside or withdrawn, then split by who did it.
   const decided: SetAsideRow[] = [
     ...needs
-      .filter((need) => need.status === 'dismissed')
+      .filter((need) => need.status === 'dismissed' && !withSession(need))
       .map((need): SetAsideRow => ({ kind: 'need', need })),
     ...open.flatMap((need) =>
       need.picks
@@ -572,6 +617,7 @@ function sectionsOf(
     stillLooking: open.filter((need) => !withOptions.has(need.id)),
     setAside: decided.filter((row) => !withdrawn(row)),
     withdrawn: decided.filter(withdrawn),
+    sessionSetAside: needs.filter(withSession),
   };
 }
 
