@@ -1918,3 +1918,45 @@ Consequence: this is the reference shape for agent access in the other household
 Why: `centred`'s body only centred its children; each block brought its own `w-full max-w-xs`, so one that did not (an alert, the consent error's link, the offline content) sized to its content up to the 80rem frame, and the page's edges were as many as its blocks. The owner saw the consent page flush left and full width at 2000 px.
 Decision: the body is the column, `--container-page-account` (28rem, the issue's) plus its 1rem sides, children stretched; the centred layout's `.input` is `width: 100%` in main.css (a `@layer utilities` rule, since daisyUI's layers outrank components), so the shared `Field` keeps daisyUI's 20rem on Agent Access; `ErrorAlert` and `Fieldset` have only centred callers and bring no width or margin.
 Consequence: a centred page's piece never adds a `max-w-*`; a narrower block inside the column is a design choice to make in main.css, not per page. Phones are unchanged in kind (the column is the screen below 30rem).
+
+## 2026-11-30 — Adopted PD-0011, PD-0012: discovery and the MCP_PUBLIC_URL switch (#1293)
+
+Why: a `{}` from `/.well-known/*` reads as broken metadata to a discovering client, and PD-0012 makes `MCP_PUBLIC_URL` the one switch, a bad value a boot refusal.
+Decision: the shell's `/.well-known/*` catch-all is a route that throws `NotServed` on the `oauth` surface (`src/web/shell/routes.tsx`, `onOAuthPath` in `src/web/surface.ts`), so any unowned well-known name is OAuth's JSON 404, and the exact OAuth names win over it. `mcpPublicUrlProblems` (`src/config.ts`) refuses a non-https URL, any path but `/mcp`, a query, fragment or credentials, a host the app does not serve, and an http `SITE_URL`, each naming the key; `oauthRoutes` logs the state it booted in. The 401, Protected Resource and Authorization Server documents were already met (#1289).
+Consequence: `pages.spec.ts` and `oauth-discovery.spec.ts` hold the 404s and the 200s; `config.spec.ts` the refusals.
+
+## 2026-11-30 — Adopted PD-0013, PD-0014: CIMD clients and a bound PKCE request (#1293)
+
+Why: both PDs are closet's own design (#1290, #1291); the entry records that the code still meets them.
+Decision: `clientIdUrl` and `readClientMetadata` (`src/web/oauth/authorize-request.ts`) hold the document-URL and schema rules; `fetchClientMetadata` fetches on every authorize only as `untrustedJson` (https, no redirect, 8 KB, 5 s, public addresses: `src/web/security/outbound-fetch.ts`). No registration endpoint or client table. PKCE is S256 only, `resource` must equal `MCP_PUBLIC_URL` at authorize and token, the token endpoint refuses client authentication with `invalid_client`, and every response carries `iss`.
+Consequence: `authorize-request.spec.ts`, `outbound-fetch.spec.ts` and `oauth-token.spec.ts` refuse each case the PDs list.
+
+## 2026-11-30 — Adopted PD-0015, PD-0016, PD-0017, PD-0018: the consent page (#1293)
+
+Why: consent hands out a credential, so its origin, password step, defaults and redirects are each a PD.
+Decision: met by #1290 and held by the owner test of 2026-11-29 (Claude app, consent on the private origin). `consent-routes.tsx` answers 404 on the MCP host and with OAuth off, every answer `no-store` and `same-origin`; the POST is `sessionless`, checks the sign-in's own `checkSignIn` and budgets, and trusts only the signed field (`consent-token.ts`, 10 minutes). Writes start unticked, the headline is the redirect host, and only the POST redirects (303), with `form-action` widened to that origin on the rendering response (`csp.ts`). The worker bypasses `/oauth/*` (`bypassesWorker`).
+Consequence: `oauth-consent.spec.ts` (integration and browser) and `page-cache.spec.ts` hold them.
+
+## 2026-11-30 — Adopted PD-0019, PD-0020, PD-0021, PD-0022: grants, codes, tokens and the token endpoint (#1293)
+
+Why: a grant is an agent token with a second credential, and each rule is a PD.
+Decision: met by #1291. A grant is a `personal_access_token` row with `oauth_client_id`, `refresh_token_hash` and `access_expires_at` all or none (check constraint), listed and revoked on Agent Access. Codes (`codes.ts`) are hashed, 2 minutes, password-fingerprinted and one attempt, with the account locked before the code. Access tokens last `OAUTH_ACCESS_SECONDS` (1 hour); refresh rotates in one statement into `oauth_retired_refresh_token`, any retired generation revokes the grant, idle expiry is `OAUTH_IDLE_DAYS` (90). `token-routes.ts` takes an 8 KB form body only, `no-store` RFC 6749 JSON, and charges only refusals to `OAUTH_TOKEN_LIMIT`.
+Consequence: `oauth-token.spec.ts` covers each test the PDs name, including the N-1 and N-2 reuse and the deletion race.
+
+## 2026-11-30 — Adopted PD-0023: the public MCP host is a gate (#1293)
+
+Why: the bearer token is the only lock on the public endpoint.
+Decision: the gate is the infra repo's `closet-mcp-gate` stack (homelab@bb2279c5, `stacks/closet-mcp-gate/`), held by `scripts/closet_mcp_gate_test.sh` there; devkit's `bin/mcp_oauth_probe.sh` (devkit#568) passes 19/19 against closet live. Closet's side: `servedHere` in `consent-routes.tsx` 404s the authorize path on the MCP host, and `TRUSTED_PROXIES` (`src/app.ts`) names the proxies in front of the app, the gate's among them.
+Consequence: a new public route changes the gate's config, its test and its README with the app's route.
+
+## 2026-11-30 — Adopted PD-0024: no agent vendor in the product (#1293)
+
+Why: the agent was first named after a vendor's product (#1281).
+Decision: met by #1281/#1282. `agentName` (`src/web/write-origin.ts`) is the credential's label, else "Agent", "<person>'s agent" or "your agent" (`agent.*` strings); `copy-voice.spec.ts` fails on the retired name outside Agent Access's list of clients. No schema or API name carries it.
+Consequence: a deleted token's work renders with the generic noun (`agent-requests.spec.ts`).
+
+## 2026-11-30 — Adopted PD-0025: an agent request is one state machine (#1293)
+
+Why: two agents must never both hold a request, and moves spread over call sites forget the guard.
+Decision: met by #1285-#1288. `src/wardrobe/agent-requests.ts` is the pure judge over `claim`, `answer`, `withdraw` and `seen` with a 30-minute lease (`CLAIM_LEASE_MINUTES`), one writer `transitionRequest` (`request-actions.ts`) shared by pages, API and MCP; `claim_agent_request` and `answer_agent_request` are write tools, absent for a read-only token; the push (`request-push.ts`) names the agent and carries the first line only.
+Consequence: `agent-requests.spec.ts` and `mcp-requests.spec.ts` hold the race, the lease takeover, the revoked holder and the replayed ask.

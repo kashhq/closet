@@ -159,14 +159,19 @@ describe('pages', () => {
     expectFragment(res);
   });
 
-  it('GET /.well-known/* answers anyone without rendering a page', async () => {
-    const res = await t.inject({
-      method: 'GET',
-      url: '/.well-known/assetlinks.json',
-      anonymous: true,
+  // PD-0011: no catch-all answers `{}` for a well-known name.
+  it.each([
+    '/.well-known/assetlinks.json',
+    '/.well-known/openid-configuration/mcp',
+    '/.well-known/appspecific/com.chrome.devtools.json',
+  ])('GET %s is a JSON 404, never a 200 {} or a page', async (url) => {
+    const res = await t.inject({ method: 'GET', url, anonymous: true });
+    expect(res.statusCode).toBe(404);
+    expect(res.headers['content-type']).toMatch(/^application\/json/);
+    expect(res.json()).toEqual({
+      error: 'not_found',
+      error_description: 'Not Found',
     });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({});
   });
 
   // OAuth off (no MCP_PUBLIC_URL, #1289): a discovering client must read

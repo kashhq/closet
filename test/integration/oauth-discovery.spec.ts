@@ -103,6 +103,27 @@ describe('OAuth discovery for /mcp', () => {
     });
   });
 
+  it('answers every other well-known name a JSON 404 too, the exact OAuth names still 200 (PD-0011)', async () => {
+    for (const url of [
+      '/.well-known/openid-configuration/mcp',
+      '/.well-known/appspecific/com.chrome.devtools.json',
+    ]) {
+      const res = await fetchDocument(url);
+      expect(res.statusCode, url).toBe(404);
+      expect(res.json()).toEqual({
+        error: 'not_found',
+        error_description: 'Not Found',
+      });
+    }
+    for (const url of [
+      '/.well-known/oauth-protected-resource/mcp',
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-authorization-server',
+    ]) {
+      expect((await fetchDocument(url)).statusCode, url).toBe(200);
+    }
+  });
+
   it('reads no session: a signed-in cookie costs no statement', async () => {
     let status = 0;
     const record = await recordQueries(async () => {

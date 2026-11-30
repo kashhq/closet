@@ -50,17 +50,18 @@ export function surfaceOf(
  * Where the `oauth` surface may be: RFC 8414 and RFC 9728's well-known
  * names (`/.well-known/oauth-authorization-server`,
  * `/.well-known/oauth-protected-resource` and its `/mcp`), the OpenID name
- * a client tries beside them, and the token endpoint. Not
+ * a client tries beside them, the rest of the well-known tree (the shell's
+ * catch-all, a JSON 404 for the same clients), and the token endpoint. Not
  * `/oauth/authorize`: the consent page is a page, with its cookie rules.
  */
-const OAUTH_WELL_KNOWN_PREFIX = '/.well-known/oauth-';
+const WELL_KNOWN_PREFIX = '/.well-known/';
 const OAUTH_PATHS: ReadonlySet<string> = new Set([
   '/.well-known/openid-configuration',
   '/oauth/token',
 ]);
 
 function onOAuthPath(url: string): boolean {
-  return url.startsWith(OAUTH_WELL_KNOWN_PREFIX) || OAUTH_PATHS.has(url);
+  return url.startsWith(WELL_KNOWN_PREFIX) || OAUTH_PATHS.has(url);
 }
 
 function underApiPrefix(url: string): boolean {

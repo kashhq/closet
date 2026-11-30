@@ -82,7 +82,8 @@ export class Forbidden extends HttpError {
  * server's name that is no stored photo, a private photo's name, a share id
  * with no photo and bytes missing from storage (src/web/files), and
  * /metrics asked through a proxy (src/web/metrics/routes.ts), and an OAuth
- * discovery name while OAuth is off (src/web/oauth/routes.ts). Its body is
+ * discovery name while OAuth is off (src/web/oauth/routes.ts), and any
+ * other /.well-known/ name (src/web/shell/routes.tsx). Its body is
  * the bare `{ statusCode, message }` those public routes always answered,
  * or on the `oauth` surface `{ error: "not_found", error_description }`.
  */
