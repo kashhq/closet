@@ -2719,7 +2719,10 @@ export const tripGarmentPacked = pgTable(
 // (decisions 2026-11-27, agent_request's garment): the garment may be in a
 // wardrobe shared with the asker, and its owner's delete would then write
 // the asker's synced row without the asker's lock (the sync triggers refuse
-// it); every read checks the garment is still there and still seen.
+// it); every read checks the garment is still there and still seen. A
+// styling session (#1359's PR C) is the asker's own too, with no ON DELETE
+// action, as every session_id: a session goes only with its owner, and
+// start_session's prune of empty sessions skips one a request names.
 export const agentRequest = pgTable(
   'agent_request',
   {
@@ -2729,6 +2732,7 @@ export const agentRequest = pgTable(
     garmentId: integer('garment_id'),
     tripId: integer('trip_id'),
     optionGroupId: integer('option_group_id'),
+    sessionId: integer('session_id'),
     status: text('status').$type<RequestStatus>().default('open').notNull(),
     // The lease's holder and clock (CLAIM_LEASE_MINUTES): a claim free once
     // its lease ran out or its token is gone.
@@ -2787,6 +2791,8 @@ export const agentRequest = pgTable(
     })
       .onUpdate('cascade')
       .onDelete('set null'),
+    index('agent_request_session_id_index').on(table.sessionId),
+    sessionForeignKey('agent_request', table.sessionId),
     index('agent_request_claimed_by_token_id_index').on(table.claimedByTokenId),
     foreignKey({
       name: 'agent_request_claimed_by_token_id_foreign',
@@ -2819,7 +2825,7 @@ export const agentRequest = pgTable(
     ),
     check(
       'agent_request_one_subject_check',
-      sql`num_nonnulls(${table.garmentId}, ${table.tripId}, ${table.optionGroupId}) <= 1`,
+      sql`num_nonnulls(${table.garmentId}, ${table.tripId}, ${table.optionGroupId}, ${table.sessionId}) <= 1`,
     ),
     // Each state carries its stamps: what the machine wrote to get there.
     check(

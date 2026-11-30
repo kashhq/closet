@@ -17,6 +17,7 @@ import {
   garment,
   optionGroup,
   personalAccessToken,
+  stylingSession,
   trip,
 } from '../../db/schema';
 import {
@@ -69,6 +70,7 @@ const subjectSql = sql<RequestSubject | null>`case
   when ${garment.id} is not null then json_build_object('kind', 'garment', 'id', ${garment.id})
   when ${agentRequest.tripId} is not null then json_build_object('kind', 'trip', 'id', ${agentRequest.tripId})
   when ${agentRequest.optionGroupId} is not null then json_build_object('kind', 'need', 'id', ${agentRequest.optionGroupId})
+  when ${agentRequest.sessionId} is not null then json_build_object('kind', 'session', 'id', ${agentRequest.sessionId})
 end`;
 
 /**
@@ -79,7 +81,7 @@ end`;
 export interface SubjectView {
   name: string | null;
   category: string | null;
-  /** A shared garment's wardrobe; null for the asker's own and for a trip or need. */
+  /** A shared garment's wardrobe; null for the asker's own and for a trip, need or session. */
   ownerId: number | null;
 }
 
@@ -88,6 +90,7 @@ const subjectViewSql = (ownerId: number) => sql<SubjectView | null>`case
   when ${garment.id} is not null then json_build_object('name', ${garment.name}, 'category', ${garment.category}, 'ownerId', nullif(${garment.ownerId}, ${ownerId}::int))
   when ${agentRequest.tripId} is not null then json_build_object('name', (select ${trip.name} from ${trip} where ${trip.id} = ${agentRequest.tripId}), 'category', null, 'ownerId', null)
   when ${agentRequest.optionGroupId} is not null then json_build_object('name', (select ${optionGroup.name} from ${optionGroup} where ${optionGroup.id} = ${agentRequest.optionGroupId}), 'category', null, 'ownerId', null)
+  when ${agentRequest.sessionId} is not null then json_build_object('name', (select ${stylingSession.title} from ${stylingSession} where ${stylingSession.id} = ${agentRequest.sessionId}), 'category', null, 'ownerId', null)
 end`;
 
 const rowOf = (ownerId: number) => ({
@@ -216,6 +219,7 @@ export function agentRequestsByIds(db: Queryable, ids: readonly number[]) {
       garmentId: agentRequest.garmentId,
       tripId: agentRequest.tripId,
       optionGroupId: agentRequest.optionGroupId,
+      sessionId: agentRequest.sessionId,
       claimedAt: agentRequest.claimedAt,
       answer: agentRequest.answer,
       answeredAt: agentRequest.answeredAt,
@@ -237,7 +241,7 @@ export interface NewRequest {
   clientId: string | null;
 }
 
-/** Whether `ownerId` may name `subject` now: a garment they see, their own trip or need. */
+/** Whether `ownerId` may name `subject` now: a garment they see, their own trip, need or styling session. */
 function subjectSeenSql(ownerId: number, subject: RequestSubject | null): SQL {
   if (subject === null) return sql`true`;
   switch (subject.kind) {
@@ -255,6 +259,11 @@ function subjectSeenSql(ownerId: number, subject: RequestSubject | null): SQL {
       return sql`exists (select from ${optionGroup} where ${and(
         eq(optionGroup.id, subject.id),
         eq(optionGroup.ownerId, ownerId),
+      )})`;
+    case 'session':
+      return sql`exists (select from ${stylingSession} where ${and(
+        eq(stylingSession.id, subject.id),
+        eq(stylingSession.ownerId, ownerId),
       )})`;
   }
 }
@@ -290,10 +299,11 @@ export async function insertRequest(
         ),
         inserted as (
           insert into ${agentRequest}
-            (owner_id, body, garment_id, trip_id, option_group_id, client_id)
+            (owner_id, body, garment_id, trip_id, option_group_id, session_id, client_id)
           select ${ownerId}::int, ${ask.body}::text,
             ${idOf(ask.subject, 'garment')}::int, ${idOf(ask.subject, 'trip')}::int,
-            ${idOf(ask.subject, 'need')}::int, ${ask.clientId}::uuid
+            ${idOf(ask.subject, 'need')}::int, ${idOf(ask.subject, 'session')}::int,
+            ${ask.clientId}::uuid
           from seen where seen.ok
           on conflict (owner_id, client_id) do nothing
           returning id

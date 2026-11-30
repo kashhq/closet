@@ -19,11 +19,11 @@ import {
 } from '../share/share-button';
 import { stylingUrl } from '../styling/urls';
 import type { ViewContext } from '../view-context';
+import { SessionBadge } from './agent-cards';
 import { collagePieces, FootMark, OutfitCollage } from './collage';
 import type {
   OutfitEntries,
   OutfitPageDetail,
-  OutfitProposal,
   OutfitSummary,
   PlannedDay,
   WornDay,
@@ -239,7 +239,7 @@ function OutfitMenu(props: { ctx: ViewContext; outfit: OutfitPageDetail }) {
  */
 function ProposalBlock(props: {
   outfitId: number;
-  proposal: OutfitProposal;
+  proposal: NonNullable<OutfitPageDetail['proposal']>;
   complete: boolean;
 }) {
   const { proposal } = props;
@@ -254,6 +254,7 @@ function ProposalBlock(props: {
           agent: suggestingAgentName(proposal.agent),
         })}
       </p>
+      <SessionBadge item={proposal} />
       {proposal.note && <p class="text-sm text-muted">{proposal.note}</p>}
       {proposal.reaction === 'revise' && proposal.ownerNote && (
         <p class="text-sm">

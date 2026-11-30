@@ -21,7 +21,7 @@ import {
   WeatherResource,
 } from '../weather/weather-resource';
 import type { NeedsToDecide } from '../wishlist/inbox';
-import type { AgentRound } from '../wishlist/rounds';
+import { TODAY_SESSIONS, type WaitingSessions } from '../wishlist/rounds';
 import { TODAY_IDEAS, type TodayModel } from './today';
 
 /**
@@ -59,24 +59,57 @@ const TodayRow = Type.Object(
 );
 type TodayRow = Static<typeof TodayRow>;
 
+const TodaySession = Type.Object(
+  {
+    sessionId: Type.Integer({
+      description: 'The styling session (GET /styling-sessions/{id})',
+    }),
+    title: Type.String(),
+    roundId: Type.Integer({ description: 'Its latest round' }),
+    agent: Type.Optional(
+      Type.String({
+        description: 'The round’s agent token name; absent once gone',
+      }),
+    ),
+    summary: Type.Optional(Type.String()),
+    outfits: Type.Integer({
+      minimum: 0,
+      description:
+        'Its outfits not decided yet (GET /outfits?proposed=true, each with its sessionId)',
+    }),
+    pieces: Type.Integer({
+      minimum: 0,
+      description: 'Its options of needs still open (GET /wishlist)',
+    }),
+  },
+  {
+    title: 'TodaySession',
+    description:
+      'A styling session whose latest round still has something waiting, counted live',
+  },
+);
+
 const TodayAgent = Type.Object(
   {
-    kind: CloneType(literals(['round', 'needs'] as const), {
+    kind: CloneType(literals(['sessions', 'needs'] as const), {
       description:
-        '`round`: the agent’s latest round while any of it waits; `needs`: else its needs with an option to choose (GET /wishlist)',
+        '`sessions`: the styling sessions whose latest round still waits; `needs`: else the agent’s needs with an option to choose (GET /wishlist)',
     }),
     agent: Type.Optional(
-      Type.String({ description: 'The agent’s token name; absent once gone' }),
+      Type.String({
+        description: '`needs`: the agent’s token name; absent once gone',
+      }),
     ),
-    roundId: Type.Optional(Type.Integer()),
-    summary: Type.Optional(Type.String()),
-    outfits: Type.Optional(
-      Type.Integer({ minimum: 0, description: 'Its outfits not decided yet' }),
+    sessions: Type.Optional(
+      Type.Array(TodaySession, {
+        maxItems: TODAY_SESSIONS,
+        description: `\`sessions\`: the newest ${TODAY_SESSIONS}, by their latest round`,
+      }),
     ),
-    pieces: Type.Optional(
+    moreSessions: Type.Optional(
       Type.Integer({
-        minimum: 0,
-        description: 'Its options of needs still open (GET /wishlist)',
+        minimum: 1,
+        description: '`sessions`: how many more wait beyond those listed',
       }),
     ),
     needs: Type.Optional(
@@ -106,20 +139,26 @@ export const TodayResource = Type.Object(
 type TodayResource = Static<typeof TodayResource>;
 
 function toAgent(
-  round: AgentRound | null | undefined,
+  sessions: WaitingSessions | null | undefined,
   needs: NeedsToDecide | null | undefined,
 ): Static<typeof TodayAgent> | undefined {
-  // The page's AgentCard: the waiting round's, else the needs'.
-  if (round) {
+  // The page's AgentCard: the waiting sessions', else the needs'.
+  if (sessions) {
+    const more = sessions.count - sessions.shown.length;
     return {
-      kind: 'round',
-      roundId: round.id,
-      outfits: round.outfits,
-      pieces: round.pieces,
-      ...withoutNulls({
-        agent: agentNameOf(round.agent),
-        summary: round.summary,
-      }),
+      kind: 'sessions',
+      sessions: sessions.shown.map((row) => ({
+        sessionId: row.sessionId,
+        title: row.title,
+        roundId: row.roundId,
+        outfits: row.outfits,
+        pieces: row.pieces,
+        ...withoutNulls({
+          agent: agentNameOf(row.agent),
+          summary: row.summary,
+        }),
+      })),
+      ...(more > 0 && { moreSessions: more }),
     };
   }
   if (needs) {
@@ -159,7 +198,7 @@ export function toTodayResource(
   model: TodayModel,
   rainGear: readonly MatchGarment[],
 ): TodayResource {
-  const agent = toAgent(model.round, model.needs);
+  const agent = toAgent(model.sessions, model.needs);
   return {
     today: model.today,
     ...(model.weather && {

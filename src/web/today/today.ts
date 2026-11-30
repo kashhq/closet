@@ -29,7 +29,7 @@ import {
 } from '../weather/service';
 import { somethingWornSql } from './queries';
 import { type NeedsToDecide, needsToDecideSql } from '../wishlist/inbox';
-import { type AgentRound, agentRoundSql } from '../wishlist/rounds';
+import { sessionRoundsSql, type WaitingSessions } from '../wishlist/rounds';
 import { type TodayRequests, todayRequestsSql } from '../requests/queries';
 
 /**
@@ -51,8 +51,9 @@ import { type TodayRequests, todayRequestsSql } from '../requests/queries';
  * same statement): the page never shows it (#158); get_today asks, and the
  * evening reminder reads it for every evening person at once (eveningDays).
  * So are the agent's needs waiting on the owner's choice (`needs`, #333) and
- * its latest round while any of it waits (#337), which only the page
- * shows, as one card: the round's while it waits, else the needs'. So is
+ * the styling sessions whose latest round still waits (#337, #1359),
+ * which only the page shows, as one card: the sessions' while any waits,
+ * else the needs'. So is
  * the first-run gate (`firstRun`, #666): until the closet can be dressed
  * as an outfit the page leads with adding garments and offers no plan,
  * and no ideas are drawn (none could be). So are the requests to the agent
@@ -104,8 +105,8 @@ export interface TodayModel {
   wornToday?: boolean;
   /** The agent's needs with options to choose (needsToDecideSql); null for none; read only when asked (`needs`). */
   needs?: NeedsToDecide | null;
-  /** The agent's latest round while any of it waits (agentRoundSql); null otherwise; read with `needs`. */
-  round?: AgentRound | null;
+  /** The styling sessions whose latest round still waits (sessionRoundsSql); null for none; read with `needs`. */
+  sessions?: WaitingSessions | null;
   /** "Ask your agent"'s card (todayRequestsSql, #1286); read only when asked (`requests`). */
   requests?: TodayRequests;
   /** The first-run path's stage; null once the closet can be dressed; read only when asked (`firstRun`). */
@@ -155,7 +156,7 @@ function askedReads(
   return {
     worn: worn ? somethingWornSql(ownerId, today) : undefined,
     needs: needs ? needsToDecideSql(ownerId) : undefined,
-    round: needs ? agentRoundSql(ownerId) : undefined,
+    sessions: needs ? sessionRoundsSql(ownerId) : undefined,
     closet: firstRun ? closetKindsSql(ownerId) : undefined,
     requests: requests ? todayRequestsSql(ownerId) : undefined,
   };
@@ -196,7 +197,7 @@ export async function todayFor(
   options: TodayOptions = {},
 ): Promise<TodayModel> {
   const today = todayIn(deps.timeZone, now);
-  const { entries, weather, worn, needs, round, closet, requests, away } =
+  const { entries, weather, worn, needs, sessions, closet, requests, away } =
     await readDay(deps, ownerId, today, now, options);
   const firstRun = closet && firstRunOf(closet);
   // Occasion order, the calendar's; a stable sort keeps the planned first.
@@ -228,7 +229,7 @@ export async function todayFor(
     weather: weather ?? null,
     wornToday: worn,
     needs,
-    round,
+    sessions,
     firstRun,
     requests,
     away,

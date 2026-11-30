@@ -237,9 +237,9 @@ describe('a round its agent left open', () => {
         endpoint: agentDevice,
         payload: {
           title: 'Stylist finished a round',
-          body: 'Stylist: 1 outfit, 2 pieces to consider',
-          url: '/outfits',
-          tag: 'agent-round',
+          body: 'Spec session: 1 outfit, 2 pieces',
+          url: `/outfits?session=${session}`,
+          tag: `agent-round-${session}`,
         },
       },
     ]);
@@ -398,18 +398,17 @@ describe('a round its agent left open', () => {
       expect(await tickLater()).toBe(2);
       expect(await roundOf(office)).toMatchObject({ since: null });
       expect(await roundOf(weekend)).toMatchObject({ since: null });
-      expect(sent.map((s) => s.payload.body).sort()).toEqual([
-        'Stylist: 1 piece to consider',
-        'Stylist: 2 pieces to consider',
+      // Each its own, tagged by session: neither replaces the other unread.
+      expect(sent.map((s) => [s.payload.body, s.payload.tag]).sort()).toEqual([
+        ['Office: 1 piece', `agent-round-${office}`],
+        ['Weekend: 2 pieces', `agent-round-${weekend}`],
       ]);
 
       // A new write in one session reopens only that one.
       sent = [];
       await suggest(1, office);
       expect(await tickLater()).toBe(1);
-      expect(sent.map((s) => s.payload.body)).toEqual([
-        'Stylist: 1 piece to consider',
-      ]);
+      expect(sent.map((s) => s.payload.body)).toEqual(['Office: 1 piece']);
       const [latest] = await rounds();
       expect(latest.sessionId).toBe(office);
     });
@@ -437,9 +436,7 @@ describe('a round its agent left open', () => {
         tickLater,
       );
       expect(closed).toBe(1);
-      expect(sent.map((s) => s.payload.body)).toEqual([
-        'Stylist: 1 piece to consider',
-      ]);
+      expect(sent.map((s) => s.payload.body)).toEqual(['Office: 1 piece']);
       const [latest] = await rounds();
       expect(latest.sessionId).toBe(office);
 
@@ -447,9 +444,7 @@ describe('a round its agent left open', () => {
       sent = [];
       expect(await tickLater()).toBe(1);
       expect((await rounds())[0].sessionId).toBe(weekend);
-      expect(sent.map((s) => s.payload.body)).toEqual([
-        'Stylist: 1 piece to consider',
-      ]);
+      expect(sent.map((s) => s.payload.body)).toEqual(['Weekend: 1 piece']);
     });
   });
 });

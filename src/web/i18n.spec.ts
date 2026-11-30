@@ -51,6 +51,7 @@ describe('PLACEHOLDER_KINDS (#1100)', () => {
       'CALENDAR_PLAN_DAY',
       'QUANTITY_BADGE',
       'agent.round.BOTH',
+      'agent.round.PUSH_BODY',
       'calendar.MONTH_TITLE',
       'calendar.MORE',
       'calendar.SHORT_DAY',

@@ -41,7 +41,12 @@ import {
   type SetAsideRow,
   sharedUnlocks,
 } from './inbox';
-import { SessionAction, SessionFacts, SessionQuestions } from './session-parts';
+import {
+  SessionAction,
+  SessionAsk,
+  SessionFacts,
+  SessionQuestions,
+} from './session-parts';
 import {
   type DecisionToastState,
   DecisionToastView,
@@ -420,6 +425,7 @@ function SessionSection(props: {
           </p>
         )}
         <SessionQuestions questions={session.latestRound?.questions} />
+        {props.isOwner && <SessionAsk session={session} />}
       </header>
       {groups.length > 0 && (
         <ul class="flex flex-col gap-4" data-session-needs="">

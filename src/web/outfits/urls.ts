@@ -21,6 +21,18 @@ export function savedUrl(destination: OutfitDestination): string {
     : SAVED_PATH;
 }
 
+/** The query naming the styling session whose From the agent cards Outfits shows alone (#1359). */
+export const SESSION_FILTER = 'session';
+
+/**
+ * Outfits with its From the agent section filtered to one styling
+ * session's (#1359, plan section 8): a session's outfits count, Today's
+ * row and the round's push lead here.
+ */
+export function sessionOutfitsUrl(sessionId: number): string {
+  return `${SAVED_PATH}?${SESSION_FILTER}=${sessionId}`;
+}
+
 /** The Saved grid's next page (#660): its sentinel's GET, always a fragment. */
 export const SAVED_TILES_PATH = `${SAVED_PATH}/tiles`;
 

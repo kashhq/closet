@@ -9,7 +9,7 @@ import { HttpError } from '../errors';
 import type { WebOptions } from '../plugin';
 import { navigateTo, renderFragment, renderPage } from '../render';
 import { DEFAULT_OCCASION } from '../../wardrobe/occasions';
-import { IsoDateSchema, OccasionSchema, RowId } from '../schemas';
+import { IsoDateSchema, lenientRowId, OccasionSchema, RowId } from '../schemas';
 import { alreadySavedOf, alreadySavedParam } from '../gallery/urls';
 import { stylingUrl } from '../styling/urls';
 import { viewContext } from '../view-context';
@@ -45,7 +45,8 @@ import {
   SlotCategory,
 } from './schemas';
 import { OutfitPage } from './show-page';
-import { outfitUrl, SAVED_TILES_PATH } from './urls';
+import { outfitUrl, SAVED_TILES_PATH, SESSION_FILTER } from './urls';
+import { type AgentOutfit, filterBySession } from './proposals';
 import type { OutfitReaction } from './reactions';
 import { OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
 import { actorOf } from '../sharing/access';
@@ -102,6 +103,8 @@ const SavedQuery = Type.Object({
   ...DestinationQuery,
   ...OutfitListQuery,
   [DECISION_FLAG]: Type.Optional(Type.String({ maxLength: 16 })),
+  // URL state (#1359): lenient, a malformed or unknown id shows every session's.
+  [SESSION_FILTER]: Type.Optional(Type.String({ maxLength: 16 })),
 });
 
 // The Saved grid's next page (#660): the page's own navigation state, and
@@ -245,6 +248,22 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   { config, db, logger },
   done,
 ) => {
+  /** `?session=` (#1359), lenient: an id with none of the owner's agent outfits here shows them all. */
+  const sessionFiltered = (
+    outfits: AgentOutfit[],
+    query: string | undefined,
+    ownerId: number,
+  ) => {
+    const asked = lenientRowId(query);
+    const filtered = filterBySession(outfits, asked);
+    if (asked !== undefined && !filtered.session) {
+      logger.debug(
+        `GET /outfits: session ${asked} has no agent outfit of user ${ownerId} here, showing all`,
+      );
+    }
+    return filtered;
+  };
+
   app.get(
     '/outfits',
     { schema: { querystring: SavedQuery } },
@@ -272,6 +291,11 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           `GET /outfits: entry ${day.replace} is not user ${ownerId}'s on ${day.day} (${day.occasion}), picking another`,
         );
       }
+      const filtered = sessionFiltered(
+        agent.outfits,
+        request.query[SESSION_FILTER],
+        ownerId,
+      );
       return renderPage(
         reply,
         <OutfitsPage
@@ -280,7 +304,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             ...page,
             list,
             activity,
-            agent,
+            agent: { ...agent, ...filtered },
             toast: decisionToastOf(request.query[DECISION_FLAG]),
             picking:
               day && choice

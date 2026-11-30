@@ -53,7 +53,8 @@ export const sessionScopeInput = () =>
 /** A Postgres JSON instant as every tool answers one: ISO 8601, UTC. */
 const iso = (instant: string) => new Date(instant).toISOString();
 
-function sessionOut(session: SessionSummary) {
+/** A session as list_sessions answers it; a request's session subject too (tools/requests.ts). */
+export function sessionOut(session: SessionSummary) {
   return {
     id: session.id,
     title: session.title,

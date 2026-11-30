@@ -23,7 +23,7 @@ import { sheetOpener } from '../layout/sheet';
 import { OutfitCollage, outfitLabel } from '../outfits/collage';
 import type { NeedsToDecide } from '../wishlist/inbox';
 import { roundCard, roundReviewPath } from '../wishlist/round-text';
-import type { AgentRound } from '../wishlist/rounds';
+import type { WaitingSession, WaitingSessions } from '../wishlist/rounds';
 import { WISHLIST_PATH } from '../wardrobe/urls';
 import { ADD_SHEET_ID, AddSheet } from '../wardrobe/wardrobe-header';
 import { EntrySelfie } from '../selfies/views';
@@ -39,8 +39,8 @@ import { TODAY_PATH, todayIdeasUrl, WEAR_THIS_PATH, WORE_FLAG } from './urls';
 
 /**
  * Today (#15; docs/plans/2026-09-26-redesign.md, "Today"): the day's date,
- * its weather line, the agent's one card while a round or a need waits on the
- * owner (#333, #337), then a row per occasion: a planned outfit with "Wore
+ * its weather line, the agent's one card while a styling session's round
+ * or a need waits on the owner (#333, #337, #1359), then a row per occasion: a planned outfit with "Wore
  * it" and "Change", or three ideas to swipe with "Wear this" and Refresh. A
  * summary with one decision on it: every card leads into another tab's page
  * with the destination set, and Today stores nothing of its own.
@@ -117,7 +117,7 @@ export function TodayPage(props: {
       >
         {t('today.OFFLINE')}
       </p>
-      <AgentCard round={model.round} needs={model.needs} />
+      <AgentCard sessions={model.sessions} needs={model.needs} />
       {model.requests && <TodayRequestsCard requests={model.requests} />}
       {/* Not on the first-run path: its one primary is adding a garment. */}
       {!firstRun && (
@@ -216,39 +216,75 @@ function FirstRunCard({ stage }: { stage: FirstRun }) {
   );
 }
 
-/** One agent card at most: the waiting round's, else the needs'. */
-function AgentCard(props: Pick<TodayModel, 'round' | 'needs'>) {
-  if (props.round) return <RoundCard round={props.round} />;
+/** One agent card at most: the waiting sessions', else the needs'. */
+function AgentCard(props: Pick<TodayModel, 'sessions' | 'needs'>) {
+  if (props.sessions) return <SessionsCard sessions={props.sessions} />;
   if (props.needs) return <NeedsCard needs={props.needs} />;
   return null;
 }
 
 /**
- * "the agent: 3 outfits, 7 pieces to consider", with Review (#337): the latest
- * round while any of it waits, counted live, so it shrinks as the owner
- * decides and goes at zero (nothing to dismiss). It takes the needs
- * card's place: one agent card at most. The agent's one line under it, clamped.
+ * The styling sessions whose latest round still waits (#337, #1359's plan
+ * section 7): a row each, "Stylist · Autumn office layers: 3 outfits, 7
+ * pieces to consider", the round's one line clamped, and Review to the
+ * session's outfits (else its page); newest round first, at most
+ * TODAY_SESSIONS, then "N more" to the inbox. Counted live, so a row
+ * shrinks as the owner decides and goes at zero (nothing to dismiss). It
+ * takes the needs card's place: one agent card at most.
  */
-function RoundCard({ round }: { round: AgentRound }) {
+function SessionsCard({ sessions }: { sessions: WaitingSessions }) {
+  const more = sessions.count - sessions.shown.length;
   return (
     <Card
-      as="article"
+      as="section"
       variant="content"
-      bodyClass="p-3 flex-row items-center gap-3"
-      data-agent-round={String(round.id)}
+      bodyClass="p-3 gap-3"
+      aria-label={t('agent.round.CARD_LABEL')}
+      data-today-sessions={String(sessions.count)}
+    >
+      <ul class="flex flex-col gap-3 divide-y divide-base-300">
+        {sessions.shown.map((row) => (
+          <SessionRow row={row} />
+        ))}
+      </ul>
+      {more > 0 && (
+        <a
+          href={WISHLIST_PATH}
+          class="link text-sm self-start"
+          data-today-sessions-more=""
+        >
+          {more === 1
+            ? t('agent.round.MORE_ONE')
+            : t('agent.round.MORE', { count: more })}
+        </a>
+      )}
+    </Card>
+  );
+}
+
+function SessionRow({ row }: { row: WaitingSession }) {
+  return (
+    <li
+      class="flex items-center gap-3 pb-3 last:pb-0"
+      data-agent-round={String(row.roundId)}
+      data-today-session={String(row.sessionId)}
     >
       <div class="flex-1 min-w-0">
         <p class="text-sm font-semibold break-words">
-          {roundCard(round.agent, round)}
+          {roundCard(row.agent, row.title, row)}
         </p>
-        {round.summary && (
-          <p class="text-sm text-muted line-clamp-1">{round.summary}</p>
+        {row.summary && (
+          <p class="text-sm text-muted line-clamp-1">{row.summary}</p>
         )}
       </div>
-      <a href={roundReviewPath(round)} class="btn btn-primary btn-sm shrink-0">
+      <a
+        href={roundReviewPath(row.sessionId, row)}
+        class="btn btn-primary btn-sm shrink-0"
+        aria-label={t('agent.round.REVIEW_LABEL', { title: row.title })}
+      >
         {t('agent.REVIEW')}
       </a>
-    </Card>
+    </li>
   );
 }
 

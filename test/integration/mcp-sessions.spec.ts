@@ -14,6 +14,7 @@ import {
   SESSIONS_PAGE_SIZE,
 } from '../../src/wardrobe/styling-sessions';
 import { SESSION_REQUIRED } from '../../src/web/mcp/tools/sessions';
+import { transitionRequest } from '../../src/web/requests/request-actions';
 import { markSuggestedProduct } from '../../src/web/wishlist/decisions';
 import { insertSession } from '../../src/web/wishlist/sessions';
 import { createGarment, createWishlistItem } from './garments';
@@ -278,6 +279,18 @@ describe('MCP: styling sessions', () => {
       const theirs = await old(stranger.userId, 'Theirs');
       const left = await old(agent.userId, 'Left');
       await leave(left, 'set_aside');
+      // Empty, but a request to the agent is about it (#1359's PR C): kept.
+      const askedAbout = await old(agent.userId, 'Asked about');
+      await transitionRequest(
+        { db: t.db, logger: t.logger },
+        { userId: agent.userId, surface: 'page' },
+        {
+          kind: 'ask',
+          body: 'Wool, not cotton',
+          subject: { kind: 'session', id: askedAbout },
+          clientId: null,
+        },
+      );
 
       expect(await start(agent.token, { title: 'taken up again' })).toEqual({
         id: twin,
@@ -294,7 +307,7 @@ describe('MCP: styling sessions', () => {
       const fresh = (await start(agent.token, { title: 'Fresh' })).id;
       expect(
         (await sessionsOf(agent.userId)).map((session) => session.id),
-      ).toEqual([filled, twin, left, fresh]);
+      ).toEqual([filled, twin, left, askedAbout, fresh]);
       expect(
         (await sessionsOf(stranger.userId)).map((session) => session.id),
       ).toEqual([theirs]);

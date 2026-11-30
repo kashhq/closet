@@ -174,7 +174,8 @@ describe('migrations', () => {
         // Styling sessions (#1359): an owner's by state (also owner_id's),
         // start_session's one open title, the starting token's and the
         // request's foreign keys; each session_id foreign key's, a
-        // session's needs by state and its latest round.
+        // session's needs by state and its latest round, and a request's
+        // session (PR C).
         'styling_session_owner_id_state_index',
         'styling_session_owner_id_lower_title_unique',
         'styling_session_token_id_index',
@@ -182,6 +183,7 @@ describe('migrations', () => {
         'option_group_session_id_status_index',
         'outfit_session_id_index',
         'agent_round_session_id_finished_at_index',
+        'agent_request_session_id_index',
         // The sync (#196a): the feed's keyset per root and of the
         // tombstones (#196b), a replayed create's tombstone lookup, and a
         // retried create's client id.
