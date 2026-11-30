@@ -5,7 +5,7 @@ import type {
 } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenKind } from '../../src/credential-names';
 import committedSpec from '../../src/web/api/openapi.json';
@@ -14,6 +14,7 @@ import {
   orderItem,
   outfit as outfitTable,
   outfitCalendar,
+  stylingSession,
   tripItem,
   tripOutfit,
   wardrobeShare,
@@ -557,18 +558,40 @@ export function describeMatrix(
       expect(accept.headers.location).toMatch(/^\/wardrobe\?ownerId=\d+$/);
     };
 
+    /**
+     * The previous mutating case's sessions. Every mutating case builds a
+     * fixture with two open sessions holding needs (three once its Undo
+     * reopens the set-aside one), so past MAX_OPEN_SESSIONS the owner's
+     * session Undo would be refused (reopenBarSql): each fixture after the
+     * first (`shared`, which the reads use throughout) ends the one before
+     * it, which nothing reads again. Sessions are not synced, so a raw
+     * update.
+     */
+    let retiring: number[] | undefined;
+
     /** The owner's agent needs and picks (#333), written through the one writers. */
     const agentFixture = async (tag: string) => {
       const ownerId = t.owner.id;
       const cookie = actors.owner.cookie!;
-      const need = async (name: string) => {
+      if (retiring?.length) {
+        await t.db
+          .update(stylingSession)
+          .set({ state: 'done', decidedAt: sql`now()` })
+          .where(
+            and(
+              inArray(stylingSession.id, retiring),
+              eq(stylingSession.state, 'open'),
+            ),
+          );
+      }
+      const need = async (name: string, inSession?: number) => {
         const [row] = await t.db
           .insert(optionGroup)
           .values({
             ownerId,
             name,
             budget: '100',
-            sessionId: await openSession(t.db, ownerId),
+            sessionId: inSession ?? (await openSession(t.db, ownerId)),
           })
           .returning({ id: optionGroup.id, sessionId: optionGroup.sessionId });
         return row;
@@ -607,9 +630,10 @@ export function describeMatrix(
         reason: 'not_now',
         note: null,
       });
+      // In the idle session: settled, so nothing of it waits.
       const boughtPickId = await pick(
         `Bought ${tag}`,
-        (await need(`Bought need ${tag}`)).id,
+        (await need(`Bought need ${tag}`, idleSessionId)).id,
       );
       const { sessionId: asideSessionId } = await need(`Set aside ${tag}`);
       const setAside = await transitionSession(
@@ -626,6 +650,10 @@ export function describeMatrix(
       });
       if (!bought.ok) throw new Error(`Bought ${tag}: ${bought.reason}`);
       await decided({ kind: 'bought', garmentId: boughtPickId });
+      retiring =
+        retiring === undefined
+          ? []
+          : [sessionId, idleSessionId, asideSessionId];
       return {
         needId,
         needName,

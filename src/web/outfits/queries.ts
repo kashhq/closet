@@ -1159,7 +1159,7 @@ export function proposeOutfit(
  * proposal's mark written afresh as insertOutfitOnce writes it (now, the
  * token, the note, the session named, which insertOutfitOnce judged open
  * in its statement), the reaction `proposed` and untouched (no reaction
- * time, reason or owner's note), so it reads as the new proposal it is and
+ * time, reason, owner's note or set_aside_from), so it reads as the new proposal it is and
  * its old session's Undo no longer finds it. The proposal writer's, not a
  * reaction: the machine gives the agent no move from declined. Under
  * proposeOutfit's owner lock.
@@ -1179,6 +1179,7 @@ async function reproposeSetAside(
       reaction: 'proposed',
       reactedAt: null,
       dismissedReason: null,
+      setAsideFrom: null,
       ownerNote: null,
     })
     .where(

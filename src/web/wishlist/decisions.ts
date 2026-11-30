@@ -1,13 +1,4 @@
-import {
-  and,
-  type AnyColumn,
-  eq,
-  inArray,
-  isNull,
-  ne,
-  sql,
-  type SQL,
-} from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
 import { garment, optionGroup } from '../../db/schema';
@@ -22,7 +13,6 @@ import {
   type PickState,
   MAX_OPTIONS_PER_GROUP,
   NO_CLASHES,
-  NO_SIGNAL_REASONS,
   productUrlKey,
   SESSION_SET_ASIDE,
   type SuggestionDecision,
@@ -43,6 +33,7 @@ import {
   sessionRefused,
   SESSION_WRITABLE,
 } from './sessions';
+import { ownersWord } from './owners-word';
 
 /**
  * The writers of suggestions and option groups (the agent, #333). decideMany
@@ -554,18 +545,6 @@ export function suggestedProductsSql(ownerId: number): SQL<SuggestedProduct[]> {
       ))`,
     )}
   )`;
-}
-
-/**
- * The row's dismissal, if any, is the owner's word: not a withdrawal
- * (#1358) or a session's Set aside (#1359), NO_SIGNAL_REASONS. Every reader
- * of the owner's word asks it: the never-again checks and the feedback.
- */
-export function ownersWord(reason: AnyColumn): SQL {
-  return sql`(${reason} is null or ${reason} not in (${sql.join(
-    NO_SIGNAL_REASONS.map((r) => sql`${r}`),
-    sql`, `,
-  )}))`;
 }
 
 /** The product `url` would repeat (productUrlKey): one set aside first, else one suggested. */

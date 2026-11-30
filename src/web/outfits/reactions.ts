@@ -6,10 +6,14 @@ import { writeAll } from '../../db/write-all';
 import {
   type LookReaction,
   type LookNoteEffect,
-  type LookReactionEvent,
   lookReactionTransition,
+  type SetAsideFrom,
 } from '../../wardrobe/look-reaction';
-import type { OutfitSetAsideReason } from '../../wardrobe/suggestions';
+import {
+  type OutfitDismissReason,
+  type OutfitSetAsideReason,
+  SESSION_SET_ASIDE,
+} from '../../wardrobe/suggestions';
 import { ownerTransaction } from '../auth/queries';
 import { outfitIsComplete, ownersOutfit } from './references';
 
@@ -25,13 +29,25 @@ import { outfitIsComplete, ownersOutfit } from './references';
 /**
  * A reaction to one of the agent's outfits: the owner's on the Outfits tab
  * (Not for me with one of OUTFIT_DISMISS_REASONS), or a session's Set
- * aside (`session_set_aside`) and its Undo. The agent's own moves are its
- * tools'.
+ * aside (declined `session_set_aside`) and its Undo (`restore`). The
+ * agent's own moves are its tools'.
  */
 export type OutfitReaction =
   | { event: 'love' }
-  | { event: 'decline'; reason: OutfitSetAsideReason; note: string | null }
-  | { event: 'reconsider' };
+  | { event: 'decline'; reason: OutfitDismissReason; note: string | null }
+  | { event: 'reconsider' }
+  | { event: 'set-aside' }
+  | { event: 'restore' };
+
+/**
+ * A session's moves are "not this batch", never the owner's word on the
+ * look (#1359, decision 6): they leave reacted_at, the agent's "feedback
+ * since", where it was, so neither reaches get_suggestion_feedback.
+ */
+const SESSION_MOVES: ReadonlySet<OutfitReaction['event']> = new Set([
+  'set-aside',
+  'restore',
+]);
 
 /** Why a reaction is refused. */
 export type ReactRefusal =
@@ -61,6 +77,8 @@ export interface ReactionRow {
   /** Null on an outfit of the owner's own. */
   reaction: LookReaction | null;
   ownerNote: string | null;
+  /** Where its session's Set aside found it; null unless set aside so. */
+  setAsideFrom: SetAsideFrom | null;
   complete: boolean;
   owners: boolean;
 }
@@ -77,12 +95,14 @@ export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
       'id', locked.id,
       'reaction', locked.reaction,
       'ownerNote', locked.owner_note,
+      'setAsideFrom', locked.set_aside_from,
       'complete', locked.complete,
       'owners', locked.owners
     ) order by locked.id), '[]')
     from (
       select ${outfit.id} as id, ${outfit.reaction} as reaction,
         ${outfit.ownerNote} as owner_note,
+        ${outfit.setAsideFrom} as set_aside_from,
         ${outfitIsComplete(outfit.id)} as complete,
         ${ownersOutfit(outfit.id)} as owners
       from ${outfit}
@@ -101,7 +121,23 @@ export interface JudgedReaction {
   /** The note written with Not for me. */
   written: string | null;
   reason: OutfitSetAsideReason | null;
+  /** Written with a session's Set aside: where it found the outfit. */
+  setAsideFrom: SetAsideFrom | null;
+  /** The owner's word: stamps reacted_at (a session's move does not). */
+  ownersWord: boolean;
   complete: boolean;
+}
+
+/** The reason a move writes: the owner's with Not for me, the app's with a session's Set aside. */
+function reasonOf(change: OutfitReaction): OutfitSetAsideReason | null {
+  switch (change.event) {
+    case 'decline':
+      return change.reason;
+    case 'set-aside':
+      return SESSION_SET_ASIDE;
+    default:
+      return null;
+  }
 }
 
 /**
@@ -116,28 +152,36 @@ export function judgeReaction(
 ): JudgedReaction | ReactRefusal {
   if (!row?.reaction) return { ok: false, reason: 'not-found' };
   if (row.owners) return { ok: false, reason: 'owners' };
-  const event: LookReactionEvent = change.event;
-  const move = lookReactionTransition(row.reaction, event);
+  const move = lookReactionTransition(
+    row.reaction,
+    change.event,
+    row.setAsideFrom,
+  );
   if (!move.ok) {
     return { ok: false, reason: 'not-allowed', reaction: move.reaction };
   }
   const decline = change.event === 'decline';
+  const setAside = change.event === 'set-aside';
   return {
     outfitId: row.id,
     from: move.from,
     to: move.to,
     note: move.note,
     written: decline ? change.note : null,
-    reason: decline ? change.reason : null,
+    reason: reasonOf(change),
+    // set-aside's sources are never declined (SET_ASIDE_FROM).
+    setAsideFrom: setAside && move.from !== 'declined' ? move.from : null,
+    ownersWord: !SESSION_MOVES.has(change.event),
     complete: row.complete,
   };
 }
 
 /**
  * The judged reactions as updates, one per distinct move (the reaction,
- * the owner's note as the move says, the reason only while declined, and
- * `reacted_at`: the agent's "feedback since"), so many outfits declined
- * alike are one update. For one statement (writeAll).
+ * the owner's note as the move says, the reason only while declined, where
+ * a session's Set aside found it, and on the owner's word `reacted_at`:
+ * the agent's "feedback since"), so many outfits declined alike are one
+ * update. For one statement (writeAll).
  */
 export function reactionWrites(
   tx: Queryable,
@@ -146,7 +190,14 @@ export function reactionWrites(
 ): SQL[] {
   const moves = new Map<string, { move: JudgedReaction; ids: number[] }>();
   for (const move of judged) {
-    const key = JSON.stringify([move.to, move.note, move.written, move.reason]);
+    const key = JSON.stringify([
+      move.to,
+      move.note,
+      move.written,
+      move.reason,
+      move.setAsideFrom,
+      move.ownersWord,
+    ]);
     const same = moves.get(key);
     if (same) same.ids.push(move.outfitId);
     else moves.set(key, { move, ids: [move.outfitId] });
@@ -161,7 +212,8 @@ export function reactionWrites(
           ownerNote: move.note === 'write' ? move.written : null,
         }),
         dismissedReason: move.reason,
-        reactedAt: sql`now()`,
+        setAsideFrom: move.setAsideFrom,
+        ...(move.ownersWord && { reactedAt: sql`now()` }),
       })
       .where(and(inArray(outfit.id, ids), eq(outfit.ownerId, ownerId)))
       .getSQL(),

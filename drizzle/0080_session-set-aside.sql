@@ -2,7 +2,9 @@
 -- every need and round now names its session, so option_group.session_id and
 -- agent_round.session_id become NOT NULL; and a session's Set aside writes the app's reason
 -- `session_set_aside` on its needs and outfits, so option_group's and outfit's reason checks are
--- recreated with it (garment's is unchanged: a Set aside never writes a pick).
+-- recreated with it (garment's is unchanged: a Set aside never writes a pick). outfit gains
+-- set_aside_from, where the Set aside found a proposal (proposed, revise, loved), so its Undo
+-- restores exactly that; set exactly while declined `session_set_aside`, which no row holds yet.
 --
 -- First, any row still without a session (only an image rolled back past 0079 writes one: A1
 -- and A2 always set it) is filed into its owner's open "Earlier suggestions" session, one made
@@ -16,7 +18,8 @@
 -- retried (as 0051). Rollback: the previous image (A2) writes every session id, so NOT NULL
 -- holds there; it reads a `session_set_aside` row as set aside with a reason it does not
 -- know, and only its Undo of such a need (refused here) would reopen it. The inverse is
--- dropping NOT NULL and recreating the two checks without the reason, once no row holds it.
+-- dropping NOT NULL, the set_aside_from check and column, and recreating the two checks without
+-- the reason, once no row holds it.
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
 -- The agent rows with no session, as (owner, token, when, whether it waits on the owner): a
@@ -120,4 +123,6 @@ ALTER TABLE "outfit" DROP CONSTRAINT "outfit_dismissed_reason_check";--> stateme
 ALTER TABLE "agent_round" ALTER COLUMN "session_id" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "option_group" ALTER COLUMN "session_id" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "option_group" ADD CONSTRAINT "option_group_dismissed_reason_check" CHECK ("option_group"."dismissed_reason" is null or ("option_group"."status" = 'dismissed' and "option_group"."dismissed_reason" in ('too_pricey', 'colour', 'style', 'already_have', 'fit_size', 'not_now', 'chose_another', 'returned', 'withdrawn', 'session_set_aside')));--> statement-breakpoint
-ALTER TABLE "outfit" ADD CONSTRAINT "outfit_dismissed_reason_check" CHECK ("outfit"."dismissed_reason" is null or ("outfit"."reaction" = 'declined' and "outfit"."dismissed_reason" in ('too_pricey', 'colour', 'style', 'already_have', 'not_now', 'session_set_aside')));
+ALTER TABLE "outfit" ADD CONSTRAINT "outfit_dismissed_reason_check" CHECK ("outfit"."dismissed_reason" is null or ("outfit"."reaction" = 'declined' and "outfit"."dismissed_reason" in ('too_pricey', 'colour', 'style', 'already_have', 'not_now', 'session_set_aside')));--> statement-breakpoint
+ALTER TABLE "outfit" ADD COLUMN "set_aside_from" text;--> statement-breakpoint
+ALTER TABLE "outfit" ADD CONSTRAINT "outfit_set_aside_from_check" CHECK (("outfit"."set_aside_from" is not null) = ("outfit"."dismissed_reason" is not distinct from 'session_set_aside') and ("outfit"."set_aside_from" is null or "outfit"."set_aside_from" in ('proposed', 'revise', 'loved')));

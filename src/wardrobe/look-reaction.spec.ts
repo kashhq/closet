@@ -26,6 +26,9 @@ const ALLOWED: [
   ['revise', 'repropose', 'proposed', 'keep'],
   ['loved', 'repropose', 'proposed', 'keep'],
   ['declined', 'reconsider', 'proposed', 'clear'],
+  ['proposed', 'set-aside', 'declined', 'keep'],
+  ['revise', 'set-aside', 'declined', 'keep'],
+  ['loved', 'set-aside', 'declined', 'keep'],
 ];
 
 const allowed = (reaction: LookReaction, event: LookReactionEvent) =>
@@ -55,8 +58,23 @@ describe('look reaction machine', () => {
     });
   });
 
-  it('checks every pair: 4 reactions by 5 events', () => {
-    expect(ALLOWED.length + REFUSED.length).toBe(20);
+  it('checks every pair: 4 reactions by 7 events (restore without a Set aside refused)', () => {
+    expect(ALLOWED.length + REFUSED.length).toBe(28);
+  });
+
+  it('restore returns a look its session set aside to exactly where it was, note kept', () => {
+    for (const from of ['proposed', 'revise', 'loved'] as const) {
+      expect(lookReactionTransition('declined', 'restore', from)).toEqual({
+        ok: true,
+        from: 'declined',
+        to: from,
+        note: 'keep',
+      });
+      expect(lookReactionTransition(from, 'restore', from)).toEqual({
+        ok: false,
+        reaction: from,
+      });
+    }
   });
 
   it('never moves a look to where it already is', () => {

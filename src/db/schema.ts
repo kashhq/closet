@@ -71,7 +71,12 @@ import {
   REQUEST_STATUSES,
   type RequestStatus,
 } from '../wardrobe/agent-requests';
-import { LOOK_REACTIONS, type LookReaction } from '../wardrobe/look-reaction';
+import {
+  LOOK_REACTIONS,
+  type LookReaction,
+  SET_ASIDE_FROM,
+  type SetAsideFrom,
+} from '../wardrobe/look-reaction';
 import {
   SESSION_BRIEF_MAX,
   SESSION_QUESTION_MAX,
@@ -87,6 +92,7 @@ import {
   type OutfitSetAsideReason,
   type DismissReason,
   PICK_DISMISS_REASONS,
+  SESSION_SET_ASIDE,
   type PickDismissReason,
   MAX_OPTIONS_PER_GROUP,
   OPTION_GROUP_STATUSES,
@@ -1375,6 +1381,10 @@ export const outfit = pgTable(
     ownerNote: text('owner_note'),
     dismissedReason: text('dismissed_reason').$type<OutfitSetAsideReason>(),
     reactedAt: timestamp('reacted_at', { withTimezone: true }),
+    // Where a styling session's Set aside found the proposal (#1359), so its
+    // Undo puts back exactly that (lookReactionTransition's restore): set
+    // exactly while declined `session_set_aside` (outfit_set_aside_from_check).
+    setAsideFrom: text('set_aside_from').$type<SetAsideFrom>(),
     // Who made it (#659, src/wardrobe/outfit-origin.ts): the Saved tab and
     // the pickers list the kept ones (keptOutfit). Written by createOutfit,
     // raised by adoptOutfit, made 'person' by an edit (lockForEdit).
@@ -1447,6 +1457,10 @@ export const outfit = pgTable(
     check(
       'outfit_dismissed_reason_check',
       sql`${table.dismissedReason} is null or (${table.reaction} = 'declined' and ${table.dismissedReason} in (${sqlList(OUTFIT_SET_ASIDE_REASONS)}))`,
+    ),
+    check(
+      'outfit_set_aside_from_check',
+      sql`(${table.setAsideFrom} is not null) = (${table.dismissedReason} is not distinct from ${sqlList([SESSION_SET_ASIDE])}) and (${table.setAsideFrom} is null or ${table.setAsideFrom} in (${sqlList(SET_ASIDE_FROM)}))`,
     ),
   ],
 );

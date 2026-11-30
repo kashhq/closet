@@ -26,8 +26,11 @@
  *   undo       a done session                     state open, decided_at null
  *
  * Refused: set-aside with nothing waiting (Done finishes it), done with
- * something waiting (decide or set aside first), and any move from a state
- * that does not take it (a stale page, a double tap). So a session offers
+ * something waiting (decide or set aside first), an undo that would open a
+ * second session of its title (the agent started one since, as the
+ * refusal of a write into a past session tells it to) or pass
+ * MAX_OPEN_SESSIONS (ReopenBar), and any move from a state that does not
+ * take it (a stale page, a double tap). So a session offers
  * exactly one of Set aside and Done: Done means "I decided all of it", Set
  * aside "not this", which is what the agent reads apart (list_sessions).
  * What waits is sessionWaitingSql's: an open need, or an agent outfit the
@@ -73,13 +76,23 @@ export type SessionEvent = (typeof SESSION_EVENTS)[number];
 /** What a move does to the session's items. */
 export type SessionItems = 'set-aside' | 'restore' | 'none';
 
+/**
+ * Why a past session may not open again (reopenBarSql,
+ * src/web/wishlist/sessions.ts): another open session holds its title
+ * now (styling_session_owner_id_lower_title_unique allows one), or it
+ * holds something and MAX_OPEN_SESSIONS others that do are open.
+ */
+export type ReopenBar = 'title-open' | 'too-many';
+
 export type SessionRefusalReason =
   /** Set aside with nothing waiting: Done finishes it. */
   | 'nothing-waiting'
   /** Done with something waiting: decide or set aside what is open first. */
   | 'still-waiting'
   /** The state does not take the move (a stale page, a double tap). */
-  | 'not-allowed';
+  | 'not-allowed'
+  /** Undo of a session that may not open again. */
+  | ReopenBar;
 
 export type SessionTransition =
   | { ok: true; from: SessionState; to: SessionState; items: SessionItems }
@@ -89,12 +102,14 @@ const NOT_ALLOWED = { ok: false, reason: 'not-allowed' } as const;
 
 /**
  * The session's move on `event`, given whether anything of it waits on the
- * owner (sessionWaitingSql), or why it is refused.
+ * owner (sessionWaitingSql) and why it may not open again (null: it may),
+ * or why it is refused.
  */
 export function sessionTransition(
   state: SessionState,
   event: SessionEvent,
   waiting: boolean,
+  reopenBar: ReopenBar | null,
 ): SessionTransition {
   switch (event) {
     case 'set-aside':
@@ -109,6 +124,7 @@ export function sessionTransition(
         : { ok: true, from: state, to: 'done', items: 'none' };
     case 'undo':
       if (state === 'open') return NOT_ALLOWED;
+      if (reopenBar !== null) return { ok: false, reason: reopenBar };
       return {
         ok: true,
         from: state,

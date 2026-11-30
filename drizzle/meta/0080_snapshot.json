@@ -3551,6 +3551,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "set_aside_from": {
+          "name": "set_aside_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "origin": {
           "name": "origin",
           "type": "text",
@@ -3756,6 +3762,10 @@
         "outfit_dismissed_reason_check": {
           "name": "outfit_dismissed_reason_check",
           "value": "\"outfit\".\"dismissed_reason\" is null or (\"outfit\".\"reaction\" = 'declined' and \"outfit\".\"dismissed_reason\" in ('too_pricey', 'colour', 'style', 'already_have', 'not_now', 'session_set_aside'))"
+        },
+        "outfit_set_aside_from_check": {
+          "name": "outfit_set_aside_from_check",
+          "value": "(\"outfit\".\"set_aside_from\" is not null) = (\"outfit\".\"dismissed_reason\" is not distinct from 'session_set_aside') and (\"outfit\".\"set_aside_from\" is null or \"outfit\".\"set_aside_from\" in ('proposed', 'revise', 'loved'))"
         }
       },
       "isRLSEnabled": false

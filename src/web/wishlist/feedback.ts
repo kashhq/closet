@@ -16,7 +16,7 @@ import type {
 } from '../../wardrobe/suggestions';
 import { OWNER_LOCK_TIMEOUT_MS } from '../../db/owner-lock';
 import { privateColumns } from '../wardrobe/private-fields';
-import { ownersWord } from './decisions';
+import { ownersWord } from './owners-word';
 
 /**
  * What the owner decided about the agent's work since the agent last

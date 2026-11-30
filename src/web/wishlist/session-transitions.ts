@@ -4,6 +4,7 @@ import { optionGroup, outfit, stylingSession } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import { writeAll } from '../../db/write-all';
 import {
+  type ReopenBar,
   type SessionEvent,
   type SessionItems,
   type SessionRefusalReason,
@@ -34,7 +35,7 @@ import {
   suggestedProductsSql,
   subjectsReadSql,
 } from './decisions';
-import { sessionWaitingSql } from './sessions';
+import { reopenBarSql, sessionWaitingSql } from './sessions';
 
 /**
  * The one writer of a styling session's state after start_session
@@ -43,8 +44,8 @@ import { sessionWaitingSql } from './sessions';
  * (sessionTransition, src/wardrobe/styling-sessions.ts) and, for each item
  * it moves, by that item's own machine: a need through decideSuggestion
  * (`set-aside-group`, `undo-set-aside-group`), an outfit through
- * lookReactionTransition (decline `session_set_aside`, reconsider). No item
- * rule is restated here. Its own module: it joins decisions.ts' and
+ * lookReactionTransition (`set-aside`, `restore`). No item rule is restated
+ * here. Its own module: it joins decisions.ts' and
  * reactions.ts' pieces, and decisions.ts imports sessions.ts.
  */
 
@@ -68,6 +69,7 @@ export type TransitionOutcome =
 /** The session as transitionSession reads it. */
 interface SessionRow {
   state: SessionState;
+  reopenBar: ReopenBar | null;
 }
 
 /** The session's needs a move takes, as subjectsReadSql's relation. */
@@ -89,9 +91,11 @@ function outfitsOf(sessionId: number, which: SQL): SQL {
 /**
  * What each move takes: Set aside the session's waiting items (an open
  * need; an outfit agentOutfitWaiting holds), Undo exactly those its Set
- * aside wrote (`session_set_aside` at the session's decided_at: a need the
- * owner set aside on its own earlier, or the agent withdrew, keeps its own
- * reason and instant), Done nothing.
+ * aside wrote (a need `session_set_aside` at the session's decided_at: one
+ * the owner set aside on its own earlier, or the agent withdrew, keeps its
+ * own reason and instant; an outfit of the session declined
+ * `session_set_aside`, which only its Set aside writes and only its Undo,
+ * a repropose or the owner's own save clears), Done nothing.
  */
 function itemsOf(
   ownerId: number,
@@ -114,7 +118,7 @@ function itemsOf(
         ),
         outfits: outfitsOf(
           sessionId,
-          sql`${outfit.reaction} = 'declined' and ${outfit.dismissedReason} = ${SESSION_SET_ASIDE} and ${outfit.reactedAt} = ${decidedAt}`,
+          sql`${outfit.dismissedReason} = ${SESSION_SET_ASIDE}`,
         ),
       };
     case 'done':
@@ -135,8 +139,8 @@ const NEED_DECISION = {
 } as const satisfies Record<ItemMove, SuggestionDecision['kind']>;
 
 const OUTFIT_REACTION = {
-  'set-aside': { event: 'decline', reason: SESSION_SET_ASIDE, note: null },
-  restore: { event: 'reconsider' },
+  'set-aside': { event: 'set-aside' },
+  restore: { event: 'restore' },
 } as const satisfies Record<ItemMove, OutfitReaction>;
 
 /** What a restore may meet: the need's name or a link came round since. */
@@ -199,10 +203,16 @@ function judgeItems(
  * anything of it waits (sessionWaitingSql), the needs and outfits the move
  * takes (the outfits locked, as reactToOutfit) and, for an Undo, what the
  * needs could clash with; one statement writes the session, the needs and
- * the outfits. So three statements for any count. The session's decided_at,
- * its needs' decided_at and its outfits' reacted_at are all the
- * transaction's now(): one instant, which is how its Undo finds exactly
- * them. Picks are never written: a need set aside hides its open picks.
+ * the outfits. So three statements for any count. An Undo the session's
+ * title or the open-session cap bars (reopenBarSql, read with the session
+ * behind the owner lock, which start_session holds too) is a refusal,
+ * never the open-title index's violation. The session's decided_at and its
+ * needs' are the transaction's now(): one instant, which is how its Undo
+ * finds exactly them. Its outfits keep their owner's note and reacted_at
+ * and remember their reaction (set_aside_from), so the Undo puts back
+ * exactly what the Set aside took and neither reads as the owner's word in
+ * the feedback. Picks are never written: a need set aside hides its open
+ * picks.
  */
 export function transitionSession(
   db: Queryable,
@@ -215,7 +225,10 @@ export function transitionSession(
   return ownerTransaction(db, ownerId, 'transitionSession', async (tx) => {
     const read = await selectScalars(tx, {
       session: sql<SessionRow | null>`(
-        select json_build_object('state', ${stylingSession.state})
+        select json_build_object(
+          'state', ${stylingSession.state},
+          'reopenBar', ${reopenBarSql(ownerId, sql`${stylingSession.id}`)}
+        )
         from ${stylingSession}
         where ${and(eq(stylingSession.id, sessionId), eq(stylingSession.ownerId, ownerId))}
       )`,
@@ -225,7 +238,12 @@ export function transitionSession(
       outfits: reactionRowsSql(ownerId, items.outfits),
     });
     if (!read.session) return { ok: false, reason: 'not-found' };
-    const move = sessionTransition(read.session.state, event, read.waiting);
+    const move = sessionTransition(
+      read.session.state,
+      event,
+      read.waiting,
+      read.session.reopenBar,
+    );
     if (!move.ok) return move;
 
     const { judged, reacted, kept } =

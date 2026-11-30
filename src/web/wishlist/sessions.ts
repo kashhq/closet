@@ -11,6 +11,7 @@ import {
 import {
   EMPTY_SESSION_TTL_MS,
   MAX_OPEN_SESSIONS,
+  type ReopenBar,
   SESSIONS_PAGE_SIZE,
   type SessionState,
 } from '../../wardrobe/styling-sessions';
@@ -23,6 +24,7 @@ import {
   type AgentViewer,
   OWNER_READS,
 } from '../write-origin';
+import { ownersWord } from './owners-word';
 
 /**
  * Styling sessions' writers and reads (#1359; docs/plans/2026-11-30-
@@ -75,6 +77,34 @@ function heldOpenSessions(ownerId: number, except?: SQL): SQL<number> {
     where held.owner_id = ${ownerId} and held.state = 'open'
       ${except === undefined ? sql`` : sql`and held.id <> ${except}`}
       and ${sessionHolds(sql`held.id`)}
+  )`;
+}
+
+/**
+ * Why the owner's past session `sessionId` may not open again (an Undo,
+ * transitionSession), or null: another open session has its title (the
+ * open-title unique index's rule, so the Undo is a 409, never its
+ * violation), or it holds something and MAX_OPEN_SESSIONS others that do
+ * are open (start_session's cap). Read after the owner lock, which every
+ * session writer holds, so no start races the Undo's write.
+ */
+export function reopenBarSql(
+  ownerId: number,
+  sessionId: SQL,
+): SQL<ReopenBar | null> {
+  return sql<ReopenBar | null>`(
+    select case
+      when exists (
+        select 1 from ${stylingSession} as twin
+        where twin.owner_id = ${ownerId} and twin.state = 'open'
+          and twin.id <> reopened.id and lower(twin.title) = lower(reopened.title)
+      ) then 'title-open'
+      when ${sessionHolds(sql`reopened.id`)}
+        and ${heldOpenSessions(ownerId, sql`reopened.id`)} >= ${MAX_OPEN_SESSIONS}
+        then 'too-many'
+    end
+    from ${stylingSession} as reopened
+    where reopened.id = ${sessionId}
   )`;
 }
 
@@ -372,8 +402,9 @@ export interface SessionCounts {
   outfitsWaiting: number;
   /**
    * What the owner settled: needs chosen, bought or set aside (ready to buy
-   * among them; not one the agent withdrew), and outfits saved, loved or
-   * declined.
+   * among them), and outfits saved, loved or declined. Never what the agent
+   * withdrew or the session's Set aside took (ownersWord): that is the
+   * session's state, not a decision of each.
    */
   decided: number;
 }
@@ -431,10 +462,11 @@ function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
         select count(*)::int from ${outfit}
         where ${outfit.sessionId} = ${sessionId} and ${agentOutfitWaiting()}
       ),
-      'decided', ${needs(sql`${optionGroup.status} <> 'open' and ${optionGroup.dismissedReason} is distinct from 'withdrawn'`)}
+      'decided', ${needs(sql`${optionGroup.status} <> 'open' and ${ownersWord(optionGroup.dismissedReason)}`)}
         + (
           select count(*)::int from ${outfit}
           where ${outfit.sessionId} = ${sessionId} and not ${agentOutfitWaiting()}
+            and ${ownersWord(outfit.dismissedReason)}
         )
     )
   )`;

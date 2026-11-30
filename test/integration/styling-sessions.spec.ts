@@ -6,6 +6,7 @@ import {
   outfit,
   stylingSession,
 } from '../../src/db/schema';
+import { MAX_OPEN_SESSIONS } from '../../src/wardrobe/styling-sessions';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import {
   decide,
@@ -14,6 +15,7 @@ import {
 } from '../../src/web/wishlist/decisions';
 import { createGarment, createWishlistItem } from './garments';
 import {
+  asFixture,
   createTestApp,
   recordQueries,
   type TestApp,
@@ -26,8 +28,9 @@ import { mintToken, tool } from './mcp';
  * 2026-11-30-styling-sessions.md sections 2.2, 2.5 and 6.3), through the
  * owner's page routes: what each move takes and refuses, the one instant
  * its items share and the Undo that finds exactly them, the statement count
- * that never grows with them, and the readers that hear no "never again" in
- * a Set aside. Also Returned's reopen and a need of its name since (#1367's
+ * that never grows with them, the outfits it restores exactly as they were,
+ * the Undo its title or the open-session cap bars, and the readers that hear
+ * no "never again" (nor a decision) in a Set aside. Also Returned's reopen and a need of its name since (#1367's
  * carry-over). The machine's every edge is styling-sessions.spec.ts'; the
  * API twins' counts api-statements.spec.ts', its refusals the matrix's.
  * Each test has an account of its own.
@@ -133,6 +136,8 @@ describe('styling sessions: the owner’s moves', () => {
         .select({
           reaction: outfit.reaction,
           reason: outfit.dismissedReason,
+          ownerNote: outfit.ownerNote,
+          setAsideFrom: outfit.setAsideFrom,
           reactedAt: outfit.reactedAt,
           sessionId: outfit.sessionId,
         })
@@ -140,7 +145,15 @@ describe('styling sessions: the owner’s moves', () => {
         .where(eq(outfit.id, id))
     )[0];
 
-  it('Set aside takes every waiting item at one instant in a constant count of statements; Undo restores exactly those', async () => {
+  /** The session's counts as list_sessions reports them. */
+  const countsOf = async (agent: Agent, id: number) =>
+    (
+      await agent.call<{
+        sessions: { id: number; counts: { decided: number } }[];
+      }>('list_sessions', {})
+    ).sessions.find((session) => session.id === id)?.counts;
+
+  it('Set aside takes every waiting item at one instant in a constant count of statements; Undo restores exactly those, as they were', async () => {
     const agent = await agentAccount();
     // A session of one need: the count to match.
     const small = await agent.start('One need');
@@ -173,6 +186,32 @@ describe('styling sessions: the owner’s moves', () => {
     });
     const declinedOutfit = await agent.outfit(work, [other, agent.jeans]);
     await agent.post(`/outfits/${declinedOutfit}/dismiss`, { reason: 'style' });
+    // Sent back with the owner's note, and loved with a piece to buy: both
+    // still wait, and the Undo must give back the note and the love.
+    const boots = await createGarment(t, {
+      name: 'Boots',
+      category: 'footwear',
+      cookie: agent.cookie,
+    });
+    const revised = await agent.outfit(work, [agent.tee, boots]);
+    const loved = await agent.outfit(work, [other, boots]);
+    const reactedAt = new Date('2026-11-29T10:00:00Z');
+    await asFixture(t.db, async (tx) => {
+      await tx
+        .update(outfit)
+        .set({ reaction: 'revise', ownerNote: 'Warmer, please', reactedAt })
+        .where(eq(outfit.id, revised));
+      await tx
+        .update(outfit)
+        .set({ reaction: 'loved', reactedAt })
+        .where(eq(outfit.id, loved));
+      await tx
+        .update(garment)
+        .set({ status: 'wishlist' })
+        .where(eq(garment.id, boots));
+    });
+    const waiting = [waitingOutfit, revised, loved];
+    const asProposed = await Promise.all(waiting.map(outfitOf));
     const [before] = await needsOf([ownAside]);
 
     // Something waits: Done is refused, Set aside answers the toast.
@@ -211,12 +250,20 @@ describe('styling sessions: the owner’s moves', () => {
         decidedAt: expect.any(Date),
       },
     ]);
-    expect(await outfitOf(waitingOutfit)).toMatchObject({
-      reaction: 'declined',
-      reason: 'session_set_aside',
-      reactedAt: at,
-    });
+    // Declined, each remembering where it was; its note and reacted_at
+    // untouched (no owner's word: the feedback's "since" never moves).
+    expect(await Promise.all(waiting.map(outfitOf))).toEqual(
+      asProposed.map((row) => ({
+        ...row,
+        reaction: 'declined',
+        reason: 'session_set_aside',
+        setAsideFrom: row.reaction,
+      })),
+    );
     expect(await outfitOf(declinedOutfit)).toMatchObject({ reason: 'style' });
+    // Decided is the owner's word alone: their not_now and style, never
+    // the withdrawal or what the session's Set aside took.
+    expect(await countsOf(agent, work)).toMatchObject({ decided: 2 });
     // Its pick is never written: hidden with its need.
     const [pickRow] = await t.db
       .select({ dismissedAt: garment.dismissedAt })
@@ -228,7 +275,7 @@ describe('styling sessions: the owner’s moves', () => {
         expect.objectContaining({
           sessionId: work,
           needs: 2,
-          outfits: 1,
+          outfits: 3,
           surface: 'page',
         }),
       ]),
@@ -264,11 +311,46 @@ describe('styling sessions: the owner’s moves', () => {
       ['dismissed', 'not_now'],
       ['dismissed', 'withdrawn'],
     ]);
-    expect(await outfitOf(waitingOutfit)).toMatchObject({
-      reaction: 'proposed',
-      reason: null,
-    });
+    expect(await Promise.all(waiting.map(outfitOf))).toEqual(asProposed);
     expect(await outfitOf(declinedOutfit)).toMatchObject({ reason: 'style' });
+    // Neither move reads as an owner's reaction.
+    const feedback = await agent.call<{ outfits: { outfitId: number }[] }>(
+      'get_suggestion_feedback',
+      { all: true },
+    );
+    // The owner's own words stand (their Not for me; the fixture's Change
+    // this and Love); the proposal restored untouched is not one.
+    expect(
+      feedback.outfits.map((row) => row.outfitId).sort((a, b) => a - b),
+    ).toEqual([declinedOutfit, revised, loved].sort((a, b) => a - b));
+  });
+
+  it('Undo refuses with a 409 while another open session has the title, or the open sessions are at the cap', async () => {
+    const agent = await agentAccount();
+    const office = await agent.start('Office');
+    await agent.need(office, 'A belt');
+    const shoes = await agent.start('Shoes');
+    await agent.need(shoes, 'Loafers');
+    for (const id of [office, shoes]) {
+      expect((await move(agent, id, 'set-aside')).statusCode).toBe(303);
+    }
+    // The agent starts the title afresh, as a write's refusal tells it to.
+    await agent.need(await agent.start('office'), 'A tie');
+
+    const titled = await move(agent, office, 'undo');
+    expect(titled.statusCode).toBe(409);
+    expect(titled.body).toContain('Another open session has this title now');
+    for (let n = 1; n < MAX_OPEN_SESSIONS; n++) {
+      await agent.need(await agent.start(`Work ${n}`), `Need ${n}`);
+    }
+    const capped = await move(agent, shoes, 'undo');
+    expect(capped.statusCode).toBe(409);
+    expect(capped.body).toContain(
+      `You have ${MAX_OPEN_SESSIONS} sessions open`,
+    );
+    for (const id of [office, shoes]) {
+      expect((await sessionRow(id)).state).toBe('set_aside');
+    }
   });
 
   it('Done only once nothing waits, Set aside only while something does; a choice not bought does not wait', async () => {
@@ -322,6 +404,8 @@ describe('styling sessions: the owner’s moves', () => {
     expect(await outfitOf(look)).toEqual({
       reaction: 'proposed',
       reason: null,
+      ownerNote: null,
+      setAsideFrom: null,
       reactedAt: null,
       sessionId: second,
     });

@@ -412,6 +412,8 @@
       "done": "The owner finished this session: start a new session for new work",
       "nothingWaiting": "Nothing in this session waits on you: Done finishes it",
       "stillWaiting": "Decide or set aside what is still open first",
+      "titleOpen": "Another open session has this title now: finish or set that one aside first",
+      "reopenTooMany": "You have {max} sessions open: finish or set one aside first",
       "otherNeed": "Need {id} is in the session \"{title}\" (id {sessionId}): pass that sessionId, or create the need in this session."
     },
     "form": {

@@ -16,6 +16,8 @@
  *   decline      proposed, revise, loved    declined   written (optional)
  *   repropose    revise, loved              proposed   kept
  *   reconsider   declined                   proposed   cleared
+ *   set-aside    proposed, revise, loved    declined   kept
+ *   restore      declined, set aside        its from   kept
  *
  * - proposed: the agent wrote it (proposed, or changed it) and the owner
  *   has not reacted.
@@ -32,6 +34,12 @@
  * - repropose: the agent's update of a look sent back or loved. An agent
  *   editing its own still-proposed look is a content edit, not a move;
  *   anything the agent would do to a declined look is refused.
+ * - set-aside, restore: a styling session's Set aside and its Undo (#1359),
+ *   "not this batch", never the owner's word on the look. Set aside keeps
+ *   where the look was (outfit.set_aside_from) and its note, so restore
+ *   puts back exactly that: a look sent back keeps its "Change this" note,
+ *   one loved with pieces to buy stays loved. Restore takes only a look a
+ *   Set aside declined (its `setAsideFrom`), never one the owner did.
  *
  * Refused on purpose: every self-move (events name the move, so a stale
  * page or a double tap cannot apply one twice).
@@ -51,14 +59,23 @@ export const LOOK_REACTION_EVENTS = [
   'decline',
   'repropose',
   'reconsider',
+  'set-aside',
+  'restore',
 ] as const;
 export type LookReactionEvent = (typeof LOOK_REACTION_EVENTS)[number];
 
 /** What a move does to the owner's note. */
 export type LookNoteEffect = 'write' | 'keep' | 'clear';
 
+/**
+ * Where a session's Set aside finds a look, and its Undo returns it
+ * (outfit_set_aside_from_check): set-aside's sources.
+ */
+export const SET_ASIDE_FROM = ['proposed', 'revise', 'loved'] as const;
+export type SetAsideFrom = (typeof SET_ASIDE_FROM)[number];
+
 const EDGES: Record<
-  LookReactionEvent,
+  Exclude<LookReactionEvent, 'restore'>,
   { from: readonly LookReaction[]; to: LookReaction; note: LookNoteEffect }
 > = {
   love: { from: ['proposed', 'revise'], to: 'loved', note: 'clear' },
@@ -71,6 +88,7 @@ const EDGES: Record<
   // The note stays, so the owner reacting to the revision sees what they asked.
   repropose: { from: ['revise', 'loved'], to: 'proposed', note: 'keep' },
   reconsider: { from: ['declined'], to: 'proposed', note: 'clear' },
+  'set-aside': { from: SET_ASIDE_FROM, to: 'declined', note: 'keep' },
 };
 
 export type LookReactionTransition =
@@ -78,11 +96,21 @@ export type LookReactionTransition =
   /** The reaction does not take the event; `reaction` is where it stays. */
   | { ok: false; reaction: LookReaction };
 
-/** The reaction after `event`, or a refusal. */
+/**
+ * The reaction after `event`, or a refusal. `setAsideFrom` is the look's
+ * outfit.set_aside_from: where restore returns it, null when no session's
+ * Set aside declined it (restore refused).
+ */
 export function lookReactionTransition(
   reaction: LookReaction,
   event: LookReactionEvent,
+  setAsideFrom: SetAsideFrom | null = null,
 ): LookReactionTransition {
+  if (event === 'restore') {
+    return reaction === 'declined' && setAsideFrom !== null
+      ? { ok: true, from: reaction, to: setAsideFrom, note: 'keep' }
+      : { ok: false, reaction };
+  }
   const edge = EDGES[event];
   return edge.from.includes(reaction)
     ? { ok: true, from: reaction, to: edge.to, note: edge.note }

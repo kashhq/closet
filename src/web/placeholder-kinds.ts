@@ -61,6 +61,7 @@ export const PLACEHOLDER_KINDS = {
   'refusal.need.productSetAside': { id: 'data', reason: 'data' },
   'refusal.need.productSuggested': { id: 'data' },
   'refusal.session.tooMany': { max: 'data' },
+  'refusal.session.reopenTooMany': { max: 'data' },
   'refusal.session.otherNeed': { id: 'data', title: 'data', sessionId: 'data' },
   'refusal.form.reminderTime': { kind: 'data' },
   'refusal.form.fieldErrors': { field: 'data', errors: 'copy' },

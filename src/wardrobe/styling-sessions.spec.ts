@@ -63,8 +63,8 @@ describe('sessionTransition', () => {
     for (const event of SESSION_EVENTS) {
       it(`${event} from ${state}`, () => {
         const [waiting, idle] = EXPECTED[state][event];
-        expect(sessionTransition(state, event, true)).toEqual(waiting);
-        expect(sessionTransition(state, event, false)).toEqual(idle);
+        expect(sessionTransition(state, event, true, null)).toEqual(waiting);
+        expect(sessionTransition(state, event, false, null)).toEqual(idle);
       });
     }
   }
@@ -72,9 +72,27 @@ describe('sessionTransition', () => {
   it('offers exactly one of Set aside and Done on an open session', () => {
     for (const waiting of [true, false]) {
       const offered = (['set-aside', 'done'] as const).filter(
-        (event) => sessionTransition('open', event, waiting).ok,
+        (event) => sessionTransition('open', event, waiting, null).ok,
       );
       expect(offered).toHaveLength(1);
+    }
+  });
+
+  it('refuses an undo that may not open the session again, and only an undo', () => {
+    for (const bar of ['title-open', 'too-many'] as const) {
+      for (const state of ['set_aside', 'done'] as const) {
+        expect(sessionTransition(state, 'undo', false, bar)).toEqual({
+          ok: false,
+          reason: bar,
+        });
+      }
+      expect(sessionTransition('open', 'undo', false, bar)).toEqual({
+        ok: false,
+        reason: 'not-allowed',
+      });
+      expect(sessionTransition('open', 'done', false, bar)).toMatchObject({
+        ok: true,
+      });
     }
   });
 });

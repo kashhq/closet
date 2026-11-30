@@ -171,7 +171,8 @@ const SESSION_OPS = {
  * The owner's Set aside, Done or Undo of a session of the wardrobe
  * `ownerId` names (transitionSession): a grantee is a 403; an unseen
  * wardrobe, or a session not the owner's, the session's 404; a move its
- * state does not take a 409 saying why. Logged without the title or brief
+ * state does not take, or an Undo another open session's title or the
+ * open-session cap bars, a 409 saying why. Logged without the title or brief
  * (the agent's text).
  */
 export async function decideSession(
@@ -212,6 +213,16 @@ export async function decideSession(
         });
       case 'not-allowed':
         throw new HttpError(409, t('agent.STALE'), { logDetail });
+      case 'title-open':
+        throw new HttpError(409, t('refusal.session.titleOpen'), {
+          logDetail,
+        });
+      case 'too-many':
+        throw new HttpError(
+          409,
+          t('refusal.session.reopenTooMany', { max: MAX_OPEN_SESSIONS }),
+          { logDetail },
+        );
     }
   }
   logOp(logger, actor, SESSION_OPS[event], {
