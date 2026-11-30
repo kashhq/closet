@@ -7,7 +7,7 @@ Self-hosted digital wardrobe for the household: catalog garments (photo with bac
 ## Stack
 
 Conventions: `backend.md`, `frontend.md`, `frontend-pwa.md`, `frontend-htmx.md` (hypermedia principles only; the Jinja2/FastAPI parts do not apply)
-Capabilities: pwa, push, scheduled-jobs
+Capabilities: pwa, push, scheduled-jobs, mcp, mcp-oauth, agent-requests
 
 - **Runtime**: Node 22 (`.nvmrc`), TypeScript, plain **Fastify 5** (no framework on top), built by `tsc` to `dist/`.
 - **Image**: runs as `node` (uid/gid 1000), never root; it writes only `DATA_PATH` and `MODELS_PATH`, host mounts that must be writable by uid 1000 (`docs/operations.md#permissions`). A new runtime write path gets a `chown` in the Dockerfile and a row there.
