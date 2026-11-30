@@ -45,6 +45,13 @@ describe('agent access tokens', () => {
     expect(res.body).toContain('href="/auth/tokens"');
   });
 
+  it('offers no app address to add with OAuth off', async () => {
+    const res = await page();
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('action="/auth/tokens"');
+    expect(res.body).not.toContain('id="connect-app"');
+  });
+
   it('shows a new token once, with the command that connects Claude Code', async () => {
     t.logs.clear();
     const res = await t.inject({

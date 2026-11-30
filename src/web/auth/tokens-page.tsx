@@ -21,7 +21,9 @@ import {
  * for the MCP endpoint. A new token is shown once, in the answer to the
  * create form (a native post, never cached), with the command that connects
  * Claude Code; the list shows each token's name, prefix and scope (#701:
- * chosen in the form, read-only unless ticked, never changed after). The
+ * chosen in the form, read-only unless ticked, never changed after). With
+ * OAuth on, "Connect an app" gives the public address an app that signs in
+ * adds (#1356); its grant then joins the list. The
  * redesign moves this into a Profile section (docs/plans/2026-09-26-redesign.md).
  */
 
@@ -44,6 +46,11 @@ export interface TokensPageProps {
   notice?: TokenNotice;
   /** A refused create: the name and scope as chosen and the password's message (never the password). */
   form?: { name: string; scope: TokenScope; passwordError?: string };
+  /**
+   * MCP_PUBLIC_URL, the address an app that signs in (OAuth) adds; absent
+   * with OAuth off. A static token's command keeps SITE_URL's /mcp.
+   */
+  oauthMcpUrl?: string;
 }
 
 /** The MCP endpoint on the canonical name (SITE_URL), for the connect command. */
@@ -100,6 +107,22 @@ function ScopeFields({ scope }: { scope?: TokenScope }) {
   );
 }
 
+/** Each value the page hands over, with the same Copy button. */
+function Copyable(props: { value: string; size: 'xs' | 'sm'; name: string }) {
+  return <CopyableText {...props} label={t('agentAccess.COPY')} />;
+}
+
+/** OAuth's way in (#1356): the address to add, and what happens next. */
+function ConnectApp({ url }: { url: string }) {
+  return (
+    <Card variant="content" class="mb-6" bodyClass="gap-2" id="connect-app">
+      <h2 class="card-title text-lg">{t('agentAccess.CONNECT_APP')}</h2>
+      <Copyable value={url} size="sm" name={t('agentAccess.MCP_ADDRESS')} />
+      <p class="text-sm text-muted">{t('agentAccess.CONNECT_APP_HOW')}</p>
+    </Card>
+  );
+}
+
 function TokenAlert({ notice }: { notice: TokenNotice }) {
   if (notice === 'revoked' || notice === 'revoke-gone') {
     return (
@@ -142,7 +165,7 @@ export function TokensPage(props: TokensPageProps) {
       formPage
       body={{}}
     >
-      <p class="text-sm text-base-content/70 mb-6">{t('agentAccess.INTRO')}</p>
+      <p class="text-sm text-muted mb-6">{t('agentAccess.INTRO')}</p>
 
       {props.notice && <TokenAlert notice={props.notice} />}
 
@@ -150,21 +173,21 @@ export function TokensPage(props: TokensPageProps) {
         <Card variant="content" class="mb-6" bodyClass="gap-3" id="new-token">
           <h2 class="card-title text-lg">{created.name}</h2>
           <p class="text-sm text-warning">{t('agentAccess.SHOWN_ONCE')}</p>
-          <CopyableText
+          <Copyable
             value={created.token}
             size="sm"
             name={t('agentAccess.TOKEN')}
-            label={t('agentAccess.COPY')}
           />
           <p class="text-sm">{t('agentAccess.CONNECT')}</p>
-          <CopyableText
+          <Copyable
             value={connectCommand(ctx.siteUrl, created.token)}
             size="xs"
             name={t('agentAccess.CONNECT_COMMAND')}
-            label={t('agentAccess.COPY')}
           />
         </Card>
       )}
+
+      {props.oauthMcpUrl && <ConnectApp url={props.oauthMcpUrl} />}
 
       <Card variant="content" class="mb-6" bodyClass="">
         <h2 class="card-title text-lg">{t('agentAccess.NEW')}</h2>

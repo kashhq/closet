@@ -34,6 +34,7 @@ import {
   TEST_PASSWORD,
   type TestApp,
   uniqueClient,
+  unescapeHtml,
   userIdOf,
 } from './harness';
 import { backendPid, interleave, waitForBlockedOn } from './interleave';
@@ -1013,6 +1014,29 @@ describe('OAuth token endpoint', () => {
     ).toBeGreaterThanOrEqual(1);
     expect(await familyOf(doomedNext.access_token)).toEqual([]);
     expect(await familyOf(kept.access_token)).toHaveLength(1);
+  });
+
+  it('gives Agent Access the public MCP address to add, the static command still on SITE_URL', async () => {
+    const res = await t.inject({
+      method: 'GET',
+      url: '/auth/tokens',
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('id="connect-app"');
+    expect(res.body).toContain(`value="${RESOURCE}"`);
+    const created = await t.inject({
+      method: 'POST',
+      url: '/auth/tokens',
+      headers: { cookie },
+      payload: { name: 'Laptop', currentPassword: TEST_PASSWORD },
+    });
+    const token = /closet_[\w-]{43}/.exec(created.body)?.[0];
+    if (!token) throw new Error('no token on the page');
+    secrets.push(token);
+    expect(unescapeHtml(created.body)).toContain(
+      `closet ${SITE_URL}/mcp --header`,
+    );
   });
 
   it('logs no code, token, verifier or challenge, in any line of this spec', async () => {
