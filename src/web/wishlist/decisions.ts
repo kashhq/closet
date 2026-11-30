@@ -26,19 +26,18 @@ import {
   type UndoClashes,
 } from '../../wardrobe/suggestions';
 import type { GarmentStatus } from '../../wardrobe/status';
-import type { SessionState } from '../../wardrobe/styling-sessions';
 import { ownerTransaction } from '../auth/queries';
 import { onWishlist, setGarmentStatus, wanted } from '../wardrobe/status';
 import {
   judgePickSession,
-  NAMED_SESSION_STATE,
+  NAMED_SESSION_COLUMNS,
+  namedSessionSql,
+  type NamedSessionRow,
   pickSessionScalars,
   type PickSessionRefusal,
   type SessionRefusal,
-  sessionReady,
   sessionRefused,
-  SESSION_TARGET_ID,
-  sessionTargetSql,
+  SESSION_WRITABLE,
 } from './sessions';
 
 /**
@@ -458,7 +457,7 @@ export interface SuggestionRoom {
   group: 'missing' | 'closed' | 'full' | 'room';
   /** The product the link would repeat, if any. */
   same: SuggestedProduct | undefined;
-  /** The session the agent named refused (judgePickSession), if any. */
+  /** The session the agent named refused (judgePickSession), if it is. */
   session: PickSessionRefusal | null;
 }
 
@@ -474,16 +473,16 @@ function groupRoom(
 /**
  * markSuggestedProduct's rules read ahead, for suggest_garment (#337) to
  * refuse before it spends a link import: the group's state and room, the
- * product `url` would repeat, and the session the agent named, if any.
- * One statement, no lock: the writer judges again under the owner lock as
- * it marks.
+ * product `url` would repeat, and the session the agent named. One
+ * statement, no lock: the writer judges again under the owner lock as it
+ * marks.
  */
 export async function suggestionRoom(
   db: Queryable,
   ownerId: number,
   groupId: number,
   url: string,
-  sessionId: number | null = null,
+  sessionId: number,
 ): Promise<SuggestionRoom> {
   const read = await selectScalars(db, {
     status: sql<OptionGroupStatus | null>`(select ${optionGroup.status} from ${optionGroup} where ${and(
@@ -503,19 +502,21 @@ export async function suggestionRoom(
 
 /**
  * The agent's product marked as its suggestion (suggest_garment, #337):
- * under the owner lock, the session the agent named (if any) and the
- * never-again rule judged on the rows as they are now (another call's mark
- * of the same link committed before this one took the lock), in one
- * statement, then markSuggestion, which joins the lock. The new garment is
- * neither suggested nor set aside yet, so it never matches itself.
+ * under the owner lock, the session the agent named and the never-again
+ * rule judged on the rows as they are now (another call's mark of the same
+ * link committed before this one took the lock), in one statement, then
+ * markSuggestion, which joins the lock. The new garment is neither
+ * suggested nor set aside yet, so it never matches itself. Always into a
+ * need (PickProvenance): a lone suggestion is legacy only (the plan's
+ * decision 12.1), and a pick's session is its need's.
  */
 export function markSuggestedProduct(
   db: Queryable,
   ownerId: number,
   garmentId: number,
-  provenance: Provenance,
+  provenance: PickProvenance,
   url: string,
-  sessionId: number | null = null,
+  sessionId: number,
 ): Promise<
   | 'marked'
   | 'refused'
@@ -526,7 +527,7 @@ export function markSuggestedProduct(
   return ownerTransaction(db, ownerId, 'markSuggestedProduct', async (tx) => {
     const read = await selectScalars(tx, {
       products: suggestedProductsSql(ownerId),
-      ...pickSessionScalars(ownerId, provenance.groupId ?? -1, sessionId),
+      ...pickSessionScalars(ownerId, provenance.groupId, sessionId),
     });
     const refused = judgePickSession(sessionId, read);
     if (refused) return refused;
@@ -543,6 +544,9 @@ export interface Provenance {
   note: string | null;
   rank: number | null;
 }
+
+/** The agent's new pick's provenance: always into a need (markSuggestedProduct). */
+export type PickProvenance = Provenance & { groupId: number };
 
 /**
  * The one writer of a suggestion's provenance after drizzle/0040: marks
@@ -615,11 +619,10 @@ export interface NeedInput {
   /** The agent's token (null as Provenance's: a need with no agent to name). */
   tokenId: number | null;
   /**
-   * The styling session it belongs to (#1359), which must be the owner's and
-   * open; absent or null, the A1 bridge's (sessionTargetSql). Required from
-   * the plan's PR A2.
+   * The styling session it belongs to (#1359): the owner's, open, and with
+   * room under the cap if this is its first row (namedSessionSql).
    */
-  sessionId?: number | null;
+  sessionId: number;
 }
 
 export type CreateGroupOutcome =
@@ -703,41 +706,40 @@ function sameNameRefusal(row: SameNameRow): NameRefusal {
 /**
  * The one writer of a new option group: the owner's open need, its
  * provenance the agent's token, refused by the name guard
- * (sameNameNeedSql) and, when the agent named a session, by that session
- * (not the owner's, or not open: judged first). Under the owner lock, so
- * two calls with one name make one need; the lookup and the insert are
- * one statement. Its session is the named one, else the A1 bridge's
- * (sessionTargetSql).
+ * (sameNameNeedSql) and by its session (not the owner's, not open, or
+ * full at its first row: namedSessionSql, judged first). Under the owner
+ * lock, so two calls with one name make one need; the lookup and the
+ * insert are one statement.
  */
 export function createOptionGroup(
   db: Queryable,
   ownerId: number,
   need: NeedInput,
 ): Promise<CreateGroupOutcome> {
-  const sessionId = need.sessionId ?? null;
   return ownerTransaction(db, ownerId, 'createOptionGroup', async (tx) => {
-    const { rows } = await tx.execute<{
-      createdId: number | null;
-      sameId: number | null;
-      status: OptionGroupStatus | null;
-      dismissedReason: DismissReason | null;
-      sessionState: SessionState | null;
-    }>(sql`
+    const { rows } = await tx.execute<
+      {
+        createdId: number | null;
+        sameId: number | null;
+        status: OptionGroupStatus | null;
+        dismissedReason: DismissReason | null;
+      } & NamedSessionRow
+    >(sql`
       with same as (${sameNameNeedSql(ownerId, need.name)}),
-      ${sessionTargetSql(ownerId, need.tokenId, sessionId, sql`not exists (select from same)`)},
+      ${namedSessionSql(ownerId, need.sessionId)},
       created as (
         insert into ${optionGroup} (owner_id, name, budget, note, suggested_by_token_id, session_id)
         select ${ownerId}::int, ${need.name}::text, ${need.budget}::numeric,
-          ${need.note}::text, ${need.tokenId}::int, ${SESSION_TARGET_ID}
-        where not exists (select from same) and ${sessionReady(sessionId)}
+          ${need.note}::text, ${need.tokenId}::int, ${need.sessionId}::int
+        where not exists (select from same) and ${SESSION_WRITABLE}
         returning id
       )
       select (select id from created) as "createdId", same.id as "sameId",
         same.status, same.dismissed_reason as "dismissedReason",
-        ${NAMED_SESSION_STATE} as "sessionState"
+        ${NAMED_SESSION_COLUMNS}
       from (values (1)) as one left join same on true`);
     const [row] = rows;
-    const refused = sessionRefused(sessionId, row.sessionState);
+    const refused = sessionRefused(row);
     if (refused) return refused;
     if (row.createdId !== null) return { ok: true, id: row.createdId };
     return sameNameRefusal({

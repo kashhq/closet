@@ -47,6 +47,8 @@ export interface AgentPiece {
 /** An agent outfit as its card shows it. */
 export interface AgentOutfit {
   id: number;
+  /** Its styling session (#1359); null only for a row an image rolled back past 0079 wrote. */
+  sessionId: number | null;
   name: string | null;
   note: string | null;
   reaction: LookReaction;
@@ -79,12 +81,17 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
 /**
  * The owner's agent outfits not theirs yet (awaiting them, or set aside),
  * newest proposal first, as one scalar subquery for savedContext's
- * statement. Raw SQL, so `outfit` renders qualified (references.ts).
+ * statement; with `sessionId`, only that session's (list_suggestions'
+ * scope). Raw SQL, so `outfit` renders qualified (references.ts).
  */
-export function agentOutfitsSql(ownerId: number): SQL<AgentOutfit[]> {
+export function agentOutfitsSql(
+  ownerId: number,
+  sessionId?: number,
+): SQL<AgentOutfit[]> {
   return sql<AgentOutfit[]>`(
     select coalesce(json_agg(json_build_object(
       'id', ${outfit.id},
+      'sessionId', ${outfit.sessionId},
       'name', ${outfit.name},
       'note', ${outfit.proposalNote},
       'reaction', ${outfit.reaction},
@@ -94,7 +101,11 @@ export function agentOutfitsSql(ownerId: number): SQL<AgentOutfit[]> {
       'pieces', ${agentPiecesSql()}
     ) order by ${outfit.proposedAt} desc, ${outfit.id} desc), '[]')
     from ${outfit}
-    where ${and(eq(outfit.ownerId, ownerId), agentOutfit())}
+    where ${and(
+      eq(outfit.ownerId, ownerId),
+      agentOutfit(),
+      sessionId === undefined ? undefined : eq(outfit.sessionId, sessionId),
+    )}
   )`;
 }
 

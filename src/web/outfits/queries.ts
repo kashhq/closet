@@ -29,7 +29,6 @@ import type { LookReaction } from '../../wardrobe/look-reaction';
 import type { GarmentStatus } from '../../wardrobe/status';
 import type { OutfitDismissReason } from '../../wardrobe/suggestions';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
-import type { SessionState } from '../../wardrobe/styling-sessions';
 import { ownerTransaction } from '../auth/queries';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
@@ -48,12 +47,12 @@ import { prunePacked, tripsOfOutfit } from '../trips/packed';
 import { detachOutfitWears } from '../wears/queries';
 import { adoptOutfit } from '../week-plan/adopt';
 import {
-  NAMED_SESSION_STATE,
-  sessionReady,
+  NAMED_SESSION_COLUMNS,
+  namedSessionSql,
+  type NamedSessionRow,
   type SessionRefusal,
   sessionRefused,
-  SESSION_TARGET_ID,
-  sessionTargetSql,
+  SESSION_WRITABLE,
 } from '../wishlist/sessions';
 import type { OutfitList } from './outfit-list';
 import { OUTFIT_PAGE_SIZE } from './page-size';
@@ -897,11 +896,10 @@ export interface OutfitProposalInput {
   tokenId: number;
   note: string | null;
   /**
-   * The styling session it belongs to (#1359), which must be the owner's
-   * and open; absent or null, the A1 bridge's (sessionTargetSql). Required
-   * from the plan's PR A2.
+   * The styling session it belongs to (#1359): the owner's, open, and with
+   * room under the cap if this is its first row (namedSessionSql).
    */
-  sessionId?: number | null;
+  sessionId: number;
 }
 
 /** insertOutfitOnce's row: the outfit inserted, or the one the garments already were. A type, as a raw row (execute). */
@@ -923,8 +921,8 @@ type OutfitOnce = {
  * second's statement sees the first's commit. Without garments (the
  * outfit form's empty outfit) there is nothing to be the same as: a plain
  * insert. A proposal is filed into the session the agent named, refused
- * (nothing written, whatever the garments are) when that session is not
- * the owner's or not open, else into the A1 bridge's (sessionTargetSql).
+ * (nothing written, whatever the garments are) when namedSessionSql's
+ * check does: not the owner's, not open, or full at its first row.
  */
 async function insertOutfitOnce(
   tx: Queryable,
@@ -954,36 +952,35 @@ async function insertOutfitOnce(
       .returning({ id: outfit.id, name: outfit.name });
     return { ...created, existing: false, pending: false, reaction: null };
   }
-  const sessionId = proposal?.sessionId ?? null;
   // A proposal is inserted marked (proposals.ts), waiting on the owner.
   const marked = proposal
-    ? sql`now(), ${proposal.note}::text, 'proposed', ${SESSION_TARGET_ID}`
+    ? sql`now(), ${proposal.note}::text, 'proposed', ${proposal.sessionId}::int`
     : sql`null, null, null, null::int`;
-  const session = proposal
-    ? sql`${sessionTargetSql(ownerId, fields.addedByTokenId, sessionId, sql`not exists (select from existing)`)},`
-    : sql``;
-  // One row: the outfit (inserted or existing) beside the named session's
-  // state; the outfit's columns are null only when the session refused.
-  const { rows } = await tx.execute<
-    OutfitOnce & { sessionState: SessionState | null }
-  >(sql`
+  // One row: the outfit (inserted or existing), beside a proposal's
+  // session; the outfit's columns are null only when the session refused.
+  const { rows } = await tx.execute<OutfitOnce & Partial<NamedSessionRow>>(sql`
     with existing as (${sameGarmentsOutfit(tx, ownerId, garmentIds)}),
-    ${session}
+    ${proposal ? sql`${namedSessionSql(ownerId, proposal.sessionId)},` : sql``}
     created as (
       insert into ${outfit} (owner_id, name, notes, origin, proposed_by_token_id, proposed_at, proposal_note, reaction, session_id)
       select ${ownerId}::int, ${fields.name}::text, ${fields.notes}::text, ${fields.origin}::text, ${fields.addedByTokenId}::int, ${marked}
-      where not exists (select from existing) and ${sessionReady(sessionId)}
+      where not exists (select from existing)${proposal ? sql` and ${SESSION_WRITABLE}` : sql``}
       returning id, name
     )
-    select saved.*, ${proposal ? NAMED_SESSION_STATE : sql`null`} as "sessionState"
+    select saved.*${proposal ? sql`, ${NAMED_SESSION_COLUMNS}` : sql``}
     from (values (1)) as one left join lateral (
       select id, name, false as existing, false as pending, null as reaction from created
       union all
       select id, name, true as existing, pending, reaction from existing
     ) as saved on true`);
-  const [{ sessionState, ...saved }] = rows;
-  const refused = sessionRefused(sessionId, sessionState);
-  return refused ?? saved;
+  const [{ sessionState, sessionRoom, ...saved }] = rows;
+  if (!proposal) return saved;
+  return (
+    sessionRefused({
+      sessionState: sessionState ?? null,
+      sessionRoom: sessionRoom ?? false,
+    }) ?? saved
+  );
 }
 
 /** What insertOutfitOnce writes beside the garments. */

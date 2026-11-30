@@ -5,7 +5,8 @@
  * (outfit.session_id) and rounds (agent_round.session_id) name it; a pick is
  * its need's. Opened by start_session (src/web/wishlist/sessions.ts) and
  * moved afterwards only by the owner (set aside, done, undo: the machine
- * and its one writer land with the plan's PR B1). Pure.
+ * and its one writer land with the plan's PR B1); an empty one is deleted
+ * once abandoned (EMPTY_SESSION_TTL_MS). Pure.
  */
 
 export const SESSION_STATES = ['open', 'set_aside', 'done'] as const;
@@ -25,17 +26,17 @@ export const SESSION_QUESTION_MAX = 200;
 /**
  * The most open sessions an owner may have that hold something: an empty
  * one is not counted (a retried or abandoned start costs nothing), so the
- * cap is judged at start_session only.
+ * cap is judged at start_session and again at a session's first row
+ * (namedSessionSql, src/web/wishlist/sessions.ts).
  */
 export const MAX_OPEN_SESSIONS = 5;
 
+/**
+ * How long an open session may hold nothing before the owner's next
+ * start_session deletes it as abandoned (insertSession, #1374): an agent
+ * fills a session within its conversation, so the quiet close's 30 minutes.
+ */
+export const EMPTY_SESSION_TTL_MS = 30 * 60_000;
+
 /** list_sessions' page. */
 export const SESSIONS_PAGE_SIZE = 20;
-
-/**
- * The session drizzle/0079 filed every owner's earlier agent rows into, and
- * the one the A1 bridge opens for a write made with no session open
- * (sessionTargetSql). Stored data, like a seed persona's names: the app is
- * English only.
- */
-export const EARLIER_SESSION_TITLE = 'Earlier suggestions';

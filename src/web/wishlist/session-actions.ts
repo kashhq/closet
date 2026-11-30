@@ -40,36 +40,39 @@ export async function startSession(
   const started = await insertSession(db, actor.userId, session);
   if (!started.ok) {
     if (started.reason === 'no-request') throw new NotFound('agentRequest');
-    throw new HttpError(
-      409,
-      t('refusal.session.tooMany', { max: MAX_OPEN_SESSIONS }),
-    );
+    throw tooMany();
   }
   logOp(logger, actor, 'session.started', {
     sessionId: started.id,
     changed: !started.alreadyOpen,
     tokenId: session.tokenId,
     requestId: session.requestId,
+    pruned: started.pruned,
   });
   return { id: started.id, alreadyOpen: started.alreadyOpen };
 }
 
+const tooMany = () =>
+  new HttpError(409, t('refusal.session.tooMany', { max: MAX_OPEN_SESSIONS }));
+
 /**
  * A suggestion write's refusal of the session the agent named (plan section
  * 4.2): unknown or another owner's is the session's 404, one the owner left
- * a 409 saying how. Used by createNeed, the pick's checks and
- * proposeOutfitTo.
+ * a 409 saying how, and an empty one whose first row would pass
+ * MAX_OPEN_SESSIONS start_session's 409 (#1372). Used by createNeed, the
+ * pick's checks and proposeOutfitTo.
  */
-export function namedSessionRefusal(refused: SessionRefusal): HttpError {
-  if (refused.state === null) return new NotFound('session');
-  return new HttpError(
-    409,
-    t(
-      refused.state === 'set_aside'
-        ? 'refusal.session.setAside'
-        : 'refusal.session.done',
-    ),
-  );
+export function namedSessionRefusal({ bar }: SessionRefusal): HttpError {
+  switch (bar) {
+    case 'unknown':
+      return new NotFound('session');
+    case 'too-many':
+      return tooMany();
+    case 'set_aside':
+      return new HttpError(409, t('refusal.session.setAside'));
+    case 'done':
+      return new HttpError(409, t('refusal.session.done'));
+  }
 }
 
 /** The actor's sessions a page at a time (readSessions). */

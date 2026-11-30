@@ -382,9 +382,10 @@ export const personalAccessToken = pgTable(
     // Written at most once a minute per token (authenticateToken).
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
-    // get_suggestion_feedback's "since the last call" (#337): the agent's
-    // cursor over the owner's decisions, null before its first call.
-    // Written only by readSuggestionFeedback (src/web/wishlist/feedback.ts).
+    // get_suggestion_feedback's "since your last round" (#337): the agent's
+    // cursor over the owner's decisions, null before its first round's end.
+    // Written only by moveFeedbackCursor (src/web/wishlist/feedback.ts), at
+    // finish_round; the read never moves it.
     feedbackReadAt: timestamp('feedback_read_at', { withTimezone: true }),
     // An agent token's scope (#701), fixed at mint (Agent Access): no write
     // tool is registered for a read-only token, and an own-wardrobe-only
@@ -1100,8 +1101,8 @@ export const stylingSession = pgTable(
       'styling_session_decided_at_check',
       sql`(${table.state} = 'open') = (${table.decidedAt} is null)`,
     ),
-    // The owner's sessions by state (start_session's cap, list_sessions, the
-    // A1 bridge) and the owner_id foreign key's index.
+    // The owner's sessions by state (the cap, start_session's prune,
+    // list_sessions) and the owner_id foreign key's index.
     index('styling_session_owner_id_state_index').on(
       table.ownerId,
       table.state,
@@ -1160,10 +1161,11 @@ function sessionForeignKey(
 
 // A round of the agent's suggestions, ended by finish_round (#337,
 // src/web/wishlist/rounds.ts): what it brought is derived on every read,
-// never stored: the agent's outfits proposed and options suggested in
-// (`since`, `finished_at`], `since` being the owner's previous round's
-// end (null for the first). Today's card is the latest round while any of
-// it still waits on the owner. `summary` is the agent's one line.
+// never stored: its session's outfits proposed and options suggested in
+// (`since`, `finished_at`], `since` being that session's previous round's
+// end (null for the first; the owner's before #1359's PR A2). Today's
+// card is the latest round while any of it still waits on the owner.
+// `summary` is the agent's one line.
 export const agentRound = pgTable(
   'agent_round',
   {
@@ -1182,14 +1184,14 @@ export const agentRound = pgTable(
     questions: text('questions').array(),
   },
   (table) => [
-    // The latest round of an owner (Today, finish_round) and the owner_id
-    // foreign key's index.
+    // The latest round of an owner (Today) and the owner_id foreign key's
+    // index.
     index('agent_round_owner_id_finished_at_index').on(
       table.ownerId,
       table.finishedAt,
     ),
-    // A session's latest round (list_sessions; the per-session round of
-    // the plan's PR A2) and the session_id foreign key's index.
+    // A session's latest round (list_sessions, finish_round, the quiet
+    // close) and the session_id foreign key's index.
     index('agent_round_session_id_finished_at_index').on(
       table.sessionId,
       table.finishedAt,

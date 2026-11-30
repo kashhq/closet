@@ -236,7 +236,7 @@ export async function proposeOutfitTo(
       changed: !('alreadyProposed' in proposed),
       slots: 'slots' in proposed ? proposed.slots : undefined,
       tokenId: proposal.tokenId,
-      sessionId: proposal.sessionId ?? undefined,
+      sessionId: proposal.sessionId,
     });
     return proposed;
   }

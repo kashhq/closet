@@ -4,7 +4,12 @@ import { OwnerLockTimeout } from '../errors';
 import type { AgentLabel } from '../write-origin';
 import type { DeviceMessage, PushSender } from '../push/sender';
 import { roundCard, roundPushTitle, roundReviewPath } from './round-text';
-import { finishRound, quietRounds, type RoundCounts } from './rounds';
+import {
+  finishRound,
+  type QuietRound,
+  quietRounds,
+  type RoundCounts,
+} from './rounds';
 
 /**
  * How a round of the agent's ends (#337): its one notification, the same
@@ -87,15 +92,15 @@ export interface RoundCloseDeps {
 }
 
 /**
- * One minute's quiet close: the owners whose round has been open and
- * quiet since `now` less QUIET_PERIOD_MS (quietRounds, one statement,
- * nothing logged when it finds none), each round stored by finishRound
- * as the newest write's token, with no summary and the feedback cursor
- * unmoved, then every notification in one batch. An owner's failure is
- * logged and the others still close, and then the run throws
- * (QuietCloseFailed), so the job's metric records a failure; a busy owner
- * lock defers that one to the next minute, no failure. Started by
- * server.ts only; a spec calls it with the instant it wants. How many
+ * One minute's quiet close: the styling sessions whose round has been open
+ * and quiet since `now` less QUIET_PERIOD_MS (quietRounds, one statement
+ * across owners, nothing logged when it finds none), each round stored by
+ * finishRound as the session's newest write's token, with no summary and
+ * the feedback cursor unmoved, then every notification in one batch. A
+ * session's failure is logged and the others still close, and then the
+ * run throws (QuietCloseFailed), so the job's metric records a failure; a
+ * busy owner lock defers that one to the next minute, no failure. Started
+ * by server.ts only; a spec calls it with the instant it wants. How many
  * rounds it closed.
  */
 export async function closeQuietRounds(
@@ -106,56 +111,55 @@ export async function closeQuietRounds(
     deps.db,
     new Date(now.getTime() - QUIET_PERIOD_MS),
   );
-  const closed: (EndedRound & { tokenId: number | null })[] = [];
-  const failed: number[] = [];
-  for (const { ownerId, tokenId } of open) {
+  const closed: (EndedRound & {
+    sessionId: number;
+    tokenId: number | null;
+  })[] = [];
+  const failed: Pick<QuietRound, 'ownerId' | 'sessionId'>[] = [];
+  for (const { ownerId, sessionId, tokenId } of open) {
+    const which = `Quiet round of session ${sessionId} of user ${ownerId}`;
     try {
-      const finished = await finishRound(deps.db, ownerId, {
+      const finished = await finishRound(deps.db, ownerId, sessionId, {
         tokenId,
         summary: null,
+        questions: null,
         feedbackUntil: null,
       });
       // Only when its agent's finish_round, or the owner's decisions, came
-      // between the read and the lock.
+      // between the read and the lock (the session is the owner's: the
+      // read found its rows).
       if (!finished.ok) {
-        deps.logger.info(
-          `Quiet round of user ${ownerId} had nothing left to close`,
-        );
+        deps.logger.info(`${which} had nothing left to close`);
         continue;
       }
-      closed.push({ ...finished, ownerId, tokenId });
+      closed.push({ ...finished, ownerId, sessionId, tokenId });
     } catch (error) {
       if (error instanceof OwnerLockTimeout) {
-        deps.logger.warn(
-          `Quiet round of user ${ownerId} deferred: ${error.logDetail}`,
-        );
+        deps.logger.warn(`${which} deferred: ${error.logDetail}`);
         continue;
       }
-      deps.logger.error(
-        { err: error },
-        `Quiet round of user ${ownerId} not closed`,
-      );
-      failed.push(ownerId);
+      deps.logger.error({ err: error }, `${which} not closed`);
+      failed.push({ ownerId, sessionId });
     }
   }
   const notified = await notifyRounds(deps.push, deps.logger, closed);
   closed.forEach((round, index) => {
     deps.logger.info(
-      `Round ${round.id} of user ${round.ownerId} closed after ${QUIET_PERIOD_MS / 60_000} quiet minutes (token ${round.tokenId ?? 'deleted'}): ${round.outfits} outfits, ${round.pieces} pieces, ${notified[index]} devices notified`,
+      `Round ${round.id} of session ${round.sessionId} of user ${round.ownerId} closed after ${QUIET_PERIOD_MS / 60_000} quiet minutes (token ${round.tokenId ?? 'deleted'}): ${round.outfits} outfits, ${round.pieces} pieces, ${notified[index]} devices notified`,
     );
   });
   if (failed.length > 0) throw new QuietCloseFailed(failed, open.length);
   return closed.length;
 }
 
-/** A run in which some owners' rounds failed to close (each logged with its error); the others closed. */
+/** A run in which some sessions' rounds failed to close (each logged with its error); the others closed. */
 export class QuietCloseFailed extends Error {
   constructor(
-    readonly ownerIds: readonly number[],
+    readonly failed: readonly Pick<QuietRound, 'ownerId' | 'sessionId'>[],
     open: number,
   ) {
     super(
-      `${ownerIds.length} of ${open} quiet round(s) not closed (users ${ownerIds.join(', ')})`,
+      `${failed.length} of ${open} quiet round(s) not closed (${failed.map((round) => `session ${round.sessionId} of user ${round.ownerId}`).join(', ')})`,
     );
     this.name = 'QuietCloseFailed';
   }

@@ -30,7 +30,7 @@ import {
   type TestApp,
   unescapeHtml,
 } from './harness';
-import { callTool, createAccessToken, tool } from './mcp';
+import { callTool, createAccessToken, startSession, tool } from './mcp';
 
 /**
  * The moment a round lands (#337; docs/plans/2026-10-05-muse-suggestions.md
@@ -57,6 +57,8 @@ interface Finished {
 describe('a round of the agent’s', () => {
   let t: TestApp;
   let token: string;
+  /** The styling session every suggestion write names (#1359). */
+  let session: number;
   let tokenId: number;
   let tee: number;
   let jeans: number;
@@ -89,6 +91,7 @@ describe('a round of the agent’s', () => {
       budget: null,
       note: null,
       tokenId,
+      sessionId: session,
     });
     if (!need.ok) throw new Error('need exists');
     const picks: number[] = [];
@@ -111,7 +114,7 @@ describe('a round of the agent’s', () => {
   }
 
   const finish = (args: Record<string, unknown> = {}) =>
-    tool<Finished>(t, token, 'finish_round', args);
+    tool<Finished>(t, token, 'finish_round', { sessionId: session, ...args });
 
   const cursor = async () =>
     (
@@ -126,6 +129,7 @@ describe('a round of the agent’s', () => {
   beforeAll(async () => {
     t = await createTestApp(PWA_ENV);
     token = await createAccessToken(t, { name: 'Stylist' });
+    session = await startSession(t, token);
     const [row] = await t.db
       .select({ id: personalAccessToken.id })
       .from(personalAccessToken)
@@ -181,9 +185,13 @@ describe('a round of the agent’s', () => {
   it('stores the round and notifies the devices that take the agent’s rounds, once, tagged', async () => {
     await suggest(2);
     const outfit = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+      sessionId: session,
       garmentIds: [tee, jeans],
     });
-    const finished = await finish({ summary: '  Autumn layers  ' });
+    const finished = await finish({
+      summary: '  Autumn layers  ',
+      questions: [' Wool or cotton? ', 'Any colour to avoid?'],
+    });
     expect(finished).toEqual({
       round: { id: expect.any(Number), outfits: 1, pieces: 2 },
       notified: 1,
@@ -196,8 +204,10 @@ describe('a round of the agent’s', () => {
     expect(row).toMatchObject({
       ownerId: t.owner.id,
       tokenId,
+      sessionId: session,
       since: null,
       summary: 'Autumn layers',
+      questions: ['Wool or cotton?', 'Any colour to avoid?'],
     });
     expect(sent).toEqual([
       {
@@ -268,15 +278,24 @@ describe('a round of the agent’s', () => {
     expect((await cursor())!.getTime()).toBeGreaterThan(Date.parse(read.until));
   });
 
-  it('refuses a blank or over-long summary, and an until that is no time', async () => {
+  it('refuses a blank or over-long summary or question, more than three questions, and an until that is no time', async () => {
     for (const args of [
       { summary: '   ' },
       { summary: 'x'.repeat(141) },
+      { questions: [] },
+      { questions: ['  '] },
+      { questions: ['x'.repeat(201)] },
+      { questions: ['One?', 'Two?', 'Three?', 'Four?'] },
       { feedbackUntil: 'yesterday' },
     ]) {
-      expect((await callTool(t, token, 'finish_round', args)).isError).toBe(
-        true,
-      );
+      expect(
+        (
+          await callTool(t, token, 'finish_round', {
+            sessionId: session,
+            ...args,
+          })
+        ).isError,
+      ).toBe(true);
     }
   });
 
@@ -284,6 +303,7 @@ describe('a round of the agent’s', () => {
     it('shows the latest round while it waits, in the same three statements, then the needs’ card once it is decided', async () => {
       const picks = await suggest(2);
       const outfit = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [picks[0], jeans],
       });
       const finished = await finish({ summary: 'Office basics' });
@@ -307,6 +327,42 @@ describe('a round of the agent’s', () => {
       // Nothing of the round waits: the card is gone, and the needs' card
       // (an earlier round's option, still open) takes the slot again.
       expect(shrunk).toContain('data-agent-needs');
+    });
+
+    it('counts every session whose latest round still waits, naming the newest, until PR C’s card per session', async () => {
+      const shirt = await createGarment(t, { name: 'Shirt', category: 'tops' });
+      const skirt = await createGarment(t, {
+        name: 'Skirt',
+        category: 'bottoms',
+      });
+      const weekend = await startSession(t, token, 'Weekend');
+      const office = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
+        garmentIds: [shirt, jeans],
+      });
+      const first = await finish({ summary: 'Office' });
+      const second = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: weekend,
+        garmentIds: [shirt, skirt],
+      });
+      const latest = await tool<Finished>(t, token, 'finish_round', {
+        sessionId: weekend,
+        summary: 'Weekend',
+      });
+
+      const both = await todayHtml();
+      expect(both).toContain(`data-agent-round="${latest.round!.id}"`);
+      expect(both).toContain('Stylist: 2 outfits');
+
+      // All of the second session's decided: the first's still waits.
+      await post(`/outfits/${second.id}/dismiss`, { reason: 'colour' });
+      const after = await todayHtml();
+      expect(after).toContain(`data-agent-round="${first.round!.id}"`);
+      expect(after).toContain('Stylist: 1 outfit');
+      expect(after).toContain('Office');
+
+      await post(`/outfits/${office.id}/dismiss`, { reason: 'colour' });
+      expect(await todayHtml()).not.toContain('data-agent-round');
     });
 
     it('is the owner’s alone', async () => {

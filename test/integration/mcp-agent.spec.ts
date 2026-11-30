@@ -23,7 +23,13 @@ import {
   productShot,
   startLinkSites,
 } from './link-sites';
-import { callTool, createAccessToken, mcpRequest, tool } from './mcp';
+import {
+  callTool,
+  createAccessToken,
+  mcpRequest,
+  startSession,
+  tool,
+} from './mcp';
 
 /**
  * The agent's MCP tools (#337, docs/plans/2026-10-05-muse-suggestions.md
@@ -79,6 +85,9 @@ describe('MCP: the agent’s tools', () => {
   let jeans: number;
   let shoes: number;
   let products = 0;
+  /** The owner's and the stranger's styling sessions, which every write names (#1359). */
+  let session: number;
+  let strangerSession: number;
 
   const post = (url: string, payload: Record<string, unknown> = {}) =>
     t.inject({ method: 'POST', url, payload });
@@ -104,6 +113,7 @@ describe('MCP: the agent’s tools', () => {
   const need = async (name: string, extra: Record<string, unknown> = {}) =>
     (
       await tool<{ id: number }>(t, token, 'create_option_group', {
+        sessionId: session,
         name,
         ...extra,
       })
@@ -121,6 +131,7 @@ describe('MCP: the agent’s tools', () => {
       {
         url,
         groupId,
+        sessionId: session,
         ...extra,
       },
     );
@@ -153,6 +164,8 @@ describe('MCP: the agent’s tools', () => {
     tokenId = row.id;
     const stranger = await t.register('stranger@example.com');
     strangerToken = await createAccessToken(t, { cookie: stranger });
+    session = await startSession(t, token);
+    strangerSession = await startSession(t, strangerToken);
     tee = await createGarment(t, { name: 'White tee', category: 'tops' });
     jeans = await createGarment(t, { name: 'Raw jeans', category: 'bottoms' });
     shoes = await createGarment(t, {
@@ -189,6 +202,7 @@ describe('MCP: the agent’s tools', () => {
     it('refuses the name of a need still open, naming it, and of one set aside, with its reason', async () => {
       const id = await need('Chelsea boots');
       const again = await callTool(t, token, 'create_option_group', {
+        sessionId: session,
         name: 'chelsea BOOTS',
       });
       expect(again.isError).toBe(true);
@@ -202,6 +216,7 @@ describe('MCP: the agent’s tools', () => {
         ).statusCode,
       ).toBe(303);
       const declined = await callTool(t, token, 'create_option_group', {
+        sessionId: session,
         name: 'Chelsea boots',
       });
       expect(declined.isError).toBe(true);
@@ -229,6 +244,7 @@ describe('MCP: the agent’s tools', () => {
       });
       expect((await post(`/wardrobe/${scarf}/choose`)).statusCode).toBe(303);
       const chosen = await callTool(t, token, 'create_option_group', {
+        sessionId: session,
         name: 'a cashmere scarf ',
       });
       expect(chosen.isError).toBe(true);
@@ -281,12 +297,14 @@ describe('MCP: the agent’s tools', () => {
       const hits = sites.hits.length;
 
       const unknown = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url,
         groupId: 999_999,
       });
       expect(unknown.value.error).toBe('Need not found');
       const theirs = await need('A scarf');
       const stranger = await callTool(t, strangerToken, 'suggest_garment', {
+        sessionId: strangerSession,
         url,
         groupId: theirs,
       });
@@ -297,6 +315,7 @@ describe('MCP: the agent’s tools', () => {
         reason: 'style',
       });
       const closed = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url,
         groupId: decided,
       });
@@ -319,6 +338,7 @@ describe('MCP: the agent’s tools', () => {
         ).toBe('marked');
       }
       const crowded = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url,
         groupId: full,
       });
@@ -336,6 +356,7 @@ describe('MCP: the agent’s tools', () => {
       const url = await product('Linen Shirt');
       const first = await suggest(groupId, url);
       const again = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url: `${url}?utm_source=agent#size`,
         groupId,
       });
@@ -351,6 +372,7 @@ describe('MCP: the agent’s tools', () => {
         category: 'tops',
       });
       const proposed = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [knit.id, jeans, shoes],
         note: 'Weekend, cool days',
       });
@@ -380,6 +402,7 @@ describe('MCP: the agent’s tools', () => {
       ]);
 
       const retry = await tool(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [shoes, jeans, knit.id],
       });
       expect(retry).toEqual({ id: proposed.id, alreadyProposed: 'proposed' });
@@ -389,6 +412,7 @@ describe('MCP: the agent’s tools', () => {
           .statusCode,
       ).toBe(303);
       const declined = await callTool(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [knit.id, jeans, shoes],
       });
       expect(declined.isError).toBe(true);
@@ -398,6 +422,7 @@ describe('MCP: the agent’s tools', () => {
         garmentIds: [tee, jeans],
       });
       const owners = await callTool(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [tee, jeans],
       });
       expect(owners.isError).toBe(true);
@@ -410,10 +435,12 @@ describe('MCP: the agent’s tools', () => {
       await post(`/wardrobe/${cardigan.id}/dismiss`, { reason: 'colour' });
       const before = await t.db.select({ id: outfit.id }).from(outfit);
       const aside = await callTool(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [cardigan.id, jeans],
       });
       expect(aside.isError).toBe(true);
       const theirs = await callTool(t, strangerToken, 'suggest_outfit', {
+        sessionId: strangerSession,
         garmentIds: [tee, jeans],
       });
       expect(theirs.isError).toBe(true);
@@ -513,6 +540,7 @@ describe('MCP: the agent’s tools', () => {
 
       const before = await garmentCount();
       const refused = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url,
         groupId,
       });
@@ -526,6 +554,7 @@ describe('MCP: the agent’s tools', () => {
       const groupId = await need('A belt bag');
       const bag = await suggest(groupId, await product('Belt Bag', '60.00'));
       const loved = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
         garmentIds: [bag.id, tee, jeans],
       });
       await caughtUp();
@@ -809,6 +838,7 @@ describe('MCP: the agent’s tools', () => {
     let tidier: string;
     let tidierId: number;
     let readOnly: string;
+    let robinSession: number;
 
     const robinPost = (url: string, payload: Record<string, unknown> = {}) =>
       t.inject({
@@ -819,8 +849,12 @@ describe('MCP: the agent’s tools', () => {
       });
 
     const robinNeed = async (name: string) =>
-      (await tool<{ id: number }>(t, drafter, 'create_option_group', { name }))
-        .id;
+      (
+        await tool<{ id: number }>(t, drafter, 'create_option_group', {
+          sessionId: robinSession,
+          name,
+        })
+      ).id;
 
     /** A wishlist garment of Robin's marked as the drafter's pick (no link import). */
     async function robinPick(
@@ -888,6 +922,7 @@ describe('MCP: the agent’s tools', () => {
       });
       drafterId = await tokenIdOf('Drafter');
       tidierId = await tokenIdOf('Tidier');
+      robinSession = await startSession(t, drafter);
     });
 
     it('withdraws a need with its open options at one instant, by any of the owner’s tokens, leaving the owner’s own set-aside', async () => {
@@ -1008,9 +1043,10 @@ describe('MCP: the agent’s tools', () => {
       const dropped = await robinPick(groupId, 'Black trench');
       const url = sites.url('/products/lone-scarf');
       const lone = await robinPick(null, 'Silk scarf', url);
-      expect((await suggestionRoom(t.db, robin, groupId, url)).same?.id).toBe(
-        lone,
-      );
+      expect(
+        (await suggestionRoom(t.db, robin, groupId, url, robinSession)).same
+          ?.id,
+      ).toBe(lone);
 
       expect(
         await tool(t, drafter, 'withdraw_suggestion', { garmentId: dropped }),
@@ -1020,9 +1056,9 @@ describe('MCP: the agent’s tools', () => {
       ).toEqual({ needId: null, withdrawn: [lone] });
       expect((await groupRow(groupId)).status).toBe('open');
       expect((await garmentRow(t, kept))?.dismissedAt).toBeNull();
-      expect((await suggestionRoom(t.db, robin, groupId, url)).same).toBe(
-        undefined,
-      );
+      expect(
+        (await suggestionRoom(t.db, robin, groupId, url, robinSession)).same,
+      ).toBe(undefined);
 
       const page = await inbox();
       const withdrawnSection = page.slice(
@@ -1055,9 +1091,9 @@ describe('MCP: the agent’s tools', () => {
       const link = sites.url('/products/wool-coat?utm_source=agent');
       const coat = await robinPick(coats, 'Wool coat', link);
       await tool(t, drafter, 'withdraw_suggestion', { garmentId: coat });
-      expect((await suggestionRoom(t.db, robin, coats, link)).same).toBe(
-        undefined,
-      );
+      expect(
+        (await suggestionRoom(t.db, robin, coats, link, robinSession)).same,
+      ).toBe(undefined);
       const resuggested = await robinPick(
         coats,
         'Wool coat',

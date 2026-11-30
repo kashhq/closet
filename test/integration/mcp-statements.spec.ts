@@ -46,7 +46,13 @@ import {
   productShot,
   startLinkSites,
 } from './link-sites';
-import { callTool, mcpRequest, mintToken, scopeFields } from './mcp';
+import {
+  callTool,
+  mcpRequest,
+  mintToken,
+  openSession,
+  scopeFields,
+} from './mcp';
 
 /**
  * What each MCP tool costs in statements (#172): production reaches
@@ -93,6 +99,8 @@ describe('MCP statements per tool (#172)', () => {
     capsule: 0,
     danaCapsule: 0,
     trip: 0,
+    /** The styling session the suggestion writes name (#1359). */
+    session: 0,
     need: 0,
     /** Open needs withdraw_suggestion takes, one a call. */
     withdrawable: [] as number[],
@@ -217,11 +225,13 @@ describe('MCP statements per tool (#172)', () => {
       .where(eq(personalAccessToken.userId, ids.theo))
       .orderBy(asc(personalAccessToken.id))
       .limit(1);
+    ids.session = await openSession(t, ids.theo, token.id, 'Statements');
     const need = await createOptionGroup(t.db, ids.theo, {
       name: 'Statements need',
       budget: null,
       note: null,
       tokenId: token.id,
+      sessionId: ids.session,
     });
     if (!need.ok) throw new Error('The statements need exists');
     ids.need = need.id;
@@ -231,6 +241,7 @@ describe('MCP statements per tool (#172)', () => {
         budget: null,
         note: null,
         tokenId: token.id,
+        sessionId: ids.session,
       });
       if (!withdrawable.ok) throw new Error(`${name} exists`);
       ids.withdrawable.push(withdrawable.id);
@@ -451,17 +462,24 @@ describe('MCP statements per tool (#172)', () => {
     // The agent's (#337). The closet, as a plan's gap view read it.
     ['get_closet_coverage', () => ({ targets: [{ category: 'tops' }] }), 2],
     // The inbox's one statement (readInbox) and the Outfits tab's agent
-    // outfits beside it, in parallel.
-    ['list_suggestions', () => ({}), 3],
+    // outfits beside it, in parallel; scoped to a session, the same two.
+    ['list_suggestions', () => ({ sessionId: ids.session }), 3],
     // Every list and the cursor's move in one statement.
     ['get_suggestion_feedback', () => ({}), 2],
-    // Styling sessions (#1359): the owner lock, the open twin, the cap,
-    // the request and the insert in one statement.
-    ['start_session', () => ({ title: `Statements session ${++needs}` }), 2],
+    // Styling sessions (#1359): begin, owner lock, then the open twin, the
+    // prune of abandoned empty sessions, the cap, the request and the
+    // insert in one, commit. The lock is its own statement so the prune
+    // sees every first row committed while it waited (#1374).
+    ['start_session', () => ({ title: `Statements session ${++needs}` }), 5],
     // The sessions with their latest rounds and counts in one.
     ['list_sessions', () => ({}), 2],
-    // begin, owner lock, the lookup and insert in one, commit.
-    ['create_option_group', () => ({ name: `Statements need ${++needs}` }), 5],
+    // begin, owner lock, the lookup, the session's check and the insert in
+    // one, commit.
+    [
+      'create_option_group',
+      () => ({ name: `Statements need ${++needs}`, sessionId: ids.session }),
+      5,
+    ],
     // begin, owner lock, the guard and the update in one, commit.
     [
       'update_need',
@@ -481,14 +499,23 @@ describe('MCP statements per tool (#172)', () => {
     // mark), the garment read back.
     [
       'suggest_garment',
-      () => ({ url: product(), groupId: ids.need, note: 'Statements' }),
+      () => ({
+        url: product(),
+        groupId: ids.need,
+        sessionId: ids.session,
+        note: 'Statements',
+      }),
       18,
     ],
     // create_outfit's: the garments, begin, owner lock, the outfit, its
     // slots, commit.
     [
       'suggest_outfit',
-      () => ({ garmentIds: lookSet(), note: 'Statements' }),
+      () => ({
+        garmentIds: lookSet(),
+        note: 'Statements',
+        sessionId: ids.session,
+      }),
       7,
     ],
     // begin, owner lock, the round (the previous one's end, the counts and
@@ -498,6 +525,7 @@ describe('MCP statements per tool (#172)', () => {
     [
       'finish_round',
       () => ({
+        sessionId: ids.session,
         summary: 'Statements',
         feedbackUntil: new Date().toISOString(),
       }),

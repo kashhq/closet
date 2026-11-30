@@ -21,6 +21,7 @@ import {
   markSuggestedProduct,
   type NeedChanges,
   type NeedInput,
+  type PickProvenance,
   type Provenance,
   type SuggestedProduct,
   suggestionRoom,
@@ -223,17 +224,17 @@ function pickSessionRefusal(refused: PickSessionRefusal): HttpError {
 
 /**
  * A new pick's refusals before its product is fetched (suggestionRoom:
- * one statement, no lock): the session the agent named (`sessionId`, null
- * for none) refused first (pickSessionRefusal), another's or an unknown
- * need is a 404, a need decided or full and a product proposed before a
- * 409. The writer judges again under the owner lock (markSuggestedPick).
+ * one statement, no lock): the session the agent named refused first
+ * (pickSessionRefusal), another's or an unknown need is a 404, a need
+ * decided or full and a product proposed before a 409. The writer judges
+ * again under the owner lock (markSuggestedPick).
  */
 export async function checkSuggestionRoom(
   db: Db,
   actor: Actor,
   groupId: number,
   url: string,
-  sessionId: number | null = null,
+  sessionId: number,
 ): Promise<void> {
   const room = await suggestionRoom(db, actor.userId, groupId, url, sessionId);
   if (room.session?.reason === 'session')
@@ -256,9 +257,9 @@ export async function markSuggestedPick(
   tx: Queryable,
   actor: Actor,
   garmentId: number,
-  provenance: Provenance,
+  provenance: PickProvenance,
   url: string,
-  sessionId: number | null = null,
+  sessionId: number,
 ): Promise<void> {
   const marked = await markSuggestedProduct(
     tx,
@@ -331,7 +332,7 @@ export async function createNeed(
   logOp(logger, actor, 'need.created', {
     needId: created.id,
     tokenId: need.tokenId,
-    sessionId: need.sessionId ?? undefined,
+    sessionId: need.sessionId,
   });
   return created.id;
 }
@@ -409,21 +410,30 @@ export async function withdrawSuggestion(
 }
 
 /**
- * The agent's finish_round (finishRound): a round stored, or none when
- * nothing is new (`changed: false`; the feedback cursor may still have
- * moved). The caller notifies the owner after (notifyRounds).
+ * The agent's finish_round of one of the actor's sessions (finishRound): a
+ * round stored, or none when nothing in the session is new (`changed:
+ * false`; the feedback cursor may still have moved). A session not the
+ * actor's is the session's 404, nothing written. The caller notifies the
+ * owner after (notifyRounds). The questions are the agent's text and are
+ * never logged, only their count.
  */
 export async function finishAgentRound(
   { db, logger }: ActionDeps,
   actor: Actor,
+  sessionId: number,
   round: Extract<RoundEnd, { tokenId: number }>,
-): Promise<FinishOutcome> {
-  const finished = await finishRound(db, actor.userId, round);
+): Promise<Exclude<FinishOutcome, { reason: 'no-session' }>> {
+  const finished = await finishRound(db, actor.userId, sessionId, round);
+  if (!finished.ok && finished.reason === 'no-session') {
+    throw new NotFound('session');
+  }
   logOp(logger, actor, 'round.finished', {
     roundId: finished.ok ? finished.id : null,
+    sessionId,
     changed: finished.ok,
     outfits: finished.ok ? finished.outfits : 0,
     pieces: finished.ok ? finished.pieces : 0,
+    questions: round.questions?.length ?? 0,
     tokenId: round.tokenId,
     feedbackRead: round.feedbackUntil !== null,
   });

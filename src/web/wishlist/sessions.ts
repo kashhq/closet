@@ -1,6 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { Queryable } from '../../db/client';
-import { OWNER_LOCKED, ownerLockSql } from '../../db/owner-lock';
 import {
   agentRequest,
   agentRound,
@@ -10,21 +9,23 @@ import {
   stylingSession,
 } from '../../db/schema';
 import {
-  EARLIER_SESSION_TITLE,
+  EMPTY_SESSION_TTL_MS,
   MAX_OPEN_SESSIONS,
   SESSIONS_PAGE_SIZE,
   type SessionState,
 } from '../../wardrobe/styling-sessions';
+import { ownerTransaction } from '../auth/queries';
 import { agentOutfitWaiting } from '../outfits/references';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
 
 /**
  * Styling sessions' writers and reads (#1359; docs/plans/2026-11-30-
- * styling-sessions.md, PR A1): insertSession is start_session's one
- * statement, readSessions list_sessions'. A session's rows are the needs,
- * outfits and rounds whose session_id names it, a pick its need's. Every
- * writer holds the owner lock, as every agent write does; the table is not
+ * styling-sessions.md): insertSession is start_session's, readSessions
+ * list_sessions', and namedSessionSql the check every suggestion writer
+ * folds into its own statement. A session's rows are the needs, outfits
+ * and rounds whose session_id names it, a pick its need's. Every writer
+ * holds the owner lock, as every agent write does; the table is not
  * synced, so no trigger asks for the mark.
  */
 
@@ -42,84 +43,87 @@ function sessionHolds(sessionId: SQL): SQL<boolean> {
 }
 
 /**
- * The session a suggestion writer files its new row into, as CTEs folded
- * into the writer's own statement: `session_named`, `session_open`,
- * `session_earlier`. With `sessionId` (the agent named one) it is that
- * session, only when it is the owner's and open: the writer's insert adds
- * SESSION_OPEN to its condition and answers NAMED_SESSION_STATE, so the
- * caller refuses an unknown or another owner's session (null) and one the
- * owner left (namedSessionRefusal). Without one, **the A1 bridge, removed
- * by the plan's PR A2** (which makes sessionId required): the owner's newest
- * open session, else a new Earlier one, so nothing is written with a null
- * session. `when` is the writer's own condition for its insert, so a refused
- * write opens no session. createOptionGroup, proposeOutfit's insert
- * (insertOutfitOnce) and finishRound (always bridged in A1) fold these and
- * set SESSION_TARGET_ID. Only under the owner lock (ownerTransaction's
- * first statement), so the read sees every session committed before it and
- * two writers never both open an Earlier one.
+ * How many of the owner's open sessions hold something, `except` (a column
+ * of the caller's) left out: what MAX_OPEN_SESSIONS caps.
  */
-export function sessionTargetSql(
-  ownerId: number,
-  tokenId: number | null,
-  sessionId: number | null,
-  when: SQL,
-): SQL {
-  const open =
-    sessionId === null
-      ? sql`select ${stylingSession.id} as id from ${stylingSession}
-      where ${stylingSession.ownerId} = ${ownerId} and ${stylingSession.state} = 'open'
-      order by ${stylingSession.createdAt} desc, ${stylingSession.id} desc
-      limit 1`
-      : sql`select id from session_named where state = 'open'`;
+function heldOpenSessions(ownerId: number, except?: SQL): SQL<number> {
+  return sql<number>`(
+    select count(*)::int from ${stylingSession} as held
+    where held.owner_id = ${ownerId} and held.state = 'open'
+      ${except === undefined ? sql`` : sql`and held.id <> ${except}`}
+      and ${sessionHolds(sql`held.id`)}
+  )`;
+}
+
+/**
+ * The session the agent named for a new need or outfit (plan section 4.2),
+ * as the CTE `session_named` a writer folds into its own statement: the
+ * session's state, and whether the cap leaves it room. Room is the cap
+ * judged at a session's first row (#1372): one that holds something has
+ * room, an empty one only while fewer than MAX_OPEN_SESSIONS others hold
+ * something, so filling sessions started empty never passes the cap
+ * start_session keeps. The writer inserts only where SESSION_WRITABLE,
+ * selects NAMED_SESSION_COLUMNS and asks sessionRefused. Only after the
+ * owner lock's own statement (ownerTransaction): this statement's snapshot
+ * then sees every row committed before it, and no other writer can fill a
+ * session meanwhile. createOptionGroup and proposeOutfit's insert
+ * (insertOutfitOnce) fold it; a pick's need holds a row already
+ * (pickSessionScalars).
+ */
+export function namedSessionSql(ownerId: number, sessionId: number): SQL {
   return sql`session_named as (
-      select ${stylingSession.id} as id, ${stylingSession.state} as state
+      select ${stylingSession.state} as state,
+        ${sessionHolds(sql`${stylingSession.id}`)}
+          or ${heldOpenSessions(ownerId, sql`${stylingSession.id}`)} < ${MAX_OPEN_SESSIONS} as room
       from ${stylingSession}
       where ${stylingSession.id} = ${sessionId}::int
         and ${stylingSession.ownerId} = ${ownerId}
-    ),
-    session_open as (${open}),
-    session_earlier as (
-      insert into ${stylingSession} (owner_id, token_id, title)
-      select ${ownerId}::int, ${tokenId}::int, ${EARLIER_SESSION_TITLE}::text
-      where ${sessionId}::int is null and not exists (select from session_open) and ${when}
-      returning id
     )`;
 }
 
-/** The session sessionTargetSql found or opened, for the writer's insert. */
-export const SESSION_TARGET_ID = sql`coalesce((select id from session_open), (select id from session_earlier))`;
+/** The writer's insert may go ahead as far as the named session goes: open, with room. */
+export const SESSION_WRITABLE = sql`exists (select from session_named where state = 'open' and room)`;
+
+/** The named session beside the writer's own columns, read as NamedSessionRow. */
+export const NAMED_SESSION_COLUMNS = sql`(select state from session_named) as "sessionState",
+  coalesce((select room from session_named), false) as "sessionRoom"`;
 
 /**
- * The writer's insert may go ahead as far as the session goes: a named
- * session open, or none named (the bridge always has one).
+ * NAMED_SESSION_COLUMNS as read: the state is null when the session is not
+ * the owner's. A type, not an interface: it joins a raw row (execute).
  */
-export function sessionReady(sessionId: number | null): SQL {
-  return sessionId === null
-    ? sql`true`
-    : sql`exists (select from session_open)`;
-}
-
-/** The named session's state, null when none was named or it is not the owner's. */
-export const NAMED_SESSION_STATE = sql<SessionState | null>`(select state from session_named)`;
+export type NamedSessionRow = {
+  sessionState: SessionState | null;
+  sessionRoom: boolean;
+};
 
 /**
- * A named session the writer may not file into: unknown or another owner's
- * (`state: null`), or one the owner left. namedSessionRefusal
+ * Why a writer may not file into the session named: `unknown` (or another
+ * owner's), left by the owner (`set_aside`, `done`), or `too-many` (its
+ * first row would pass MAX_OPEN_SESSIONS). namedSessionRefusal
  * (session-actions.ts) words it.
  */
+export type SessionBar = 'unknown' | 'set_aside' | 'done' | 'too-many';
+
 export interface SessionRefusal {
   ok: false;
   reason: 'session';
-  state: Exclude<SessionState, 'open'> | null;
+  bar: SessionBar;
 }
 
-/** The refusal a writer answers when `sessionId` was named and its state is not open. */
-export function sessionRefused(
-  sessionId: number | null,
-  state: SessionState | null,
-): SessionRefusal | null {
-  if (sessionId === null || state === 'open') return null;
-  return { ok: false, reason: 'session', state };
+/** The writer's refusal of the session as it read it (NamedSessionRow), or null: written into. */
+export function sessionRefused({
+  sessionState,
+  sessionRoom,
+}: NamedSessionRow): SessionRefusal | null {
+  const refuse = (bar: SessionBar): SessionRefusal => ({
+    ok: false,
+    reason: 'session',
+    bar,
+  });
+  if (sessionState === null) return refuse('unknown');
+  if (sessionState !== 'open') return refuse(sessionState);
+  return sessionRoom ? null : refuse('too-many');
 }
 
 /** A pick's refusal of the session named: its need is in another one. */
@@ -144,20 +148,17 @@ export type PickSessionRefusal = SessionRefusal | OtherNeedRefusal;
  * What a pick's session check reads, as selectScalars columns beside the
  * reader's own (suggestionRoom before the fetch, markSuggestedProduct under
  * the lock): the named session's state and the need's session. A pick is
- * its need's, always, so the name only has to agree. Nothing is read when
- * the agent named no session.
+ * its need's, always, so the name only has to agree; the need holds a row
+ * already, so the cap has nothing to judge.
  */
 export function pickSessionScalars(
   ownerId: number,
   groupId: number,
-  sessionId: number | null,
+  sessionId: number,
 ): {
-  sessionState: SQL<SessionState | null> | undefined;
-  needSession: SQL<NeedSession | null> | undefined;
+  sessionState: SQL<SessionState | null>;
+  needSession: SQL<NeedSession | null>;
 } {
-  if (sessionId === null) {
-    return { sessionState: undefined, needSession: undefined };
-  }
   return {
     sessionState: sql<SessionState | null>`(
       select ${stylingSession.state} from ${stylingSession}
@@ -178,14 +179,16 @@ export function pickSessionScalars(
  * own 404).
  */
 export function judgePickSession(
-  sessionId: number | null,
+  sessionId: number,
   read: {
-    sessionState: SessionState | null | undefined;
-    needSession: NeedSession | null | undefined;
+    sessionState: SessionState | null;
+    needSession: NeedSession | null;
   },
 ): PickSessionRefusal | null {
-  if (sessionId === null) return null;
-  const refused = sessionRefused(sessionId, read.sessionState ?? null);
+  const refused = sessionRefused({
+    sessionState: read.sessionState,
+    sessionRoom: true,
+  });
   if (refused) return refused;
   const need = read.needSession;
   if (need && need.id !== sessionId) {
@@ -211,96 +214,107 @@ export interface SessionInput {
 }
 
 export type StartOutcome =
-  /** Opened, or an open session of the same title answered (`alreadyOpen`). */
-  | { ok: true; id: number; alreadyOpen: boolean }
+  /**
+   * Opened, or an open session of the same title answered (`alreadyOpen`);
+   * `pruned`, how many abandoned empty sessions went with it.
+   */
+  | { ok: true; id: number; alreadyOpen: boolean; pruned: number }
   /** MAX_OPEN_SESSIONS open sessions hold something already. */
   | { ok: false; reason: 'too-many' }
   /** `requestId` is not the owner's request, or it was withdrawn. */
   | { ok: false; reason: 'no-request' };
 
 /**
- * start_session's writer (plan section 4.1): in one statement with the
- * owner lock folded in, the open session of the same title (any case),
- * the cap, the request and the insert. An open twin is the answer, so a
- * retried start opens nothing. The statement reads the snapshot taken
- * before its lock wait (src/db/AGENTS.md), so a twin committed meanwhile
- * is unseen: the insert's ON CONFLICT on OPEN_SESSION_TITLE_UNIQUE skips
- * it (no error, so a caller's transaction stays usable), and a second
- * statement, which sees it, answers it. The cap counts only sessions that
- * hold something, and a new session holds nothing, so that snapshot never
- * lets two starts past it.
+ * start_session's writer (plan section 4.1): after the owner lock, one
+ * statement: the open session of the same title (any case), the cap, the
+ * request and the insert. An open twin is the answer, so a retried start
+ * opens nothing. The lock is its own statement (ownerTransaction), so this
+ * one sees every session committed before it: no twin races in.
+ *
+ * **Empty sessions are bounded here** (#1374): the owner's open sessions
+ * still holding nothing EMPTY_SESSION_TTL_MS after they started are
+ * abandoned, and the same statement deletes them, all but the twin it
+ * answers, which is taken up again: an empty twin's `created_at` restarts
+ * (`revived`), so the agent's next start does not delete what it was just
+ * handed (nothing shows an empty session's `created_at`). An empty session
+ * is never listed or counted, and nothing references it (a round is stored
+ * only for rows it counts; the round check guards a session whose only
+ * outfit was deleted), so the delete loses nothing; behind the lock no
+ * writer is putting a first row in. Not in one statement with the lock
+ * folded: that statement's snapshot predates its lock wait, so a first row
+ * committed meanwhile would be unseen and the delete would fail its
+ * foreign key.
  */
-export async function insertSession(
+export function insertSession(
   db: Queryable,
   ownerId: number,
   input: SessionInput,
 ): Promise<StartOutcome> {
-  const { rows } = await db.execute<{
-    created_id: number | null;
-    twin_id: number | null;
-    request_found: boolean;
-    room: boolean;
-  }>(sql`
-    with ${ownerLockSql(db, ownerId)},
-    twin as (
-      select ${stylingSession.id} as id from ${stylingSession}
-      where ${openTitle(ownerId, input.title)}
-    ),
-    held as (
-      select count(*)::int < ${MAX_OPEN_SESSIONS} as room from ${stylingSession}
-      where ${stylingSession.ownerId} = ${ownerId}
-        and ${stylingSession.state} = 'open'
-        and ${sessionHolds(sql`${stylingSession.id}`)}
-    ),
-    request as (
-      select ${input.requestId}::int is null or exists (
-        select 1 from ${agentRequest}
-        where ${agentRequest.id} = ${input.requestId}::int
-          and ${agentRequest.ownerId} = ${ownerId}
-          and ${agentRequest.status} <> 'withdrawn'
-      ) as found
-    ),
-    created as (
-      insert into ${stylingSession} (owner_id, token_id, title, brief, request_id)
-      select ${ownerId}::int, ${input.tokenId}::int, ${input.title}::text,
-        ${input.brief}::text, ${input.requestId}::int
-      where ${OWNER_LOCKED}
-        and not exists (select from twin)
-        and (select found from request)
-        and (select room from held)
-      on conflict (owner_id, lower(title)) where state = 'open' do nothing
-      returning id
-    )
-    select (select id from created) as created_id,
-      (select id from twin) as twin_id,
-      (select found from request) as request_found,
-      (select room from held) as room`);
-  const [row] = rows;
-  if (row.created_id !== null) {
-    return { ok: true, id: row.created_id, alreadyOpen: false };
-  }
-  if (row.twin_id !== null) {
-    return { ok: true, id: row.twin_id, alreadyOpen: true };
-  }
-  if (!row.request_found) return { ok: false, reason: 'no-request' };
-  if (!row.room) return { ok: false, reason: 'too-many' };
-  // Nothing refused it, so the conflict did (its target is
-  // OPEN_SESSION_TITLE_UNIQUE's columns and predicate): a twin committed
-  // during the lock wait, which this statement sees. On the pool the lock
-  // has ended, so the twin may have left open since: then start again.
-  const [raced] = await db
-    .select({ id: stylingSession.id })
-    .from(stylingSession)
-    .where(openTitle(ownerId, input.title));
-  if (!raced) return insertSession(db, ownerId, input);
-  return { ok: true, id: raced.id, alreadyOpen: true };
-}
-
-/** The owner's open session titled `title`, any case: what OPEN_SESSION_TITLE_UNIQUE allows one of. */
-function openTitle(ownerId: number, title: string): SQL {
-  return sql`${stylingSession.ownerId} = ${ownerId}
-    and ${stylingSession.state} = 'open'
-    and lower(${stylingSession.title}) = lower(${title}::text)`;
+  return ownerTransaction(db, ownerId, 'insertSession', async (tx) => {
+    const { rows } = await tx.execute<{
+      created_id: number | null;
+      twin_id: number | null;
+      request_found: boolean;
+      pruned: number;
+    }>(sql`
+      with twin as (
+        select ${stylingSession.id} as id from ${stylingSession}
+        where ${stylingSession.ownerId} = ${ownerId}
+          and ${stylingSession.state} = 'open'
+          and lower(${stylingSession.title}) = lower(${input.title}::text)
+      ),
+      pruned as (
+        delete from ${stylingSession}
+        where ${stylingSession.ownerId} = ${ownerId}
+          and ${stylingSession.state} = 'open'
+          and ${stylingSession.createdAt} < now() - ${`${EMPTY_SESSION_TTL_MS} milliseconds`}::interval
+          and ${stylingSession.id} not in (select id from twin)
+          and not ${sessionHolds(sql`${stylingSession.id}`)}
+          and not exists (
+            select 1 from ${agentRound} where ${agentRound.sessionId} = ${stylingSession.id}
+          )
+        returning 1
+      ),
+      revived as (
+        update ${stylingSession} set created_at = now()
+        where ${stylingSession.id} in (select id from twin)
+          and not ${sessionHolds(sql`${stylingSession.id}`)}
+        returning 1
+      ),
+      request as (
+        select ${input.requestId}::int is null or exists (
+          select 1 from ${agentRequest}
+          where ${agentRequest.id} = ${input.requestId}::int
+            and ${agentRequest.ownerId} = ${ownerId}
+            and ${agentRequest.status} <> 'withdrawn'
+        ) as found
+      ),
+      created as (
+        insert into ${stylingSession} (owner_id, token_id, title, brief, request_id)
+        select ${ownerId}::int, ${input.tokenId}::int, ${input.title}::text,
+          ${input.brief}::text, ${input.requestId}::int
+        where not exists (select from twin)
+          and (select found from request)
+          and ${heldOpenSessions(ownerId)} < ${MAX_OPEN_SESSIONS}
+        returning id
+      )
+      select (select id from created) as created_id,
+        (select id from twin) as twin_id,
+        (select found from request) as request_found,
+        (select count(*)::int from pruned) as pruned`);
+    const [row] = rows;
+    const opened = row.twin_id ?? row.created_id;
+    if (opened !== null) {
+      return {
+        ok: true,
+        id: opened,
+        alreadyOpen: row.twin_id !== null,
+        pruned: row.pruned,
+      };
+    }
+    if (!row.request_found) return { ok: false, reason: 'no-request' };
+    return { ok: false, reason: 'too-many' };
+  });
 }
 
 /** A session as list_sessions answers it. */
