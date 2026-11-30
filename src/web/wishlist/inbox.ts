@@ -37,7 +37,13 @@ import {
 import { priceJsonPair } from '../wardrobe/private-fields';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
-import { type SessionDetail, sessionDetailSql } from './sessions';
+import {
+  inboxSessionsSql,
+  pastSessionCountSql,
+  type SessionDetail,
+  sessionDetailSql,
+  type SessionSummary,
+} from './sessions';
 import {
   type AgentLabel,
   agentLabelSql,
@@ -58,8 +64,11 @@ import {
  * wanted() and nothing else; every decision is decide()'s (decisions.ts).
  */
 
-/** Group cards per page of the inbox (the Ideas sentinel's paging, doc section 7). */
+/** Need cards per page of a session's page (the Ideas sentinel's paging, doc section 7). */
 export const GROUPS_PAGE_SIZE = 10;
+
+/** Need cards a session's section of the inbox shows; the rest are on its page (plan section 6.1). */
+export const SESSION_TOP_NEEDS = 3;
 
 /** One of the agent's picks as a card shows it. */
 export interface AgentPick {
@@ -85,8 +94,9 @@ export interface AgentPick {
 /** One need (an option group) with its picks still on the wishlist. */
 export interface Need {
   id: number;
-  /** Its styling session (#1359). */
+  /** Its styling session (#1359), and the session's title (never changed: a cached badge stays true). */
   sessionId: number;
+  sessionTitle: string;
   name: string;
   /** Per piece, '300.00'; null when the agent set none. */
   budget: string | null;
@@ -240,6 +250,10 @@ function needsSql(
       'status', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
       'dismissedReason', ${optionGroup.dismissedReason},
+      'sessionTitle', (
+        select ${stylingSession.title} from ${stylingSession}
+        where ${stylingSession.id} = ${optionGroup.sessionId}
+      ),
       'sessionOpen', exists (
         select 1 from ${stylingSession}
         where ${stylingSession.id} = ${optionGroup.sessionId} and ${stylingSession.state} = 'open'
@@ -399,6 +413,18 @@ export type SetAsideRow =
   | { kind: 'need'; need: Need }
   | { kind: 'pick'; pick: AgentPick | OwnItem; need: Need | undefined };
 
+/**
+ * A session's section of the inbox (plan section 6.1): the session, its
+ * open needs with options (sorted as the inbox sorts them; the section
+ * shows the first SESSION_TOP_NEEDS) and those the agent is still looking
+ * for.
+ */
+export interface InboxSession {
+  session: SessionSummary;
+  groups: InboxGroup[];
+  stillLooking: Need[];
+}
+
 export interface Inbox {
   /** Chosen, not yet bought: the need and its chosen pick. */
   readyToBuy: { need: Need; pick: AgentPick }[];
@@ -407,6 +433,11 @@ export interface Inbox {
   own: OwnItem[];
   /** Open needs with no open option: "the agent is still looking for". */
   stillLooking: Need[];
+  /**
+   * Needs settled by a purchase: only a session's read has them (the inbox
+   * leaves them out, inInbox), its page's history.
+   */
+  bought: Need[];
   /** What the owner set aside (or the app, for them): the agent's feedback. */
   setAside: SetAsideRow[];
   /**
@@ -421,6 +452,13 @@ export interface Inbox {
    * again and its Undo kept them (a clash: needUndoIsOwners).
    */
   sessionSetAside: Need[];
+  /**
+   * The open needs by session, a section each (readInbox's `bySession`:
+   * the page's alone; empty otherwise), newest activity first.
+   */
+  sessions: InboxSession[];
+  /** How many past sessions there are (`bySession`; 0 otherwise). */
+  pastSessions: number;
   sharedWardrobes: SharedWardrobe[];
   /** The owner's size in each brand: their own inbox only. */
   brandSizes: BrandSizeLookup | undefined;
@@ -489,6 +527,9 @@ function sortGroups(
  * (#1359, inboxScope: list_suggestions' scope, a session's read); with
  * `sessionDetail`, the session itself in the same statement
  * (sessionDetailSql: null when it is not the owner's or holds nothing).
+ * `bySession`: the open needs in a section per session, and how many past
+ * sessions there are (the inbox page's; plan section 6.1), still in the
+ * one statement.
  */
 export async function readInbox(
   db: Db,
@@ -500,6 +541,7 @@ export async function readInbox(
     switcher,
     sessionId,
     sessionDetail = false,
+    bySession = false,
   }: {
     ownerId: number;
     viewerId: number;
@@ -508,6 +550,7 @@ export async function readInbox(
     switcher?: boolean;
     sessionId?: number;
     sessionDetail?: boolean;
+    bySession?: boolean;
   },
 ): Promise<
   Inbox & {
@@ -533,13 +576,20 @@ export async function readInbox(
       sessionDetail && sessionId !== undefined
         ? sessionDetailSql(ownerId, sessionId, reader)
         : undefined,
+    sessions: bySession ? inboxSessionsSql(ownerId, reader) : undefined,
+    pastSessions: bySession ? pastSessionCountSql(ownerId) : undefined,
   });
   const started = performance.now();
   const inputs = row.unlocks && readManyGoesWithInputs(row.unlocks);
   const unlocks = inputs && unlocksOf(inputs);
   const searchMs = performance.now() - started;
+  const sections = sectionsOf(row.needs, row.own ?? [], unlocks);
   return {
-    ...sectionsOf(row.needs, row.own ?? [], unlocks),
+    ...sections,
+    sessions: (row.sessions ?? []).map((session) =>
+      sessionSection(session, sections),
+    ),
+    pastSessions: row.pastSessions ?? 0,
     sharedWardrobes: (row.sharedWardrobes ?? []).map(toSharedWardrobe),
     brandSizes: row.brandSizes && brandSizeLookup(row.brandSizes),
     searchMs,
@@ -548,11 +598,24 @@ export async function readInbox(
   };
 }
 
+/** A session's section: its own needs of the inbox's sorted sections. */
+function sessionSection(
+  session: SessionSummary,
+  { groups, stillLooking }: Pick<Inbox, 'groups' | 'stillLooking'>,
+): InboxSession {
+  return {
+    session,
+    groups: groups.filter((group) => group.need.sessionId === session.id),
+    stillLooking: stillLooking.filter((need) => need.sessionId === session.id),
+  };
+}
+
 /**
  * What readInbox reads of the wardrobe: every need the inbox shows, the
- * own items and the unlocks of every open pick; or one session's needs
- * and the unlocks of their picks, with no own items (a lone suggestion is
- * in no session).
+ * own items and the unlocks of every open pick; or every need of one
+ * session (its page is its history, so a need settled by a purchase too:
+ * `bought`) and the unlocks of their picks, with no own items (a lone
+ * suggestion is in no session).
  */
 function inboxScope(sessionId: number | undefined): {
   needs: SQL;
@@ -563,7 +626,7 @@ function inboxScope(sessionId: number | undefined): {
     return { needs: inInbox, own: true, unlocks: OPEN_PICKS };
   }
   return {
-    needs: sql`(${inInbox} and ${optionGroup.sessionId} = ${sessionId})`,
+    needs: sql`${optionGroup.sessionId} = ${sessionId}`,
     own: false,
     unlocks: sql`(${OPEN_PICKS} and ${garment.suggestionGroupId} in (
       select ${optionGroup.id} from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId}
@@ -582,6 +645,7 @@ function sectionsOf(
   | 'groups'
   | 'own'
   | 'stillLooking'
+  | 'bought'
   | 'setAside'
   | 'withdrawn'
   | 'sessionSetAside'
@@ -615,6 +679,11 @@ function sectionsOf(
     groups,
     own: own.filter((item) => item.dismissedAt === null),
     stillLooking: open.filter((need) => !withOptions.has(need.id)),
+    bought: needs.filter(
+      (need) =>
+        need.status === 'resolved' &&
+        !need.picks.some((pick) => pick.id === need.resolvedGarmentId),
+    ),
     setAside: decided.filter((row) => !withdrawn(row)),
     withdrawn: decided.filter(withdrawn),
     sessionSetAside: needs.filter(withSession),
@@ -773,6 +842,9 @@ export async function findNeedToBuyFor(
 export interface NewNeed {
   id: number;
   name: string;
+  /** Its session, named beside it (#1359). */
+  sessionId: number;
+  sessionTitle: string;
 }
 
 /**
@@ -791,9 +863,11 @@ export async function markSuggestionsSeen(
   const { rows } = await db.execute<{ needs: NewNeed[] }>(sql`
     with fresh as (
       select ${optionGroup.id} as id, ${optionGroup.name} as name,
+        ${stylingSession.id} as session_id, ${stylingSession.title} as session_title,
         max(${garment.suggestedAt}) as newest
       from ${optionGroup}
       join ${garment} on ${eq(garment.suggestionGroupId, optionGroup.id)}
+      join ${stylingSession} on ${eq(stylingSession.id, optionGroup.sessionId)}
       where ${and(
         eq(optionGroup.ownerId, ownerId),
         eq(optionGroup.status, 'open'),
@@ -802,7 +876,7 @@ export async function markSuggestionsSeen(
         isNotNull(garment.suggestedAt),
         sql`${garment.suggestedAt} > coalesce(${seenAt}, '-infinity'::timestamptz)`,
       )}
-      group by ${optionGroup.id}
+      group by ${optionGroup.id}, ${stylingSession.id}
     ),
     moved as (
       update ${user} set suggestions_seen_at = (select max(newest) from fresh)
@@ -810,7 +884,9 @@ export async function markSuggestionsSeen(
       returning 1
     )
     select coalesce(
-      json_agg(json_build_object('id', id, 'name', name) order by newest desc, id),
+      json_agg(json_build_object(
+        'id', id, 'name', name, 'sessionId', session_id, 'sessionTitle', session_title
+      ) order by newest desc, id),
       '[]'
     ) as needs
     from fresh, (select count(*) from moved) as written

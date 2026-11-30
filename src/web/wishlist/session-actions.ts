@@ -18,6 +18,8 @@ import { type Inbox, readInbox } from './inbox';
 import { transitionSession } from './session-transitions';
 import {
   insertSession,
+  type PastSession,
+  readPastSessions,
   readSessions,
   type SessionDetail,
   type SessionInput,
@@ -124,6 +126,38 @@ export async function readWardrobeSessions(
   return { ...wardrobe, page };
 }
 
+/**
+ * The past sessions of the wardrobe `ownerId` names, for whoever reads its
+ * wishlist (an unseen wardrobe the session's 404), a page after `before`
+ * with each one's outcome: GET /wardrobe/wishlist/sessions.
+ */
+export async function readWardrobePastSessions(
+  db: Db,
+  actor: Actor,
+  ownerId: number | '' | undefined,
+  before: number | null,
+): Promise<
+  AuthorizedWardrobe & { sessions: PastSession[]; next: number | null }
+> {
+  const wardrobe = await authorizeWardrobe(
+    db,
+    actor,
+    ownerId,
+    'view',
+    'session',
+  );
+  const { access } = wardrobe;
+  const page = await readPastSessions(
+    db,
+    access.ownerId,
+    before,
+    access.isOwner
+      ? OWNER_READS
+      : { viewerId: actor.userId, ownsWardrobe: false },
+  );
+  return { ...wardrobe, ...page };
+}
+
 /** A session as its page and API read it: itself, its rounds and its needs in the inbox's sections. */
 export interface SessionView {
   session: SessionDetail;
@@ -135,12 +169,14 @@ export interface SessionView {
  * reads its wishlist: the session with its rounds, and its needs in the
  * inbox's sections (readInbox scoped to it, the owner's with unlocks), in
  * one statement after the share's. Not the wardrobe's, or holding nothing,
- * is the session's 404.
+ * is the session's 404. `groupsOnly`: its next page of need cards (the
+ * page's sentinel), which reads the needs and the unlocks alone.
  */
 export async function requireSession(
   db: Db,
   actor: Actor,
   address: { id: number; ownerId: number | '' | undefined },
+  groupsOnly = false,
 ): Promise<AuthorizedWardrobe & SessionView> {
   const wardrobe = await authorizeWardrobe(
     db,
@@ -155,6 +191,7 @@ export async function requireSession(
     role: wardrobe.access.role,
     sessionId: address.id,
     sessionDetail: true,
+    groupsOnly,
   });
   if (!session) throw new NotFound('session');
   return { ...wardrobe, session, inbox };

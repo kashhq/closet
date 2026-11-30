@@ -30,7 +30,7 @@ import type {
 } from './queries';
 import { OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
 import {
-  type DecisionToast,
+  type DecisionToastState,
   DecisionToastView,
   NotForMe,
   reasonText,
@@ -68,7 +68,7 @@ export function OutfitPage(props: {
   /** The gallery's pick or a save found this outfit already saved (?alreadySaved=). */
   alreadySaved?: AlreadySaved;
   /** A reaction to the agent's proposal came back here (`?decided=`). */
-  toast?: DecisionToast;
+  toast?: DecisionToastState;
 }) {
   const { ctx, outfit, entries } = props;
   const name = outfit.name || t('UNTITLED_OUTFIT');

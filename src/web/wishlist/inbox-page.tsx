@@ -19,6 +19,8 @@ import {
   garmentUrl,
   LINK_IMPORT_PATH,
   needUrl,
+  SESSIONS_PATH,
+  sessionUrl,
   wardrobeUrl,
   WISHLIST_PATH,
 } from '../wardrobe/urls';
@@ -31,13 +33,17 @@ import {
   GROUPS_PAGE_SIZE,
   type Inbox,
   type InboxGroup,
+  type InboxSession,
+  type Need,
   type NewNeed,
   type AgentPick,
+  SESSION_TOP_NEEDS,
   type SetAsideRow,
   sharedUnlocks,
 } from './inbox';
+import { SessionAction, SessionFacts, SessionQuestions } from './session-parts';
 import {
-  type DecisionToast,
+  type DecisionToastState,
   DecisionToastView,
   FromAgent,
   NeedFacts,
@@ -48,8 +54,6 @@ import {
   UndoForm,
 } from './suggestion-parts';
 
-/** GET /wardrobe/wishlist/more: the next page of need cards. */
-export const INBOX_MORE_PATH = `${WISHLIST_PATH}/more`;
 /** POST /wardrobe/wishlist/seen: "New from the agent" (markSuggestionsSeen). */
 export const INBOX_SEEN_PATH = `${WISHLIST_PATH}/seen`;
 /** The slot the seen POST's answer fills, out of band. */
@@ -61,37 +65,40 @@ export interface InboxModel {
   inbox: Inbox;
   /** The shared wardrobe shown; undefined for the requester's own. */
   viewOwner: number | undefined;
-  /** Decisions, unlocks and "New from the agent": the owner's alone. */
+  /** Decisions, unlocks, session moves and "New from the agent": the owner's alone. */
   isOwner: boolean;
   /** Add and "Bought it": the owner and a MANAGE grantee (a VIEW grantee reads). */
   canEdit: boolean;
-  toast: DecisionToast | undefined;
+  toast: DecisionToastState | undefined;
 }
 
 const TO_WISHLIST = destinationParams({ to: 'wishlist' });
 
 /**
  * GET /wardrobe/wishlist, the Wishlist tab as the agent's inbox (#333;
- * docs/plans/2026-10-05-muse-suggestions.md, section 4 D), top to bottom:
- * Ready to buy (chosen, not bought), the agent's picks (a card per open need,
- * most unlocks first, paged with the Ideas sentinel), the owner's own
- * wishlist, "the agent is still looking for", the set-aside list and what
- * the agent withdrew (#1358). One
- * primary per card: Bought it, or the need's "Compare and choose". One
- * markup: a phone's single column, two need cards and four product cards
- * across from `lg`. "New from the agent" is never in this HTML (doc section 9):
- * the owner's page asks for it as it loads (INBOX_SEEN_PATH) and the
- * answer fills its slot out of band.
+ * docs/plans/2026-10-05-muse-suggestions.md, section 4 D; grouped by styling
+ * session since #1359, docs/plans/2026-11-30-styling-sessions.md, section
+ * 6.1), top to bottom: Ready to buy (chosen, not bought; global, each
+ * badged with its session), a section per session (readInbox's
+ * `bySession`: its facts, summary and questions, its top SESSION_TOP_NEEDS
+ * need cards, what the agent is still looking for, its one move), the
+ * owner's own wishlist, the set-aside list and what the agent withdrew
+ * (#1358; global, badged), and Past sessions. One primary per card: Bought
+ * it, the need's "Compare and choose", or a session's Done. One markup: a
+ * phone's single column; from `lg` two sessions side by side (PAIR_GRID, so
+ * two can be compared) and four product cards across. "New from the agent"
+ * is never in this HTML (doc section 9): the owner's page asks for it as it
+ * loads (INBOX_SEEN_PATH) and the answer fills its slot out of band. A tab
+ * root (stale-while-revalidate): nothing here names the day.
  */
 export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
   const { ctx, model } = props;
-  const { inbox, viewOwner, canEdit } = model;
+  const { inbox, viewOwner, canEdit, isOwner } = model;
   // Nothing to buy or decide; what was set aside still shows, to be undone.
   const empty =
     inbox.readyToBuy.length === 0 &&
-    inbox.groups.length === 0 &&
-    inbox.own.length === 0 &&
-    inbox.stillLooking.length === 0;
+    inbox.sessions.length === 0 &&
+    inbox.own.length === 0;
   const returnTo = wardrobeUrl(viewOwner, {}, WISHLIST_PATH);
   const header: WardrobeHeaderProps = {
     ctx,
@@ -111,7 +118,7 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
       overlays={
         <>
           <WardrobeAddSheet {...header} />
-          <DecisionToastView toast={model.toast} />
+          <DecisionToastView toast={model.toast} returnTo={returnTo} />
         </>
       }
     >
@@ -123,14 +130,18 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
         </EmptyState>
       ) : (
         <>
-          <ReadyToBuy model={model} />
-          <AgentPicks model={model} />
+          <ReadyToBuy
+            rows={inbox.readyToBuy}
+            brandSizes={inbox.brandSizes}
+            viewOwner={viewOwner}
+            canBuy={canEdit}
+            withSession
+          />
+          <Sessions model={model} returnTo={returnTo} />
           <OwnWishlist model={model} />
-          <StillLooking model={model} returnTo={returnTo} />
         </>
       )}
       <Collapsed
-        model={model}
         rows={inbox.setAside}
         section="set-aside"
         summary={(count) =>
@@ -138,10 +149,12 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
             ? t('agent.SET_ASIDE_ONE')
             : t('agent.SET_ASIDE_COUNT', { count })
         }
+        isOwner={isOwner}
+        viewOwner={viewOwner}
         returnTo={returnTo}
+        withSession
       />
       <Collapsed
-        model={model}
         rows={inbox.withdrawn}
         section="withdrawn"
         summary={(count) =>
@@ -149,8 +162,20 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
             ? t('agent.WITHDRAWN_ONE')
             : t('agent.WITHDRAWN_COUNT', { count })
         }
+        isOwner={isOwner}
+        viewOwner={viewOwner}
         returnTo={returnTo}
+        withSession
       />
+      {inbox.pastSessions > 0 && (
+        <a
+          href={wardrobeUrl(viewOwner, {}, SESSIONS_PATH)}
+          class="link link-hover text-sm text-muted self-start py-2"
+          data-past-sessions={String(inbox.pastSessions)}
+        >
+          {t('agent.session.PAST_LINK', { count: inbox.pastSessions })}
+        </a>
+      )}
     </PageShell>
   );
 }
@@ -178,7 +203,7 @@ function AddButtons({ viewOwner }: { viewOwner: number | undefined }) {
   );
 }
 
-function SectionHeading(props: { id: string; text: string }) {
+export function SectionHeading(props: { id: string; text: string }) {
   return (
     <h2
       id={props.id}
@@ -259,26 +284,36 @@ function BrandNote(props: {
   ) : null;
 }
 
-/** Chosen picks not yet bought (owner decision on #333: the top of the inbox). */
-function ReadyToBuy({ model }: { model: InboxModel }) {
-  const { readyToBuy, brandSizes } = model.inbox;
-  if (readyToBuy.length === 0) return null;
+/**
+ * Chosen picks not yet bought (owner decision on #333: the top of the
+ * inbox). Global on the inbox, each need badged with its session
+ * (`withSession`); a session's page shows its own.
+ */
+export function ReadyToBuy(props: {
+  rows: Inbox['readyToBuy'];
+  brandSizes: BrandSizeLookup | undefined;
+  viewOwner: number | undefined;
+  canBuy: boolean;
+  withSession?: boolean;
+}) {
+  const { rows, brandSizes, viewOwner } = props;
+  if (rows.length === 0) return null;
   return (
     <section aria-labelledby="inbox-ready">
       <SectionHeading id="inbox-ready" text={t('agent.READY')} />
       <ul class={CANDIDATE_GRID} data-inbox-section="ready">
-        {readyToBuy.map(({ need, pick }) => (
+        {rows.map(({ need, pick }) => (
           <ProductCard
             item={pick}
-            viewOwner={model.viewOwner}
-            canBuy={model.canEdit}
+            viewOwner={viewOwner}
+            canBuy={props.canBuy}
             primary
             attributes={{ 'data-ready': String(pick.id) }}
           >
-            <NeedLink
-              name={need.name}
-              href={needUrl(need.id, model.viewOwner)}
-            />
+            <NeedLink name={need.name} href={needUrl(need.id, viewOwner)} />
+            {props.withSession && (
+              <SessionLink need={need} viewOwner={viewOwner} />
+            )}
             {pick.brand && <span>{pick.brand}</span>}
             <PriceAgainstBudget
               price={pick.price}
@@ -293,12 +328,31 @@ function ReadyToBuy({ model }: { model: InboxModel }) {
   );
 }
 
-function AgentPicks({ model }: { model: InboxModel }) {
-  const { groups } = model.inbox;
-  if (groups.length === 0) return null;
+/** A need's session, by its title, linking its page: a row's badge on the inbox's global sections. */
+function SessionLink(props: { need: Need; viewOwner: number | undefined }) {
+  const { need } = props;
   return (
-    <section aria-labelledby="inbox-picks">
-      <SectionHeading id="inbox-picks" text={t('agent.PICKS')} />
+    <a
+      href={sessionUrl(need.sessionId, props.viewOwner)}
+      class="link link-hover break-words self-start"
+      data-session-link={String(need.sessionId)}
+    >
+      {need.sessionTitle}
+    </a>
+  );
+}
+
+/**
+ * A section per session (plan section 6.1), newest activity first; from
+ * `lg` two to a row, so sessions are compared side by side. The "New from
+ * the agent" slot sits above them.
+ */
+function Sessions(props: { model: InboxModel; returnTo: string }) {
+  const { model } = props;
+  const { sessions } = model.inbox;
+  if (sessions.length === 0) return null;
+  return (
+    <div class="flex flex-col" data-inbox-section="sessions">
       {/* Filled out of band by the seen POST's answer, never in this HTML (doc section 9). */}
       {model.isOwner && (
         <div
@@ -308,22 +362,101 @@ function AgentPicks({ model }: { model: InboxModel }) {
           hx-swap="none"
         ></div>
       )}
-      <ul class={PAIR_GRID} data-inbox-section="groups">
-        <GroupCards groups={groups} page={1} viewOwner={model.viewOwner} />
-      </ul>
+      <div class={PAIR_GRID}>
+        {sessions.map((entry) => (
+          <SessionSection
+            entry={entry}
+            viewOwner={model.viewOwner}
+            isOwner={model.isOwner}
+            returnTo={props.returnTo}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One session's section: its title (a link to its page), the agent, what
+ * it holds, the latest round's summary and questions, its top need cards
+ * and "All N needs" past them, what the agent is still looking for, and
+ * its one move (the owner's). A past session is here only while a need of
+ * it is open again (inboxSessionsSql); its Undo is on its page.
+ */
+function SessionSection(props: {
+  entry: InboxSession;
+  viewOwner: number | undefined;
+  isOwner: boolean;
+  returnTo: string;
+}) {
+  const { entry, viewOwner } = props;
+  const { session, groups } = entry;
+  const href = sessionUrl(session.id, viewOwner);
+  const headingId = `session-${session.id}`;
+  return (
+    <section
+      class="flex flex-col gap-3 min-w-0"
+      aria-labelledby={headingId}
+      data-session={String(session.id)}
+    >
+      <header class="flex flex-col gap-1.5">
+        <div class="flex items-start justify-between gap-3">
+          <h2 id={headingId} class="text-lg font-semibold break-words min-w-0">
+            <a href={href} class="link link-hover">
+              {session.title}
+            </a>
+          </h2>
+          {props.isOwner && session.state === 'open' && (
+            <SessionAction session={session} returnTo={props.returnTo} />
+          )}
+        </div>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <FromAgent agent={session.agent} />
+          <SessionFacts session={session} linkOutfits={props.isOwner} />
+        </div>
+        {session.latestRound?.summary && (
+          <p class="text-sm break-words" data-session-summary="">
+            {session.latestRound.summary}
+          </p>
+        )}
+        <SessionQuestions questions={session.latestRound?.questions} />
+      </header>
+      {groups.length > 0 && (
+        <ul class="flex flex-col gap-4" data-session-needs="">
+          {groups.slice(0, SESSION_TOP_NEEDS).map((group) => (
+            <GroupCard group={group} viewOwner={viewOwner} />
+          ))}
+        </ul>
+      )}
+      {groups.length > SESSION_TOP_NEEDS && (
+        <a
+          href={href}
+          class="link link-hover text-sm self-start py-2"
+          data-session-all={String(groups.length)}
+        >
+          {t('agent.session.ALL_NEEDS', { count: groups.length })}
+        </a>
+      )}
+      <StillLooking
+        needs={entry.stillLooking}
+        isOwner={props.isOwner}
+        returnTo={props.returnTo}
+      />
     </section>
   );
 }
 
 /**
  * One page of need cards and, when there are more, the sentinel that
- * fetches the next as it comes into view (the Ideas page's pattern). GET
- * INBOX_MORE_PATH answers with this alone.
+ * fetches the next as it comes into view (the Ideas page's pattern): a
+ * session's page (GET .../sessions/:id/more answers with this alone).
  */
 export function GroupCards(props: {
   groups: readonly InboxGroup[];
   page: number;
   viewOwner: number | undefined;
+  /** The next page's address. */
+  moreHref: (page: number) => string;
 }) {
   const { page, viewOwner } = props;
   const start = (page - 1) * GROUPS_PAGE_SIZE;
@@ -338,7 +471,7 @@ export function GroupCards(props: {
         <PageSentinel
           as="li"
           class="flex justify-center py-4 lg:col-span-2"
-          href={wardrobeUrl(viewOwner, { page: page + 1 }, INBOX_MORE_PATH)}
+          href={props.moreHref(page + 1)}
           trigger="intersect once"
           marker="inbox"
         />
@@ -473,24 +606,28 @@ function OwnWishlist({ model }: { model: InboxModel }) {
 }
 
 /**
- * Needs the agent has no option for yet (owner decision on #333): one compact
- * line at the bottom, each with a one-tap "not now" (Not for me on the
- * need, reason not_now).
+ * Needs the agent has no option for yet (owner decision on #333): one
+ * compact line in their session's section, each with a one-tap "not now"
+ * (Not for me on the need, reason not_now).
  */
-function StillLooking(props: { model: InboxModel; returnTo: string }) {
-  const { stillLooking } = props.model.inbox;
-  if (stillLooking.length === 0) return null;
+export function StillLooking(props: {
+  needs: readonly Need[];
+  isOwner: boolean;
+  returnTo: string;
+}) {
+  const { needs } = props;
+  if (needs.length === 0) return null;
   return (
     <section class="flex flex-col gap-2" data-inbox-section="still-looking">
       <p class="text-sm text-muted px-1">{t('agent.STILL_LOOKING')}</p>
       <ul class="flex flex-wrap gap-2">
-        {stillLooking.map((need) => (
+        {needs.map((need) => (
           <li
             class="badge badge-outline h-auto gap-1 py-1 pl-3 pr-1"
             data-looking={String(need.id)}
           >
             <span>{need.name}</span>
-            {props.model.isOwner && (
+            {props.isOwner && (
               <PostForm action={needUrl(need.id, undefined, '/dismiss')}>
                 <input type="hidden" name="returnTo" value={props.returnTo} />
                 <button
@@ -517,16 +654,22 @@ function StillLooking(props: { model: InboxModel; returnTo: string }) {
  * an open need, with its reason), and, apart from it, what the agent
  * withdrew (#1358: "Withdrawn by <agent>", never the owner's feedback).
  * Picks a choice set aside come back with its own Undo, on the need's
- * screen; a withdrawn need's picks with the need's.
+ * screen; a withdrawn need's picks with the need's. `withSession`: each
+ * need's row names its session (the inbox's global lists). `undoable`:
+ * which rows offer their own Undo (a need set aside with its session only
+ * once its session's Undo kept it, needUndoIsOwners); all by default.
  */
-function Collapsed(props: {
-  model: InboxModel;
+export function Collapsed(props: {
   rows: readonly SetAsideRow[];
-  section: 'set-aside' | 'withdrawn';
+  section: 'set-aside' | 'withdrawn' | 'session-set-aside';
   summary: (count: number) => string;
+  isOwner: boolean;
+  viewOwner: number | undefined;
   returnTo: string;
+  withSession?: boolean;
+  undoable?: (row: SetAsideRow) => boolean;
 }) {
-  const { rows } = props;
+  const { rows, undoable } = props;
   if (rows.length === 0) return null;
   return (
     <details
@@ -540,9 +683,10 @@ function Collapsed(props: {
         {rows.map((row) => (
           <SetAsideItem
             row={row}
-            isOwner={props.model.isOwner}
-            viewOwner={props.model.viewOwner}
+            canUndo={props.isOwner && (undoable?.(row) ?? true)}
+            viewOwner={props.viewOwner}
             returnTo={props.returnTo}
+            withSession={props.withSession === true}
           />
         ))}
       </ul>
@@ -552,11 +696,13 @@ function Collapsed(props: {
 
 function SetAsideItem(props: {
   row: SetAsideRow;
-  isOwner: boolean;
+  canUndo: boolean;
   viewOwner: number | undefined;
   returnTo: string;
+  withSession: boolean;
 }) {
   const { row, viewOwner } = props;
+  const need = row.need;
   const [href, name, detail, reason, undo] =
     row.kind === 'need'
       ? [
@@ -583,10 +729,12 @@ function SetAsideItem(props: {
           {name}
         </a>
         <p class="text-xs text-muted">
-          {[detail, reason].filter(Boolean).join(' · ')}
+          {[detail, reason, props.withSession && need?.sessionTitle]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       </div>
-      {props.isOwner && (
+      {props.canUndo && (
         <UndoForm
           action={undo}
           returnTo={props.returnTo}
@@ -599,12 +747,23 @@ function SetAsideItem(props: {
 
 /**
  * The seen POST's answer: the slot, out of band, naming the needs with
- * picks new since the owner last looked (each a link to its screen), or
- * empty when there are none.
+ * picks new since the owner last looked (each a link to its screen) under
+ * their session's title (a link to its page), or empty when there are
+ * none.
  */
 export function NewFromAgent({ needs }: { needs: readonly NewNeed[] }) {
   const named = needs.slice(0, NEW_NAMED);
   const rest = needs.length - named.length;
+  // The named needs by session, in the order their newest comes.
+  const bySession = new Map<number, { title: string; needs: NewNeed[] }>();
+  for (const need of named) {
+    const entry = bySession.get(need.sessionId) ?? {
+      title: need.sessionTitle,
+      needs: [],
+    };
+    entry.needs.push(need);
+    bySession.set(need.sessionId, entry);
+  }
   return (
     <div id={NEW_SLOT_ID} hx-swap-oob="true">
       {needs.length > 0 && (
@@ -614,12 +773,24 @@ export function NewFromAgent({ needs }: { needs: readonly NewNeed[] }) {
           data-new-from-agent=""
         >
           <span class="font-medium">{t('agent.NEW')}</span>{' '}
-          {named.map((need, index) => (
+          {[...bySession].map(([sessionId, entry], index) => (
             <>
-              {index > 0 && ', '}
-              <a href={needUrl(need.id, undefined)} class="link">
-                {need.name}
+              {index > 0 && '; '}
+              <a
+                href={sessionUrl(sessionId, undefined)}
+                class="link font-medium"
+              >
+                {entry.title}
               </a>
+              {': '}
+              {entry.needs.map((need, at) => (
+                <>
+                  {at > 0 && ', '}
+                  <a href={needUrl(need.id, undefined)} class="link">
+                    {need.name}
+                  </a>
+                </>
+              ))}
             </>
           ))}
           {rest > 0 && ` ${t('agent.NEW_MORE', { count: rest })}`}

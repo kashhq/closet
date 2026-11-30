@@ -1,14 +1,17 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  agentRound,
   garment,
   optionGroup,
   personalAccessToken,
+  stylingSession,
   user,
   wardrobeShare,
 } from '../../src/db/schema';
 import { postedDestination } from '../../src/web/wardrobe/destination';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { transitionSession } from '../../src/web/wishlist/session-transitions';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import {
   createTestApp,
@@ -39,14 +42,19 @@ describe('the agent inbox', () => {
   const post = (url: string, payload: Record<string, unknown> = {}) =>
     t.inject({ method: 'POST', url, payload });
 
-  async function need(name: string, budget: string | null = '100') {
+  /** A need, in `sessionId` or a session of its own. */
+  async function need(
+    name: string,
+    budget: string | null = '100',
+    sessionId?: number,
+  ) {
     const [row] = await t.db
       .insert(optionGroup)
       .values({
         ownerId,
         name,
         budget,
-        sessionId: await openSession(t.db, ownerId),
+        sessionId: sessionId ?? (await openSession(t.db, ownerId)),
       })
       .returning({ id: optionGroup.id });
     return row.id;
@@ -150,11 +158,12 @@ describe('the agent inbox', () => {
       const res = await get('/wardrobe/wishlist');
       expect(res.statusCode).toBe(200);
       const html = unescapeHtml(res.body);
+      // Still looking is its session's, inside the sessions' sections.
       expect(sectionOrder(html)).toEqual([
         'ready',
-        'groups',
-        'own',
+        'sessions',
         'still-looking',
+        'own',
         'set-aside',
       ]);
       // Ready to buy: the chosen pick, its need, and Bought it.
@@ -234,16 +243,18 @@ describe('the agent inbox', () => {
             `data-option="${id}"[\\s\\S]*?data-unlocks="(\\d+)\\+?"`,
           ).exec(html)?.[1],
         );
-      const mixed = await need('Something for Fridays');
+      // One session: needs are sorted within their session.
+      const fridays = await openSession(t.db, ownerId);
+      const mixed = await need('Something for Fridays', '100', fridays);
       const shoes = await pick('Desert boots', mixed, {
         category: 'footwear',
         rank: 1,
       });
       const top = await pick('Linen shirt', mixed, { rank: 2 });
       // Two needs of one option each, the one with fewer made first.
-      const fewer = await need('Weekend shoes');
+      const fewer = await need('Weekend shoes', '100', fridays);
       await pick('Canvas sneakers', fewer, { category: 'footwear' });
-      const more = await need('A summer top');
+      const more = await need('A summer top', '100', fridays);
       await pick('Striped tee', more);
 
       const html = (await get('/wardrobe/wishlist')).body;
@@ -279,22 +290,41 @@ describe('the agent inbox', () => {
       expect(record.statements).toBe(2);
     });
 
-    it('pages the needs with the Ideas sentinel past ten', async () => {
+    it('shows a session’s top three needs, and its page pages the rest with the sentinel past ten', async () => {
+      const session = await openSession(t.db, ownerId);
       const extra: number[] = [];
-      for (let index = 0; index < 10; index += 1) {
-        const id = await need(`Extra need ${index}`);
+      for (let index = 0; index < 11; index += 1) {
+        const id = await need(`Extra need ${index}`, '100', session);
         extra.push(id);
         await pick(`Extra pick ${index}`, id);
       }
       const html = (await get('/wardrobe/wishlist')).body;
-      expect(html.match(/data-need="/g)).toHaveLength(10);
-      expect(html).toContain('hx-get="/wardrobe/wishlist/more?page=2"');
-      expect(html).toContain('hx-trigger="intersect once"');
-      const more = await get('/wardrobe/wishlist/more?page=2');
+      const section = html.slice(
+        html.indexOf(`data-session="${session}"`),
+        html.indexOf(
+          'data-session="',
+          html.indexOf(`data-session="${session}"`) + 1,
+        ),
+      );
+      expect(section.match(/data-need="/g)).toHaveLength(3);
+      expect(section).toContain('data-session-all="11"');
+      expect(section).toContain(
+        `href="/wardrobe/wishlist/sessions/${session}"`,
+      );
+      expect(html).not.toContain('/wardrobe/wishlist/more');
+
+      const page = await get(`/wardrobe/wishlist/sessions/${session}`);
+      expect(page.statusCode).toBe(200);
+      expect(page.body.match(/data-need="/g)).toHaveLength(10);
+      expect(page.body).toContain(
+        `hx-get="/wardrobe/wishlist/sessions/${session}/more?page=2"`,
+      );
+      const more = await get(
+        `/wardrobe/wishlist/sessions/${session}/more?page=2`,
+      );
       expect(more.statusCode).toBe(200);
       expect(more.body).not.toContain('<html');
       expect(more.body.match(/data-need="/g)).toHaveLength(1);
-      expect(more.body).not.toContain('data-inbox-more');
       for (const id of extra) {
         await decide(t.db, ownerId, {
           kind: 'dismiss-group',
@@ -322,6 +352,20 @@ describe('the agent inbox', () => {
       expect(html).not.toContain('data-unlocks');
       expect(html).not.toContain('/undo"');
       expect(html).not.toContain('/wardrobe/wishlist/seen');
+      // The sessions read as the owner's, with no move and no Outfits link.
+      expect(html).toContain('data-session="');
+      expect(html).not.toContain('data-session-move');
+      expect(html).not.toContain('data-session-outfits');
+      const { sessionId: blazersSession } = await groupRow(blazers);
+      const sessionPage = (
+        await get(
+          `/wardrobe/wishlist/sessions/${blazersSession}?ownerId=${ownerId}`,
+          cookie,
+        )
+      ).body;
+      expect(sessionPage).toContain(`data-need="${blazers}"`);
+      expect(sessionPage).not.toContain('method="post"');
+      expect(sessionPage).not.toContain('data-unlocks');
       const page = (
         await get(
           `/wardrobe/wishlist/needs/${blazers}?ownerId=${ownerId}`,
@@ -338,13 +382,10 @@ describe('the agent inbox', () => {
     it('still lists it under the empty state, to be undone', async () => {
       const cookie = await t.register('aside-only@example.com');
       const asideOwner = await userIdOf(t, 'aside-only@example.com');
+      const sessionId = await openSession(t.db, asideOwner);
       const [row] = await t.db
         .insert(optionGroup)
-        .values({
-          ownerId: asideOwner,
-          name: 'A trench coat',
-          sessionId: await openSession(t.db, asideOwner),
-        })
+        .values({ ownerId: asideOwner, name: 'A trench coat', sessionId })
         .returning({ id: optionGroup.id });
       expect(
         (
@@ -356,6 +397,8 @@ describe('the agent inbox', () => {
           })
         ).ok,
       ).toBe(true);
+      // Its session finished: no section of its own.
+      await transitionSession(t.db, asideOwner, sessionId, 'done');
       const html = unescapeHtml((await get('/wardrobe/wishlist', cookie)).body);
       expect(html).toContain('Nothing on the wishlist yet');
       expect(html).toContain(`data-set-aside="need:${row.id}"`);
@@ -1046,6 +1089,203 @@ describe('the agent inbox', () => {
       const coat = bundle.garments.find((g) => g.id === withdrawnPick);
       expect(coat).toMatchObject({ dismissed_reason: 'withdrawn' });
       expect(coat).not.toHaveProperty('withdrawn_by_token_id');
+    });
+  });
+
+  // Styling sessions (#1359 PR B2; docs/plans/2026-11-30-styling-sessions.md,
+  // sections 6.1 to 6.5): the inbox in a section per session, a session's
+  // page, the past list, the moves' toast and its Undo, the warm list. The
+  // moves' rows are styling-sessions.spec.ts's.
+  describe('styling sessions (#1359)', () => {
+    let busy: number;
+    let fresh: number;
+    let idle: number;
+    let busyNeed: number;
+    let freshNeed: number;
+
+    beforeAll(async () => {
+      // The specs above leave a session per need open: the owner settles
+      // them, so an Undo here stays under MAX_OPEN_SESSIONS.
+      const open = await t.db
+        .select({ id: stylingSession.id })
+        .from(stylingSession)
+        .where(
+          and(
+            eq(stylingSession.ownerId, ownerId),
+            eq(stylingSession.state, 'open'),
+          ),
+        );
+      for (const { id } of open) {
+        const aside = await transitionSession(t.db, ownerId, id, 'set-aside');
+        if (!aside.ok) await transitionSession(t.db, ownerId, id, 'done');
+      }
+      busy = await openSession(t.db, ownerId, 'Autumn office layers');
+      busyNeed = await need('An office blazer', '300', busy);
+      await pick('Charcoal blazer', busyNeed);
+      fresh = await openSession(t.db, ownerId, 'A weekend away');
+      freshNeed = await need('A travel duffel', '200', fresh);
+      await pick('Waxed duffel', freshNeed, { category: 'accessories' });
+      // Nothing of it waits: its need is chosen, in Ready to buy.
+      idle = await openSession(t.db, ownerId, 'Running kit');
+      const shoes = await need('Running shoes', '150', idle);
+      const shoe = await pick('Trail runners', shoes, {
+        category: 'footwear',
+      });
+      await decide(t.db, ownerId, { kind: 'choose', garmentId: shoe });
+      // The busy session reported last: its round is its newest activity.
+      await t.db.insert(agentRound).values({
+        ownerId,
+        sessionId: busy,
+        summary: 'Three layers for the office',
+        questions: ['Do you wear wool?'],
+      });
+    });
+
+    const sectionOf = (html: string, id: number) => {
+      const start = html.indexOf(`data-session="${id}"`);
+      const next = html.indexOf('data-session="', start + 1);
+      return html.slice(start, next === -1 ? undefined : next);
+    };
+
+    it('gives each session a section, newest activity first, with its facts, summary, questions and one move', async () => {
+      const html = unescapeHtml((await get('/wardrobe/wishlist')).body);
+      const order = [busy, fresh, idle].sort(
+        (a, b) =>
+          html.indexOf(`data-session="${a}"`) -
+          html.indexOf(`data-session="${b}"`),
+      );
+      expect(order).toEqual([busy, idle, fresh]);
+      const busySection = sectionOf(html, busy);
+      expect(busySection).toContain('Autumn office layers');
+      expect(busySection).toContain('1 need');
+      expect(busySection).toContain('Three layers for the office');
+      expect(busySection).toContain('Do you wear wool?');
+      expect(busySection).toContain(`data-need="${busyNeed}"`);
+      expect(busySection).toContain(
+        `action="/wardrobe/wishlist/sessions/${busy}/set-aside"`,
+      );
+      expect(busySection).not.toContain('data-session-move="done"');
+      // Nothing waits: Done, never Set aside; its need is in Ready to buy,
+      // badged with the session.
+      const idleSection = sectionOf(html, idle);
+      expect(idleSection).toContain('data-session-move="done"');
+      expect(idleSection).not.toContain('data-session-move="set-aside"');
+      expect(html.slice(html.indexOf('data-inbox-section="ready"'))).toContain(
+        `data-session-link="${idle}"`,
+      );
+    });
+
+    it('Set aside lands with a toast whose Undo, an htmx post, opens the session again', async () => {
+      const res = await post(`/wardrobe/wishlist/sessions/${fresh}/set-aside`, {
+        returnTo: '/wardrobe/wishlist',
+      });
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.location).toBe(
+        `/wardrobe/wishlist?decided=session-set-aside&session=${fresh}`,
+      );
+      const landed = unescapeHtml((await get(res.headers.location!)).body);
+      expect(landed).toContain('Session set aside');
+      expect(landed).toContain(
+        `data-undo-action="/wardrobe/wishlist/sessions/${fresh}/undo"`,
+      );
+      expect(landed).toContain(
+        'data-undo-fields="{"returnTo":"/wardrobe/wishlist"}"',
+      );
+      // Set aside: gone from the inbox, counted among the past.
+      expect(landed).not.toContain(`data-session="${fresh}"`);
+      expect(landed).toMatch(/data-past-sessions="\d+"/);
+      // A malformed ?session= is no Undo, never a 400.
+      const odd = await get(
+        '/wardrobe/wishlist?decided=session-set-aside&session=x',
+      );
+      expect(odd.statusCode).toBe(200);
+      expect(odd.body).not.toContain('data-undo-action');
+
+      const undo = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/wishlist/sessions/${fresh}/undo`,
+        headers: { 'hx-request': 'true' },
+        payload: { returnTo: '/wardrobe/wishlist' },
+      });
+      expect(undo.statusCode).toBe(200);
+      expect(hxLocationPath(undo)).toBe('/wardrobe/wishlist');
+      expect(String(undo.headers['hx-trigger'])).toContain(
+        'Session open again',
+      );
+      const [row] = await t.db
+        .select({ state: stylingSession.state })
+        .from(stylingSession)
+        .where(eq(stylingSession.id, fresh));
+      expect(row.state).toBe('open');
+      expect((await groupRow(freshNeed)).status).toBe('open');
+    });
+
+    it('a session’s page: its rounds, needs and move; once past, the verdict and Undo, and no need’s own Undo for what went with it', async () => {
+      const open = unescapeHtml(
+        (await get(`/wardrobe/wishlist/sessions/${busy}`)).body,
+      );
+      expect(open).toContain('<title>Autumn office layers');
+      expect(open).toContain('data-session-rounds');
+      expect(open).toContain('Three layers for the office');
+      expect(open).toContain(`data-need="${busyNeed}"`);
+      expect(open).toContain('data-session-move="set-aside"');
+
+      await post(`/wardrobe/wishlist/sessions/${busy}/set-aside`);
+      const past = unescapeHtml(
+        (await get(`/wardrobe/wishlist/sessions/${busy}`)).body,
+      );
+      expect(past).toContain('data-session-verdict="set_aside"');
+      expect(past).toContain('Set aside on ');
+      expect(past).toContain(
+        `action="/wardrobe/wishlist/sessions/${busy}/undo"`,
+      );
+      const withSession = past.slice(
+        past.indexOf('data-inbox-section="session-set-aside"'),
+      );
+      expect(withSession).toContain(`data-set-aside="need:${busyNeed}"`);
+      // Only the session's Undo brings it back while the session is past.
+      expect(withSession).not.toContain(
+        `/wardrobe/wishlist/needs/${busyNeed}/undo`,
+      );
+      await post(`/wardrobe/wishlist/sessions/${busy}/undo`);
+    });
+
+    it('lists past sessions, newest verdict first, with what became of their needs; a bad cursor is the first page', async () => {
+      await post(`/wardrobe/wishlist/sessions/${idle}/done`);
+      const html = unescapeHtml(
+        (await get('/wardrobe/wishlist/sessions')).body,
+      );
+      expect(html).toContain(`data-session-row="${idle}"`);
+      expect(html).toContain('Running kit');
+      expect(html).toContain('Done on ');
+      expect(html).toContain('1 chosen');
+      expect(html).not.toContain(`data-session-row="${busy}"`);
+      expect(
+        (await get('/wardrobe/wishlist/sessions?before=nope')).body,
+      ).toContain(`data-session-row="${idle}"`);
+      await post(`/wardrobe/wishlist/sessions/${idle}/undo`);
+    });
+
+    it('is two statements each: the session page, its next page and the past list', async () => {
+      for (const url of [
+        `/wardrobe/wishlist/sessions/${busy}`,
+        `/wardrobe/wishlist/sessions/${busy}/more?page=2`,
+        '/wardrobe/wishlist/sessions',
+      ]) {
+        const record = await recordQueries(() => get(url));
+        expect(record.statements, url).toBe(2);
+      }
+    });
+
+    it('warms the open sessions’ pages and only keeps a past one’s', async () => {
+      await post(`/wardrobe/wishlist/sessions/${idle}/done`);
+      const list = (
+        await t.inject({ method: 'GET', url: '/offline/warm' })
+      ).json<{ pages: string[]; keep: string[] }>();
+      expect(list.pages).toContain(`/wardrobe/wishlist/sessions/${busy}`);
+      expect(list.pages).not.toContain(`/wardrobe/wishlist/sessions/${idle}`);
+      expect(list.keep).toContain(`/wardrobe/wishlist/sessions/${idle}`);
+      await post(`/wardrobe/wishlist/sessions/${idle}/undo`);
     });
   });
 });

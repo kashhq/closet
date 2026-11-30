@@ -2002,3 +2002,9 @@ Consequence: Undo finds a session's outfits by the reason alone (only its Set as
 Why: the Outfits tab's Undo (`reconsider`) took a session-set-aside outfit alone, leaving a waiting outfit in a set-aside session; and a need the session's Undo kept set aside (a clash) had no way back at all.
 Decision: the outfit machine refuses `reconsider` on a look with `set_aside_from`, as `undo-group` refuses a session-set-aside need, and the tab hides that Undo; a save of its garments takes it back by `restore` (`adoptProposal`). A kept need sits in an open session, so `undo-group` allows it then (`needUndoIsOwners`, `GroupState.sessionOpen`), through `undoSetAsideGroup`'s clash checks. Chosen over rewriting a kept need to an owner reason, which would teach "never again".
 Consequence: `subjectsReadSql` and the inbox's needs read their session's state.
+
+## 2026-11-30 — The inbox by session: a landing toast's Undo is an htmx post (#1368)
+
+Why: Set aside and Done are native posts (PostForm, offline-guarded) landing on a page whose toast is an inert `SavedToast`, which had no button; the one Undo-in-a-toast pattern was `announce`'s, for htmx writes.
+Decision: `SavedToast` takes `undo` (`data-undo-*`), and toast.js gives it `announce`'s Undo button: an htmx post to the session's `/undo` with the page as `returnTo`, answered `navigateTo` plus `announce`. Chosen over a PostForm cloned into the toast (outside the page's offline guard) and over a fixed banner (a second status region). The paging sentinel moved from the inbox to the session's page (`/wardrobe/wishlist/more` removed: the inbox shows at most 3 needs a session); a session's read now takes every need of it, `bought` too, as its history. A section's order is the later of its latest round and its newest write.
+Consequence: a landing toast with an Undo needs its route to answer htmx itself (calendar's Remove does the same).

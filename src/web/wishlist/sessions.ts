@@ -409,6 +409,17 @@ export interface SessionCounts {
   decided: number;
 }
 
+/**
+ * Whether anything of the session waits on the owner, from its counts:
+ * sessionWaitingSql's predicate (an open need, with options or still
+ * looking, or an outfit agentOutfitWaiting holds) as the page read it. So
+ * a page offers the one move the machine takes: Set aside while something
+ * waits, Done once nothing does.
+ */
+export function sessionWaits(counts: SessionCounts): boolean {
+  return counts.needsOpen + counts.stillLooking + counts.outfitsWaiting > 0;
+}
+
 export interface SessionsPage {
   sessions: SessionSummary[];
   /** The last session's id, back as `before` for the next page; null at the end. */
@@ -486,24 +497,93 @@ export async function readSessions(
   query: { state: SessionState | null; before: number | null },
   reader: SessionReader,
 ): Promise<SessionsPage> {
-  // The sort key, open sessions (no verdict) as the newest: a column list,
-  // compared as a row against the cursor's.
+  return sessionsPage<SessionSummary>(
+    db,
+    ownerId,
+    {
+      which:
+        query.state === null
+          ? undefined
+          : sql`${stylingSession.state} = ${query.state}`,
+      before: query.before,
+    },
+    sessionJsonSql(reader),
+  );
+}
+
+/**
+ * What became of a past session's needs, its row on the past list (plan
+ * section 6.4): chosen and not bought yet, bought, and set aside (by the
+ * owner one by one, or with the session; never a withdrawal, the agent's
+ * own act).
+ */
+export interface SessionOutcome {
+  chosen: number;
+  bought: number;
+  setAside: number;
+}
+
+/** A past session as its row on the past list reads it. */
+export type PastSession = SessionSummary & { outcome: SessionOutcome };
+
+/**
+ * The owner's past sessions (set aside or done) that hold something, newest
+ * verdict first, a page after `before` as readSessions pages, each with its
+ * outcome: GET /wardrobe/wishlist/sessions. One statement.
+ */
+export function readPastSessions(
+  db: Queryable,
+  ownerId: number,
+  before: number | null,
+  reader: SessionReader,
+): Promise<{ sessions: PastSession[]; next: number | null }> {
+  const sessionId = sql`${stylingSession.id}`;
+  const needs = (where: SQL) =>
+    sql`(select count(*)::int from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId} and ${where})`;
+  const resolverWished = sql`exists (
+    select 1 from ${garment}
+    where ${garment.id} = ${optionGroup.resolvedGarmentId} and ${onWishlist()}
+  )`;
+  return sessionsPage<PastSession>(
+    db,
+    ownerId,
+    { which: sql`${stylingSession.state} <> 'open'`, before },
+    sql`(${sessionJsonSql(reader)})::jsonb || jsonb_build_object('outcome', json_build_object(
+      'chosen', ${needs(sql`${optionGroup.status} = 'resolved' and ${resolverWished}`)},
+      'bought', ${needs(sql`${optionGroup.status} = 'resolved' and not ${resolverWished}`)},
+      'setAside', ${needs(sql`${optionGroup.status} = 'dismissed' and ${optionGroup.dismissedReason} is distinct from 'withdrawn'`)}
+    ))`,
+  );
+}
+
+/**
+ * A page of the owner's sessions that hold something and `which` takes,
+ * each the JSON `session` column over the styling_session row: open ones
+ * first (no verdict sorts as the newest), then by verdict, newest first;
+ * keyset after `before` (a session id; one not the owner's ends the list).
+ */
+async function sessionsPage<T extends { id: number }>(
+  db: Queryable,
+  ownerId: number,
+  { which, before }: { which: SQL | undefined; before: number | null },
+  session: SQL,
+): Promise<{ sessions: T[]; next: number | null }> {
+  // The sort key: a column list, compared as a row against the cursor's.
   const order = (alias: SQL) =>
     sql`coalesce(${alias}.decided_at, 'infinity'::timestamptz), ${alias}.id`;
-  const session = sql`${stylingSession}`;
-  const { rows } = await db.execute<{ session: SessionSummary }>(sql`
-    select ${sessionJsonSql(reader)} as session
+  const { rows } = await db.execute<{ session: T }>(sql`
+    select ${session} as session
     from ${stylingSession}
     where ${stylingSession.ownerId} = ${ownerId}
       and ${sessionHolds(sql`${stylingSession.id}`)}
-      ${query.state === null ? sql`` : sql`and ${stylingSession.state} = ${query.state}`}
+      ${which === undefined ? sql`` : sql`and ${which}`}
       ${
-        query.before === null
+        before === null
           ? sql``
-          : sql`and (${order(session)}) < (
+          : sql`and (${order(sql`${stylingSession}`)}) < (
               select ${order(sql`cursor_session`)}
               from ${stylingSession} cursor_session
-              where cursor_session.id = ${query.before}::int
+              where cursor_session.id = ${before}::int
                 and cursor_session.owner_id = ${ownerId}
             )`
       }
@@ -517,6 +597,71 @@ export async function readSessions(
         ? sessions[sessions.length - 1].id
         : null,
   };
+}
+
+/**
+ * The sessions the inbox gives a section each (plan section 6.1), as a
+ * selectScalars column: the owner's open ones that hold something, and a
+ * past one only while a need of it is open again (Returned reopens a
+ * bought need where it was), newest activity first: its latest round's end
+ * or its newest write, whichever is later. readInbox's `bySession`.
+ */
+export function inboxSessionsSql(
+  ownerId: number,
+  reader: SessionReader,
+): SQL<SessionSummary[]> {
+  const sessionId = sql`${stylingSession.id}`;
+  return sql<SessionSummary[]>`(
+    select coalesce(json_agg(shown.session order by shown.active desc nulls last, shown.id desc), '[]')
+    from (
+      select ${sessionJsonSql(reader)} as session, ${stylingSession.id} as id,
+        greatest(
+          (select max(${agentRound.finishedAt}) from ${agentRound} where ${agentRound.sessionId} = ${sessionId}),
+          (select max(${optionGroup.createdAt}) from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId}),
+          (select max(${garment.suggestedAt}) from ${garment}
+            join ${optionGroup} on ${optionGroup.id} = ${garment.suggestionGroupId}
+            where ${optionGroup.sessionId} = ${sessionId}),
+          (select max(${outfit.proposedAt}) from ${outfit} where ${outfit.sessionId} = ${sessionId})
+        ) as active
+      from ${stylingSession}
+      where ${stylingSession.ownerId} = ${ownerId}
+        and ${sessionHolds(sessionId)}
+        and (${stylingSession.state} = 'open' or exists (
+          select 1 from ${optionGroup}
+          where ${optionGroup.sessionId} = ${sessionId} and ${optionGroup.status} = 'open'
+        ))
+    ) as shown
+  )`;
+}
+
+/**
+ * The owner's sessions that hold something, each with whether it is open,
+ * newest first: the offline warm's session pages (src/web/shell/
+ * warm-list.ts: an open one's warmed, a past one's only kept, plan section
+ * 6.5).
+ */
+export function sessionPagesSql(
+  ownerId: number,
+): SQL<{ id: number; open: boolean }[]> {
+  return sql<{ id: number; open: boolean }[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${stylingSession.id},
+      'open', ${stylingSession.state} = 'open'
+    ) order by ${stylingSession.id} desc), '[]')
+    from ${stylingSession}
+    where ${stylingSession.ownerId} = ${ownerId}
+      and ${sessionHolds(sql`${stylingSession.id}`)}
+  )`;
+}
+
+/** How many past sessions hold something: the inbox's Past sessions link. */
+export function pastSessionCountSql(ownerId: number): SQL<number> {
+  return sql<number>`(
+    select count(*)::int from ${stylingSession}
+    where ${stylingSession.ownerId} = ${ownerId}
+      and ${stylingSession.state} <> 'open'
+      and ${sessionHolds(sql`${stylingSession.id}`)}
+  )`;
 }
 
 /** A round of a session, as its history lists it. */

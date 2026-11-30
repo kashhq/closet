@@ -16,7 +16,7 @@ import { AgentBadge } from '../agent-badge';
 import type { OutfitActivity, GarmentOutfit, SavedOutfit } from './queries';
 import type { OutfitCount } from '../../wardrobe/goes-with';
 import {
-  type DecisionToast,
+  type DecisionToastState,
   DecisionToastView,
 } from '../wishlist/suggestion-parts';
 import { AgentSection } from './agent-cards';
@@ -53,7 +53,7 @@ export interface SavedModel {
    */
   agent: { outfits: AgentOutfit[]; unlocks: Map<number, OutfitCount> };
   /** A reaction's toast (`?decided=`). */
-  toast: DecisionToast | undefined;
+  toast: DecisionToastState | undefined;
 }
 
 /** What a page of tiles needs: GET /outfits' grid, and its sentinel's GET /outfits/tiles alone. */

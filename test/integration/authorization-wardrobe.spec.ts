@@ -97,10 +97,10 @@ describeMatrix('wardrobe', ROUTES, (m) => {
     expect(closet.statusCode).toBe(404);
   });
 
-  // The styling sessions' API reads (#1359; their page is PR B2's): a VIEW
-  // or MANAGE grantee reads the owner's with ?ownerId= (the agent's text,
-  // as its notes), with no unlocks; without it the id is not in their
-  // wardrobe; a stranger never sees one. Their moves are matrix cases.
+  // The styling sessions' API reads (#1359; their pages and API twins are
+  // matrix cases, as are their moves): a VIEW or MANAGE grantee reads the
+  // owner's with ?ownerId= (the agent's text, as its notes), the same list
+  // as the owner's and no unlocks, which the matrix does not look at.
   it('the styling sessions are read by whoever reads the wishlist', async () => {
     const { sessionId } = m.shared;
     const q = `?ownerId=${m.actors.owner.id}`;
