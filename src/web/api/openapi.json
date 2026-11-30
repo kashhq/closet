@@ -2658,6 +2658,10 @@
               "not_now"
             ]
           },
+          "sessionId": {
+            "description": "The styling session your agent proposed it in: the named piece of work it belongs to",
+            "type": "integer"
+          },
           "agent": {
             "type": "string"
           }
@@ -9586,6 +9590,10 @@
               "already_have",
               "not_now"
             ]
+          },
+          "sessionId": {
+            "description": "The styling session your agent proposed it in: the named piece of work it belongs to",
+            "type": "integer"
           }
         }
       },

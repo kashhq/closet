@@ -6,6 +6,7 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
 import { agentOutfitWaiting } from '../outfits/references';
 import { moveFeedbackCursor } from './feedback';
 import { OPEN_PICKS } from './inbox';
+import { SESSION_TARGET_ID, sessionTargetSql } from './sessions';
 
 /**
  * The agent's rounds (#337; docs/plans/2026-10-05-muse-suggestions.md section
@@ -119,7 +120,10 @@ export type RoundEnd =
  * round or not, so a conversation that only read the feedback still ends
  * it. The lock makes the two ends of one round harmless to each other:
  * the second finds nothing since the first and inserts nothing. The
- * caller notifies after the commit (notifyRounds).
+ * caller notifies after the commit (notifyRounds). Rounds stay per owner
+ * in A1, so the round is filed into the A1 bridge's session
+ * (sessionTargetSql, no session named); the plan's PR A2 makes them per
+ * session.
  */
 export function finishRound(
   db: Queryable,
@@ -144,9 +148,10 @@ export function finishRound(
       counted as (
         select ${counts.outfits} as outfits, ${counts.pieces} as pieces
       ),
+      ${sessionTargetSql(ownerId, round.tokenId, null, sql`exists (select from counted where counted.outfits + counted.pieces > 0)`)},
       created as (
-        insert into ${agentRound} (owner_id, token_id, since, summary)
-        select ${ownerId}::int, ${round.tokenId}::int, ${since}, ${round.summary}::text
+        insert into ${agentRound} (owner_id, token_id, since, summary, session_id)
+        select ${ownerId}::int, ${round.tokenId}::int, ${since}, ${round.summary}::text, ${SESSION_TARGET_ID}
         from counted where counted.outfits + counted.pieces > 0
         returning id
       )

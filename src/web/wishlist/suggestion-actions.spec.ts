@@ -184,6 +184,7 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
     vi.mocked(suggestionRoom).mockResolvedValue({
       group: 'missing',
       same: undefined,
+      session: null,
     });
     await expect(
       checkSuggestionRoom(noStatements, stranger, NEED, same.sourceUrl),
@@ -193,13 +194,14 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
       stranger.userId,
       NEED,
       same.sourceUrl,
+      null,
     );
   });
 
   it.each([
-    [{ group: 'closed', same: undefined }, /decided/],
-    [{ group: 'full', same: undefined }, /open options already/],
-    [{ group: 'room', same }, /never propose it again/],
+    [{ group: 'closed', same: undefined, session: null }, /decided/],
+    [{ group: 'full', same: undefined, session: null }, /open options already/],
+    [{ group: 'room', same, session: null }, /never propose it again/],
   ] as const)('refuses %o before the fetch', async (room, message) => {
     vi.mocked(suggestionRoom).mockResolvedValue(room);
     await expect(
@@ -223,6 +225,7 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
       PICK,
       provenance,
       same.sourceUrl,
+      null,
     );
   });
 

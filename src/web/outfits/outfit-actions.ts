@@ -7,6 +7,7 @@ import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
 import { type ShareableIdAfter, setPublicShare } from '../share/queries';
 import type { Actor } from '../sharing/access';
+import { namedSessionRefusal } from '../wishlist/session-actions';
 import { newOutfitSlots } from './gone-garments';
 import { type OutfitContext, outfitContext } from './page-context';
 import {
@@ -207,8 +208,9 @@ export type Proposed =
  * The agent's outfit for the actor (suggest_outfit, #337): the garments'
  * slots (a garment the actor's wardrobe cannot hold refuses it, named:
  * newOutfitSlots), then proposeOutfit, which judges them again as it
- * writes. Garments that are an outfit of the owner's own, or one they
- * declined, are a 409 saying which; a proposal already made is the answer.
+ * writes. The session the agent named refused is namedSessionRefusal's;
+ * garments that are an outfit of the owner's own, or one they declined,
+ * are a 409 saying which; a proposal already made is the answer.
  */
 export async function proposeOutfitTo(
   { db, logger }: ActionDeps,
@@ -234,9 +236,11 @@ export async function proposeOutfitTo(
       changed: !('alreadyProposed' in proposed),
       slots: 'slots' in proposed ? proposed.slots : undefined,
       tokenId: proposal.tokenId,
+      sessionId: proposal.sessionId ?? undefined,
     });
     return proposed;
   }
+  if (proposed.reason === 'session') throw namedSessionRefusal(proposed);
   if (proposed.reason === 'owners') {
     throw new HttpError(
       409,

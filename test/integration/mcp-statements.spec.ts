@@ -455,6 +455,11 @@ describe('MCP statements per tool (#172)', () => {
     ['list_suggestions', () => ({}), 3],
     // Every list and the cursor's move in one statement.
     ['get_suggestion_feedback', () => ({}), 2],
+    // Styling sessions (#1359): the owner lock, the open twin, the cap,
+    // the request and the insert in one statement.
+    ['start_session', () => ({ title: `Statements session ${++needs}` }), 2],
+    // The sessions with their latest rounds and counts in one.
+    ['list_sessions', () => ({}), 2],
     // begin, owner lock, the lookup and insert in one, commit.
     ['create_option_group', () => ({ name: `Statements need ${++needs}` }), 5],
     // begin, owner lock, the guard and the update in one, commit.

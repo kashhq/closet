@@ -559,6 +559,8 @@ describe('the agent’s outfits (#335)', () => {
         reaction: 'proposed',
         ownerNote: null,
         dismissedReason: null,
+        // A fixture's proposal: no styling session (#1359).
+        sessionId: null,
       });
     });
   });

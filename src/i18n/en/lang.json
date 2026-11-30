@@ -341,6 +341,7 @@
       "garment": "Garment not found",
       "garmentPhoto": "Garment has no photo",
       "need": "Need not found",
+      "session": "Session not found",
       "orderItem": "Order item not found",
       "outfit": "Outfit not found",
       "outfitRule": "Outfit rule not found",
@@ -404,6 +405,12 @@
       "full": "That need has {max} open options already",
       "productSetAside": "The owner set this product aside (garment {id}, {reason}): never propose it again",
       "productSuggested": "This product is suggested already (garment {id})"
+    },
+    "session": {
+      "tooMany": "The owner has {max} sessions open. Add to one of them (list_sessions) or ask them to finish one.",
+      "setAside": "The owner set this session aside: start a new session for new work",
+      "done": "The owner finished this session: start a new session for new work",
+      "otherNeed": "Need {id} is in the session \"{title}\" (id {sessionId}): pass that sessionId, or create the need in this session."
     },
     "form": {
       "reminderTime": "body/{kind} must be one of the reminder times",

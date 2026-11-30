@@ -555,6 +555,8 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     api: 'addTripOutfit',
     attribution: { stamps: ['tripOutfit', 'outfit'] },
   },
+  // A styling session (#1359): the owner's side is the session actions (PR B1).
+  start_session: { ...AGENT_ROUND, attribution: AGENT },
   create_option_group: { ...AGENT_ROUND, attribution: AGENT },
   suggest_garment: { ...AGENT_ROUND, attribution: AGENT },
   // The agent's own round (#1358): the owner's side is Undo, the decisions' routes.

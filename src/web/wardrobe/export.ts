@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { and, asc, eq, getTableColumns, gt } from 'drizzle-orm';
 import { showsCutout } from '../../cutout/state';
 import type { Db } from '../../db/client';
-import { file, garment, optionGroup } from '../../db/schema';
+import { file, garment, optionGroup, stylingSession } from '../../db/schema';
 import type { Logger } from '../../logger';
 import { imageUrl } from '../files/image-url';
 import { photoWithCutoutJson } from '../files/queries';
@@ -63,6 +63,28 @@ const EXPORT_GROUP_COLUMNS: readonly {
   .filter(([key]) => !OMITTED_GROUP_COLUMNS.has(key))
   .map(([key, column]) => ({
     key: key as keyof GroupRow,
+    name: column.name,
+  }));
+
+/**
+ * The styling_session columns the JSON bundle leaves out of each session
+ * (#1359), by OMITTED_GROUP_COLUMNS' rule: whose it is and the token that
+ * started it. The request it answers is the owner's own row: its id stays.
+ */
+const OMITTED_SESSION_COLUMNS: ReadonlySet<string> = new Set([
+  'ownerId',
+  'tokenId',
+]);
+
+type SessionRow = typeof stylingSession.$inferSelect;
+
+const EXPORT_SESSION_COLUMNS: readonly {
+  key: keyof SessionRow;
+  name: string;
+}[] = Object.entries(getTableColumns(stylingSession))
+  .filter(([key]) => !OMITTED_SESSION_COLUMNS.has(key))
+  .map(([key, column]) => ({
+    key: key as keyof SessionRow,
     name: column.name,
   }));
 
@@ -212,26 +234,47 @@ function jsonGarment({ garment: row, photo }: ExportRow): object {
   };
 }
 
+/** The JSON bundle's agent rows, after the garments. */
+interface AgentRows {
+  optionGroups: object[];
+  stylingSessions: object[];
+}
+
 /**
- * `ownerId`'s agent needs (#333), oldest first, as the JSON bundle holds
- * them: a handful, so one statement after the garments.
+ * `ownerId`'s agent needs (#333) and the styling sessions they belong to
+ * (#1359), each oldest first, as the JSON bundle holds them: a handful, so
+ * one statement each after the garments.
  */
-async function exportGroups(db: Db, ownerId: number): Promise<object[]> {
-  const rows = await db
-    .select()
-    .from(optionGroup)
-    .where(eq(optionGroup.ownerId, ownerId))
-    .orderBy(asc(optionGroup.id));
-  return rows.map((row) =>
-    Object.fromEntries(
-      EXPORT_GROUP_COLUMNS.map((column) => [column.name, row[column.key]]),
+async function exportAgentRows(db: Db, ownerId: number): Promise<AgentRows> {
+  const [groups, sessions] = await Promise.all([
+    db
+      .select()
+      .from(optionGroup)
+      .where(eq(optionGroup.ownerId, ownerId))
+      .orderBy(asc(optionGroup.id)),
+    db
+      .select()
+      .from(stylingSession)
+      .where(eq(stylingSession.ownerId, ownerId))
+      .orderBy(asc(stylingSession.id)),
+  ]);
+  return {
+    optionGroups: groups.map((row) =>
+      Object.fromEntries(
+        EXPORT_GROUP_COLUMNS.map((column) => [column.name, row[column.key]]),
+      ),
     ),
-  );
+    stylingSessions: sessions.map((row) =>
+      Object.fromEntries(
+        EXPORT_SESSION_COLUMNS.map((column) => [column.name, row[column.key]]),
+      ),
+    ),
+  };
 }
 
 async function* jsonChunks(
   pages: AsyncGenerator<ExportRow[]>,
-  groups: () => Promise<object[]>,
+  agentRows: () => Promise<AgentRows>,
   exportedAt: Date,
 ) {
   yield `{"exportedAt":${JSON.stringify(exportedAt)},"garments":[`;
@@ -242,7 +285,8 @@ async function* jsonChunks(
       page.map((row) => JSON.stringify(jsonGarment(row))).join(',');
     first = false;
   }
-  yield `],"optionGroups":${JSON.stringify(await groups())}}\n`;
+  const { optionGroups, stylingSessions } = await agentRows();
+  yield `],"optionGroups":${JSON.stringify(optionGroups)},"stylingSessions":${JSON.stringify(stylingSessions)}}\n`;
 }
 
 /**
@@ -271,7 +315,7 @@ export function wardrobeExport(
     try {
       yield* format === 'csv'
         ? csvChunks(counted())
-        : jsonChunks(counted(), () => exportGroups(db, ownerId), new Date());
+        : jsonChunks(counted(), () => exportAgentRows(db, ownerId), new Date());
       logger.info(
         `Export (${format}) of wardrobe ${ownerId}: ${garments} garments in ${(performance.now() - started).toFixed(0)}ms`,
       );

@@ -528,8 +528,8 @@ Five PRs, none L. Each lands and deploys before the next starts, except C after 
     decisions.md entry for the round-extends choice.
 - **A2**
   - `sessionId` required on `create_option_group`, `suggest_garment`, `suggest_outfit` and
-    `finish_round`, with the zod message; the 404 and the `refusal.session.*` 409s; each open check
-    in its write's statement under the lock; the bridge from A1 gone.
+    `finish_round`, with the zod message (A1 already takes it optional on the first three, with the
+    404, the `refusal.session.*` 409s and each check in its write's statement); the bridge gone.
   - `finishRound` and `quietRounds` per session; `finish_round` takes `questions`.
   - `list_suggestions` and `get_suggestion_feedback` scoped, every item with `sessionId`; a scoped
     feedback answers `until: null`.

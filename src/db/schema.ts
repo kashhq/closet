@@ -6,6 +6,7 @@ import {
   check,
   date,
   foreignKey,
+  type ForeignKeyBuilder,
   index,
   integer,
   jsonb,
@@ -71,6 +72,14 @@ import {
   type RequestStatus,
 } from '../wardrobe/agent-requests';
 import { LOOK_REACTIONS, type LookReaction } from '../wardrobe/look-reaction';
+import {
+  SESSION_BRIEF_MAX,
+  SESSION_QUESTION_MAX,
+  SESSION_QUESTIONS_MAX,
+  SESSION_STATES,
+  SESSION_TITLE_MAX,
+  type SessionState,
+} from '../wardrobe/styling-sessions';
 import { GARMENT_STATUSES, type GarmentStatus } from '../wardrobe/status';
 import {
   DISMISS_REASONS,
@@ -180,12 +189,15 @@ export const SHARE_GRANTEE_UNIQUE =
 export const BRAND_SIZE_UNIQUE = 'brand_size_user_id_brand_key_unique';
 export const GARMENT_WEAR_CLIENT_ID_UNIQUE =
   'garment_wear_owner_id_client_id_unique';
+export const OPEN_SESSION_TITLE_UNIQUE =
+  'styling_session_owner_id_lower_title_unique';
 export type UniqueConstraint =
   | typeof USER_EMAIL_UNIQUE
   | typeof CAPSULE_NAME_UNIQUE
   | typeof SHARE_GRANTEE_UNIQUE
   | typeof BRAND_SIZE_UNIQUE
-  | typeof GARMENT_WEAR_CLIENT_ID_UNIQUE;
+  | typeof GARMENT_WEAR_CLIENT_ID_UNIQUE
+  | typeof OPEN_SESSION_TITLE_UNIQUE;
 
 /**
  * The sync columns (#196a; docs/plans/2026-11-12-json-api.md section 7,
@@ -1042,6 +1054,110 @@ function optionGroupId(): AnyPgColumn {
   return optionGroup.id;
 }
 
+// A styling session (#1359, src/wardrobe/styling-sessions.ts;
+// docs/plans/2026-11-30-styling-sessions.md section 2): the named unit of an
+// agent's work, whose needs, outfits and rounds name it. Not synced (nothing
+// a device holds offline is a session), but written under the owner lock like
+// every agent write. Never deleted but with its owner, so the session_id
+// foreign keys onto it have no ON DELETE action: a cascade into outfit would
+// be an outfit deletion that bypasses deleteOutfit and erases wears.
+// `title` is never changed after its insert. `decided_at` is when it left
+// open, the instant its Set aside stamps on its items (PR B1).
+export const stylingSession = pgTable(
+  'styling_session',
+  {
+    id: serial('id').primaryKey(),
+    ownerId: integer('owner_id').notNull(),
+    // The agent that started it (its label, agentLabelSql). A real foreign
+    // key: the table is not synced, so garment's soft-reference reason
+    // (0058) does not apply.
+    tokenId: integer('token_id'),
+    title: text('title').notNull(),
+    brief: text('brief'),
+    // The request it answers (start_session's requestId).
+    requestId: integer('request_id'),
+    state: text('state').$type<SessionState>().default('open').notNull(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    check(
+      'styling_session_state_check',
+      sql`${table.state} in (${sqlList(SESSION_STATES)})`,
+    ),
+    check(
+      'styling_session_title_check',
+      sql`length(trim(${table.title})) > 0 and char_length(${table.title}) <= ${sql.raw(String(SESSION_TITLE_MAX))}`,
+    ),
+    check(
+      'styling_session_brief_check',
+      sql`${table.brief} is null or (length(trim(${table.brief})) > 0 and char_length(${table.brief}) <= ${sql.raw(String(SESSION_BRIEF_MAX))})`,
+    ),
+    // Open is exactly undecided (as option_group_decided_at_check).
+    check(
+      'styling_session_decided_at_check',
+      sql`(${table.state} = 'open') = (${table.decidedAt} is null)`,
+    ),
+    // The owner's sessions by state (start_session's cap, list_sessions, the
+    // A1 bridge) and the owner_id foreign key's index.
+    index('styling_session_owner_id_state_index').on(
+      table.ownerId,
+      table.state,
+    ),
+    // start_session's idempotency: one open session per title, any case. The
+    // owner written as an expression beside the expression (src/db/AGENTS.md).
+    uniqueIndex(OPEN_SESSION_TITLE_UNIQUE)
+      .on(sql`${table.ownerId}`, sql`lower(${table.title})`)
+      .where(sql`${table.state} = 'open'`),
+    foreignKey({
+      name: 'styling_session_owner_id_foreign',
+      columns: [table.ownerId],
+      foreignColumns: [user.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+    index('styling_session_token_id_index').on(table.tokenId),
+    foreignKey({
+      name: 'styling_session_token_id_foreign',
+      columns: [table.tokenId],
+      foreignColumns: [personalAccessToken.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
+    index('styling_session_request_id_index').on(table.requestId),
+    foreignKey({
+      name: 'styling_session_request_id_foreign',
+      columns: [table.requestId],
+      foreignColumns: [agentRequestId()],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
+  ],
+);
+
+// styling_session, agent_request and option_group name each other in a
+// cycle: the explicit types stop TypeScript inferring one from another.
+function agentRequestId(): AnyPgColumn {
+  return agentRequest.id;
+}
+function stylingSessionId(): AnyPgColumn {
+  return stylingSession.id;
+}
+
+/** A session_id foreign key onto styling_session: no ON DELETE action (see there). */
+function sessionForeignKey(
+  table: string,
+  column: AnyPgColumn,
+): ForeignKeyBuilder {
+  return foreignKey({
+    name: `${table}_session_id_foreign`,
+    columns: [column],
+    foreignColumns: [stylingSessionId()],
+  }).onUpdate('cascade');
+}
+
 // A round of the agent's suggestions, ended by finish_round (#337,
 // src/web/wishlist/rounds.ts): what it brought is derived on every read,
 // never stored: the agent's outfits proposed and options suggested in
@@ -1059,6 +1175,11 @@ export const agentRound = pgTable(
       .defaultNow()
       .notNull(),
     summary: text('summary'),
+    // The session the round reported on (#1359). Nullable until the plan's
+    // PR B1: an image rolled back past 0079 inserts rounds without it.
+    sessionId: integer('session_id'),
+    // What the agent needs the owner to tell it before the next round.
+    questions: text('questions').array(),
   },
   (table) => [
     // The latest round of an owner (Today, finish_round) and the owner_id
@@ -1066,6 +1187,27 @@ export const agentRound = pgTable(
     index('agent_round_owner_id_finished_at_index').on(
       table.ownerId,
       table.finishedAt,
+    ),
+    // A session's latest round (list_sessions; the per-session round of
+    // the plan's PR A2) and the session_id foreign key's index.
+    index('agent_round_session_id_finished_at_index').on(
+      table.sessionId,
+      table.finishedAt,
+    ),
+    sessionForeignKey('agent_round', table.sessionId),
+    // 1..SESSION_QUESTIONS_MAX questions, each trimmed and 1..
+    // SESSION_QUESTION_MAX characters. A check cannot hold a subquery, so
+    // each position is named (a 1-based array: array_lower).
+    check(
+      'agent_round_questions_check',
+      sql`${table.questions} is null or (array_lower(${table.questions}, 1) = 1 and cardinality(${table.questions}) between 1 and ${sql.raw(String(SESSION_QUESTIONS_MAX))} and array_position(${table.questions}, null) is null and ${sql.join(
+        Array.from(
+          { length: SESSION_QUESTIONS_MAX },
+          (_, index) =>
+            sql`(${table.questions}[${sql.raw(String(index + 1))}] is null or (length(trim(${table.questions}[${sql.raw(String(index + 1))}])) > 0 and char_length(${table.questions}[${sql.raw(String(index + 1))}]) <= ${sql.raw(String(SESSION_QUESTION_MAX))}))`,
+        ),
+        sql` and `,
+      )})`,
     ),
     foreignKey({
       name: 'agent_round_owner_id_foreign',
@@ -1121,6 +1263,9 @@ export const optionGroup = pgTable(
     // The agent token that withdrew it (dismissed_reason 'withdrawn',
     // #1358), as garment.withdrawn_by_token_id.
     withdrawnByTokenId: integer('withdrawn_by_token_id'),
+    // The styling session the need belongs to (#1359); its picks are in it
+    // through it. Nullable until the plan's PR B1 (agent_round's reason).
+    sessionId: integer('session_id'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -1188,6 +1333,13 @@ export const optionGroup = pgTable(
     })
       .onUpdate('cascade')
       .onDelete('set null'),
+    // A session's needs by state (list_sessions' counts) and the
+    // session_id foreign key's index.
+    index('option_group_session_id_status_index').on(
+      table.sessionId,
+      table.status,
+    ),
+    sessionForeignKey('option_group', table.sessionId),
   ],
 );
 
@@ -1224,6 +1376,10 @@ export const outfit = pgTable(
     // the pickers list the kept ones (keptOutfit). Written by createOutfit,
     // raised by adoptOutfit, made 'person' by an edit (lockForEdit).
     origin: text('origin').$type<OutfitOrigin>().notNull().default('person'),
+    // The styling session an agent's proposal belongs to (#1359): only a
+    // proposal's (outfit_session_check). Stays nullable: a person's outfit
+    // has none.
+    sessionId: integer('session_id'),
     revision: syncRevision(),
     updatedAt: syncUpdatedAt(),
     clientId: clientId(),
@@ -1248,6 +1404,12 @@ export const outfit = pgTable(
     index('outfit_owner_id_proposed_at_index')
       .on(table.ownerId, table.proposedAt)
       .where(sql`${table.proposedAt} is not null`),
+    index('outfit_session_id_index').on(table.sessionId),
+    sessionForeignKey('outfit', table.sessionId),
+    check(
+      'outfit_session_check',
+      sql`${table.sessionId} is null or ${table.proposedAt} is not null`,
+    ),
     index('outfit_proposed_by_token_id_index').on(table.addedByTokenId),
     foreignKey({
       name: 'outfit_proposed_by_token_id_foreign',
