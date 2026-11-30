@@ -9,7 +9,10 @@ import {
 } from '../../src/db/schema';
 import { MAX_OPTIONS_PER_GROUP } from '../../src/wardrobe/suggestions';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
-import { markSuggestion } from '../../src/web/wishlist/decisions';
+import {
+  markSuggestion,
+  suggestionRoom,
+} from '../../src/web/wishlist/decisions';
 import { FEEDBACK_MARGIN_MS } from '../../src/web/wishlist/feedback';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import { createTestApp, type TestApp, userIdOf, asFixture } from './harness';
@@ -787,6 +790,397 @@ describe('MCP: the agent’s tools', () => {
         targets: [{ category: 'tops', warmth: { min: 4, max: 2 } }],
       });
       expect(range.value.error).toBe('warmth: min is above max');
+    });
+  });
+
+  /**
+   * #1358: the agent takes back its own open suggestions and corrects a
+   * need. Robin's wardrobe, so the link import budget and the owner's
+   * purchases above stay the fixture's own; two tokens of Robin's (the
+   * drafting one and another) and a read-only one.
+   */
+  describe('withdraw_suggestion and update_need', () => {
+    let robin: number;
+    let robinCookie: string;
+    /** The token that drafts Robin's suggestions. */
+    let drafter: string;
+    let drafterId: number;
+    /** Another of Robin's tokens: any of them may withdraw. */
+    let tidier: string;
+    let tidierId: number;
+    let readOnly: string;
+
+    const robinPost = (url: string, payload: Record<string, unknown> = {}) =>
+      t.inject({
+        method: 'POST',
+        url,
+        payload,
+        headers: { cookie: robinCookie },
+      });
+
+    const robinNeed = async (name: string) =>
+      (await tool<{ id: number }>(t, drafter, 'create_option_group', { name }))
+        .id;
+
+    /** A wishlist garment of Robin's marked as the drafter's pick (no link import). */
+    async function robinPick(
+      groupId: number | null,
+      name: string,
+      sourceUrl = '',
+    ): Promise<number> {
+      const id = await createWishlistItem(t, {
+        name,
+        cookie: robinCookie,
+        sourceUrl,
+      });
+      expect(
+        await markSuggestion(t.db, robin, id, {
+          tokenId: drafterId,
+          groupId,
+          note: null,
+          rank: null,
+        }),
+      ).toBe('marked');
+      return id;
+    }
+
+    const groupRow = async (id: number) =>
+      (await t.db.select().from(optionGroup).where(eq(optionGroup.id, id)))[0];
+
+    const tokenIdOf = async (name: string) =>
+      (
+        await t.db
+          .select({ id: personalAccessToken.id })
+          .from(personalAccessToken)
+          .where(
+            and(
+              eq(personalAccessToken.userId, robin),
+              eq(personalAccessToken.name, name),
+            ),
+          )
+      )[0].id;
+
+    const inbox = async () => {
+      const res = await t.inject({
+        method: 'GET',
+        url: '/wardrobe/wishlist',
+        headers: { cookie: robinCookie },
+      });
+      expect(res.statusCode).toBe(200);
+      return res.body;
+    };
+
+    beforeAll(async () => {
+      robinCookie = await t.register('robin@example.com');
+      robin = await userIdOf(t, 'robin@example.com');
+      drafter = await createAccessToken(t, {
+        cookie: robinCookie,
+        name: 'Drafter',
+      });
+      tidier = await createAccessToken(t, {
+        cookie: robinCookie,
+        name: 'Tidier',
+      });
+      readOnly = await createAccessToken(t, {
+        cookie: robinCookie,
+        name: 'Reader',
+        scope: { readOnly: true, ownWardrobeOnly: false },
+      });
+      drafterId = await tokenIdOf('Drafter');
+      tidierId = await tokenIdOf('Tidier');
+    });
+
+    it('withdraws a need with its open options at one instant, by any of the owner’s tokens, leaving the owner’s own set-aside', async () => {
+      const groupId = await robinNeed('A linen shirt');
+      const open = await robinPick(groupId, 'Linen shirt');
+      const turnedDown = await robinPick(groupId, 'Striped linen shirt');
+      expect(
+        (
+          await robinPost(`/wardrobe/${turnedDown}/dismiss`, {
+            reason: 'colour',
+          })
+        ).statusCode,
+      ).toBe(303);
+
+      const answer = await tool<{ needId: number; withdrawn: number[] }>(
+        t,
+        tidier,
+        'withdraw_suggestion',
+        { needId: groupId },
+      );
+      expect(answer).toEqual({ needId: groupId, withdrawn: [open] });
+      const need = await groupRow(groupId);
+      expect(need).toMatchObject({
+        status: 'dismissed',
+        dismissedReason: 'withdrawn',
+        withdrawnByTokenId: tidierId,
+        suggestedByTokenId: drafterId,
+      });
+      const [pick, aside] = await Promise.all([
+        garmentRow(t, open),
+        garmentRow(t, turnedDown),
+      ]);
+      expect(pick).toMatchObject({
+        dismissedReason: 'withdrawn',
+        withdrawnByTokenId: tidierId,
+        dismissedAt: need.decidedAt,
+      });
+      expect(aside).toMatchObject({
+        dismissedReason: 'colour',
+        withdrawnByTokenId: null,
+      });
+
+      // The owner sees it apart, by the token's name, with Undo.
+      const page = await inbox();
+      const withdrawnSection = page.slice(
+        page.indexOf('data-inbox-section="withdrawn"'),
+      );
+      expect(withdrawnSection).toContain(`data-set-aside="need:${groupId}"`);
+      expect(withdrawnSection).toContain('Withdrawn by Tidier');
+      expect(withdrawnSection).toContain(
+        `/wardrobe/wishlist/needs/${groupId}/undo`,
+      );
+      expect(
+        page.slice(
+          page.indexOf('data-inbox-section="set-aside"'),
+          page.indexOf('data-inbox-section="withdrawn"'),
+        ),
+      ).not.toContain(`need:${groupId}`);
+
+      // The agent reads it as its own act, apart from the owner's word.
+      const listed = await tool<{
+        setAside: { needs: { id: number }[]; options: { id: number }[] };
+        withdrawn: { needs: { id: number }[]; options: { id: number }[] };
+      }>(t, drafter, 'list_suggestions', {});
+      expect(listed.withdrawn.needs.map((n) => n.id)).toEqual([groupId]);
+      expect(listed.setAside.needs.map((n) => n.id)).not.toContain(groupId);
+
+      // No feedback: the owner's colour is told, the withdrawal never.
+      const told = await tool<Feedback>(t, drafter, 'get_suggestion_feedback', {
+        all: true,
+      });
+      expect(told.needs.map((n) => n.needId)).not.toContain(groupId);
+      expect(told.picksSetAside.map((p) => [p.garmentId, p.reason])).toEqual([
+        [turnedDown, 'colour'],
+      ]);
+
+      // No "never again": the name may come round.
+      expect(await robinNeed('a linen SHIRT')).toBeGreaterThan(groupId);
+
+      // The owner's Undo restores the need and what was withdrawn with it.
+      expect(
+        (await robinPost(`/wardrobe/wishlist/needs/${groupId}/undo`))
+          .statusCode,
+      ).toBe(303);
+      expect(await groupRow(groupId)).toMatchObject({
+        status: 'open',
+        dismissedReason: null,
+        withdrawnByTokenId: null,
+        decidedAt: null,
+      });
+      expect(await garmentRow(t, open))?.toMatchObject({
+        dismissedAt: null,
+        dismissedReason: null,
+        withdrawnByTokenId: null,
+      });
+      expect((await garmentRow(t, turnedDown))?.dismissedReason).toBe('colour');
+
+      // And it may be withdrawn again, by the drafter this time.
+      expect(
+        await tool(t, drafter, 'withdraw_suggestion', { needId: groupId }),
+      ).toEqual({ needId: groupId, withdrawn: [open] });
+      expect((await groupRow(groupId)).withdrawnByTokenId).toBe(drafterId);
+    });
+
+    it('withdraws one option and a lone suggestion, whose link is then no longer refused', async () => {
+      const groupId = await robinNeed('A trench coat');
+      const kept = await robinPick(groupId, 'Beige trench');
+      const dropped = await robinPick(groupId, 'Black trench');
+      const url = sites.url('/products/lone-scarf');
+      const lone = await robinPick(null, 'Silk scarf', url);
+      expect((await suggestionRoom(t.db, robin, groupId, url)).same?.id).toBe(
+        lone,
+      );
+
+      expect(
+        await tool(t, drafter, 'withdraw_suggestion', { garmentId: dropped }),
+      ).toEqual({ needId: groupId, withdrawn: [dropped] });
+      expect(
+        await tool(t, drafter, 'withdraw_suggestion', { garmentId: lone }),
+      ).toEqual({ needId: null, withdrawn: [lone] });
+      expect((await groupRow(groupId)).status).toBe('open');
+      expect((await garmentRow(t, kept))?.dismissedAt).toBeNull();
+      expect((await suggestionRoom(t.db, robin, groupId, url)).same).toBe(
+        undefined,
+      );
+
+      const page = await inbox();
+      const withdrawnSection = page.slice(
+        page.indexOf('data-inbox-section="withdrawn"'),
+      );
+      expect(withdrawnSection).toContain(`data-set-aside="pick:${dropped}"`);
+      expect(withdrawnSection).toContain(`data-set-aside="pick:${lone}"`);
+
+      // The lone one's own page offers the owner's Undo.
+      const own = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/${lone}`,
+        headers: { cookie: robinCookie },
+      });
+      expect(own.body).toContain('Withdrawn by Drafter');
+      expect((await robinPost(`/wardrobe/${lone}/undo`)).statusCode).toBe(303);
+      expect((await garmentRow(t, lone))?.dismissedReason).toBeNull();
+    });
+
+    it('refuses what the owner decided (409) and what is not theirs or no suggestion (404)', async () => {
+      const groupId = await robinNeed('A denim jacket');
+      const chosen = await robinPick(groupId, 'Light denim jacket');
+      const sibling = await robinPick(groupId, 'Dark denim jacket');
+      expect((await robinPost(`/wardrobe/${chosen}/choose`)).statusCode).toBe(
+        303,
+      );
+      const asideGroup = await robinNeed('A rain hat');
+      const asidePick = await robinPick(asideGroup, 'Bucket hat');
+      expect(
+        (await robinPost(`/wardrobe/${asidePick}/dismiss`, { reason: 'style' }))
+          .statusCode,
+      ).toBe(303);
+      const ownItem = await createWishlistItem(t, {
+        name: 'My own idea',
+        cookie: robinCookie,
+      });
+      const refusal = async (bearer: string, args: Record<string, unknown>) => {
+        const called = await callTool(t, bearer, 'withdraw_suggestion', args);
+        expect(called.isError, JSON.stringify(args)).toBe(true);
+        return String(called.value.error);
+      };
+      for (const args of [
+        { needId: groupId },
+        { garmentId: chosen },
+        { garmentId: sibling },
+        { garmentId: asidePick },
+      ]) {
+        expect(await refusal(drafter, args)).toContain('decided');
+      }
+      // Withdrawn already: a second call writes nothing.
+      await tool(t, drafter, 'withdraw_suggestion', { needId: asideGroup });
+      expect(await refusal(drafter, { needId: asideGroup })).toContain(
+        'decided',
+      );
+      expect(await refusal(strangerToken, { needId: groupId })).toBe(
+        'Need not found',
+      );
+      expect(await refusal(strangerToken, { garmentId: sibling })).toBe(
+        'Garment not found',
+      );
+      expect(await refusal(drafter, { garmentId: ownItem })).toBe(
+        'Garment not found',
+      );
+      expect(await refusal(drafter, { needId: 999_999 })).toBe(
+        'Need not found',
+      );
+      expect(
+        await refusal(drafter, { needId: groupId, garmentId: chosen }),
+      ).toContain('needId or garmentId');
+      expect(await groupRow(groupId)).toMatchObject({
+        status: 'resolved',
+        resolvedGarmentId: chosen,
+      });
+      expect((await garmentRow(t, ownItem))?.dismissedAt).toBeNull();
+    });
+
+    it('corrects an open need’s words, guarding its name as create_option_group does', async () => {
+      const groupId = await robinNeed('A wool sweater');
+      const other = await robinNeed('A cardigan');
+      const corrected = await tool(t, drafter, 'update_need', {
+        needId: groupId,
+        name: 'A merino sweater',
+        budget: 150,
+        note: 'For the grey trousers',
+      });
+      expect(corrected).toEqual({
+        id: groupId,
+        name: 'A merino sweater',
+        budget: '150.00',
+        note: 'For the grey trousers',
+      });
+      // Only what is given changes; null clears.
+      await tool(t, drafter, 'update_need', { needId: groupId, budget: null });
+      expect(await groupRow(groupId)).toMatchObject({
+        name: 'A merino sweater',
+        budget: null,
+        note: 'For the grey trousers',
+        status: 'open',
+        suggestedByTokenId: drafterId,
+      });
+      // Its own name in another case passes; another open need's is refused.
+      await tool(t, tidier, 'update_need', {
+        needId: groupId,
+        name: 'a MERINO sweater',
+      });
+      const clash = await callTool(t, drafter, 'update_need', {
+        needId: groupId,
+        name: 'a cardigan',
+      });
+      expect(clash.isError).toBe(true);
+      expect(clash.value.error).toContain(`id ${other}`);
+      // A withdrawn need's name is free again.
+      await tool(t, drafter, 'withdraw_suggestion', { needId: other });
+      await tool(t, drafter, 'update_need', {
+        needId: groupId,
+        name: 'A cardigan',
+      });
+      expect((await groupRow(groupId)).name).toBe('A cardigan');
+      // Decided, another's, unknown, or nothing to change.
+      const decided = await callTool(t, drafter, 'update_need', {
+        needId: other,
+        note: 'Too late',
+      });
+      expect(decided.value.error).toContain('decided');
+      const stranger = await callTool(t, strangerToken, 'update_need', {
+        needId: groupId,
+        note: 'Not mine',
+      });
+      expect(stranger.value.error).toBe('Need not found');
+      const empty = await callTool(t, drafter, 'update_need', {
+        needId: groupId,
+      });
+      expect(empty.isError).toBe(true);
+      expect((await groupRow(other)).note).toBeNull();
+    });
+
+    it('offers neither tool to a read-only token', async () => {
+      const res = await mcpRequest(t, readOnly, 'tools/list');
+      const listed = res
+        .json<{ result: { tools: { name: string }[] } }>()
+        .result.tools.map((listed) => listed.name);
+      expect(listed).toContain('list_suggestions');
+      expect(listed).not.toContain('withdraw_suggestion');
+      expect(listed).not.toContain('update_need');
+    });
+
+    it('names a withdrawal whose token is gone with the generic noun', async () => {
+      const groupId = await robinNeed('A canvas tote');
+      await tool(t, tidier, 'withdraw_suggestion', { needId: groupId });
+      // Tokens are revoked, never deleted, but for the account's own
+      // deletion: the foreign key's set null leaves the withdrawal.
+      await asFixture(t.db, (tx) =>
+        tx
+          .delete(personalAccessToken)
+          .where(eq(personalAccessToken.id, tidierId)),
+      );
+      expect(await groupRow(groupId)).toMatchObject({
+        dismissedReason: 'withdrawn',
+        withdrawnByTokenId: null,
+      });
+      const need = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/wishlist/needs/${groupId}`,
+        headers: { cookie: robinCookie },
+      });
+      expect(need.statusCode).toBe(200);
+      expect(need.body).toContain('Withdrawn by Agent');
+      expect(need.body).toContain(`/wardrobe/wishlist/needs/${groupId}/undo`);
     });
   });
 

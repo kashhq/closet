@@ -13,7 +13,7 @@ import { toCents } from './money';
  *
  *   group      open ──choose / bought──▶ resolved
  *                │ ◀──── undo (chosen, not bought) / returned / dismiss chosen
- *                └──dismiss──▶ dismissed ──undo──▶ open
+ *                └──dismiss / withdraw──▶ dismissed ──undo──▶ open
  *
  *   decision      what it takes                      what it writes
  *   choose        an open pick of an open group      group resolved by it; the
@@ -22,12 +22,13 @@ import { toCents } from './money';
  *                                                    owner's reason); a chosen one
  *                                                    reopens its group and restores
  *                                                    the siblings it set aside
- *   undo-pick     a pick dismissed by the owner or   the pick open again
- *                 chose_another, its group open
+ *   undo-pick     a pick dismissed (by the owner,    the pick open again
+ *                 chose_another or withdrawn), its
+ *                 group open (or none)
  *   dismiss-group an open group                      group dismissed (reason, note)
  *   undo-group    a dismissed group, or one resolved group open; a choice's
- *                 by a pick still on the wishlist    chose_another siblings restored
- *                 (or by a garment deleted since)
+ *                 by a pick still on the wishlist    chose_another siblings, or a
+ *                 (or by a garment deleted since)    withdrawal's picks, restored
  *   bought        a garment bought for the group     group resolved by it; every
  *                 (a pick, or "a different one",     other open pick chose_another;
  *                 then only of a need still to buy   a pick set aside is restored.
@@ -36,6 +37,18 @@ import { toCents } from './money';
  *                                                    only its own dismissal clears
  *   returned      the group's bought garment         it dismissed `returned`; the
  *                                                    group open again
+ *   withdraw-pick an open pick of an open group, or  the pick dismissed `withdrawn`
+ *                 an open lone suggestion (the       by the agent's token
+ *                 agent's: superseded, mistaken)
+ *   withdraw-group an open group (the agent's)       group dismissed `withdrawn` by
+ *                                                    the token; its open picks
+ *                                                    withdrawn at the same instant
+ *
+ * Undo is the owner's for a withdrawal as for their own decision: undo-pick
+ * restores a withdrawn pick into an open group, and undo-group on a
+ * withdrawn group also restores the picks withdrawn with it. A withdrawal
+ * is the agent's, so it is no feedback and no "never again": the readers of
+ * the owner's word (feedback.ts, the never-again checks) skip `withdrawn`.
  *
  * Refused on purpose: a purchase is never undone (Returned is its undo),
  * and a pick is restored only into an open group (undo the group's
@@ -48,7 +61,8 @@ export type OptionGroupStatus = (typeof OPTION_GROUP_STATUSES)[number];
 /**
  * Why something was set aside: the owner's one tap (the first six), and
  * the app's own (chose_another: a sibling was chosen or bought; returned:
- * bought, then returned). A check constraint lists them on garment and
+ * bought, then returned; withdrawn: the agent took back its own open
+ * suggestion, #1358). A check constraint lists them on garment and
  * option_group.
  */
 export const DISMISS_REASONS = [
@@ -60,6 +74,7 @@ export const DISMISS_REASONS = [
   'not_now',
   'chose_another',
   'returned',
+  'withdrawn',
 ] as const;
 export type DismissReason = (typeof DISMISS_REASONS)[number];
 
@@ -149,6 +164,8 @@ export function productUrlKey(url: string): string | undefined {
 export interface GroupState {
   status: OptionGroupStatus;
   resolvedGarmentId: number | null;
+  /** Why it was dismissed; null unless dismissed. */
+  dismissedReason: DismissReason | null;
   /** When it left `open` (the transaction's time); null while open. */
   decidedAt: Date | null;
 }
@@ -190,22 +207,29 @@ export type SuggestionDecision =
       /** For a different one: the group it was bought for. */
       groupId?: number;
     }
-  | { kind: 'returned'; garmentId: number };
+  | { kind: 'returned'; garmentId: number }
+  /** The agent takes back an open suggestion of its own, by `tokenId`. */
+  | { kind: 'withdraw-pick'; garmentId: number; tokenId: number }
+  | { kind: 'withdraw-group'; groupId: number; tokenId: number };
 
 /** The group's new state; `decided` stamps decided_at with the transaction's time, else clears it. */
 interface GroupChange {
   status: OptionGroupStatus;
   resolvedGarmentId: number | null;
   decided: boolean;
-  dismissedReason: OwnerDismissReason | null;
+  dismissedReason: OwnerDismissReason | 'withdrawn' | null;
   /** Written only by dismiss-group; undefined leaves the stored note. */
   ownerNote?: string | null;
+  /** The withdrawing token, only on a withdrawal; any other change clears it. */
+  withdrawnBy?: number;
 }
 
 interface Dismissal {
   garmentId: number;
   reason: DismissReason | null;
   note: string | null;
+  /** The withdrawing token, only on a withdrawal. */
+  withdrawnBy?: number;
 }
 
 /** The garment is not one of the group's (or has no group to decide). */
@@ -278,6 +302,8 @@ export function decideSuggestion(
       return dismissGroup(group, decision);
     case 'bought':
       return boughtOf(group, picks, decision.garmentId);
+    case 'withdraw-group':
+      return withdrawGroup(group, picks, decision.tokenId);
     default: {
       const pick = picks.find((p) => p.id === decision.garmentId);
       return pick ? decideOnPick(group, picks, pick, decision) : NOT_IN_GROUP;
@@ -302,6 +328,38 @@ function dismissGroup(
       ownerNote: decision.note,
     },
     dismiss: [],
+    restore: [],
+  };
+}
+
+/**
+ * The agent takes back a need the owner has not decided: the group and its
+ * open picks withdrawn at one instant (decided_at and their dismissed_at,
+ * the transaction's now()), which is how the owner's Undo finds them.
+ * Picks the owner set aside keep their own reason.
+ */
+function withdrawGroup(
+  group: GroupState | undefined,
+  picks: readonly PickState[],
+  tokenId: number,
+): DecisionOutcome {
+  if (!group) return NOT_IN_GROUP;
+  if (group.status !== 'open') return NOT_ALLOWED;
+  return {
+    ok: true,
+    group: {
+      status: 'dismissed',
+      resolvedGarmentId: null,
+      decided: true,
+      dismissedReason: 'withdrawn',
+      withdrawnBy: tokenId,
+    },
+    dismiss: picks.filter(isOpen).map((pick) => ({
+      garmentId: pick.id,
+      reason: 'withdrawn',
+      note: null,
+      withdrawnBy: tokenId,
+    })),
     restore: [],
   };
 }
@@ -371,21 +429,23 @@ function resolvedBy(
 }
 
 /**
- * The siblings a choice set aside: dismissed chose_another in its own
+ * The picks the group's decision set aside with `reason`, in its own
  * transaction, so at the very time it stamped on the group, and still on
- * the wishlist. What its undo, or the chosen pick's own dismissal,
- * restores; not picks the owner set aside before.
+ * the wishlist: a choice's chose_another siblings (what its undo, or the
+ * chosen pick's own dismissal, restores) or a withdrawal's picks (what
+ * the need's undo restores); not picks set aside before.
  */
-function choiceSiblings(
+function setAsideWith(
   group: GroupState,
   picks: readonly PickState[],
+  reason: 'chose_another' | 'withdrawn',
 ): number[] {
   const decidedAt = group.decidedAt?.getTime();
   return picks
     .filter(
       (p) =>
         p.wanted &&
-        p.dismissedReason === 'chose_another' &&
+        p.dismissedReason === reason &&
         p.dismissedAt?.getTime() === decidedAt,
     )
     .map((p) => p.id);
@@ -398,7 +458,14 @@ function decideOnPick(
   pick: PickState,
   decision: Extract<
     SuggestionDecision,
-    { kind: 'choose' | 'dismiss-pick' | 'undo-pick' | 'returned' }
+    {
+      kind:
+        | 'choose'
+        | 'dismiss-pick'
+        | 'undo-pick'
+        | 'returned'
+        | 'withdraw-pick';
+    }
   >,
 ): DecisionOutcome {
   switch (decision.kind) {
@@ -415,7 +482,36 @@ function decideOnPick(
         : NOT_ALLOWED;
     case 'returned':
       return returnedOf(group, pick);
+    case 'withdraw-pick':
+      return withdrawPick(group, pick, decision.tokenId);
   }
+}
+
+/**
+ * The agent takes back one pick the owner has not decided: open, of an
+ * open need (never the chosen one, whose need is resolved), or a lone one.
+ */
+function withdrawPick(
+  group: GroupState | undefined,
+  pick: PickState,
+  tokenId: number,
+): DecisionOutcome {
+  if (!isOpen(pick) || (group !== undefined && group.status !== 'open')) {
+    return NOT_ALLOWED;
+  }
+  return {
+    ok: true,
+    group: undefined,
+    dismiss: [
+      {
+        garmentId: pick.id,
+        reason: 'withdrawn',
+        note: null,
+        withdrawnBy: tokenId,
+      },
+    ],
+    restore: [],
+  };
 }
 
 /** The group `pick` settled: a chosen pick set aside, or a bought one returned, reopens it. */
@@ -443,7 +539,7 @@ function dismissPick(
     ],
     // The chosen one set aside: the options its choice set aside are
     // open again, as its undo would leave them.
-    restore: settled ? choiceSiblings(settled, picks) : [],
+    restore: settled ? setAsideWith(settled, picks, 'chose_another') : [],
   };
 }
 
@@ -479,7 +575,15 @@ function undoGroup(
 ): DecisionOutcome {
   if (!group) return NOT_IN_GROUP;
   if (group.status === 'dismissed') {
-    return { ok: true, group: REOPENED, dismiss: [], restore: [] };
+    return {
+      ok: true,
+      group: REOPENED,
+      dismiss: [],
+      restore:
+        group.dismissedReason === 'withdrawn'
+          ? setAsideWith(group, picks, 'withdrawn')
+          : [],
+    };
   }
   if (group.status !== 'resolved') return NOT_ALLOWED;
   const resolver = picks.find((p) => p.id === group.resolvedGarmentId);
@@ -492,6 +596,6 @@ function undoGroup(
     ok: true,
     group: REOPENED,
     dismiss: [],
-    restore: choiceSiblings(group, picks),
+    restore: setAsideWith(group, picks, 'chose_another'),
   };
 }

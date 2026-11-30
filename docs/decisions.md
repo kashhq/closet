@@ -1960,3 +1960,9 @@ Consequence: a deleted token's work renders with the generic noun (`agent-reques
 Why: two agents must never both hold a request, and moves spread over call sites forget the guard.
 Decision: met by #1285-#1288. `src/wardrobe/agent-requests.ts` is the pure judge over `claim`, `answer`, `withdraw` and `seen` with a 30-minute lease (`CLAIM_LEASE_MINUTES`), one writer `transitionRequest` (`request-actions.ts`) shared by pages, API and MCP; `claim_agent_request` and `answer_agent_request` are write tools, absent for a read-only token; the push (`request-push.ts`) names the agent and carries the first line only.
 Consequence: `agent-requests.spec.ts` and `mcp-requests.spec.ts` hold the race, the lease takeover, the revoked holder and the replayed ask.
+
+## 2026-11-30 — An agent's withdrawal is an app dismissal reason, not a state (#1358)
+
+Why: an agent found 26 open needs of a superseded plan and could not clear them; the owner's only tool, Not for me, teaches "never again", the wrong signal.
+Decision: `withdrawn` joins `DISMISS_REASONS` (never the owner's), with the token in `withdrawn_by_token_id` on garment and option_group (`drizzle/0078`, FK `ON DELETE SET NULL`, a check ties it to the reason). `decide` gains `withdraw-pick` and `withdraw-group`; the owner's Undo is its undo. Being dismissed, a withdrawal is out of every open list by construction; only the readers of the owner's word skip it (`notWithdrawn`: never-again, feedback). `update_need` (`updateOptionGroup`) corrects an open need instead of withdraw-and-recreate.
+Consequence: a reader meaning "the owner turned it down" must call `notWithdrawn`. Rollback: the previous image shows a withdrawal as set aside, and its Undo there fails the check (a 500, nothing stored wrong); accepted, no client ships yet.

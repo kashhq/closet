@@ -70,6 +70,8 @@ export interface AgentPick {
   dismissedAt: string | null;
   dismissedReason: DismissReason | null;
   dismissedNote: string | null;
+  /** The agent that withdrew it, as the reader may see it (withdrawnBySql); null unless withdrawn. */
+  withdrawnBy: AgentLabel | null;
 }
 
 /** One need (an option group) with its picks still on the wishlist. */
@@ -86,6 +88,8 @@ export interface Need {
   ownerNote: string | null;
   /** The agent, as the reader may see it (agentLabelSql: "Agent" to a grantee). */
   agent: AgentLabel | null;
+  /** The agent that withdrew it (withdrawnBySql); null unless withdrawn. */
+  withdrawnBy: AgentLabel | null;
   /** Its picks on the wishlist, wanted or set aside, the agent's rank order. */
   picks: AgentPick[];
   resolver: GarmentRef | null;
@@ -107,7 +111,32 @@ interface OwnItem {
   agent: AgentLabel | null;
   dismissedAt: string | null;
   dismissedReason: DismissReason | null;
+  /** A lone suggestion the agent withdrew: by whom (withdrawnBySql). */
+  withdrawnBy: AgentLabel | null;
   replaces: GarmentRef | null;
+}
+
+/** Withdrawn by the agent (#1358): out of the set-aside rows, in their own section. */
+export function isWithdrawn(row: {
+  dismissedReason: DismissReason | null;
+}): boolean {
+  return row.dismissedReason === 'withdrawn';
+}
+
+/**
+ * Who withdrew a row, as `viewer` may see it (agentLabelSql over the
+ * withdrawing token): null unless it is withdrawn, "Agent" once its token
+ * is gone. Every reader of a withdrawal names it through this.
+ */
+export function withdrawnBySql(
+  table: typeof garment | typeof optionGroup,
+  viewer: AgentViewer,
+): SQL<AgentLabel | null> {
+  return agentLabelSql(
+    table.withdrawnByTokenId,
+    viewer,
+    sql`${table.dismissedReason} = 'withdrawn'`,
+  );
 }
 
 /**
@@ -137,8 +166,11 @@ const resolverGarment = resolver.columns;
 const replaced = aliased('replaced');
 const replacedGarment = replaced.columns;
 
-/** A pick as `role` reads it: its price only with `private`. */
-const pickJson = (role: WardrobeRole) => sql<AgentPick>`json_build_object(
+/** A pick as `viewer` reads it with `role`: its price only with `private`. */
+const pickJson = (
+  viewer: AgentViewer,
+  role: WardrobeRole,
+) => sql<AgentPick>`json_build_object(
   'id', ${garment.id},
   'name', ${garment.name},
   'brand', ${garment.brand},
@@ -150,13 +182,16 @@ const pickJson = (role: WardrobeRole) => sql<AgentPick>`json_build_object(
   'note', ${garment.suggestionNote},
   'dismissedAt', ${garment.dismissedAt},
   'dismissedReason', ${garment.dismissedReason},
-  'dismissedNote', ${garment.dismissedNote}
+  'dismissedNote', ${garment.dismissedNote},
+  'withdrawnBy', ${withdrawnBySql(garment, viewer)}
 )`;
 
 /** A need's picks on the wishlist, the agent's rank first (unranked last), then oldest. */
-const needPicksSql = (role: WardrobeRole) => sql<AgentPick[]>`(
+const needPicksSql = (viewer: AgentViewer, role: WardrobeRole) => sql<
+  AgentPick[]
+>`(
   select coalesce(
-    json_agg(${pickJson(role)} order by ${garment.suggestionRank} nulls last, ${garment.id}),
+    json_agg(${pickJson(viewer, role)} order by ${garment.suggestionRank} nulls last, ${garment.id}),
     '[]'
   )
   from ${garment}
@@ -194,7 +229,8 @@ function needsSql(
       'dismissedReason', ${optionGroup.dismissedReason},
       'ownerNote', ${optionGroup.ownerNote},
       'agent', ${agentLabelSql(optionGroup.suggestedByTokenId, viewer)},
-      'picks', ${needPicksSql(role)},
+      'withdrawnBy', ${withdrawnBySql(optionGroup, viewer)},
+      'picks', ${needPicksSql(viewer, role)},
       'resolver', ${resolverSql}
     ) order by ${optionGroup.id}), '[]')
     from ${optionGroup}
@@ -258,6 +294,7 @@ function ownItemsSql(
       'agent', ${agentLabelSql(garment.addedByTokenId, viewer)},
       'dismissedAt', ${garment.dismissedAt},
       'dismissedReason', ${garment.dismissedReason},
+      'withdrawnBy', ${withdrawnBySql(garment, viewer)},
       'replaces', case when ${replacedGarment.id} is null then null else json_build_object(
         'id', ${replacedGarment.id},
         'name', ${replacedGarment.name},
@@ -272,7 +309,7 @@ function ownItemsSql(
       eq(garment.ownerId, ownerId),
       onWishlist(),
       isNull(garment.suggestionGroupId),
-      // A lone suggestion set aside is in "set aside"; an own item never is.
+      // A lone suggestion set aside or withdrawn is in its section; an own item never is.
       sql`(${garment.dismissedAt} is null or ${garment.suggestedAt} is not null)`,
     )}
   )`;
@@ -285,6 +322,8 @@ export interface SuggestionContext {
   note: string | null;
   dismissedReason: DismissReason | null;
   dismissedNote: string | null;
+  /** The agent that withdrew it (withdrawnBySql); null unless withdrawn. */
+  withdrawnBy: AgentLabel | null;
   /** Its need, with the need's picks on the wishlist; null outside one. */
   need: Need | null;
 }
@@ -307,6 +346,7 @@ export function suggestionContextSql(
       'note', ${garment.suggestionNote},
       'dismissedReason', ${garment.dismissedReason},
       'dismissedNote', ${garment.dismissedNote},
+      'withdrawnBy', ${withdrawnBySql(garment, viewer)},
       'need', ${groupId === null ? sql`null` : sql`(${needsSql(ownerId, eq(optionGroup.id, groupId), viewer, role)})->0`}
     )
     from ${garment}
@@ -323,7 +363,7 @@ export interface InboxGroup {
   unlocks: Map<number, OutfitCount> | undefined;
 }
 
-/** A row of "N set aside", each with its Undo. */
+/** A row of "N set aside" or "N withdrawn", each with its Undo. */
 export type SetAsideRow =
   | { kind: 'need'; need: Need }
   | { kind: 'pick'; pick: AgentPick | OwnItem; need: Need | undefined };
@@ -336,7 +376,13 @@ export interface Inbox {
   own: OwnItem[];
   /** Open needs with no open option: "the agent is still looking for". */
   stillLooking: Need[];
+  /** What the owner set aside (or the app, for them): the agent's feedback. */
   setAside: SetAsideRow[];
+  /**
+   * What the agent withdrew (#1358): needs, and picks of open needs or
+   * none; a withdrawn need's picks show under it, never as rows.
+   */
+  withdrawn: SetAsideRow[];
   sharedWardrobes: SharedWardrobe[];
   /** The owner's size in each brand: their own inbox only. */
   brandSizes: BrandSizeLookup | undefined;
@@ -446,10 +492,29 @@ function sectionsOf(
   needs: readonly Need[],
   own: readonly OwnItem[],
   unlocks: Map<number, OutfitCount> | undefined,
-): Pick<Inbox, 'readyToBuy' | 'groups' | 'own' | 'stillLooking' | 'setAside'> {
+): Pick<
+  Inbox,
+  'readyToBuy' | 'groups' | 'own' | 'stillLooking' | 'setAside' | 'withdrawn'
+> {
   const open = needs.filter((need) => need.status === 'open');
   const groups = sortGroups(open, unlocks);
   const withOptions = new Set(groups.map((group) => group.need.id));
+  // Every row set aside or withdrawn, then split by who did it.
+  const decided: SetAsideRow[] = [
+    ...needs
+      .filter((need) => need.status === 'dismissed')
+      .map((need): SetAsideRow => ({ kind: 'need', need })),
+    ...open.flatMap((need) =>
+      need.picks
+        .filter((pick) => !isOpenPick(pick))
+        .map((pick): SetAsideRow => ({ kind: 'pick', pick, need })),
+    ),
+    ...own
+      .filter((item) => item.dismissedAt !== null)
+      .map((pick): SetAsideRow => ({ kind: 'pick', pick, need: undefined })),
+  ];
+  const withdrawn = (row: SetAsideRow) =>
+    isWithdrawn(row.kind === 'need' ? row.need : row.pick);
   return {
     readyToBuy: needs.flatMap((need) => {
       const pick = need.picks.find((p) => p.id === need.resolvedGarmentId);
@@ -458,19 +523,8 @@ function sectionsOf(
     groups,
     own: own.filter((item) => item.dismissedAt === null),
     stillLooking: open.filter((need) => !withOptions.has(need.id)),
-    setAside: [
-      ...needs
-        .filter((need) => need.status === 'dismissed')
-        .map((need): SetAsideRow => ({ kind: 'need', need })),
-      ...open.flatMap((need) =>
-        need.picks
-          .filter((pick) => !isOpenPick(pick))
-          .map((pick): SetAsideRow => ({ kind: 'pick', pick, need })),
-      ),
-      ...own
-        .filter((item) => item.dismissedAt !== null)
-        .map((pick): SetAsideRow => ({ kind: 'pick', pick, need: undefined })),
-    ],
+    setAside: decided.filter((row) => !withdrawn(row)),
+    withdrawn: decided.filter(withdrawn),
   };
 }
 
@@ -479,7 +533,7 @@ export interface NeedDetail {
   need: Need;
   /** Its open picks, most unlocks first; the chosen one when resolved. */
   options: AgentPick[];
-  /** Picks set aside (by the owner, or because another was chosen). */
+  /** Picks set aside (by the owner, or because another was chosen) or withdrawn by the agent. */
   setAside: AgentPick[];
   /** By pick id: the count and the best outfits; undefined for a grantee. */
   judged: Map<number, BestOutfits<ClosetGarment>> | undefined;

@@ -29,6 +29,7 @@ import {
   PriceAgainstBudget,
   ProductPhoto,
   reasonText,
+  setAsideText,
   UndoForm,
 } from './suggestion-parts';
 import { THUMB_ROW } from '../layout/columns';
@@ -198,7 +199,7 @@ function BoughtDifferent({ needId }: { needId: number }) {
   );
 }
 
-/** Where the need stands when it is not open: chosen, bought, or set aside (with Undo). */
+/** Where the need stands when it is not open: chosen, bought, set aside or withdrawn (with Undo). */
 function NeedState(props: {
   model: NeedPageModel;
   chosen: AgentPick | undefined;
@@ -213,9 +214,11 @@ function NeedState(props: {
         data-need-state="dismissed"
       >
         <span class="badge badge-soft badge-neutral">
-          {t('agent.NEED_SET_ASIDE', {
-            reason: reasonText(need.dismissedReason),
-          })}
+          {need.withdrawnBy
+            ? setAsideText(need)
+            : t('agent.NEED_SET_ASIDE', {
+                reason: reasonText(need.dismissedReason),
+              })}
         </span>
         {model.isOwner && (
           <UndoForm
@@ -436,7 +439,7 @@ function SetAsidePicks(props: {
                 {pickName(pick)}
               </a>
               <p class="text-xs text-muted">
-                {reasonText(pick.dismissedReason)}
+                {setAsideText(pick)}
                 {pick.dismissedNote && ` · ${pick.dismissedNote}`}
               </p>
             </div>

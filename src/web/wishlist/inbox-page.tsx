@@ -44,7 +44,7 @@ import {
   NeedLink,
   PriceAgainstBudget,
   ProductPhoto,
-  reasonText,
+  setAsideText,
   UndoForm,
 } from './suggestion-parts';
 
@@ -75,7 +75,8 @@ const TO_WISHLIST = destinationParams({ to: 'wishlist' });
  * docs/plans/2026-10-05-muse-suggestions.md, section 4 D), top to bottom:
  * Ready to buy (chosen, not bought), the agent's picks (a card per open need,
  * most unlocks first, paged with the Ideas sentinel), the owner's own
- * wishlist, "the agent is still looking for" and the set-aside list. One
+ * wishlist, "the agent is still looking for", the set-aside list and what
+ * the agent withdrew (#1358). One
  * primary per card: Bought it, or the need's "Compare and choose". One
  * markup: a phone's single column, two need cards and four product cards
  * across from `lg`. "New from the agent" is never in this HTML (doc section 9):
@@ -128,7 +129,28 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
           <StillLooking model={model} returnTo={returnTo} />
         </>
       )}
-      <SetAside model={model} returnTo={returnTo} />
+      <Collapsed
+        model={model}
+        rows={inbox.setAside}
+        section="set-aside"
+        summary={(count) =>
+          count === 1
+            ? t('agent.SET_ASIDE_ONE')
+            : t('agent.SET_ASIDE_COUNT', { count })
+        }
+        returnTo={returnTo}
+      />
+      <Collapsed
+        model={model}
+        rows={inbox.withdrawn}
+        section="withdrawn"
+        summary={(count) =>
+          count === 1
+            ? t('agent.WITHDRAWN_ONE')
+            : t('agent.WITHDRAWN_COUNT', { count })
+        }
+        returnTo={returnTo}
+      />
     </PageShell>
   );
 }
@@ -490,26 +512,32 @@ function StillLooking(props: { model: InboxModel; returnTo: string }) {
 }
 
 /**
- * What was set aside, collapsed under one count (doc section 4 D): a need
- * set aside, or a pick of an open need, each with its reason and Undo (the
- * owner's). Picks a choice set aside come back with its own Undo, on the
- * need's screen.
+ * Rows collapsed under one count (doc section 4 D), each with what put it
+ * there and Undo (the owner's): what was set aside (a need, or a pick of
+ * an open need, with its reason), and, apart from it, what the agent
+ * withdrew (#1358: "Withdrawn by <agent>", never the owner's feedback).
+ * Picks a choice set aside come back with its own Undo, on the need's
+ * screen; a withdrawn need's picks with the need's.
  */
-function SetAside(props: { model: InboxModel; returnTo: string }) {
-  const { setAside } = props.model.inbox;
-  if (setAside.length === 0) return null;
+function Collapsed(props: {
+  model: InboxModel;
+  rows: readonly SetAsideRow[];
+  section: 'set-aside' | 'withdrawn';
+  summary: (count: number) => string;
+  returnTo: string;
+}) {
+  const { rows } = props;
+  if (rows.length === 0) return null;
   return (
     <details
       class="collapse collapse-arrow bg-base-100 border border-base-300"
-      data-inbox-section="set-aside"
+      data-inbox-section={props.section}
     >
       <summary class="collapse-title text-sm font-medium">
-        {setAside.length === 1
-          ? t('agent.SET_ASIDE_ONE')
-          : t('agent.SET_ASIDE_COUNT', { count: setAside.length })}
+        {props.summary(rows.length)}
       </summary>
       <ul class="collapse-content flex flex-col divide-y divide-base-300">
-        {setAside.map((row) => (
+        {rows.map((row) => (
           <SetAsideItem
             row={row}
             isOwner={props.model.isOwner}
@@ -535,14 +563,14 @@ function SetAsideItem(props: {
           needUrl(row.need.id, viewOwner),
           row.need.name,
           t('agent.SET_ASIDE_NEED'),
-          reasonText(row.need.dismissedReason),
+          setAsideText(row.need),
           needUrl(row.need.id, undefined, '/undo'),
         ]
       : [
           garmentUrl(row.pick.id, viewOwner),
           itemName(row.pick),
           row.need ? row.need.name : '',
-          reasonText(row.pick.dismissedReason),
+          setAsideText(row.pick),
           garmentUrl(row.pick.id, undefined, '/undo'),
         ];
   return (

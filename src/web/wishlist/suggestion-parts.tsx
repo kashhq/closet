@@ -9,7 +9,11 @@ import { PostForm } from '../form';
 import { imageUrl, type SignablePhotoRef } from '../files/image-url';
 import { unlocksText } from '../gallery/goes-with';
 import { t, type Translated } from '../i18n';
-import { type AgentLabel, suggestingAgentName } from '../write-origin';
+import {
+  type AgentLabel,
+  agentName,
+  suggestingAgentName,
+} from '../write-origin';
 import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
 import { priceLabel } from '../wardrobe/garment';
 
@@ -46,6 +50,20 @@ export function decisionToastOf(
 /** Why something was set aside, as the owner reads it; null for one the plans' review set aside before #337 (its words are the note). */
 export function reasonText(reason: DismissReason | null): Translated {
   return t(`agent.reason.${reason ?? 'none'}`);
+}
+
+/**
+ * What took a row off the list, as the owner reads it: "Withdrawn by
+ * <agent>" (#1358, the label the reader may see, "Agent" once its token is
+ * gone), else the owner's or the app's reason.
+ */
+export function setAsideText(row: {
+  dismissedReason: DismissReason | null;
+  withdrawnBy: AgentLabel | null;
+}): Translated {
+  return row.withdrawnBy
+    ? t('agent.WITHDRAWN_BY', { agent: agentName(row.withdrawnBy) })
+    : reasonText(row.dismissedReason);
 }
 
 /** The page a decision comes back to, checked again by the route (safeReturnTo). */

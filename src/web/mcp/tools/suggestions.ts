@@ -20,6 +20,8 @@ import {
   finishAgentRound,
   logSuggestedPick,
   markSuggestedPick,
+  updateNeed,
+  withdrawSuggestion,
 } from '../../wishlist/suggestion-actions';
 import { readSuggestionFeedback } from '../../wishlist/feedback';
 import { notifyRounds, QUIET_PERIOD_MS } from '../../wishlist/round-end';
@@ -50,7 +52,10 @@ const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
  * The rules (doc section 5): nothing here buys, marks owned, archives or
  * deletes (a pick lands on the wishlist, an outfit is a proposal never
  * planned), and nothing set aside is proposed again: a need by its name,
- * a product by its link (productUrlKey), an outfit by its garments.
+ * a product by its link (productUrlKey), an outfit by its garments. The
+ * agent may withdraw its own open suggestions and correct an open need's
+ * words (#1358), never anything the owner decided: a withdrawal is no
+ * feedback and no "never again".
  */
 
 /** "Unlocks N" as the inbox says it: a number, or "50+" past the cap. */
@@ -85,7 +90,8 @@ export function needOut(need: Pick<Need, 'id' | 'name' | 'budget' | 'note'>) {
 /**
  * What the owner set aside of the agent's: needs, and options of needs
  * (their own wishlist items set aside are theirs, not the agent's to hear
- * of). Each with the reason and the owner's note.
+ * of). Each with the reason and the owner's note. The agent's own
+ * withdrawals are withdrawnOut's.
  */
 function setAsideOut(rows: readonly SetAsideRow[]) {
   return {
@@ -117,12 +123,61 @@ function setAsideOut(rows: readonly SetAsideRow[]) {
   };
 }
 
+/**
+ * What the agent withdrew and the owner has not undone (#1358): needs, and
+ * options (of an open need, or none); a withdrawn need's options come back
+ * with it, so they are not listed apart.
+ */
+function withdrawnOut(rows: readonly SetAsideRow[]) {
+  return {
+    needs: rows.flatMap((row) =>
+      row.kind === 'need' ? [needOut(row.need)] : [],
+    ),
+    options: rows.flatMap((row) =>
+      row.kind === 'pick'
+        ? [
+            {
+              id: row.pick.id,
+              name: row.pick.name,
+              sourceUrl: row.pick.sourceUrl,
+              needId: row.need?.id ?? null,
+            },
+          ]
+        : [],
+    ),
+  };
+}
+
+/** update_need's fields: create_option_group's, null clearing the budget or note. */
+const needName = () =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(NEED_NAME_MAX)
+    .describe('What it is, in plain words: "White leather sneakers".');
+const needBudget = () =>
+  z
+    .number()
+    .nonnegative()
+    .max(99_999_999)
+    .describe('The most one should cost, in US dollars.');
+const needNote = () =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(NEED_NOTE_MAX)
+    .describe(
+      'Why the wardrobe needs it, naming the closet pieces it pairs with: shown behind a tap.',
+    );
+
 export const suggestionTools = [
   defineTool({
     name: 'list_suggestions',
     title: 'List your suggestions',
     description:
-      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), and your outfits (`outfits`: proposed, loved, or declined with a reason; pieces set aside make an outfit need a replacement). Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
+      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion and the owner has not restored: no signal, you may propose them again), and your outfits (`outfits`: proposed, loved, or declined with a reason; pieces set aside make an outfit need a replacement). Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {
@@ -145,6 +200,7 @@ export const suggestionTools = [
         })),
         stillLooking: inbox.stillLooking.map(needOut),
         setAside: setAsideOut(inbox.setAside),
+        withdrawn: withdrawnOut(inbox.withdrawn),
         outfits: read.outfits.map((outfit) => ({
           id: outfit.id,
           name: outfit.name,
@@ -195,27 +251,9 @@ export const suggestionTools = [
     title: 'Create a need',
     description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again. Answers the need's id.`,
     input: z.object({
-      name: z
-        .string()
-        .trim()
-        .min(1)
-        .max(NEED_NAME_MAX)
-        .describe('What it is, in plain words: "White leather sneakers".'),
-      budget: z
-        .number()
-        .nonnegative()
-        .max(99_999_999)
-        .optional()
-        .describe('The most one should cost, in US dollars.'),
-      note: z
-        .string()
-        .trim()
-        .min(1)
-        .max(NEED_NOTE_MAX)
-        .optional()
-        .describe(
-          'Why the wardrobe needs it, naming the closet pieces it pairs with: shown behind a tap.',
-        ),
+      name: needName(),
+      budget: needBudget().optional(),
+      note: needNote().optional(),
     }),
     writes: true,
     idempotent: false,
@@ -227,6 +265,82 @@ export const suggestionTools = [
         tokenId: ctx.tokenId,
       });
       return { id };
+    },
+  }),
+
+  defineTool({
+    name: 'update_need',
+    title: 'Correct a need',
+    description:
+      "WRITES: corrects an open need of yours: its name, its budget or its note (give only what changes; null clears the budget or the note). Its options stay. Prefer it to withdrawing a need and creating another: the owner keeps one card. A name another need holds (open, chosen, or set aside by the owner) is refused as create_option_group's is; a need the owner decided (chosen, bought, set aside) or you withdrew is refused. Answers the need as it stands.",
+    input: z
+      .object({
+        needId: rowId().describe('The need, from list_suggestions.'),
+        name: needName().optional(),
+        budget: needBudget().nullable().optional(),
+        note: needNote().nullable().optional(),
+      })
+      .refine(
+        (args) =>
+          args.name !== undefined ||
+          args.budget !== undefined ||
+          args.note !== undefined,
+        { message: 'Give name, budget or note' },
+      ),
+    writes: true,
+    // The same changes again answer the same need.
+    idempotent: true,
+    async run({ needId, name, budget, note }, ctx) {
+      const need = await updateNeed(
+        deps(ctx),
+        actorOf(ctx),
+        needId,
+        {
+          ...(name !== undefined && { name }),
+          ...(budget !== undefined && {
+            budget: budget === null ? null : budget.toFixed(2),
+          }),
+          ...(note !== undefined && { note }),
+        },
+        ctx.tokenId,
+      );
+      return needOut(need);
+    },
+  }),
+
+  defineTool({
+    name: 'withdraw_suggestion',
+    title: 'Withdraw a suggestion',
+    description:
+      "WRITES: takes back one of your suggestions the owner has not decided yet, because it was superseded or a mistake: a need (`needId`, with its open options) or one option (`garmentId`, of an open need, or a lone one). Nothing is deleted: the owner sees it withdrawn by you, apart from what they set aside, and may Undo it. It teaches nothing and is not feedback: it is no 'never again', so you may suggest the product or the need later, and it never appears in get_suggestion_feedback. To correct a need's name, budget or note use update_need instead of withdrawing and recreating it. Refused (409) once the owner chose, bought or set it aside, or it is withdrawn already; never withdraw to tidy away what the owner turned down. Answers the need and the options withdrawn.",
+    input: z
+      .object({
+        needId: rowId().optional().describe('A need, from list_suggestions.'),
+        garmentId: rowId()
+          .optional()
+          .describe('One option, from list_suggestions.'),
+      })
+      .refine(
+        (args) =>
+          (args.needId === undefined) !== (args.garmentId === undefined),
+        { message: 'Give needId or garmentId, not both' },
+      ),
+    writes: true,
+    // A second call finds it withdrawn: a 409, nothing written.
+    idempotent: false,
+    async run({ needId, garmentId }, ctx) {
+      const withdrawn = await withdrawSuggestion(
+        deps(ctx),
+        actorOf(ctx),
+        needId === undefined
+          ? {
+              kind: 'withdraw-pick',
+              garmentId: garmentId!,
+              tokenId: ctx.tokenId,
+            }
+          : { kind: 'withdraw-group', groupId: needId, tokenId: ctx.tokenId },
+      );
+      return { needId: withdrawn.needId, withdrawn: withdrawn.withdrawn };
     },
   }),
 

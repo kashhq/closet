@@ -94,6 +94,8 @@ describe('MCP statements per tool (#172)', () => {
     danaCapsule: 0,
     trip: 0,
     need: 0,
+    /** Open needs withdraw_suggestion takes, one a call. */
+    withdrawable: [] as number[],
     look: 0,
     claimable: 0,
   };
@@ -223,6 +225,16 @@ describe('MCP statements per tool (#172)', () => {
     });
     if (!need.ok) throw new Error('The statements need exists');
     ids.need = need.id;
+    for (const name of ['Statements withdrawn 1', 'Statements withdrawn 2']) {
+      const withdrawable = await createOptionGroup(t.db, ids.theo, {
+        name,
+        budget: null,
+        note: null,
+        tokenId: token.id,
+      });
+      if (!withdrawable.ok) throw new Error(`${name} exists`);
+      ids.withdrawable.push(withdrawable.id);
+    }
     const worn = sql<number>`count(*)`;
     const [favourite] = await t.db
       .select({ id: outfit.id, worn })
@@ -328,6 +340,7 @@ describe('MCP statements per tool (#172)', () => {
   // The tool, its arguments (made anew for each call) and its statements
   // (the token's read included). Before #172 in the comment where it changed.
   let needs = 0;
+  let withdrawals = 0;
   let products = 0;
   let warmths = 0;
   /** A product page of its own: suggest_garment refuses a link twice. */
@@ -444,6 +457,19 @@ describe('MCP statements per tool (#172)', () => {
     ['get_suggestion_feedback', () => ({}), 2],
     // begin, owner lock, the lookup and insert in one, commit.
     ['create_option_group', () => ({ name: `Statements need ${++needs}` }), 5],
+    // begin, owner lock, the guard and the update in one, commit.
+    [
+      'update_need',
+      () => ({ needId: ids.need, note: `Statements ${++needs}` }),
+      5,
+    ],
+    // decide's: begin, owner lock, the need with its picks read, the
+    // writes in one, commit.
+    [
+      'withdraw_suggestion',
+      () => ({ needId: ids.withdrawable[withdrawals++] }),
+      6,
+    ],
     // The room and the links read before the fetch (one), the link
     // import's own (add_garment_from_link's, its garment's transaction
     // holding markSuggestedProduct's savepoint, lock, links read again and

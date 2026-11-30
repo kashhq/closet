@@ -14,6 +14,7 @@ const open: GroupState = {
   status: 'open',
   resolvedGarmentId: null,
   decidedAt: null,
+  dismissedReason: null,
 };
 
 function pick(id: number, extra: Partial<PickState> = {}): PickState {
@@ -55,6 +56,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     expect(
       decideSuggestion(resolved, picks, { kind: 'choose', garmentId: 2 }),
@@ -84,6 +86,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 2,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const outcome = decideSuggestion(chosen, picks, decision);
     expect(outcome.ok && outcome.group?.status).toBe('open');
@@ -99,6 +102,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      dismissedReason: 'not_now',
     };
     expect(
       decideSuggestion(dismissed, picks, { kind: 'undo-pick', garmentId: 3 }),
@@ -143,6 +147,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const after = [
       pick(1),
@@ -172,6 +177,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      dismissedReason: 'not_now',
     };
     const reopened = decideSuggestion(dismissed, picks, {
       kind: 'undo-group',
@@ -182,6 +188,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     expect(
       decideSuggestion(bought, [pick(1, { wanted: false }), pick(2)], {
@@ -202,6 +209,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     // A different one: the chosen pick 1 and the open 2 both go.
     expect(
@@ -230,6 +238,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 42,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const after = [
       pick(42, { wanted: false }),
@@ -255,6 +264,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 41,
       decidedAt: AT,
+      dismissedReason: null,
     };
     // Settled by another different one already (a second phone, a double post).
     expect(
@@ -278,6 +288,7 @@ describe('decideSuggestion', () => {
       status: 'dismissed',
       resolvedGarmentId: null,
       decidedAt: AT,
+      dismissedReason: 'not_now',
     };
     expect(decideSuggestion(dismissed, picks, different)).toEqual({
       ok: false,
@@ -299,6 +310,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const owned = [pick(1, { wanted: false }), pick(2)];
     expect(
@@ -325,6 +337,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: null,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const after = [
       pick(2, { dismissedAt: AT, dismissedReason: 'chose_another' }),
@@ -339,6 +352,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const after = [
       pick(1),
@@ -363,6 +377,7 @@ describe('decideSuggestion', () => {
       status: 'resolved',
       resolvedGarmentId: 1,
       decidedAt: AT,
+      dismissedReason: null,
     };
     const after = [
       pick(1),
@@ -387,6 +402,168 @@ describe('decideSuggestion', () => {
       dismiss: [{ garmentId: 1, reason: 'fit_size', note: null }],
       restore: [2],
     });
+  });
+
+  it('withdraw-pick takes an open pick of an open need, or a lone suggestion, by its token', () => {
+    expect(
+      decideSuggestion(open, picks, {
+        kind: 'withdraw-pick',
+        garmentId: 2,
+        tokenId: 40,
+      }),
+    ).toEqual({
+      ok: true,
+      group: undefined,
+      dismiss: [
+        { garmentId: 2, reason: 'withdrawn', note: null, withdrawnBy: 40 },
+      ],
+      restore: [],
+    });
+    expect(
+      decideSuggestion(undefined, [pick(5)], {
+        kind: 'withdraw-pick',
+        garmentId: 5,
+        tokenId: 40,
+      }),
+    ).toMatchObject({
+      ok: true,
+      dismiss: [{ garmentId: 5, reason: 'withdrawn' }],
+    });
+  });
+
+  it('refuses withdraw-pick of anything the owner decided: chosen, set aside, bought, or of a decided need', () => {
+    const withdraw = (garmentId: number) =>
+      ({ kind: 'withdraw-pick', garmentId, tokenId: 40 }) as const;
+    const chosen: GroupState = {
+      status: 'resolved',
+      resolvedGarmentId: 1,
+      decidedAt: AT,
+      dismissedReason: null,
+    };
+    const aside = pick(2, {
+      dismissedAt: AT,
+      dismissedReason: 'chose_another',
+    });
+    expect(decideSuggestion(chosen, [pick(1), aside], withdraw(1))).toEqual({
+      ok: false,
+      refusal: 'not-allowed',
+    });
+    expect(decideSuggestion(chosen, [pick(1), aside], withdraw(2))).toEqual({
+      ok: false,
+      refusal: 'not-allowed',
+    });
+    // Set aside by the owner, and an open pick of a need they set aside.
+    expect(decideSuggestion(open, picks, withdraw(3))).toEqual({
+      ok: false,
+      refusal: 'not-allowed',
+    });
+    const dismissed: GroupState = {
+      status: 'dismissed',
+      resolvedGarmentId: null,
+      decidedAt: AT,
+      dismissedReason: 'too_pricey',
+    };
+    expect(decideSuggestion(dismissed, picks, withdraw(1))).toEqual({
+      ok: false,
+      refusal: 'not-allowed',
+    });
+    expect(
+      decideSuggestion(open, [pick(1, { wanted: false })], withdraw(1)),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
+    expect(decideSuggestion(open, picks, withdraw(9))).toEqual({
+      ok: false,
+      refusal: 'not-in-group',
+    });
+  });
+
+  it('withdraw-group dismisses an open need and its open picks, leaving the owner’s own set-asides', () => {
+    expect(
+      decideSuggestion(open, picks, {
+        kind: 'withdraw-group',
+        groupId: 7,
+        tokenId: 40,
+      }),
+    ).toEqual({
+      ok: true,
+      group: {
+        status: 'dismissed',
+        resolvedGarmentId: null,
+        decided: true,
+        dismissedReason: 'withdrawn',
+        withdrawnBy: 40,
+      },
+      dismiss: [
+        { garmentId: 1, reason: 'withdrawn', note: null, withdrawnBy: 40 },
+        { garmentId: 2, reason: 'withdrawn', note: null, withdrawnBy: 40 },
+      ],
+      restore: [],
+    });
+    for (const status of ['resolved', 'dismissed'] as const) {
+      const decided: GroupState = {
+        status,
+        resolvedGarmentId: status === 'resolved' ? 1 : null,
+        decidedAt: AT,
+        dismissedReason: status === 'dismissed' ? 'not_now' : null,
+      };
+      expect(
+        decideSuggestion(decided, picks, {
+          kind: 'withdraw-group',
+          groupId: 7,
+          tokenId: 40,
+        }),
+      ).toEqual({ ok: false, refusal: 'not-allowed' });
+    }
+    expect(
+      decideSuggestion(undefined, [], {
+        kind: 'withdraw-group',
+        groupId: 7,
+        tokenId: 40,
+      }),
+    ).toEqual({ ok: false, refusal: 'not-in-group' });
+  });
+
+  it('the owner’s Undo of a withdrawn need restores the picks withdrawn with it, not one withdrawn before', () => {
+    const withdrawn: GroupState = {
+      status: 'dismissed',
+      resolvedGarmentId: null,
+      decidedAt: AT,
+      dismissedReason: 'withdrawn',
+    };
+    const rows = [
+      pick(1, { dismissedAt: AT, dismissedReason: 'withdrawn' }),
+      pick(2, { dismissedAt: EARLIER, dismissedReason: 'withdrawn' }),
+      pick(3, { dismissedAt: EARLIER, dismissedReason: 'colour' }),
+    ];
+    expect(
+      decideSuggestion(withdrawn, rows, { kind: 'undo-group', groupId: 7 }),
+    ).toEqual({
+      ok: true,
+      group: {
+        status: 'open',
+        resolvedGarmentId: null,
+        decided: false,
+        dismissedReason: null,
+      },
+      dismiss: [],
+      restore: [1],
+    });
+    // A pick withdrawn alone comes back by its own Undo, into the open need.
+    expect(
+      decideSuggestion(open, rows, { kind: 'undo-pick', garmentId: 2 }),
+    ).toEqual({ ok: true, group: undefined, dismiss: [], restore: [2] });
+    // Never into the withdrawn need: undo the need first.
+    expect(
+      decideSuggestion(withdrawn, rows, { kind: 'undo-pick', garmentId: 1 }),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
+    // Not for me on a withdrawn pick: only Undo applies.
+    expect(
+      decideSuggestion(open, rows, {
+        kind: 'dismiss-pick',
+        garmentId: 2,
+        reason: 'style',
+        note: null,
+      }),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
   });
 });
 

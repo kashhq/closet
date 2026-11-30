@@ -557,6 +557,9 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
   },
   create_option_group: { ...AGENT_ROUND, attribution: AGENT },
   suggest_garment: { ...AGENT_ROUND, attribution: AGENT },
+  // The agent's own round (#1358): the owner's side is Undo, the decisions' routes.
+  withdraw_suggestion: { ...AGENT_ROUND, attribution: AGENT },
+  update_need: { ...AGENT_ROUND, attribution: EDITS },
   suggest_outfit: { ...AGENT_ROUND, attribution: AGENT },
   finish_round: { ...AGENT_ROUND, attribution: AGENT },
   claim_agent_request: {

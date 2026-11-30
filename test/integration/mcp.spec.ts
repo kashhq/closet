@@ -368,7 +368,9 @@ describe('the MCP endpoint', () => {
           'suggest_outfit',
           'suggest_outfits',
           'update_garment',
+          'update_need',
           'wardrobe_stats',
+          'withdraw_suggestion',
         ].sort(),
       );
       for (const listed of tools) {

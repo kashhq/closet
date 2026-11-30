@@ -1,4 +1,13 @@
-import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  type AnyColumn,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import type { Queryable } from '../../db/client';
 import { garment, optionGroup } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
@@ -20,9 +29,10 @@ import { onWishlist, setGarmentStatus, wanted } from '../wardrobe/status';
 /**
  * The writers of suggestions and option groups (the agent, #333). decide is the
  * one writer of a decision: every This one, Not for me, Bought it's
- * settling of the group, Returned and Undo. markSuggestion is the one writer of provenance, and
- * createOptionGroup of a new need (the agent's tools, #337). All three
- * hold the owner lock, and so does every other writer of option_group and
+ * settling of the group, Returned and Undo, and the agent's withdrawals
+ * (#1358). markSuggestion is the one writer of provenance,
+ * createOptionGroup of a new need and updateOptionGroup of an open need's
+ * words (the agent's tools, #337, #1358). All four hold the owner lock, and so does every other writer of option_group and
  * of a suggestion's columns (only drizzle/0040's migration wrote them
  * otherwise, alone at boot), so no row lock is needed. Nothing is deleted:
  * a turned-down pick or need is dismissed, for the agent to learn from
@@ -60,6 +70,7 @@ interface GroupRow {
   id: number;
   status: OptionGroupStatus;
   resolvedGarmentId: number | null;
+  dismissedReason: DismissReason | null;
   decidedAt: string | null;
 }
 
@@ -110,6 +121,7 @@ async function readSubject(
         'id', ${optionGroup.id},
         'status', ${optionGroup.status},
         'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
+        'dismissedReason', ${optionGroup.dismissedReason},
         'decidedAt', ${optionGroup.decidedAt}
       )
       from ${optionGroup}
@@ -140,6 +152,7 @@ function groupState(row: GroupRow): GroupState {
   return {
     status: row.status,
     resolvedGarmentId: row.resolvedGarmentId,
+    dismissedReason: row.dismissedReason,
     decidedAt: row.decidedAt === null ? null : new Date(row.decidedAt),
   };
 }
@@ -151,6 +164,40 @@ function pickState(row: PickRow): PickState {
     dismissedAt: row.dismissedAt === null ? null : new Date(row.dismissedAt),
     dismissedReason: row.dismissedReason,
   };
+}
+
+/**
+ * A decision's dismissals as updates: they share one reason, note and
+ * withdrawing token (one pick's, the siblings' chose_another, a need's
+ * withdrawn picks), so one update per triple.
+ */
+function dismissalWrites(
+  tx: Queryable,
+  ownerId: number,
+  dismiss: Extract<DecisionOutcome, { ok: true }>['dismiss'],
+): SQL[] {
+  const byReason = new Map<string, number[]>();
+  for (const { garmentId, reason, note, withdrawnBy } of dismiss) {
+    const key = JSON.stringify([reason, note, withdrawnBy ?? null]);
+    byReason.set(key, [...(byReason.get(key) ?? []), garmentId]);
+  }
+  return [...byReason].map(([key, ids]) => {
+    const [reason, note, withdrawnBy] = JSON.parse(key) as [
+      DismissReason | null,
+      string | null,
+      number | null,
+    ];
+    return tx
+      .update(garment)
+      .set({
+        dismissedAt: sql`now()`,
+        dismissedReason: reason,
+        dismissedNote: note,
+        withdrawnByTokenId: withdrawnBy,
+      })
+      .where(and(inArray(garment.id, ids), eq(garment.ownerId, ownerId)))
+      .getSQL();
+  });
 }
 
 /**
@@ -174,6 +221,7 @@ function outcomeWrites(
           resolvedGarmentId: change.resolvedGarmentId,
           decidedAt: change.decided ? sql`now()` : null,
           dismissedReason: change.dismissedReason,
+          withdrawnByTokenId: change.withdrawnBy ?? null,
           ...(change.ownerNote !== undefined && {
             ownerNote: change.ownerNote,
           }),
@@ -182,30 +230,7 @@ function outcomeWrites(
         .getSQL(),
     );
   }
-  // A decision's dismissals share one reason and note (one pick's, or
-  // the siblings' chose_another): one update per pair.
-  const byReason = new Map<string, number[]>();
-  for (const { garmentId, reason, note } of outcome.dismiss) {
-    const key = JSON.stringify([reason, note]);
-    byReason.set(key, [...(byReason.get(key) ?? []), garmentId]);
-  }
-  for (const [key, ids] of byReason) {
-    const [reason, note] = JSON.parse(key) as [
-      DismissReason | null,
-      string | null,
-    ];
-    writes.push(
-      tx
-        .update(garment)
-        .set({
-          dismissedAt: sql`now()`,
-          dismissedReason: reason,
-          dismissedNote: note,
-        })
-        .where(and(inArray(garment.id, ids), eq(garment.ownerId, ownerId)))
-        .getSQL(),
-    );
-  }
+  writes.push(...dismissalWrites(tx, ownerId, outcome.dismiss));
   if (outcome.restore.length > 0) {
     writes.push(
       tx
@@ -214,6 +239,7 @@ function outcomeWrites(
           dismissedAt: null,
           dismissedReason: null,
           dismissedNote: null,
+          withdrawnByTokenId: null,
         })
         .where(
           and(
@@ -311,8 +337,9 @@ function openOptionsSql(groupId: number): SQL<number> {
 
 /**
  * A product with a link the agent may not suggest again: one it suggested
- * (in any state), or any wishlist garment the owner set aside, whoever
- * added it.
+ * (in any state but withdrawn), or any wishlist garment the owner set
+ * aside, whoever added it. A withdrawal is the agent's own and carries no
+ * "never again" (#1358).
  */
 export interface SuggestedProduct {
   id: number;
@@ -336,8 +363,14 @@ function suggestedProductsSql(ownerId: number): SQL<SuggestedProduct[]> {
       eq(garment.ownerId, ownerId),
       sql`${garment.sourceUrl} is not null`,
       sql`(${garment.suggestedAt} is not null or ${garment.dismissedAt} is not null)`,
+      notWithdrawn(garment.dismissedReason),
     )}
   )`;
+}
+
+/** Not withdrawn by the agent: the readers of the owner's word skip a withdrawal (#1358). */
+export function notWithdrawn(reason: AnyColumn): SQL {
+  return sql`${reason} is distinct from 'withdrawn'`;
 }
 
 /** The product `url` would repeat (productUrlKey): one set aside first, else one suggested. */
@@ -498,8 +531,10 @@ export interface NeedInput {
   tokenId: number | null;
 }
 
-export type CreateGroupOutcome =
-  | { ok: true; id: number }
+export type CreateGroupOutcome = { ok: true; id: number } | NameRefusal;
+
+/** The name guard's refusals (sameNameNeedSql): a new need's and a renamed one's. */
+type NameRefusal =
   /** A need of that name is open already: add options to it instead. */
   | { ok: false; reason: 'open'; id: number }
   /** The owner chose an option for a need of that name and has not bought it yet: decided. */
@@ -515,16 +550,66 @@ export type CreateGroupOutcome =
       dismissedReason: DismissReason | null;
     };
 
+/** A need of the same name (sameNameNeedSql), as the guard read it. */
+interface SameNameRow {
+  id: number;
+  status: OptionGroupStatus;
+  dismissedReason: DismissReason | null;
+}
+
+/**
+ * The agent's "never again" for needs (doc section 5), a guard on the name,
+ * not an identity: the owner's need named `name` (trimmed, any case) that
+ * is open, chosen and not bought yet, or set aside, open ones first, then
+ * the newest; a reworded need passes, and the owner's reasons are the
+ * agent's to heed. A need settled by a purchase is history and may come
+ * round again, and so may one the agent withdrew (#1358). `exceptId`
+ * leaves out the need being renamed (updateOptionGroup). A CTE body of
+ * id, status, dismissed_reason.
+ */
+function sameNameNeedSql(
+  ownerId: number,
+  name: string,
+  exceptId?: number,
+): SQL {
+  return sql`
+    select ${optionGroup.id} as id, ${optionGroup.status} as status,
+      ${optionGroup.dismissedReason} as dismissed_reason
+    from ${optionGroup}
+    where ${and(
+      eq(optionGroup.ownerId, ownerId),
+      exceptId === undefined ? undefined : ne(optionGroup.id, exceptId),
+      sql`lower(trim(${optionGroup.name})) = lower(${name})`,
+      notWithdrawn(optionGroup.dismissedReason),
+      sql`(${optionGroup.status} <> 'resolved' or exists (
+        select 1 from ${garment}
+        where ${garment.id} = ${optionGroup.resolvedGarmentId}
+          and ${onWishlist()}
+      ))`,
+    )}
+    order by ${optionGroup.status} = 'open' desc, ${optionGroup.id} desc
+    limit 1`;
+}
+
+/** The guard's refusal of the need it found. */
+function sameNameRefusal(row: SameNameRow): NameRefusal {
+  if (row.status === 'open') return { ok: false, reason: 'open', id: row.id };
+  if (row.status === 'resolved') {
+    return { ok: false, reason: 'chosen', id: row.id };
+  }
+  return {
+    ok: false,
+    reason: 'dismissed',
+    id: row.id,
+    dismissedReason: row.dismissedReason,
+  };
+}
+
 /**
  * The one writer of a new option group: the owner's open need, its
- * provenance the agent's token. The agent's "never again" (doc section 5)
- * for needs is a guard on its name, not an identity: the same name,
- * trimmed and in any case, as a need open, chosen and not bought yet, or
- * set aside is refused with that need (a reworded need passes, and the
- * owner's reasons are the agent's to heed); a need settled by a purchase
- * is history and may come round again. Under the owner lock, so two
- * calls with one name make one need; the lookup and the insert are one
- * statement.
+ * provenance the agent's token, refused by the name guard
+ * (sameNameNeedSql). Under the owner lock, so two calls with one name
+ * make one need; the lookup and the insert are one statement.
  */
 export function createOptionGroup(
   db: Queryable,
@@ -537,22 +622,7 @@ export function createOptionGroup(
       status: OptionGroupStatus | 'created';
       dismissedReason: DismissReason | null;
     }>(sql`
-      with same as (
-        select ${optionGroup.id} as id, ${optionGroup.status} as status,
-          ${optionGroup.dismissedReason} as dismissed_reason
-        from ${optionGroup}
-        where ${and(
-          eq(optionGroup.ownerId, ownerId),
-          sql`lower(trim(${optionGroup.name})) = lower(${need.name})`,
-          sql`(${optionGroup.status} <> 'resolved' or exists (
-            select 1 from ${garment}
-            where ${garment.id} = ${optionGroup.resolvedGarmentId}
-              and ${onWishlist()}
-          ))`,
-        )}
-        order by ${optionGroup.status} = 'open' desc, ${optionGroup.id} desc
-        limit 1
-      ),
+      with same as (${sameNameNeedSql(ownerId, need.name)}),
       created as (
         insert into ${optionGroup} (owner_id, name, budget, note, suggested_by_token_id)
         select ${ownerId}::int, ${need.name}::text, ${need.budget}::numeric,
@@ -565,15 +635,93 @@ export function createOptionGroup(
       select id, status, dismissed_reason from same`);
     const [row] = rows;
     if (row.status === 'created') return { ok: true, id: row.id };
-    if (row.status === 'open') return { ok: false, reason: 'open', id: row.id };
-    if (row.status === 'resolved') {
-      return { ok: false, reason: 'chosen', id: row.id };
+    return sameNameRefusal({ ...row, status: row.status });
+  });
+}
+
+/** An open need's words as the agent corrects them (update_need, #1358): what is given changes. */
+export interface NeedChanges {
+  /** Trimmed, never blank. */
+  name?: string;
+  /** Per piece, '300.00'; null clears it. */
+  budget?: string | null;
+  /** Null clears it. */
+  note?: string | null;
+}
+
+/** The need as it stands after an update. */
+export interface UpdatedNeed {
+  id: number;
+  name: string;
+  budget: string | null;
+  note: string | null;
+}
+
+export type UpdateGroupOutcome =
+  | { ok: true; need: UpdatedNeed }
+  /** Not the owner's need: a 404 like an unknown id. */
+  | { ok: false; reason: 'not-found' }
+  /** Chosen, bought, set aside or withdrawn: decided, never edited. */
+  | { ok: false; reason: 'decided' }
+  | NameRefusal;
+
+/**
+ * The one writer of an open need's name, budget and note after its insert
+ * (the agent's update_need, #1358; decide owns its state): only the owner's
+ * need, only while open, a new name refused by the same guard as a new
+ * need's (sameNameNeedSql, the need itself left out, so a change of case
+ * passes). Under the owner lock; the guard and the update are one
+ * statement. `changes` names at least one field (the tool's schema).
+ */
+export function updateOptionGroup(
+  db: Queryable,
+  ownerId: number,
+  groupId: number,
+  changes: NeedChanges,
+): Promise<UpdateGroupOutcome> {
+  const same =
+    changes.name === undefined
+      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason where false`
+      : sameNameNeedSql(ownerId, changes.name, groupId);
+  const ownNeed = and(
+    eq(optionGroup.id, groupId),
+    eq(optionGroup.ownerId, ownerId),
+  );
+  return ownerTransaction(db, ownerId, 'updateOptionGroup', async (tx) => {
+    const update = tx
+      .update(optionGroup)
+      .set(changes)
+      .where(
+        and(
+          ownNeed,
+          eq(optionGroup.status, 'open'),
+          sql`not exists (select from same)`,
+        ),
+      )
+      .returning({
+        id: optionGroup.id,
+        name: optionGroup.name,
+        budget: optionGroup.budget,
+        note: optionGroup.note,
+      });
+    // The status is the statement's snapshot, before the update: what
+    // refused it when nothing was updated.
+    const { rows } = await tx.execute<{
+      status: OptionGroupStatus | null;
+      same: SameNameRow | null;
+      updated: UpdatedNeed | null;
+    }>(sql`
+      with same as (${same}), updated as (${update.getSQL()})
+      select
+        (select ${optionGroup.status} from ${optionGroup} where ${ownNeed}) as status,
+        (select json_build_object('id', id, 'status', status, 'dismissedReason', dismissed_reason) from same) as same,
+        (select json_build_object('id', id, 'name', name, 'budget', budget::text, 'note', note) from updated) as updated`);
+    const [row] = rows;
+    if (row.updated) return { ok: true, need: row.updated };
+    if (row.status === null) return { ok: false, reason: 'not-found' };
+    if (row.status !== 'open' || !row.same) {
+      return { ok: false, reason: 'decided' };
     }
-    return {
-      ok: false,
-      reason: 'dismissed',
-      id: row.id,
-      dismissedReason: row.dismissedReason,
-    };
+    return sameNameRefusal(row.same);
   });
 }

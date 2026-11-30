@@ -15,6 +15,7 @@ import {
   userIdOf,
   asFixture,
 } from './harness';
+import { interleave } from './interleave';
 import { createAccessToken, tool } from './mcp';
 
 /**
@@ -427,6 +428,55 @@ describe('suggestions', () => {
         }),
       ).toEqual({ ok: false, reason: 'not-found' });
       expect(await groupRow(need)).toMatchObject({ status: 'open' });
+    });
+  });
+
+  describe('withdrawals (#1358)', () => {
+    it('a withdrawal waits on the owner’s decision under the owner lock, then finds it decided', async () => {
+      const need = await group('A leather belt');
+      const chosen = await pick('Tan belt', need);
+      const [choice, withdrawal] = await interleave(
+        t.db,
+        (tx) => decide(tx, ownerId, { kind: 'choose', garmentId: chosen }),
+        () =>
+          decide(t.db, ownerId, {
+            kind: 'withdraw-group',
+            groupId: need,
+            tokenId,
+          }),
+      );
+      expect(choice.ok).toBe(true);
+      expect(withdrawal).toEqual({ ok: false, reason: 'not-allowed' });
+      expect(await groupRow(need)).toMatchObject({
+        status: 'resolved',
+        resolvedGarmentId: chosen,
+        withdrawnByTokenId: null,
+      });
+    });
+
+    it('the owner’s choice after a withdrawal is refused, and a withdrawn pick is out of every list to buy', async () => {
+      const need = await group('A wool scarf');
+      const scarf = await pick('Grey scarf', need);
+      expect(
+        await decide(t.db, ownerId, {
+          kind: 'withdraw-group',
+          groupId: need,
+          tokenId,
+        }),
+      ).toEqual({ ok: true, groupId: need, dismissed: [scarf], restored: [] });
+      expect(
+        await decide(t.db, ownerId, { kind: 'choose', garmentId: scarf }),
+      ).toEqual({ ok: false, reason: 'not-allowed' });
+      expect(await dismissal(scarf)).toMatchObject({
+        status: 'wishlist',
+        reason: 'withdrawn',
+      });
+      const wishlist = await tool<{ items: { id: number }[] }>(
+        t,
+        mcpToken,
+        'list_wishlist',
+      );
+      expect(wishlist.items.map((item) => item.id)).not.toContain(scarf);
     });
   });
 

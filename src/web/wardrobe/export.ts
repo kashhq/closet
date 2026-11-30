@@ -26,8 +26,9 @@ export const EXPORT_PAGE_SIZE = 200;
 
 /**
  * The garment columns left out: whose it is (always the requester), the
- * internal photo row id (the photo is exported as its URLs), and a
- * The agent token's id (a credential's row the export does not hold; its
+ * internal photo row id (the photo is exported as its URLs), the agent
+ * tokens' ids, the maker's and a withdrawal's (#1358: a credential's row
+ * the export does not hold; a withdrawal is its dismissed_reason; its
  * need's id is exported, the JSON bundle's `optionGroups` holds the needs,
  * and the CSV names each garment's need in OPTION_GROUP_COLUMN), and the
  * sync's bookkeeping (#196a: the owner's revision and a client's create id,
@@ -37,17 +38,19 @@ export const OMITTED_COLUMNS: ReadonlySet<string> = new Set([
   'ownerId',
   'photoId',
   'addedByTokenId',
+  'withdrawnByTokenId',
   'revision',
   'clientId',
 ]);
 
 /**
  * The option_group columns the JSON bundle leaves out of each need (the agent,
- * #333): whose it is and its token.
+ * #333): whose it is and its tokens (the maker's, a withdrawal's).
  */
 const OMITTED_GROUP_COLUMNS: ReadonlySet<string> = new Set([
   'ownerId',
   'suggestedByTokenId',
+  'withdrawnByTokenId',
 ]);
 
 type GroupRow = typeof optionGroup.$inferSelect;
