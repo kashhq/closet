@@ -1,5 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addDays } from '../../src/calendar-date';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  addDays,
+  formatYearMonth,
+  yearMonthOf,
+  type IsoDate,
+} from '../../src/calendar-date';
+import { monthUrl } from '../../src/web/calendar/urls';
 import { eq } from 'drizzle-orm';
 import { garment, garmentWear, outfitCalendar } from '../../src/db/schema';
 import { dayColumns } from './calendar-page';
@@ -40,6 +46,13 @@ describe('planned outfits: unavailable pieces', () => {
     return res.body;
   };
 
+  // A later day's cell is on that day's month page: from today's month
+  // (no ?month=) it is missing whenever today is near the month's end.
+  const monthCell = async (day: IsoDate) => {
+    const html = await page(monthUrl(formatYearMonth(yearMonthOf(day))));
+    return new RegExp(`data-month-day="${day}"[\\s\\S]*?</td>`).exec(html)![0];
+  };
+
   const marksIn = (html: string) =>
     [...html.matchAll(/data-mark="([^"]+)"/g)].map((m) => m[1]).sort();
 
@@ -70,6 +83,12 @@ describe('planned outfits: unavailable pieces', () => {
   };
 
   beforeAll(async () => {
+    // Pinned to a month's last day, so today + 1 and + 2 fall in the next
+    // month on every run (red main #1345 on 2026-11-29, the real clock's).
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2026-11-30T12:00:00-05:00'),
+    });
     t = await createTestApp();
     jacket = await createGarment(t, {
       name: 'Lent jacket',
@@ -126,7 +145,10 @@ describe('planned outfits: unavailable pieces', () => {
     expect(worn.statusCode).toBe(303);
   });
 
-  afterAll(() => t?.cleanup());
+  afterAll(async () => {
+    await t?.cleanup();
+    vi.useRealTimers();
+  });
 
   it("marks Today's planned cards: lent, archived and the wash", async () => {
     const html = await page('/');
@@ -174,10 +196,7 @@ describe('planned outfits: unavailable pieces', () => {
       url: `/wardrobe/${bag}/away`,
       ...form({ away: 'lent', awayNote: '' }),
     });
-    const html = await page('/calendar/month');
-    const cell = new RegExp(`data-month-day="${day}"[\\s\\S]*?</td>`).exec(
-      html,
-    )![0];
+    const cell = await monthCell(day);
     // The cell draws the top only; the bag's warning is one hidden dot.
     expect(cell).toContain('aria-hidden="true"');
     expect(marksIn(cell)).toEqual(['away:lent']);
@@ -210,10 +229,7 @@ describe('planned outfits: unavailable pieces', () => {
       url: `/wardrobe/${second}/away`,
       ...form({ away: 'lent', awayNote: '' }),
     });
-    const html = await page('/calendar/month');
-    const cell = new RegExp(`data-month-day="${day}"[\\s\\S]*?</td>`).exec(
-      html,
-    )![0];
+    const cell = await monthCell(day);
     expect(marksIn(cell)).toEqual(['away:lent']);
     expect(cell).toContain('aria-hidden="true"');
   });
