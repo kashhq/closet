@@ -13,6 +13,7 @@ import {
   PriceAgainstBudget,
   ProductPhoto,
   reasonText,
+  setAsideText,
   UndoForm,
 } from './suggestion-parts';
 import { THUMB_ROW_WIDE } from '../layout/columns';
@@ -38,7 +39,10 @@ function stateOf(
       ? STATE.returned
       : STATE.bought;
   }
-  if (garment.dismissedAt !== null) return STATE.setAside;
+  if (garment.dismissedAt !== null) {
+    // Withdrawn with its need, it comes back with the need's Undo (#1358).
+    return suggestion.withdrawnWithNeed ? STATE.needSetAside : STATE.setAside;
+  }
   if (need?.status === 'dismissed') return STATE.needSetAside;
   if (need?.status === 'resolved' && need.resolvedGarmentId === garment.id) {
     return STATE.chosen;
@@ -136,17 +140,21 @@ function StateBadge(props: {
     case STATE.setAside:
       return (
         <span class="badge badge-soft badge-neutral">
-          {t('agent.SET_ASIDE_REASON', {
-            reason: reasonText(suggestion.dismissedReason),
-          })}
+          {suggestion.withdrawnBy
+            ? setAsideText(suggestion)
+            : t('agent.SET_ASIDE_REASON', {
+                reason: reasonText(suggestion.dismissedReason),
+              })}
         </span>
       );
     case STATE.needSetAside:
       return (
         <span class="badge badge-soft badge-neutral">
-          {t('agent.NEED_SET_ASIDE', {
-            reason: reasonText(suggestion.need?.dismissedReason ?? null),
-          })}
+          {suggestion.need?.withdrawnBy
+            ? setAsideText(suggestion.need)
+            : t('agent.NEED_SET_ASIDE', {
+                reason: reasonText(suggestion.need?.dismissedReason ?? null),
+              })}
         </span>
       );
     case STATE.returned:

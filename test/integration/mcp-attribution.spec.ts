@@ -267,6 +267,12 @@ describe('agent writes carry their token (#682)', () => {
         pieces: [{ role: 'top', colors: ['white'] }],
       });
     },
+    async update_need() {
+      const need = await tool<{ id: number }>(t, token, 'create_option_group', {
+        name: 'A need to correct',
+      });
+      await tool(t, token, 'update_need', { needId: need.id, budget: 80 });
+    },
     async set_capsule_membership() {
       const id = await asFixture(t.db, (tx) =>
         createCapsule(tx, t.owner.id, { name: 'Office', notes: null }),

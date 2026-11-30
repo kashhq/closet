@@ -1,6 +1,12 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { garment, optionGroup, user, wardrobeShare } from '../../src/db/schema';
+import {
+  garment,
+  optionGroup,
+  personalAccessToken,
+  user,
+  wardrobeShare,
+} from '../../src/db/schema';
 import { postedDestination } from '../../src/web/wardrobe/destination';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
@@ -12,6 +18,7 @@ import {
   unescapeHtml,
   userIdOf,
 } from './harness';
+import { createAccessToken } from './mcp';
 
 /**
  * The agent phase 1B (#333; docs/plans/2026-10-05-muse-suggestions.md, section
@@ -953,6 +960,82 @@ describe('the agent inbox', () => {
       );
       expect(blazer).toMatchObject({ status: 'open', budget: '300.00' });
       expect(blazer).not.toHaveProperty('owner_id');
+    });
+  });
+
+  describe('withdrawn by the agent (#1358)', () => {
+    let withdrawnNeed: number;
+    let withdrawnPick: number;
+    let lonePick: number;
+
+    beforeAll(async () => {
+      await createAccessToken(t, { name: 'Planner' });
+      const [token] = await t.db
+        .select({ id: personalAccessToken.id })
+        .from(personalAccessToken)
+        .where(eq(personalAccessToken.name, 'Planner'));
+      withdrawnNeed = await need('A superseded coat');
+      withdrawnPick = await pick('Superseded coat', withdrawnNeed);
+      lonePick = await createWishlistItem(t, { name: 'Superseded lone pick' });
+      await markSuggestion(t.db, ownerId, lonePick, {
+        tokenId: token.id,
+        groupId: null,
+        note: null,
+        rank: null,
+      });
+      for (const decision of [
+        { kind: 'withdraw-group', groupId: withdrawnNeed, tokenId: token.id },
+        { kind: 'withdraw-pick', garmentId: lonePick, tokenId: token.id },
+      ] as const) {
+        expect((await decide(t.db, ownerId, decision)).ok).toBe(true);
+      }
+    });
+
+    it('lists it last, apart from what was set aside, by the token’s name with Undo', async () => {
+      const html = unescapeHtml((await get('/wardrobe/wishlist')).body);
+      expect(sectionOrder(html).at(-1)).toBe('withdrawn');
+      const withdrawn = html.slice(
+        html.indexOf('data-inbox-section="withdrawn"'),
+      );
+      expect(withdrawn).toContain(`data-set-aside="need:${withdrawnNeed}"`);
+      expect(withdrawn).toContain(`data-set-aside="pick:${lonePick}"`);
+      // A withdrawn need's options come back with it: no row of their own.
+      expect(withdrawn).not.toContain(`data-set-aside="pick:${withdrawnPick}"`);
+      expect(withdrawn).toContain('Withdrawn by Planner');
+      expect(
+        html.slice(0, html.indexOf('data-inbox-section="withdrawn"')),
+      ).not.toContain('Superseded');
+      // The pick's own page: the need's Undo, said as the agent's.
+      const page = unescapeHtml((await get(`/wardrobe/${withdrawnPick}`)).body);
+      expect(page).toContain('Withdrawn by Planner');
+      expect(page).toContain(`/wardrobe/wishlist/needs/${withdrawnNeed}/undo`);
+    });
+
+    it('is not warmed (only kept), and exports its reason without the token', async () => {
+      const res = await t.inject({ method: 'GET', url: '/offline/warm' });
+      const list = res.json<{ pages: string[]; keep: string[] }>();
+      expect(list.pages).not.toContain(
+        `/wardrobe/wishlist/needs/${withdrawnNeed}`,
+      );
+      expect(list.pages).not.toContain(`/wardrobe/${withdrawnPick}`);
+      expect(list.keep).toContain(`/wardrobe/${withdrawnPick}`);
+      const json = await t.inject({
+        method: 'GET',
+        url: '/wardrobe/export.json',
+      });
+      const bundle = json.json<{
+        optionGroups: Record<string, unknown>[];
+        garments: Record<string, unknown>[];
+      }>();
+      const exported = bundle.optionGroups.find((g) => g.id === withdrawnNeed);
+      expect(exported).toMatchObject({
+        status: 'dismissed',
+        dismissed_reason: 'withdrawn',
+      });
+      expect(exported).not.toHaveProperty('withdrawn_by_token_id');
+      const coat = bundle.garments.find((g) => g.id === withdrawnPick);
+      expect(coat).toMatchObject({ dismissed_reason: 'withdrawn' });
+      expect(coat).not.toHaveProperty('withdrawn_by_token_id');
     });
   });
 });

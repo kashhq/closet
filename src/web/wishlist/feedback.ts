@@ -16,6 +16,7 @@ import type {
 } from '../../wardrobe/suggestions';
 import { OWNER_LOCK_TIMEOUT_MS } from '../../db/owner-lock';
 import { privateColumns } from '../wardrobe/private-fields';
+import { notWithdrawn } from './decisions';
 
 /**
  * What the owner decided about the agent's work since the agent last
@@ -29,6 +30,7 @@ import { privateColumns } from '../wardrobe/private-fields';
  * - a purchase at `garment.bought_at` (setGarmentStatus' buy), with the
  *   price paid: a pick, or "a different one" that settled a need;
  * - an outfit's reaction at `outfit.reacted_at` (Love, Not for me, Undo);
+ * - never a withdrawal (#1358): the agent's own act, not the owner's word;
  * - and every bought suggestion's wears, whatever the cursor: the signal
  *   that grows.
  *
@@ -171,6 +173,7 @@ function needsSql(ownerId: number, since: SQL): SQL<NeedDecision[]> {
     where ${and(
       eq(optionGroup.ownerId, ownerId),
       ne(optionGroup.status, 'open'),
+      notWithdrawn(optionGroup.dismissedReason),
       after(since, sql`${optionGroup.decidedAt}`),
     )}
   )`;
@@ -194,6 +197,7 @@ function picksSetAsideSql(ownerId: number, since: SQL): SQL<PickSetAside[]> {
       eq(garment.ownerId, ownerId),
       isNotNull(garment.suggestedAt),
       isNotNull(garment.dismissedAt),
+      notWithdrawn(garment.dismissedReason),
       after(since, sql`${garment.dismissedAt}`),
     )}
   )`;

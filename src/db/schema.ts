@@ -814,6 +814,10 @@ export const garment = pgTable(
     dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
     dismissedReason: text('dismissed_reason').$type<DismissReason>(),
     dismissedNote: text('dismissed_note'),
+    // The agent token that withdrew it (dismissed_reason 'withdrawn',
+    // #1358): the owner's own token, so a real foreign key; null once the
+    // token's row is gone (the withdrawal then reads "Agent").
+    withdrawnByTokenId: integer('withdrawn_by_token_id'),
     // When "Bought it" moved it off the wishlist (#337: a purchase the
     // agent hears of since its last feedback call; acquired_on is the day
     // the owner says, which may be any day). Written only by
@@ -944,6 +948,11 @@ export const garment = pgTable(
       'garment_dismissed_check',
       sql`${table.dismissedAt} is not null or (${table.dismissedReason} is null and ${table.dismissedNote} is null)`,
     ),
+    // The withdrawing token only on a withdrawal (it may be null on one).
+    check(
+      'garment_withdrawn_check',
+      sql`${table.withdrawnByTokenId} is null or ${table.dismissedReason} = 'withdrawn'`,
+    ),
     // The wardrobe grid's keyset pages: owner_id = ? AND status = 'closet'
     // [AND id < cursor] ORDER BY id DESC LIMIT n, read in index order; the
     // wishlist page the same with 'wishlist'. Also the index of the
@@ -1016,6 +1025,14 @@ export const garment = pgTable(
     })
       .onUpdate('cascade')
       .onDelete('set null'),
+    index('garment_withdrawn_by_token_id_index').on(table.withdrawnByTokenId),
+    foreignKey({
+      name: 'garment_withdrawn_by_token_id_foreign',
+      columns: [table.withdrawnByTokenId],
+      foreignColumns: [personalAccessToken.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
   ],
 );
 
@@ -1080,8 +1097,9 @@ export const agentRound = pgTable(
 // one of its picks (chosen, or bought) or "a different one" the owner
 // bought instead; deleting it leaves the group resolved. `decided_at` is
 // when it left open, the stamp a choice's set-aside siblings share, so an
-// undo restores exactly them. Never deleted but with its owner. Written
-// only by decide (src/web/wishlist/decisions.ts) after its insert.
+// undo restores exactly them. Never deleted but with its owner. Its state
+// written only by decide (src/web/wishlist/decisions.ts) after its insert;
+// its name, budget and note only by updateOptionGroup while open (#1358).
 export const optionGroup = pgTable(
   'option_group',
   {
@@ -1100,6 +1118,9 @@ export const optionGroup = pgTable(
     // The owner's word to the agent: with "Not for me" on the need, or
     // carried from a plan item's review.
     ownerNote: text('owner_note'),
+    // The agent token that withdrew it (dismissed_reason 'withdrawn',
+    // #1358), as garment.withdrawn_by_token_id.
+    withdrawnByTokenId: integer('withdrawn_by_token_id'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -1120,6 +1141,10 @@ export const optionGroup = pgTable(
     check(
       'option_group_dismissed_reason_check',
       sql`${table.dismissedReason} is null or (${table.status} = 'dismissed' and ${table.dismissedReason} in (${sqlList(DISMISS_REASONS)}))`,
+    ),
+    check(
+      'option_group_withdrawn_check',
+      sql`${table.withdrawnByTokenId} is null or ${table.dismissedReason} = 'withdrawn'`,
     ),
     // Open and dismissed groups name no garment that settled them.
     check(
@@ -1150,6 +1175,16 @@ export const optionGroup = pgTable(
       name: 'option_group_resolved_garment_id_foreign',
       columns: [table.resolvedGarmentId],
       foreignColumns: [garment.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
+    index('option_group_withdrawn_by_token_id_index').on(
+      table.withdrawnByTokenId,
+    ),
+    foreignKey({
+      name: 'option_group_withdrawn_by_token_id_foreign',
+      columns: [table.withdrawnByTokenId],
+      foreignColumns: [personalAccessToken.id],
     })
       .onUpdate('cascade')
       .onDelete('set null'),

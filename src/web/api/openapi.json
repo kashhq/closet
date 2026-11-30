@@ -5389,13 +5389,18 @@
               "fit_size",
               "not_now",
               "chose_another",
-              "returned"
+              "returned",
+              "withdrawn"
             ]
           },
           "ownerNote": {
             "type": "string"
           },
           "agent": {
+            "type": "string"
+          },
+          "withdrawnBy": {
+            "description": "Withdrawn (dismissedReason `withdrawn`): the agent that took it back, by its label (\"Agent\" once its token is gone)",
             "type": "string"
           }
         }
@@ -5506,10 +5511,15 @@
               "fit_size",
               "not_now",
               "chose_another",
-              "returned"
+              "returned",
+              "withdrawn"
             ]
           },
           "setAsideNote": {
+            "type": "string"
+          },
+          "withdrawnBy": {
+            "description": "Withdrawn (setAsideReason `withdrawn`): the agent that took it back, by its label (\"Agent\" once its token is gone)",
             "type": "string"
           },
           "needId": {
@@ -5581,6 +5591,29 @@
           }
         }
       },
+      "WishlistWithdrawn": {
+        "title": "WishlistWithdrawn",
+        "description": "What the agent withdrew, each with its Undo; a withdrawn need’s options come back with it",
+        "type": "object",
+        "required": [
+          "needs",
+          "garments"
+        ],
+        "properties": {
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WishlistNeed"
+            }
+          },
+          "garments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WishlistGarment"
+            }
+          }
+        }
+      },
       "Wishlist": {
         "title": "Wishlist",
         "description": "The Wishlist tab, the agent’s inbox: every need and item in exactly one section. Not paged: the needs are sorted by what their options unlock, which only the whole list knows",
@@ -5590,7 +5623,8 @@
           "needs",
           "items",
           "stillLooking",
-          "setAside"
+          "setAside",
+          "withdrawn"
         ],
         "properties": {
           "readyToBuy": {
@@ -5623,6 +5657,9 @@
           },
           "setAside": {
             "$ref": "#/components/schemas/WishlistSetAside"
+          },
+          "withdrawn": {
+            "$ref": "#/components/schemas/WishlistWithdrawn"
           }
         }
       },
@@ -5801,10 +5838,15 @@
               "fit_size",
               "not_now",
               "chose_another",
-              "returned"
+              "returned",
+              "withdrawn"
             ]
           },
           "setAsideNote": {
+            "type": "string"
+          },
+          "withdrawnBy": {
+            "description": "Withdrawn (setAsideReason `withdrawn`): the agent that took it back, by its label (\"Agent\" once its token is gone)",
             "type": "string"
           },
           "needId": {

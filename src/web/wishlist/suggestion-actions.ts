@@ -2,10 +2,11 @@ import type { Queryable } from '../../db/client';
 import {
   MAX_OPTIONS_PER_GROUP,
   type SuggestionDecision,
+  type UndoClash,
 } from '../../wardrobe/suggestions';
 import { HttpError } from '../errors';
 import { type ActionDeps, logOp } from '../op-log';
-import { t } from '../i18n';
+import { t, type Translated } from '../i18n';
 import type { WebOptions } from '../plugin';
 import { NotFound, type Resource } from '../refusals';
 import {
@@ -14,13 +15,17 @@ import {
   authorizeWardrobe,
 } from '../sharing/access';
 import {
+  type CreateGroupOutcome,
   createOptionGroup,
   decide,
   markSuggestedProduct,
+  type NeedChanges,
   type NeedInput,
   type Provenance,
   type SuggestedProduct,
   suggestionRoom,
+  type UpdatedNeed,
+  updateOptionGroup,
 } from './decisions';
 import {
   markSuggestionsSeen,
@@ -77,11 +82,18 @@ export async function requireNeed(
   return { ...wardrobe, detail };
 }
 
-/** A decision the owner makes on a page; "Bought it" settles its need itself (purchase.ts). */
-export type OwnerDecision = Exclude<SuggestionDecision, { kind: 'bought' }>;
+/**
+ * A decision the owner makes on a page; "Bought it" settles its need
+ * itself (purchase.ts), and a withdrawal is the agent's
+ * (withdrawSuggestion).
+ */
+export type OwnerDecision = Exclude<
+  SuggestionDecision,
+  { kind: 'bought' | 'withdraw-pick' | 'withdraw-group' }
+>;
 
 /** What a decision names: a pick (a garment) or a need. */
-function subjectOf(decision: OwnerDecision): {
+function subjectOf(decision: OwnerDecision | AgentWithdrawal): {
   resource: Resource;
   label: string;
 } {
@@ -90,10 +102,23 @@ function subjectOf(decision: OwnerDecision): {
     : { resource: 'need', label: `need ${decision.groupId}` };
 }
 
+/** Why an Undo would repeat what stands now, as the owner reads it. */
+function undoClashText(reason: UndoClash): Translated {
+  switch (reason) {
+    case 'name-taken':
+      return t('agent.undo.NAME_TAKEN');
+    case 'product-repeated':
+      return t('agent.undo.PRODUCT_REPEATED');
+    case 'need-full':
+      return t('agent.undo.NEED_FULL', { max: MAX_OPTIONS_PER_GROUP });
+  }
+}
+
 /**
  * decide() for the owner of the wardrobe `ownerId` names (a grantee is a
  * 403, an unseen wardrobe or another's pick or need the 404 of what the
- * decision names), else a 409 for a page gone stale or a double tap.
+ * decision names), else a 409: an Undo that would repeat what the agent
+ * has since (undoClashText), or a page gone stale or a double tap.
  * Answers what it set aside and restored.
  */
 export async function makeDecision(
@@ -122,7 +147,13 @@ export async function makeDecision(
     if (outcome.reason === 'not-found') {
       throw new NotFound(subject.resource, { logDetail });
     }
-    throw new HttpError(409, t('agent.STALE'), { logDetail });
+    throw new HttpError(
+      409,
+      outcome.reason === 'not-allowed'
+        ? t('agent.STALE')
+        : undoClashText(outcome.reason),
+      { logDetail },
+    );
   }
   logOp(logger, actor, 'suggestion.decided', {
     decision: decision.kind,
@@ -235,6 +266,25 @@ export function logSuggestedPick(
   });
 }
 
+/** The name guard's refusal (sameNameNeedSql) as its 409, naming the need it found. */
+function nameRefusal(
+  refused: Exclude<CreateGroupOutcome, { ok: true }>,
+): HttpError {
+  if (refused.reason === 'chosen') {
+    return new HttpError(409, t('refusal.need.chosen', { id: refused.id }));
+  }
+  if (refused.reason === 'open') {
+    return new HttpError(409, t('refusal.need.open', { id: refused.id }));
+  }
+  return new HttpError(
+    409,
+    t('refusal.need.setAside', {
+      id: refused.id,
+      reason: refused.dismissedReason ?? t('refusal.need.withANote'),
+    }),
+  );
+}
+
 /**
  * A need the agent states for the actor's wardrobe (createOptionGroup):
  * its id, or a 409 naming the need of that name already open, chosen, or
@@ -246,26 +296,84 @@ export async function createNeed(
   need: NeedInput,
 ): Promise<number> {
   const created = await createOptionGroup(db, actor.userId, need);
-  if (created.ok) {
-    logOp(logger, actor, 'need.created', {
-      needId: created.id,
-      tokenId: need.tokenId,
-    });
-    return created.id;
+  if (!created.ok) throw nameRefusal(created);
+  logOp(logger, actor, 'need.created', {
+    needId: created.id,
+    tokenId: need.tokenId,
+  });
+  return created.id;
+}
+
+/**
+ * The agent's correction of an open need of the actor's (update_need,
+ * updateOptionGroup): another's or an unknown need is a 404, a decided one
+ * a 409, a name another need holds the create's 409 naming it.
+ */
+export async function updateNeed(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  needId: number,
+  changes: NeedChanges,
+  tokenId: number,
+): Promise<UpdatedNeed> {
+  const updated = await updateOptionGroup(db, actor.userId, needId, changes);
+  if (!updated.ok) {
+    if (updated.reason === 'not-found') throw new NotFound('need');
+    if (updated.reason === 'decided') {
+      throw new HttpError(409, decided());
+    }
+    throw nameRefusal(updated);
   }
-  if (created.reason === 'chosen') {
-    throw new HttpError(409, t('refusal.need.chosen', { id: created.id }));
+  logOp(logger, actor, 'need.updated', {
+    needId,
+    fields: Object.keys(changes),
+    tokenId,
+  });
+  return updated.need;
+}
+
+/** What the agent withdraws: a need with its open picks, or one pick. */
+export type AgentWithdrawal = Extract<
+  SuggestionDecision,
+  { kind: 'withdraw-pick' | 'withdraw-group' }
+>;
+
+/**
+ * The agent takes back an open suggestion of the actor's own wardrobe
+ * (withdraw_suggestion, #1358): decide's withdraw-pick or withdraw-group,
+ * by any of the owner's tokens. Not the owner's, or not a suggestion of
+ * theirs, is the 404 of what it names; one the owner decided (chosen,
+ * bought, set aside) or withdrawn already a 409. Answers the picks it
+ * withdrew.
+ */
+export async function withdrawSuggestion(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  withdrawal: AgentWithdrawal,
+): Promise<{ needId: number | null; withdrawn: number[] }> {
+  const subject = subjectOf(withdrawal);
+  const outcome = await decide(db, actor.userId, withdrawal);
+  if (!outcome.ok) {
+    const logDetail = `${withdrawal.kind} on ${subject.label}: ${outcome.reason}`;
+    if (outcome.reason === 'not-found') {
+      throw new NotFound(subject.resource, { logDetail });
+    }
+    throw new HttpError(
+      409,
+      withdrawal.kind === 'withdraw-group'
+        ? decided()
+        : t('refusal.need.pickDecided'),
+      { logDetail },
+    );
   }
-  if (created.reason === 'open') {
-    throw new HttpError(409, t('refusal.need.open', { id: created.id }));
-  }
-  throw new HttpError(
-    409,
-    t('refusal.need.setAside', {
-      id: created.id,
-      reason: created.dismissedReason ?? t('refusal.need.withANote'),
-    }),
-  );
+  logOp(logger, actor, 'suggestion.withdrawn', {
+    decision: withdrawal.kind,
+    garmentId: 'garmentId' in withdrawal ? withdrawal.garmentId : undefined,
+    needId: outcome.groupId,
+    withdrawn: outcome.dismissed.length,
+    tokenId: withdrawal.tokenId,
+  });
+  return { needId: outcome.groupId, withdrawn: outcome.dismissed };
 }
 
 /**

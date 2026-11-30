@@ -89,6 +89,12 @@ const WishlistGarment = Type.Object(
     }),
     setAsideReason: Type.Optional(literals(DISMISS_REASONS)),
     setAsideNote: Type.Optional(Type.String()),
+    withdrawnBy: Type.Optional(
+      Type.String({
+        description:
+          'Withdrawn (setAsideReason `withdrawn`): the agent that took it back, by its label ("Agent" once its token is gone)',
+      }),
+    ),
     /** Its need, for an option set aside. */
     needId: Type.Optional(Type.Integer()),
     /** The closet garment it would replace (your own items). */
@@ -124,6 +130,7 @@ function toPick(
       agentNote: pick.note,
       setAsideReason: pick.dismissedReason,
       setAsideNote: pick.dismissedNote,
+      withdrawnBy: agentNameOf(pick.withdrawnBy),
     }),
     fromAgent: true,
     setAside: pick.dismissedAt !== null,
@@ -142,6 +149,7 @@ function toOwnItem(item: OwnItem): WishlistGarment {
       sourceUrl: item.sourceUrl,
       thumbUrl: item.photo && imageUrl(item.photo, 'thumb'),
       setAsideReason: item.dismissedReason,
+      withdrawnBy: agentNameOf(item.withdrawnBy),
       replaces: item.replaces && toGarmentRef(item.replaces),
     }),
     fromAgent: item.suggested,
@@ -164,6 +172,12 @@ const NeedResource = Type.Object(
     ownerNote: Type.Optional(Type.String()),
     /** The agent's name, while its token exists. */
     agent: Type.Optional(Type.String()),
+    withdrawnBy: Type.Optional(
+      Type.String({
+        description:
+          'Withdrawn (dismissedReason `withdrawn`): the agent that took it back, by its label ("Agent" once its token is gone)',
+      }),
+    ),
   },
   {
     title: 'WishlistNeed',
@@ -184,6 +198,7 @@ function toNeed(need: Need): NeedResource {
     dismissedReason: need.dismissedReason,
     ownerNote: need.ownerNote,
     agent: agentNameOf(need.agent),
+    withdrawnBy: agentNameOf(need.withdrawnBy),
   });
 }
 
@@ -221,6 +236,17 @@ export const Wishlist = Type.Object(
       {
         title: 'WishlistSetAside',
         description: 'What was set aside, each with its Undo',
+      },
+    ),
+    withdrawn: Type.Object(
+      {
+        needs: Type.Array(NeedResource),
+        garments: Type.Array(WishlistGarment),
+      },
+      {
+        title: 'WishlistWithdrawn',
+        description:
+          'What the agent withdrew, each with its Undo; a withdrawn need’s options come back with it',
       },
     ),
   },
@@ -263,6 +289,7 @@ export function toWishlistResource(inbox: Inbox): Static<typeof Wishlist> {
     items: inbox.own.map(toOwnItem),
     stillLooking: inbox.stillLooking.map(toNeed),
     setAside: toSetAside(inbox.setAside),
+    withdrawn: toSetAside(inbox.withdrawn),
   };
 }
 

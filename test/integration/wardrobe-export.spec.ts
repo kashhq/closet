@@ -256,7 +256,11 @@ describe('the wardrobe export', () => {
         status: 'open',
       }),
     ]);
-    for (const omitted of ['owner_id', 'suggested_by_token_id']) {
+    for (const omitted of [
+      'owner_id',
+      'suggested_by_token_id',
+      'withdrawn_by_token_id',
+    ]) {
       expect(bundle.optionGroups[0]).not.toHaveProperty(omitted);
     }
     expect(Number.isNaN(Date.parse(bundle.exportedAt))).toBe(false);

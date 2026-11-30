@@ -399,7 +399,8 @@
       "chosen": "The owner chose an option for that need (id {id}): it is decided",
       "open": "A need of that name is open already (id {id}): add options to it",
       "setAside": "The owner set that need aside (id {id}, {reason}): never propose it again",
-      "decided": "That need is decided (chosen, bought or set aside): list_suggestions shows the open ones",
+      "decided": "That need is decided (chosen, bought, set aside or withdrawn): list_suggestions shows the open ones",
+      "pickDecided": "That option is decided (chosen, bought, set aside or withdrawn) or its need is: list_suggestions shows the open ones",
       "full": "That need has {max} open options already",
       "productSetAside": "The owner set this product aside (garment {id}, {reason}): never propose it again",
       "productSuggested": "This product is suggested already (garment {id})"
@@ -1061,6 +1062,9 @@
     "SET_ASIDE_COUNT": "{count} set aside",
     "SET_ASIDE_ONE": "1 set aside",
     "SET_ASIDE_NEED": "The whole need",
+    "WITHDRAWN_COUNT": "{count} withdrawn",
+    "WITHDRAWN_ONE": "1 withdrawn",
+    "WITHDRAWN_BY": "Withdrawn by {agent}",
     "UNDO": "Undo",
     "OPTIONS": "{count} options",
     "OPTIONS_ONE": "1 option",
@@ -1108,6 +1112,11 @@
     },
     "REVIEW": "Review",
     "STALE": "This changed since the page was drawn. Reload to see where it stands.",
+    "undo": {
+      "NAME_TAKEN": "Can’t undo: your agent has another need with this name now.",
+      "PRODUCT_REPEATED": "Can’t undo: this product is among your suggestions again.",
+      "NEED_FULL": "Can’t undo: this need has {max} options already. Set one aside first."
+    },
     "toast": {
       "choose": "Chosen: it’s in Ready to buy",
       "love": "Loved. Your agent learns from it.",
@@ -1126,6 +1135,7 @@
       "not_now": "Not now",
       "chose_another": "Chose another",
       "returned": "Returned",
+      "withdrawn": "Withdrawn",
       "none": "Not this one"
     },
     "NEED": "Need",
