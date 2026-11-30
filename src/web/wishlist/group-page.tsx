@@ -1,5 +1,6 @@
 import { Card } from '../card';
 import type { BestOutfits } from '../../wardrobe/goes-with';
+import { SESSION_SET_ASIDE } from '../../wardrobe/suggestions';
 import { PhotoSet, viewerTrigger, enlargeLabel } from '../files/photo-viewer';
 import type { ClosetGarment } from '../gallery/queries';
 import { ideaName } from '../gallery/ideas';
@@ -220,7 +221,8 @@ function NeedState(props: {
                 reason: reasonText(need.dismissedReason),
               })}
         </span>
-        {model.isOwner && (
+        {/* Set aside with its session: its session's Undo brings it back. */}
+        {model.isOwner && need.dismissedReason !== SESSION_SET_ASIDE && (
           <UndoForm
             action={needUrl(need.id, undefined, '/undo')}
             returnTo={self}

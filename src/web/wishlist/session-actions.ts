@@ -1,5 +1,6 @@
 import {
   MAX_OPEN_SESSIONS,
+  type SessionEvent,
   type SessionState,
 } from '../../wardrobe/styling-sessions';
 import { HttpError } from '../errors';
@@ -7,10 +8,18 @@ import { t } from '../i18n';
 import { type ActionDeps, logOp } from '../op-log';
 import type { WebOptions } from '../plugin';
 import { NotFound } from '../refusals';
-import type { Actor } from '../sharing/access';
+import {
+  type Actor,
+  type AuthorizedWardrobe,
+  authorizeWardrobe,
+} from '../sharing/access';
+import { OWNER_READS } from '../write-origin';
+import { type Inbox, readInbox } from './inbox';
+import { transitionSession } from './session-transitions';
 import {
   insertSession,
   readSessions,
+  type SessionDetail,
   type SessionInput,
   type SessionRefusal,
   type SessionsPage,
@@ -19,10 +28,12 @@ import {
 type Db = WebOptions['db'];
 
 /**
- * The styling sessions' access path (#1359, PR A1): start_session and
- * list_sessions, each the caller's own wardrobe (a token acts as its user,
- * no ownerId, as every suggestion tool). The session actions of the plan's
- * PR B1 (set aside, done, undo) are the owner's alone and join here.
+ * The styling sessions' access path (#1359): start_session and
+ * list_sessions, the caller's own wardrobe (a token acts as its user, no
+ * ownerId, as every suggestion tool); the sessions of a wardrobe read by
+ * whoever reads its wishlist (a grantee reads titles, briefs, summaries and
+ * questions, as the agent's notes: plan section 10); and the session
+ * actions (Set aside, Done, Undo), the owner's alone (decision 5).
  */
 
 /**
@@ -75,11 +86,148 @@ export function namedSessionRefusal({ bar }: SessionRefusal): HttpError {
   }
 }
 
-/** The actor's sessions a page at a time (readSessions). */
+/** The actor's sessions a page at a time (readSessions): list_sessions'. */
 export function listSessions(
   db: Db,
   actor: Actor,
   query: { state: SessionState | null; before: number | null },
 ): Promise<SessionsPage> {
-  return readSessions(db, actor.userId, query);
+  return readSessions(db, actor.userId, query, OWNER_READS);
+}
+
+/**
+ * The sessions of the wardrobe `ownerId` names, for whoever reads its
+ * wishlist (an unseen wardrobe the session's 404), a page at a time.
+ */
+export async function readWardrobeSessions(
+  db: Db,
+  actor: Actor,
+  ownerId: number | '' | undefined,
+  query: { state: SessionState | null; before: number | null },
+): Promise<AuthorizedWardrobe & { page: SessionsPage }> {
+  const wardrobe = await authorizeWardrobe(
+    db,
+    actor,
+    ownerId,
+    'view',
+    'session',
+  );
+  const { access } = wardrobe;
+  const page = await readSessions(
+    db,
+    access.ownerId,
+    query,
+    access.isOwner
+      ? OWNER_READS
+      : { viewerId: actor.userId, ownsWardrobe: false },
+  );
+  return { ...wardrobe, page };
+}
+
+/** A session as its page and API read it: itself, its rounds and its needs in the inbox's sections. */
+export interface SessionView {
+  session: SessionDetail;
+  inbox: Inbox & { searchMs: number; counted: number };
+}
+
+/**
+ * The session `sessionId` of the wardrobe `ownerId` names, for whoever
+ * reads its wishlist: the session with its rounds, and its needs in the
+ * inbox's sections (readInbox scoped to it, the owner's with unlocks), in
+ * one statement after the share's. Not the wardrobe's, or holding nothing,
+ * is the session's 404.
+ */
+export async function requireSession(
+  db: Db,
+  actor: Actor,
+  address: { id: number; ownerId: number | '' | undefined },
+): Promise<AuthorizedWardrobe & SessionView> {
+  const wardrobe = await authorizeWardrobe(
+    db,
+    actor,
+    address.ownerId,
+    'view',
+    'session',
+  );
+  const { session, ...inbox } = await readInbox(db, {
+    ownerId: wardrobe.access.ownerId,
+    viewerId: actor.userId,
+    role: wardrobe.access.role,
+    sessionId: address.id,
+    sessionDetail: true,
+  });
+  if (!session) throw new NotFound('session');
+  return { ...wardrobe, session, inbox };
+}
+
+/** The op line of each session move (plan section 2.5). */
+const SESSION_OPS = {
+  'set-aside': 'session.set_aside',
+  done: 'session.done',
+  undo: 'session.reopened',
+} as const satisfies Record<SessionEvent, `session.${string}`>;
+
+/**
+ * The owner's Set aside, Done or Undo of a session of the wardrobe
+ * `ownerId` names (transitionSession): a grantee is a 403; an unseen
+ * wardrobe, or a session not the owner's, the session's 404; a move its
+ * state does not take a 409 saying why. Logged without the title or brief
+ * (the agent's text).
+ */
+export async function decideSession(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  ownerId: number | '' | undefined,
+  sessionId: number,
+  event: SessionEvent,
+): Promise<
+  AuthorizedWardrobe & {
+    state: SessionState;
+    needs: number;
+    outfits: number;
+    kept: number;
+  }
+> {
+  const wardrobe = await authorizeWardrobe(
+    db,
+    actor,
+    ownerId,
+    'own',
+    'session',
+  );
+  const ownerOf = wardrobe.access.ownerId;
+  const outcome = await transitionSession(db, ownerOf, sessionId, event);
+  if (!outcome.ok) {
+    const logDetail = `${event} on session ${sessionId}: ${outcome.reason}`;
+    switch (outcome.reason) {
+      case 'not-found':
+        throw new NotFound('session', { logDetail });
+      case 'nothing-waiting':
+        throw new HttpError(409, t('refusal.session.nothingWaiting'), {
+          logDetail,
+        });
+      case 'still-waiting':
+        throw new HttpError(409, t('refusal.session.stillWaiting'), {
+          logDetail,
+        });
+      case 'not-allowed':
+        throw new HttpError(409, t('agent.STALE'), { logDetail });
+    }
+  }
+  logOp(logger, actor, SESSION_OPS[event], {
+    sessionId,
+    ownerId: ownerOf,
+    from: outcome.from,
+    to: outcome.to,
+    needs: outcome.needs,
+    outfits: outcome.outfits,
+    kept: outcome.kept,
+  });
+  return {
+    ...wardrobe,
+    state: outcome.to,
+    needs: outcome.needs,
+    outfits: outcome.outfits,
+    kept: outcome.kept,
+  };
 }

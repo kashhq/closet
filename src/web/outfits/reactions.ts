@@ -1,36 +1,40 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import type { Queryable } from '../../db/client';
 import { outfit } from '../../db/schema';
+import { selectScalars } from '../../db/select-scalars';
+import { writeAll } from '../../db/write-all';
 import {
   type LookReaction,
   type LookNoteEffect,
   type LookReactionEvent,
   lookReactionTransition,
 } from '../../wardrobe/look-reaction';
-import type { OutfitDismissReason } from '../../wardrobe/suggestions';
+import type { OutfitSetAsideReason } from '../../wardrobe/suggestions';
 import { ownerTransaction } from '../auth/queries';
 import { outfitIsComplete, ownersOutfit } from './references';
 
 /**
  * The one writer of an agent outfit's reaction (#335; proposals.ts says
- * which list each reaction puts it on). Its own module, as the outfit
- * writers (queries.ts: reuseOutfit, a save that meets a proposal) call it.
+ * which list each reaction puts it on): reactToOutfits, reactToOutfit its
+ * one-item case. Its own module, as the outfit writers (queries.ts:
+ * reuseOutfit, a save that meets a proposal) call it; a styling session's
+ * Set aside and Undo (transitionSession, #1359) fold its read and write
+ * into their own statements.
  */
 
-/** The owner's reactions on the Outfits tab (the agent's own moves are its tools', phase 3). */
+/**
+ * A reaction to one of the agent's outfits: the owner's on the Outfits tab
+ * (Not for me with one of OUTFIT_DISMISS_REASONS), or a session's Set
+ * aside (`session_set_aside`) and its Undo. The agent's own moves are its
+ * tools'.
+ */
 export type OutfitReaction =
   | { event: 'love' }
-  | { event: 'decline'; reason: OutfitDismissReason; note: string | null }
+  | { event: 'decline'; reason: OutfitSetAsideReason; note: string | null }
   | { event: 'reconsider' };
 
-export type ReactOutcome =
-  | {
-      ok: true;
-      from: LookReaction;
-      to: LookReaction;
-      /** Every piece owned: Love is "Save", the outfit the owner's now. */
-      complete: boolean;
-    }
+/** Why a reaction is refused. */
+export type ReactRefusal =
   /** Not the owner's outfit, or no proposal: a 404 like an unknown id. */
   | { ok: false; reason: 'not-found' }
   /**
@@ -41,69 +45,174 @@ export type ReactOutcome =
   /** The reaction does not take the move (a stale page, a double tap): a 409. */
   | { ok: false; reason: 'not-allowed'; reaction: LookReaction };
 
+export type ReactOutcome =
+  | {
+      ok: true;
+      from: LookReaction;
+      to: LookReaction;
+      /** Every piece owned: Love is "Save", the outfit the owner's now. */
+      complete: boolean;
+    }
+  | ReactRefusal;
+
+/** An outfit as the reaction machine judges it (reactionRowsSql). */
+export interface ReactionRow {
+  id: number;
+  /** Null on an outfit of the owner's own. */
+  reaction: LookReaction | null;
+  ownerNote: string | null;
+  complete: boolean;
+  owners: boolean;
+}
+
 /**
- * Under the owner lock, the outfit locked, the machine asked
- * (lookReactionTransition), then one update: the reaction, the owner's
- * note as the move says (written with Not for me, cleared by Love and
- * Undo), the reason only while declined, and when (`reacted_at`, the
- * agent's "feedback since", phase 3). An outfit that is the owner's
- * already takes no move: a stale card's × must never set aside an outfit
- * they saved and planned.
+ * The owner's outfits whose id is in `ids` (a list or a subquery, inside
+ * `in (...)`), locked FOR UPDATE, as one JSON list in id order: a column
+ * of the caller's statement (selectScalars). The row lock keeps a
+ * reaction and an edit of the same outfit apart.
  */
-export function reactToOutfit(
+export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
+  return sql<ReactionRow[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', locked.id,
+      'reaction', locked.reaction,
+      'ownerNote', locked.owner_note,
+      'complete', locked.complete,
+      'owners', locked.owners
+    ) order by locked.id), '[]')
+    from (
+      select ${outfit.id} as id, ${outfit.reaction} as reaction,
+        ${outfit.ownerNote} as owner_note,
+        ${outfitIsComplete(outfit.id)} as complete,
+        ${ownersOutfit(outfit.id)} as owners
+      from ${outfit}
+      where ${eq(outfit.ownerId, ownerId)} and ${outfit.id} in (${ids})
+      for update of ${outfit}
+    ) as locked
+  )`;
+}
+
+/** A reaction the machine took. */
+export interface JudgedReaction {
+  outfitId: number;
+  from: LookReaction;
+  to: LookReaction;
+  note: LookNoteEffect;
+  /** The note written with Not for me. */
+  written: string | null;
+  reason: OutfitSetAsideReason | null;
+  complete: boolean;
+}
+
+/**
+ * One reaction judged on its outfit as read (undefined: not the owner's):
+ * an outfit that is the owner's already takes no move (a stale card's ×
+ * must never set aside an outfit they saved and planned), then the machine
+ * (lookReactionTransition).
+ */
+export function judgeReaction(
+  row: ReactionRow | undefined,
+  change: OutfitReaction,
+): JudgedReaction | ReactRefusal {
+  if (!row?.reaction) return { ok: false, reason: 'not-found' };
+  if (row.owners) return { ok: false, reason: 'owners' };
+  const event: LookReactionEvent = change.event;
+  const move = lookReactionTransition(row.reaction, event);
+  if (!move.ok) {
+    return { ok: false, reason: 'not-allowed', reaction: move.reaction };
+  }
+  const decline = change.event === 'decline';
+  return {
+    outfitId: row.id,
+    from: move.from,
+    to: move.to,
+    note: move.note,
+    written: decline ? change.note : null,
+    reason: decline ? change.reason : null,
+    complete: row.complete,
+  };
+}
+
+/**
+ * The judged reactions as updates, one per distinct move (the reaction,
+ * the owner's note as the move says, the reason only while declined, and
+ * `reacted_at`: the agent's "feedback since"), so many outfits declined
+ * alike are one update. For one statement (writeAll).
+ */
+export function reactionWrites(
+  tx: Queryable,
+  ownerId: number,
+  judged: readonly JudgedReaction[],
+): SQL[] {
+  const moves = new Map<string, { move: JudgedReaction; ids: number[] }>();
+  for (const move of judged) {
+    const key = JSON.stringify([move.to, move.note, move.written, move.reason]);
+    const same = moves.get(key);
+    if (same) same.ids.push(move.outfitId);
+    else moves.set(key, { move, ids: [move.outfitId] });
+  }
+  return [...moves.values()].map(({ move, ids }) =>
+    tx
+      .update(outfit)
+      .set({
+        reaction: move.to,
+        // Kept: the column left out, so each row keeps its own.
+        ...(move.note !== 'keep' && {
+          ownerNote: move.note === 'write' ? move.written : null,
+        }),
+        dismissedReason: move.reason,
+        reactedAt: sql`now()`,
+      })
+      .where(and(inArray(outfit.id, ids), eq(outfit.ownerId, ownerId)))
+      .getSQL(),
+  );
+}
+
+/**
+ * Under the owner lock, the outfits locked, every reaction judged, then
+ * one write: every one of `changes`, about distinct outfits, or none (the
+ * first refused is the answer, `index` its place). Two statements after
+ * the lock for any count.
+ */
+export function reactToOutfits(
+  db: Queryable,
+  ownerId: number,
+  changes: readonly { outfitId: number; change: OutfitReaction }[],
+): Promise<
+  | { ok: true; reacted: JudgedReaction[] }
+  | { ok: false; index: number; refusal: ReactRefusal }
+> {
+  return ownerTransaction(db, ownerId, 'reactToOutfit', async (tx) => {
+    const ids = sql.join(
+      changes.map(({ outfitId }) => sql`${outfitId}::int`),
+      sql`, `,
+    );
+    const { rows } = await selectScalars(tx, {
+      rows: reactionRowsSql(ownerId, ids),
+    });
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const reacted: JudgedReaction[] = [];
+    for (const [index, { outfitId, change }] of changes.entries()) {
+      const judged = judgeReaction(byId.get(outfitId), change);
+      if ('ok' in judged) return { ok: false, index, refusal: judged };
+      reacted.push(judged);
+    }
+    await writeAll(tx, reactionWrites(tx, ownerId, reacted));
+    return { ok: true, reacted };
+  });
+}
+
+/** One reaction (reactToOutfits' one-item case). */
+export async function reactToOutfit(
   db: Queryable,
   ownerId: number,
   outfitId: number,
   change: OutfitReaction,
 ): Promise<ReactOutcome> {
-  return ownerTransaction(db, ownerId, 'reactToOutfit', async (tx) => {
-    // Parameters, never the column: this select names one table.
-    const id = sql`${outfitId}::int`;
-    const [row] = await tx
-      .select({
-        reaction: outfit.reaction,
-        ownerNote: outfit.ownerNote,
-        complete: outfitIsComplete(id),
-        owners: ownersOutfit(id),
-      })
-      .from(outfit)
-      .where(and(eq(outfit.id, outfitId), eq(outfit.ownerId, ownerId)))
-      .for('update');
-    if (!row?.reaction) return { ok: false, reason: 'not-found' };
-    if (row.owners) return { ok: false, reason: 'owners' };
-    const event: LookReactionEvent = change.event;
-    const move = lookReactionTransition(row.reaction, event);
-    if (!move.ok) {
-      return { ok: false, reason: 'not-allowed', reaction: move.reaction };
-    }
-    const written = change.event === 'decline' ? change.note : null;
-    await tx
-      .update(outfit)
-      .set({
-        reaction: move.to,
-        ownerNote: noteAfter(move.note, written, row.ownerNote),
-        dismissedReason: change.event === 'decline' ? change.reason : null,
-        reactedAt: sql`now()`,
-      })
-      .where(eq(outfit.id, outfitId));
-    return { ok: true, from: move.from, to: move.to, complete: row.complete };
-  });
-}
-
-/** The owner's note after a move: the one written, none, or the one it had. */
-function noteAfter(
-  effect: LookNoteEffect,
-  written: string | null,
-  current: string | null,
-): string | null {
-  switch (effect) {
-    case 'write':
-      return written;
-    case 'clear':
-      return null;
-    case 'keep':
-      return current;
-  }
+  const outcome = await reactToOutfits(db, ownerId, [{ outfitId, change }]);
+  if (!outcome.ok) return outcome.refusal;
+  const [{ from, to, complete }] = outcome.reacted;
+  return { ok: true, from, to, complete };
 }
 
 /**

@@ -91,6 +91,10 @@ export const OPERATIONS = [
   'decideWishlistPick',
   'decideWishlistNeed',
   'buyWishlistItem',
+  // #1359: the agent's styling sessions, read and decided.
+  'listStylingSessions',
+  'getStylingSession',
+  'decideStylingSession',
   'returnGarment',
   'getGoesWith',
   'listCapsules',
@@ -427,6 +431,11 @@ export const PAGE_WRITES: Readonly<
   'POST /wardrobe/:id/returned': { api: 'returnGarment' },
   'POST /wardrobe/wishlist/needs/:id/dismiss': { api: 'decideWishlistNeed' },
   'POST /wardrobe/wishlist/needs/:id/undo': { api: 'decideWishlistNeed' },
+  'POST /wardrobe/wishlist/sessions/:id/set-aside': {
+    api: 'decideStylingSession',
+  },
+  'POST /wardrobe/wishlist/sessions/:id/done': { api: 'decideStylingSession' },
+  'POST /wardrobe/wishlist/sessions/:id/undo': { api: 'decideStylingSession' },
   'POST /wardrobe/wishlist/seen': { api: 'markWishlistSeen' },
 
   // Capsules.

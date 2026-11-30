@@ -17,7 +17,12 @@ import {
 import { ownerTransaction } from '../auth/queries';
 import { agentOutfitWaiting } from '../outfits/references';
 import { onWishlist, wanted } from '../wardrobe/status';
-import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
+import {
+  type AgentLabel,
+  agentLabelSql,
+  type AgentViewer,
+  OWNER_READS,
+} from '../write-origin';
 
 /**
  * Styling sessions' writers and reads (#1359; docs/plans/2026-11-30-
@@ -39,6 +44,24 @@ function sessionHolds(sessionId: SQL): SQL<boolean> {
     select 1 from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId}
   ) or exists (
     select 1 from ${outfit} where ${outfit.sessionId} = ${sessionId}
+  ))`;
+}
+
+/**
+ * Whether anything of the session waits on the owner (plan section 2.4):
+ * an open need (with options wanted, or still looking), or one of its
+ * outfits the From the agent cards hold (agentOutfitWaiting). A need chosen
+ * and not bought waits in Ready to buy, not on a decision. What
+ * sessionTransition takes Set aside and Done by. `sessionId` renders
+ * qualified (a parameter, or a column of the caller's).
+ */
+export function sessionWaitingSql(sessionId: SQL): SQL<boolean> {
+  return sql<boolean>`(exists (
+    select 1 from ${optionGroup}
+    where ${optionGroup.sessionId} = ${sessionId} and ${optionGroup.status} = 'open'
+  ) or exists (
+    select 1 from ${outfit}
+    where ${outfit.sessionId} = ${sessionId} and ${agentOutfitWaiting()}
   ))`;
 }
 
@@ -323,7 +346,7 @@ export interface SessionSummary {
   title: string;
   brief: string | null;
   state: SessionState;
-  /** The agent that started it: only the owner reads sessions here. */
+  /** The agent that started it, as the reader may see it (agentLabelSql). */
   agent: AgentLabel | null;
   createdAt: string;
   decidedAt: string | null;
@@ -361,23 +384,15 @@ export interface SessionsPage {
   next: number | null;
 }
 
+/** Who reads a session: its owner, or a grantee of the wardrobe (agentLabelSql). */
+export type SessionReader = AgentViewer | typeof OWNER_READS;
+
 /**
- * The owner's sessions that hold something (plan section 4.4): open first,
- * newest first, then past ones by their verdict, newest first; a page of
- * SESSIONS_PAGE_SIZE after `before` (a session id from `next`; one not the
- * owner's ends the list). One statement, the latest round by
- * agent_round_session_id_finished_at_index. `state` filters.
+ * A session as one JSON object (SessionSummary), over the `styling_session`
+ * row of the caller's FROM: its agent as `reader` may see it, its latest
+ * round by agent_round_session_id_finished_at_index, its counts.
  */
-export async function readSessions(
-  db: Queryable,
-  ownerId: number,
-  query: { state: SessionState | null; before: number | null },
-): Promise<SessionsPage> {
-  // The sort key, open sessions (no verdict) as the newest: a column list,
-  // compared as a row against the cursor's.
-  const order = (alias: SQL) =>
-    sql`coalesce(${alias}.decided_at, 'infinity'::timestamptz), ${alias}.id`;
-  const session = sql`${stylingSession}`;
+function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
   const sessionId = sql`${stylingSession.id}`;
   const needs = (where: SQL) =>
     sql`(select count(*)::int from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId} and ${where})`;
@@ -385,48 +400,70 @@ export async function readSessions(
     select 1 from ${garment}
     where ${garment.suggestionGroupId} = ${optionGroup.id} and ${wanted()}
   )`;
-  const { rows } = await db.execute<{ session: SessionSummary }>(sql`
-    select json_build_object(
-      'id', ${stylingSession.id},
-      'title', ${stylingSession.title},
-      'brief', ${stylingSession.brief},
-      'state', ${stylingSession.state},
-      'agent', ${agentLabelSql(stylingSession.tokenId, OWNER_READS)},
-      'createdAt', ${stylingSession.createdAt},
-      'decidedAt', ${stylingSession.decidedAt},
-      'requestId', ${stylingSession.requestId},
-      'latestRound', (
-        select json_build_object(
-          'finishedAt', ${agentRound.finishedAt},
-          'summary', ${agentRound.summary},
-          'questions', ${agentRound.questions}
-        )
-        from ${agentRound}
-        where ${agentRound.sessionId} = ${sessionId}
-        order by ${agentRound.finishedAt} desc, ${agentRound.id} desc
-        limit 1
-      ),
-      'counts', json_build_object(
-        'needsOpen', ${needs(sql`${optionGroup.status} = 'open' and ${wantedOption}`)},
-        'stillLooking', ${needs(sql`${optionGroup.status} = 'open' and not ${wantedOption}`)},
-        'readyToBuy', ${needs(sql`${optionGroup.status} = 'resolved' and exists (
-          select 1 from ${garment}
-          where ${garment.id} = ${optionGroup.resolvedGarmentId} and ${onWishlist()}
-        )`)},
-        'outfitsWaiting', (
-          select count(*)::int from ${outfit}
-          where ${outfit.sessionId} = ${sessionId} and ${agentOutfitWaiting()}
-        ),
-        'decided', ${needs(sql`${optionGroup.status} <> 'open' and ${optionGroup.dismissedReason} is distinct from 'withdrawn'`)}
-          + (
-            select count(*)::int from ${outfit}
-            where ${outfit.sessionId} = ${sessionId} and not ${agentOutfitWaiting()}
-          )
+  return sql<SessionSummary>`json_build_object(
+    'id', ${stylingSession.id},
+    'title', ${stylingSession.title},
+    'brief', ${stylingSession.brief},
+    'state', ${stylingSession.state},
+    'agent', ${agentLabelSql(stylingSession.tokenId, reader)},
+    'createdAt', ${stylingSession.createdAt},
+    'decidedAt', ${stylingSession.decidedAt},
+    'requestId', ${stylingSession.requestId},
+    'latestRound', (
+      select json_build_object(
+        'finishedAt', ${agentRound.finishedAt},
+        'summary', ${agentRound.summary},
+        'questions', ${agentRound.questions}
       )
-    ) as session
+      from ${agentRound}
+      where ${agentRound.sessionId} = ${sessionId}
+      order by ${agentRound.finishedAt} desc, ${agentRound.id} desc
+      limit 1
+    ),
+    'counts', json_build_object(
+      'needsOpen', ${needs(sql`${optionGroup.status} = 'open' and ${wantedOption}`)},
+      'stillLooking', ${needs(sql`${optionGroup.status} = 'open' and not ${wantedOption}`)},
+      'readyToBuy', ${needs(sql`${optionGroup.status} = 'resolved' and exists (
+        select 1 from ${garment}
+        where ${garment.id} = ${optionGroup.resolvedGarmentId} and ${onWishlist()}
+      )`)},
+      'outfitsWaiting', (
+        select count(*)::int from ${outfit}
+        where ${outfit.sessionId} = ${sessionId} and ${agentOutfitWaiting()}
+      ),
+      'decided', ${needs(sql`${optionGroup.status} <> 'open' and ${optionGroup.dismissedReason} is distinct from 'withdrawn'`)}
+        + (
+          select count(*)::int from ${outfit}
+          where ${outfit.sessionId} = ${sessionId} and not ${agentOutfitWaiting()}
+        )
+    )
+  )`;
+}
+
+/**
+ * The owner's sessions that hold something (plan section 4.4): open first,
+ * newest first, then past ones by their verdict, newest first; a page of
+ * SESSIONS_PAGE_SIZE after `before` (a session id from `next`; one not the
+ * owner's ends the list). One statement. `state` filters; `reader` is who
+ * reads (list_sessions and the owner's API: OWNER_READS; a grantee's API
+ * read names the agent as they may see it).
+ */
+export async function readSessions(
+  db: Queryable,
+  ownerId: number,
+  query: { state: SessionState | null; before: number | null },
+  reader: SessionReader,
+): Promise<SessionsPage> {
+  // The sort key, open sessions (no verdict) as the newest: a column list,
+  // compared as a row against the cursor's.
+  const order = (alias: SQL) =>
+    sql`coalesce(${alias}.decided_at, 'infinity'::timestamptz), ${alias}.id`;
+  const session = sql`${stylingSession}`;
+  const { rows } = await db.execute<{ session: SessionSummary }>(sql`
+    select ${sessionJsonSql(reader)} as session
     from ${stylingSession}
     where ${stylingSession.ownerId} = ${ownerId}
-      and ${sessionHolds(sessionId)}
+      and ${sessionHolds(sql`${stylingSession.id}`)}
       ${query.state === null ? sql`` : sql`and ${stylingSession.state} = ${query.state}`}
       ${
         query.before === null
@@ -448,4 +485,42 @@ export async function readSessions(
         ? sessions[sessions.length - 1].id
         : null,
   };
+}
+
+/** A round of a session, as its history lists it. */
+export interface SessionRound {
+  finishedAt: string;
+  summary: string | null;
+  questions: string[] | null;
+}
+
+/** One session with every round, newest first (its history). */
+export type SessionDetail = SessionSummary & { rounds: SessionRound[] };
+
+/**
+ * The owner's session `sessionId` with every round, newest first, as a
+ * selectScalars column (null when it is not the owner's, or holds
+ * nothing): the session's own read beside its needs (requireSession). An
+ * empty session is never shown, as list_sessions never lists one.
+ */
+export function sessionDetailSql(
+  ownerId: number,
+  sessionId: number,
+  reader: SessionReader,
+): SQL<SessionDetail | null> {
+  return sql<SessionDetail | null>`(
+    select (${sessionJsonSql(reader)})::jsonb || jsonb_build_object('rounds', (
+      select coalesce(json_agg(json_build_object(
+        'finishedAt', ${agentRound.finishedAt},
+        'summary', ${agentRound.summary},
+        'questions', ${agentRound.questions}
+      ) order by ${agentRound.finishedAt} desc, ${agentRound.id} desc), '[]')
+      from ${agentRound}
+      where ${agentRound.sessionId} = ${stylingSession.id}
+    ))
+    from ${stylingSession}
+    where ${stylingSession.id} = ${sessionId}::int
+      and ${stylingSession.ownerId} = ${ownerId}
+      and ${sessionHolds(sql`${stylingSession.id}`)}
+  )`;
 }

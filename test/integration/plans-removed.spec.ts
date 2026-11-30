@@ -4,6 +4,7 @@ import { markSuggestion } from '../../src/web/wishlist/decisions';
 import { createWishlistItem } from './garments';
 import { createTestApp, type TestApp, unescapeHtml } from './harness';
 import { createPageFixture, type PageFixture, pageRoutes } from './pages';
+import { openSession } from './styling-session';
 
 /**
  * Wardrobe plans removed (#337 part B1; the plan tables stay until B2
@@ -23,7 +24,12 @@ describe('wardrobe plans, removed', () => {
     // card all render something of the agent's.
     const [need] = await t.db
       .insert(optionGroup)
-      .values({ ownerId: t.owner.id, name: 'A navy knit', budget: '100' })
+      .values({
+        ownerId: t.owner.id,
+        name: 'A navy knit',
+        budget: '100',
+        sessionId: await openSession(t.db, t.owner.id),
+      })
       .returning({ id: optionGroup.id });
     const pick = await createWishlistItem(t, { name: 'Navy crew' });
     expect(

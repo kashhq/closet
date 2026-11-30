@@ -818,6 +818,35 @@ export const ROUTES: Route[] = [
       },
     }),
   ),
+  // A styling session's moves (#1359): the owner's alone, as a decision.
+  ...(
+    [
+      ['set-aside', 'set_aside', (f: Fixture) => f.sessionId],
+      ['done', 'done', (f: Fixture) => f.idleSessionId],
+      ['undo', 'undo', (f: Fixture) => f.asideSessionId],
+    ] as const
+  ).map(
+    ([move, event, id]): Route => ({
+      name: `POST /wardrobe/wishlist/sessions/:id/${move}`,
+      kind: 'write',
+      ok: 303,
+      secret: needName,
+      vias: BOTH,
+      request: (f, q) => ({
+        method: 'POST',
+        url: `/wardrobe/wishlist/sessions/${id(f)}/${move}${q}`,
+      }),
+      expect: OWNER_DECIDES,
+      api: {
+        ok: 200,
+        request: (f, q) => ({
+          method: 'POST',
+          url: `/api/v1/styling-sessions/${id(f)}/decisions${q}`,
+          payload: { event },
+        }),
+      },
+    }),
+  ),
   {
     name: 'GET /wardrobe/:id/bought',
     kind: 'read',

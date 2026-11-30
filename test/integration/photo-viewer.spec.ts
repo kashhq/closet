@@ -9,6 +9,7 @@ import {
   jpegPhoto,
   uploadPhoto,
 } from './garments';
+import { openSession } from './styling-session';
 
 /**
  * The shared photo viewer's server side (#313): which photos open which
@@ -73,7 +74,12 @@ describe('the photo viewer markup', () => {
   it('opens a need’s options on their own set, every trigger on a photo of it', async () => {
     const [need] = await t.db
       .insert(optionGroup)
-      .values({ ownerId: t.owner.id, name: 'A navy knit', budget: '100' })
+      .values({
+        ownerId: t.owner.id,
+        name: 'A navy knit',
+        budget: '100',
+        sessionId: await openSession(t.db, t.owner.id),
+      })
       .returning({ id: optionGroup.id });
     for (const name of ['Navy crew', 'Navy cardigan', 'Navy vest']) {
       const id = await createWishlistItem(t, { name, category: 'tops' });

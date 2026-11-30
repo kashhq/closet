@@ -27,6 +27,7 @@ import {
   outfitRows,
   repairedGarment,
   ruleRows,
+  sessionRows,
   tripRows,
   wishlistRows,
 } from './statement-rows';
@@ -584,6 +585,58 @@ describe('API statements per route', () => {
       const { pickId } = await setup();
       const run = await warmGet(token, `/api/v1/garments/${pickId}/goes-with`);
       expect(run).toMatchObject({ status: 200, statements: 2 });
+    });
+  });
+
+  describe('styling sessions: what their page twins cost (#1359)', () => {
+    // A user of their own, as the looks' (the twin device's API_LIMIT).
+    const email = 'session-statements@example.com';
+    let cookie: string;
+    let token: string;
+    let ownerId: number;
+
+    beforeAll(async () => {
+      cookie = await t.register(email);
+      token = (await deviceToken(t, { email })).token;
+      ownerId = await userIdOf(t, email);
+    });
+
+    const setup = (given?: 'waiting' | 'idle' | 'set-aside') =>
+      sessionRows(t, ownerId, given ?? 'waiting');
+    const session = (s: { sessionId: number }) => ({ id: s.sessionId });
+
+    twins.itCounts(
+      { app: () => t, token: () => token, cookie: () => cookie, setup },
+      [
+        {
+          page: 'POST /wardrobe/wishlist/sessions/:id/set-aside',
+          ids: session,
+          json: { event: 'set_aside' },
+        },
+        {
+          page: 'POST /wardrobe/wishlist/sessions/:id/done',
+          given: 'idle',
+          ids: session,
+          json: { event: 'done' },
+        },
+        {
+          page: 'POST /wardrobe/wishlist/sessions/:id/undo',
+          given: 'set-aside',
+          ids: session,
+          json: { event: 'undo' },
+        },
+      ],
+    );
+
+    it('GET /styling-sessions and /styling-sessions/{id}: the token, then one statement each', async () => {
+      const { sessionId } = await setup();
+      expect(await warmGet(token, '/api/v1/styling-sessions')).toMatchObject({
+        status: 200,
+        statements: 2,
+      });
+      expect(
+        await warmGet(token, `/api/v1/styling-sessions/${sessionId}`),
+      ).toMatchObject({ status: 200, statements: 2 });
     });
   });
 

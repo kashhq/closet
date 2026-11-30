@@ -3,10 +3,36 @@
  * named unit of an agent's work, stored as styling_session (a check lists
  * SESSION_STATES). Its needs (option_group.session_id), outfits
  * (outfit.session_id) and rounds (agent_round.session_id) name it; a pick is
- * its need's. Opened by start_session (src/web/wishlist/sessions.ts) and
- * moved afterwards only by the owner (set aside, done, undo: the machine
- * and its one writer land with the plan's PR B1); an empty one is deleted
- * once abandoned (EMPTY_SESSION_TTL_MS). Pure.
+ * its need's. Opened by start_session (src/web/wishlist/sessions.ts), an
+ * empty one deleted once abandoned (EMPTY_SESSION_TTL_MS), and moved
+ * afterwards only by the owner, through sessionTransition and its one
+ * writer, transitionSession (src/web/wishlist/session-transitions.ts).
+ * Pure.
+ *
+ *              set-aside (something waits)          done (nothing waits)
+ *     open ───────────────────────────▶ set_aside   open ──────────────▶ done
+ *       ▲ ◀───────────── undo ───────────┘            ▲ ◀──── undo ──────┘
+ *
+ *   event      takes                              writes
+ *   set-aside  an open session with something     state set_aside, decided_at now;
+ *              waiting on the owner               every waiting item of it set
+ *                                                 aside `session_set_aside` at
+ *                                                 that instant
+ *   done       an open session with nothing       state done, decided_at now;
+ *              waiting                            nothing else
+ *   undo       a set_aside session                state open, decided_at null; the
+ *                                                 items set aside at its
+ *                                                 decided_at restored
+ *   undo       a done session                     state open, decided_at null
+ *
+ * Refused: set-aside with nothing waiting (Done finishes it), done with
+ * something waiting (decide or set aside first), and any move from a state
+ * that does not take it (a stale page, a double tap). So a session offers
+ * exactly one of Set aside and Done: Done means "I decided all of it", Set
+ * aside "not this", which is what the agent reads apart (list_sessions).
+ * What waits is sessionWaitingSql's: an open need, or an agent outfit the
+ * From the agent cards hold; a need chosen and not bought waits in Ready
+ * to buy, not on a decision.
  */
 
 export const SESSION_STATES = ['open', 'set_aside', 'done'] as const;
@@ -40,3 +66,54 @@ export const EMPTY_SESSION_TTL_MS = 30 * 60_000;
 
 /** list_sessions' page. */
 export const SESSIONS_PAGE_SIZE = 20;
+
+export const SESSION_EVENTS = ['set-aside', 'done', 'undo'] as const;
+export type SessionEvent = (typeof SESSION_EVENTS)[number];
+
+/** What a move does to the session's items. */
+export type SessionItems = 'set-aside' | 'restore' | 'none';
+
+export type SessionRefusalReason =
+  /** Set aside with nothing waiting: Done finishes it. */
+  | 'nothing-waiting'
+  /** Done with something waiting: decide or set aside what is open first. */
+  | 'still-waiting'
+  /** The state does not take the move (a stale page, a double tap). */
+  | 'not-allowed';
+
+export type SessionTransition =
+  | { ok: true; from: SessionState; to: SessionState; items: SessionItems }
+  | { ok: false; reason: SessionRefusalReason };
+
+const NOT_ALLOWED = { ok: false, reason: 'not-allowed' } as const;
+
+/**
+ * The session's move on `event`, given whether anything of it waits on the
+ * owner (sessionWaitingSql), or why it is refused.
+ */
+export function sessionTransition(
+  state: SessionState,
+  event: SessionEvent,
+  waiting: boolean,
+): SessionTransition {
+  switch (event) {
+    case 'set-aside':
+      if (state !== 'open') return NOT_ALLOWED;
+      return waiting
+        ? { ok: true, from: state, to: 'set_aside', items: 'set-aside' }
+        : { ok: false, reason: 'nothing-waiting' };
+    case 'done':
+      if (state !== 'open') return NOT_ALLOWED;
+      return waiting
+        ? { ok: false, reason: 'still-waiting' }
+        : { ok: true, from: state, to: 'done', items: 'none' };
+    case 'undo':
+      if (state === 'open') return NOT_ALLOWED;
+      return {
+        ok: true,
+        from: state,
+        to: 'open',
+        items: state === 'set_aside' ? 'restore' : 'none',
+      };
+  }
+}

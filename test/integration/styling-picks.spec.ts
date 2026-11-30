@@ -17,6 +17,7 @@ import {
 } from './harness';
 import { createAccessToken } from './mcp';
 import { HX_FRAGMENT } from './pages';
+import { openSession } from './styling-session';
 
 /**
  * Styling's Include picks (#335 part B; docs/plans/2026-10-05-agent-
@@ -84,7 +85,12 @@ describe('Styling: Include picks (#335)', () => {
   const need = async (name: string) => {
     const [row] = await t.db
       .insert(optionGroup)
-      .values({ ownerId, name, suggestedByTokenId: tokenId })
+      .values({
+        ownerId,
+        name,
+        suggestedByTokenId: tokenId,
+        sessionId: await openSession(t.db, ownerId),
+      })
       .returning({ id: optionGroup.id });
     return row.id;
   };

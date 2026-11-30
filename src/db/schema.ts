@@ -83,9 +83,11 @@ import {
 import { GARMENT_STATUSES, type GarmentStatus } from '../wardrobe/status';
 import {
   DISMISS_REASONS,
-  OUTFIT_DISMISS_REASONS,
-  type OutfitDismissReason,
+  OUTFIT_SET_ASIDE_REASONS,
+  type OutfitSetAsideReason,
   type DismissReason,
+  PICK_DISMISS_REASONS,
+  type PickDismissReason,
   MAX_OPTIONS_PER_GROUP,
   OPTION_GROUP_STATUSES,
   type OptionGroupStatus,
@@ -821,11 +823,11 @@ export const garment = pgTable(
     suggestionNote: text('suggestion_note'),
     suggestionRank: smallint('suggestion_rank'),
     // Set aside, never deleted: dismissing is feedback to the agent. A
-    // reason from DISMISS_REASONS (null only for a turned-down plan
+    // reason from PICK_DISMISS_REASONS (null only for a turned-down plan
     // candidate migrated with its free-text reason as the note). Written
     // only by decide (src/web/wishlist/decisions.ts).
     dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
-    dismissedReason: text('dismissed_reason').$type<DismissReason>(),
+    dismissedReason: text('dismissed_reason').$type<PickDismissReason>(),
     dismissedNote: text('dismissed_note'),
     // The agent token that withdrew it (dismissed_reason 'withdrawn',
     // #1358): the owner's own token, so a real foreign key; null once the
@@ -954,7 +956,7 @@ export const garment = pgTable(
     ),
     check(
       'garment_dismissed_reason_check',
-      sql`${table.dismissedReason} in (${sqlList(DISMISS_REASONS)})`,
+      sql`${table.dismissedReason} in (${sqlList(PICK_DISMISS_REASONS)})`,
     ),
     // A reason or a note only on a dismissal.
     check(
@@ -1177,9 +1179,8 @@ export const agentRound = pgTable(
       .defaultNow()
       .notNull(),
     summary: text('summary'),
-    // The session the round reported on (#1359). Nullable until the plan's
-    // PR B1: an image rolled back past 0079 inserts rounds without it.
-    sessionId: integer('session_id'),
+    // The session the round reported on (#1359).
+    sessionId: integer('session_id').notNull(),
     // What the agent needs the owner to tell it before the next round.
     questions: text('questions').array(),
   },
@@ -1266,8 +1267,8 @@ export const optionGroup = pgTable(
     // #1358), as garment.withdrawn_by_token_id.
     withdrawnByTokenId: integer('withdrawn_by_token_id'),
     // The styling session the need belongs to (#1359); its picks are in it
-    // through it. Nullable until the plan's PR B1 (agent_round's reason).
-    sessionId: integer('session_id'),
+    // through it.
+    sessionId: integer('session_id').notNull(),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -1360,7 +1361,7 @@ export const outfit = pgTable(
     // revoked, never deleted, but the mark should not hang on a nullable
     // key), with the agent's note and the owner's reaction
     // (src/wardrobe/look-reaction.ts: proposed, loved, revise, declined;
-    // with a reason when declined, OUTFIT_DISMISS_REASONS). Written only by
+    // with a reason when declined, OUTFIT_SET_ASIDE_REASONS). Written only by
     // src/web/outfits/proposals.ts and the migration that made plan looks
     // outfits (0041). An owner's own outfit has none of these.
     proposedAt: timestamp('proposed_at', { withTimezone: true }),
@@ -1372,7 +1373,7 @@ export const outfit = pgTable(
     proposalNote: text('proposal_note'),
     reaction: text('reaction').$type<LookReaction>(),
     ownerNote: text('owner_note'),
-    dismissedReason: text('dismissed_reason').$type<OutfitDismissReason>(),
+    dismissedReason: text('dismissed_reason').$type<OutfitSetAsideReason>(),
     reactedAt: timestamp('reacted_at', { withTimezone: true }),
     // Who made it (#659, src/wardrobe/outfit-origin.ts): the Saved tab and
     // the pickers list the kept ones (keptOutfit). Written by createOutfit,
@@ -1445,7 +1446,7 @@ export const outfit = pgTable(
     ),
     check(
       'outfit_dismissed_reason_check',
-      sql`${table.dismissedReason} is null or (${table.reaction} = 'declined' and ${table.dismissedReason} in (${sqlList(OUTFIT_DISMISS_REASONS)}))`,
+      sql`${table.dismissedReason} is null or (${table.reaction} = 'declined' and ${table.dismissedReason} in (${sqlList(OUTFIT_SET_ASIDE_REASONS)}))`,
     ),
   ],
 );

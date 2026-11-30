@@ -190,7 +190,7 @@ export const suggestionTools = [
     name: 'list_suggestions',
     title: 'List your suggestions',
     description:
-      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion and the owner has not restored: no signal, you may propose them again), and your outfits (`outfits`: proposed, loved, or declined with a reason; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
+      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion and the owner has not restored: no signal, you may propose them again), `sessionSetAside` (needs the owner set aside with their whole session: "not this batch", no signal about each, so you may propose them again in another session), and your outfits (`outfits`: proposed, loved, or declined with a reason, `session_set_aside` when with its whole session, which you may propose again; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
     input: z.object({ sessionId: sessionScopeInput() }),
     writes: false,
     async run({ sessionId }, ctx) {
@@ -217,6 +217,7 @@ export const suggestionTools = [
         stillLooking: inbox.stillLooking.map(inboxNeedOut),
         setAside: setAsideOut(inbox.setAside),
         withdrawn: withdrawnOut(inbox.withdrawn),
+        sessionSetAside: inbox.sessionSetAside.map(inboxNeedOut),
         outfits: read.outfits.map((outfit) => ({
           id: outfit.id,
           sessionId: outfit.sessionId,
@@ -268,7 +269,7 @@ export const suggestionTools = [
   defineTool({
     name: 'create_option_group',
     title: 'Create a need',
-    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again. Its sessionId (start_session) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished, or an empty session past the open-session cap). Answers the need's id.`,
+    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again (but one set aside with its whole session, or withdrawn, may come round in another). Its sessionId (start_session) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished, or an empty session past the open-session cap). Answers the need's id.`,
     input: z.object({
       name: needName(),
       budget: needBudget().optional(),
@@ -481,7 +482,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already answer it (alreadyProposed, nothing written); as an outfit of the owner's own, or one they declined, are refused. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing.`,
+    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already answer it (alreadyProposed, nothing written); as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing.`,
     input: z.object({
       garmentIds: z
         .array(rowId())

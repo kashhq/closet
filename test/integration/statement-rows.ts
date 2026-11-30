@@ -13,7 +13,8 @@ import {
 import { GARMENT_COLORS } from '../../src/wardrobe/properties';
 import { addOutfitRule } from '../../src/web/style/queries';
 import { NO_MATCHER } from '../../src/web/style/validation';
-import { markSuggestion } from '../../src/web/wishlist/decisions';
+import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { transitionSession } from '../../src/web/wishlist/session-transitions';
 import { failCutout } from './cutouts';
 import {
   createGarment,
@@ -24,6 +25,7 @@ import {
 import { asFixture, type TestApp } from './harness';
 import { addLook } from './inspiration';
 import { planEntry, postSelfie, selfieOf } from './selfies';
+import { openSession } from './styling-session';
 
 /**
  * The rows api-statements.spec.ts's counts act on. A twin case's builder
@@ -163,7 +165,12 @@ export async function wishlistRows(t: TestApp, tag: number) {
   const need = async (name: string) => {
     const [row] = await t.db
       .insert(optionGroup)
-      .values({ ownerId, name, budget: '100' })
+      .values({
+        ownerId,
+        name,
+        budget: '100',
+        sessionId: await openSession(t.db, ownerId),
+      })
       .returning({ id: optionGroup.id });
     return row.id;
   };
@@ -205,6 +212,43 @@ export async function wishlistRows(t: TestApp, tag: number) {
   });
   expect(held.statusCode).toBe(303);
   return { needId, pickId, boughtId, capsuleId, garmentId };
+}
+
+/**
+ * A styling session of `ownerId`'s holding a need (#1359), as a move takes
+ * it: `waiting`, the need open (Set aside takes it); `idle`, the owner
+ * set it aside on its own (Done takes it); `set-aside`, the session set
+ * aside with its need (Undo takes it).
+ */
+export async function sessionRows(
+  t: TestApp,
+  ownerId: number,
+  given: 'waiting' | 'idle' | 'set-aside',
+) {
+  const sessionId = await openSession(t.db, ownerId);
+  const [{ id: needId }] = await t.db
+    .insert(optionGroup)
+    .values({ ownerId, name: `Session need ${sessionId}`, sessionId })
+    .returning({ id: optionGroup.id });
+  if (given === 'idle') {
+    const decided = await decide(t.db, ownerId, {
+      kind: 'dismiss-group',
+      groupId: needId,
+      reason: 'not_now',
+      note: null,
+    });
+    expect(decided.ok).toBe(true);
+  }
+  if (given === 'set-aside') {
+    const moved = await transitionSession(
+      t.db,
+      ownerId,
+      sessionId,
+      'set-aside',
+    );
+    expect(moved.ok).toBe(true);
+  }
+  return { sessionId, needId };
 }
 
 /** Two loose garments, avoided together, and an outfit planned today with a selfie. */

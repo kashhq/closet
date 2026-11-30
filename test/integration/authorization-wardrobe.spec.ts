@@ -97,6 +97,44 @@ describeMatrix('wardrobe', ROUTES, (m) => {
     expect(closet.statusCode).toBe(404);
   });
 
+  // The styling sessions' API reads (#1359; their page is PR B2's): a VIEW
+  // or MANAGE grantee reads the owner's with ?ownerId= (the agent's text,
+  // as its notes), with no unlocks; without it the id is not in their
+  // wardrobe; a stranger never sees one. Their moves are matrix cases.
+  it('the styling sessions are read by whoever reads the wishlist', async () => {
+    const { sessionId } = m.shared;
+    const q = `?ownerId=${m.actors.owner.id}`;
+    const read = (actor: keyof typeof m.actors, url: string) =>
+      m.t.api(m.actors[actor].token, { method: 'GET', url });
+    const one = `/api/v1/styling-sessions/${sessionId}`;
+    const ids = async (actor: keyof typeof m.actors) => {
+      const listed = await read(actor, `/api/v1/styling-sessions${q}`);
+      expect(listed.statusCode, actor).toBe(200);
+      return listed
+        .json<{ sessions: { id: number }[] }>()
+        .sessions.map((s) => s.id);
+    };
+    const owners = await ids('owner');
+    expect(owners.length).toBeGreaterThan(0);
+    for (const actor of ['owner', 'manager', 'viewer'] as const) {
+      // The owner's own sessions, the same page whoever reads them.
+      expect(await ids(actor), actor).toEqual(owners);
+      const detail = await read(actor, `${one}${q}`);
+      expect(detail.statusCode, actor).toBe(200);
+      const [option] = detail.json<{
+        needs: { needs: { options: { unlocks?: unknown }[] }[] };
+      }>().needs.needs[0].options;
+      expect(option.unlocks !== undefined, actor).toBe(actor === 'owner');
+    }
+    for (const actor of ['manager', 'viewer', 'stranger'] as const) {
+      expect((await read(actor, one)).statusCode, actor).toBe(404);
+    }
+    expect((await read('stranger', `${one}${q}`)).statusCode).toBe(404);
+    expect(
+      (await read('stranger', `/api/v1/styling-sessions${q}`)).statusCode,
+    ).toBe(404);
+  });
+
   // The wear's undo (#193a) is wearGarment behind the same guard as its
   // PUT, so it answers as the PUT's matrix cases do; its own case needs a
   // wear to undo, which the shared fixture must not have

@@ -35,6 +35,7 @@ import {
   HX_FRAGMENT,
 } from './pages';
 import { interleave } from './interleave';
+import { openSession } from './styling-session';
 
 /**
  * Today (#15), the home screen at GET /: a row per occasion planned today,
@@ -290,7 +291,12 @@ describe('Today', () => {
       for (const name of ['White leather sneakers', 'Navy blazer']) {
         const [need] = await t.db
           .insert(optionGroup)
-          .values({ ownerId: t.owner.id, name, suggestedByTokenId: tokenId })
+          .values({
+            ownerId: t.owner.id,
+            name,
+            suggestedByTokenId: tokenId,
+            sessionId: await openSession(t.db, t.owner.id),
+          })
           .returning({ id: optionGroup.id });
         const [garmentRow] = await asFixture(t.db, (tx) =>
           tx
@@ -316,9 +322,11 @@ describe('Today', () => {
         picks.push(garmentRow.id);
       }
       // A need with no option yet has nothing to choose.
-      await t.db
-        .insert(optionGroup)
-        .values({ ownerId: t.owner.id, name: 'Rain jacket' });
+      await t.db.insert(optionGroup).values({
+        ownerId: t.owner.id,
+        name: 'Rain jacket',
+        sessionId: await openSession(t.db, t.owner.id),
+      });
 
       const record = await recordQueries(() => get('/'));
       expect(record.statements).toBe(3);

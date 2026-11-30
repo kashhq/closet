@@ -5,7 +5,10 @@ import { OCCASIONS } from '../../wardrobe/occasions';
 import { OUTFIT_ORIGINS } from '../../wardrobe/outfit-origin';
 import { categoryRole, GARMENT_ROLES } from '../../wardrobe/properties';
 import { GARMENT_STATUSES } from '../../wardrobe/status';
-import { OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
+import {
+  OUTFIT_DISMISS_REASONS,
+  OUTFIT_SET_ASIDE_REASONS,
+} from '../../wardrobe/suggestions';
 import { asResource, literals, Nullable, withoutNulls } from '../api/resource';
 import type { ScheduleOutcome } from '../calendar/queries';
 import { HttpError } from '../errors';
@@ -73,7 +76,7 @@ const OutfitProposalResource = Type.Object(
     reaction: literals(LOOK_REACTIONS),
     note: Type.Optional(Type.String()),
     ownerNote: Type.Optional(Type.String()),
-    dismissedReason: Type.Optional(literals(OUTFIT_DISMISS_REASONS)),
+    dismissedReason: Type.Optional(literals(OUTFIT_SET_ASIDE_REASONS)),
     sessionId: Type.Optional(SessionIdField),
     /** The agent's name, on GET /outfits/{id} only, while its token exists. */
     agent: Type.Optional(Type.String()),
@@ -254,7 +257,7 @@ export const SyncedOutfit = Type.Object(
           reaction: literals(LOOK_REACTIONS),
           note: Type.Optional(Type.String()),
           ownerNote: Type.Optional(Type.String()),
-          dismissedReason: Type.Optional(literals(OUTFIT_DISMISS_REASONS)),
+          dismissedReason: Type.Optional(literals(OUTFIT_SET_ASIDE_REASONS)),
           sessionId: Type.Optional(SessionIdField),
         },
         {

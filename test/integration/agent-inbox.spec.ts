@@ -19,6 +19,7 @@ import {
   userIdOf,
 } from './harness';
 import { createAccessToken } from './mcp';
+import { openSession } from './styling-session';
 
 /**
  * The agent phase 1B (#333; docs/plans/2026-10-05-muse-suggestions.md, section
@@ -41,7 +42,12 @@ describe('the agent inbox', () => {
   async function need(name: string, budget: string | null = '100') {
     const [row] = await t.db
       .insert(optionGroup)
-      .values({ ownerId, name, budget })
+      .values({
+        ownerId,
+        name,
+        budget,
+        sessionId: await openSession(t.db, ownerId),
+      })
       .returning({ id: optionGroup.id });
     return row.id;
   }
@@ -334,7 +340,11 @@ describe('the agent inbox', () => {
       const asideOwner = await userIdOf(t, 'aside-only@example.com');
       const [row] = await t.db
         .insert(optionGroup)
-        .values({ ownerId: asideOwner, name: 'A trench coat' })
+        .values({
+          ownerId: asideOwner,
+          name: 'A trench coat',
+          sessionId: await openSession(t.db, asideOwner),
+        })
         .returning({ id: optionGroup.id });
       expect(
         (

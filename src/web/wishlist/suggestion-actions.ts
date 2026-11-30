@@ -87,12 +87,20 @@ export async function requireNeed(
 
 /**
  * A decision the owner makes on a page; "Bought it" settles its need
- * itself (purchase.ts), and a withdrawal is the agent's
- * (withdrawSuggestion).
+ * itself (purchase.ts), a withdrawal is the agent's (withdrawSuggestion),
+ * and a need's Set aside with its session and its Undo are the session's
+ * (decideSession).
  */
 export type OwnerDecision = Exclude<
   SuggestionDecision,
-  { kind: 'bought' | 'withdraw-pick' | 'withdraw-group' }
+  {
+    kind:
+      | 'bought'
+      | 'withdraw-pick'
+      | 'withdraw-group'
+      | 'set-aside-group'
+      | 'undo-set-aside-group';
+  }
 >;
 
 /** What a decision names: a pick (a garment) or a need. */

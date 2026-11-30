@@ -23,6 +23,7 @@ import type { SuggestionDecision } from '../../src/wardrobe/suggestions';
 import { transitionRequest } from '../../src/web/requests/request-actions';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { transitionSession } from '../../src/web/wishlist/session-transitions';
 import { addOutfitRule, saveStyleProfile } from '../../src/web/style/queries';
 import {
   EMPTY_STYLE_PROFILE,
@@ -64,6 +65,7 @@ import { planEntry, takeSelfie } from './selfies';
 import { startJmapStub } from '../support/jmap-stub';
 import { ownerLinkChecker } from './owner-links';
 import { startWeatherStub } from '../support/weather-stub';
+import { openSession } from './styling-session';
 
 /**
  * The object-level authorization matrix, split by route group into
@@ -152,6 +154,14 @@ export interface Fixture {
   setAsidePickId: number;
   asideNeedId: number;
   boughtPickId: number;
+  /**
+   * Styling sessions (#1359): the need's (open, so Set aside takes it), the
+   * need set aside's (nothing waits: Done takes it), and one set aside
+   * whole (Undo takes it).
+   */
+  sessionId: number;
+  idleSessionId: number;
+  asideSessionId: number;
   /** An archived garment (Restore). */
   archivedId: number;
   archivedName: string;
@@ -384,6 +394,8 @@ const TABLES = [
   'generator_avoid',
   // "Ask your agent" (#681 B1).
   'agent_request',
+  // A styling session's moves (#1359): Done writes the session alone.
+  'styling_session',
 ];
 
 /** The page, or the route's /api/v1 twin (Route.api) with a device token. */
@@ -552,9 +564,14 @@ export function describeMatrix(
       const need = async (name: string) => {
         const [row] = await t.db
           .insert(optionGroup)
-          .values({ ownerId, name, budget: '100' })
-          .returning({ id: optionGroup.id });
-        return row.id;
+          .values({
+            ownerId,
+            name,
+            budget: '100',
+            sessionId: await openSession(t.db, ownerId),
+          })
+          .returning({ id: optionGroup.id, sessionId: optionGroup.sessionId });
+        return row;
       };
       const pick = async (name: string, groupId: number) => {
         const id = await createWishlistItem(t, { name, price: '90', cookie });
@@ -572,7 +589,7 @@ export function describeMatrix(
         if (!outcome.ok) throw new Error(`${decision.kind}: ${outcome.reason}`);
       };
       const needName = `Need ${tag}`;
-      const needId = await need(needName);
+      const { id: needId, sessionId } = await need(needName);
       const needPickId = await pick(`Pick ${tag}`, needId);
       const setAsidePickId = await pick(`Aside ${tag}`, needId);
       await decided({
@@ -581,7 +598,9 @@ export function describeMatrix(
         reason: 'too_pricey',
         note: null,
       });
-      const asideNeedId = await need(`Aside need ${tag}`);
+      const { id: asideNeedId, sessionId: idleSessionId } = await need(
+        `Aside need ${tag}`,
+      );
       await decided({
         kind: 'dismiss-group',
         groupId: asideNeedId,
@@ -590,8 +609,16 @@ export function describeMatrix(
       });
       const boughtPickId = await pick(
         `Bought ${tag}`,
-        await need(`Bought need ${tag}`),
+        (await need(`Bought need ${tag}`)).id,
       );
+      const { sessionId: asideSessionId } = await need(`Set aside ${tag}`);
+      const setAside = await transitionSession(
+        t.db,
+        ownerId,
+        asideSessionId,
+        'set-aside',
+      );
+      if (!setAside.ok) throw new Error(`Set aside ${tag}: ${setAside.reason}`);
       const bought = await setGarmentStatus(t.db, boughtPickId, ownerId, {
         event: 'buy',
         acquiredOn: null,
@@ -606,6 +633,9 @@ export function describeMatrix(
         setAsidePickId,
         asideNeedId,
         boughtPickId,
+        sessionId,
+        idleSessionId,
+        asideSessionId,
       };
     };
 

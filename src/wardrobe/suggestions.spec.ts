@@ -330,6 +330,92 @@ describe('decideSuggestion', () => {
     expect(
       decideSuggestion(bought, owned, { kind: 'returned', garmentId: 2 }),
     ).toEqual({ ok: false, refusal: 'not-allowed' });
+    // The agent reused the need's name since the purchase freed it: the
+    // return is recorded, the need stays settled (no two open needs of one
+    // name, #1367).
+    expect(
+      decideSuggestion(
+        bought,
+        owned,
+        { kind: 'returned', garmentId: 1 },
+        { nameTaken: true, repeated: new Set() },
+      ),
+    ).toEqual({
+      ok: true,
+      group: undefined,
+      dismiss: [{ garmentId: 1, reason: 'returned', note: null }],
+      restore: [],
+    });
+  });
+
+  it('a session’s Set aside dismisses an open need alone, and only its session’s Undo brings it back', () => {
+    const reopened = {
+      status: 'open',
+      resolvedGarmentId: null,
+      decided: false,
+      dismissedReason: null,
+    };
+    expect(
+      decideSuggestion(open, picks, { kind: 'set-aside-group', groupId: 7 }),
+    ).toEqual({
+      ok: true,
+      group: {
+        status: 'dismissed',
+        resolvedGarmentId: null,
+        decided: true,
+        dismissedReason: 'session_set_aside',
+      },
+      // Its picks are not written: hidden with the need.
+      dismiss: [],
+      restore: [],
+    });
+    const setAside: GroupState = {
+      status: 'dismissed',
+      resolvedGarmentId: null,
+      decidedAt: AT,
+      dismissedReason: 'session_set_aside',
+    };
+    expect(
+      decideSuggestion(setAside, picks, {
+        kind: 'set-aside-group',
+        groupId: 7,
+      }),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
+    const undo = { kind: 'undo-set-aside-group', groupId: 7 } as const;
+    expect(decideSuggestion(setAside, picks, undo)).toEqual({
+      ok: true,
+      group: reopened,
+      dismiss: [],
+      restore: [],
+    });
+    // The need's own Undo refuses it: it comes back with its session.
+    expect(
+      decideSuggestion(setAside, picks, { kind: 'undo-group', groupId: 7 }),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
+    // The session's Undo takes only a need it set aside.
+    expect(
+      decideSuggestion(
+        { ...setAside, dismissedReason: 'not_now' },
+        picks,
+        undo,
+      ),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
+    // Its name and its open picks' links were freed: either taken since clashes.
+    const clashes = (nameTaken: boolean, repeated: number[]) => ({
+      nameTaken,
+      repeated: new Set(repeated),
+    });
+    expect(decideSuggestion(setAside, picks, undo, clashes(true, []))).toEqual({
+      ok: false,
+      refusal: 'name-taken',
+    });
+    expect(
+      decideSuggestion(setAside, picks, undo, clashes(false, [2])),
+    ).toEqual({ ok: false, refusal: 'product-repeated' });
+    // Pick 3 was the owner's own set-aside, never shown again: no clash.
+    expect(
+      decideSuggestion(setAside, picks, undo, clashes(false, [3])).ok,
+    ).toBe(true);
   });
 
   it('a group whose resolving garment was deleted can still be undone', () => {

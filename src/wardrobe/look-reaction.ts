@@ -3,10 +3,12 @@
  * (#335; first the plans' looks, #290): an outfit the agent proposed,
  * owned garments and its suggestions together. Stored as outfit.reaction
  * (a check constraint lists LOOK_REACTIONS), null on an outfit of the
- * owner's own, written `proposed` by the outfit writer's proposal and
- * changed afterwards only by reactToOutfit (src/web/outfits/reactions.ts),
- * which holds the owner lock, asks lookReactionTransition and writes what
- * it answers. Pure.
+ * owner's own, written `proposed` by the outfit writer's proposal (a new
+ * one, or one its styling session's Set aside declined, proposed again:
+ * reproposeSetAside, #1359) and changed afterwards only by reactToOutfits
+ * (src/web/outfits/reactions.ts; a session's moves fold it), which holds
+ * the owner lock, asks lookReactionTransition and writes what it answers.
+ * Pure.
  *
  *   event        from                       to         owner's note
  *   love         proposed, revise           loved      cleared

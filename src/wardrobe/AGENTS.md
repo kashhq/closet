@@ -56,7 +56,7 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        kinds. See Wardrobe, care-and-repairs.md
                        suggestions.ts: the agent's suggestions and option groups
                        (decideSuggestion, pure; the dismissal reasons, budgetFit);
-                       styling-sessions.ts: the sessions' states and limits. See
+                       styling-sessions.ts: the sessions' machine and limits. See
                        Wishlist, suggestions.md
 ```
 
