@@ -324,6 +324,12 @@ export interface SuggestionContext {
   dismissedNote: string | null;
   /** The agent that withdrew it (withdrawnBySql); null unless withdrawn. */
   withdrawnBy: AgentLabel | null;
+  /**
+   * Withdrawn with its need, at the need's decided_at (the instant
+   * decide's undo-group restores by): it comes back with the need's Undo,
+   * not one withdrawn on its own before.
+   */
+  withdrawnWithNeed: boolean;
   /** Its need, with the need's picks on the wishlist; null outside one. */
   need: Need | null;
 }
@@ -347,6 +353,14 @@ export function suggestionContextSql(
       'dismissedReason', ${garment.dismissedReason},
       'dismissedNote', ${garment.dismissedNote},
       'withdrawnBy', ${withdrawnBySql(garment, viewer)},
+      'withdrawnWithNeed', (${garment.dismissedReason} = 'withdrawn' and exists (
+        select from ${optionGroup}
+        where ${and(
+          eq(optionGroup.id, garment.suggestionGroupId),
+          eq(optionGroup.dismissedReason, 'withdrawn'),
+          eq(optionGroup.decidedAt, garment.dismissedAt),
+        )}
+      )) is true,
       'need', ${groupId === null ? sql`null` : sql`(${needsSql(ownerId, eq(optionGroup.id, groupId), viewer, role)})->0`}
     )
     from ${garment}

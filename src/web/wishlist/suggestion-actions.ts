@@ -2,10 +2,11 @@ import type { Queryable } from '../../db/client';
 import {
   MAX_OPTIONS_PER_GROUP,
   type SuggestionDecision,
+  type UndoClash,
 } from '../../wardrobe/suggestions';
 import { HttpError } from '../errors';
 import { type ActionDeps, logOp } from '../op-log';
-import { t } from '../i18n';
+import { t, type Translated } from '../i18n';
 import type { WebOptions } from '../plugin';
 import { NotFound, type Resource } from '../refusals';
 import {
@@ -101,10 +102,23 @@ function subjectOf(decision: OwnerDecision | AgentWithdrawal): {
     : { resource: 'need', label: `need ${decision.groupId}` };
 }
 
+/** Why an Undo would repeat what stands now, as the owner reads it. */
+function undoClashText(reason: UndoClash): Translated {
+  switch (reason) {
+    case 'name-taken':
+      return t('agent.undo.NAME_TAKEN');
+    case 'product-repeated':
+      return t('agent.undo.PRODUCT_REPEATED');
+    case 'need-full':
+      return t('agent.undo.NEED_FULL', { max: MAX_OPTIONS_PER_GROUP });
+  }
+}
+
 /**
  * decide() for the owner of the wardrobe `ownerId` names (a grantee is a
  * 403, an unseen wardrobe or another's pick or need the 404 of what the
- * decision names), else a 409 for a page gone stale or a double tap.
+ * decision names), else a 409: an Undo that would repeat what the agent
+ * has since (undoClashText), or a page gone stale or a double tap.
  * Answers what it set aside and restored.
  */
 export async function makeDecision(
@@ -133,7 +147,13 @@ export async function makeDecision(
     if (outcome.reason === 'not-found') {
       throw new NotFound(subject.resource, { logDetail });
     }
-    throw new HttpError(409, t('agent.STALE'), { logDetail });
+    throw new HttpError(
+      409,
+      outcome.reason === 'not-allowed'
+        ? t('agent.STALE')
+        : undoClashText(outcome.reason),
+      { logDetail },
+    );
   }
   logOp(logger, actor, 'suggestion.decided', {
     decision: decision.kind,

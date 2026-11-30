@@ -565,6 +565,58 @@ describe('decideSuggestion', () => {
       }),
     ).toEqual({ ok: false, refusal: 'not-allowed' });
   });
+
+  it('refuses an Undo that would repeat what the agent has since: the need’s name, a pick’s link, a full need', () => {
+    const withdrawn: GroupState = {
+      status: 'dismissed',
+      resolvedGarmentId: null,
+      decidedAt: AT,
+      dismissedReason: 'withdrawn',
+    };
+    const rows = [
+      pick(1, { dismissedAt: AT, dismissedReason: 'withdrawn' }),
+      pick(2, { dismissedAt: EARLIER, dismissedReason: 'colour' }),
+    ];
+    const undoNeed = { kind: 'undo-group', groupId: 7 } as const;
+    const clashes = (nameTaken: boolean, repeated: number[]) => ({
+      nameTaken,
+      repeated: new Set(repeated),
+    });
+    expect(
+      decideSuggestion(withdrawn, rows, undoNeed, clashes(true, [])),
+    ).toEqual({ ok: false, refusal: 'name-taken' });
+    expect(
+      decideSuggestion(withdrawn, rows, undoNeed, clashes(false, [1])),
+    ).toEqual({ ok: false, refusal: 'product-repeated' });
+    // Only what the Undo restores counts, and only a withdrawal's.
+    expect(
+      decideSuggestion(withdrawn, rows, undoNeed, clashes(false, [2])).ok,
+    ).toBe(true);
+    const ownDismissal = { ...withdrawn, dismissedReason: 'not_now' } as const;
+    expect(
+      decideSuggestion(ownDismissal, rows, undoNeed, clashes(true, [1])).ok,
+    ).toBe(true);
+
+    const undoPick = (id: number) =>
+      ({ kind: 'undo-pick', garmentId: id }) as const;
+    expect(
+      decideSuggestion(open, rows, undoPick(1), clashes(false, [1])),
+    ).toEqual({ ok: false, refusal: 'product-repeated' });
+    expect(
+      decideSuggestion(open, rows, undoPick(2), clashes(false, [2])).ok,
+    ).toBe(true);
+    // A need the agent filled since takes no more, whoever set the pick aside.
+    const full = [...rows, ...[3, 4, 5, 6, 7].map((id) => pick(id))];
+    for (const id of [1, 2]) {
+      expect(decideSuggestion(open, full, undoPick(id))).toEqual({
+        ok: false,
+        refusal: 'need-full',
+      });
+    }
+    expect(decideSuggestion(open, full.slice(0, -1), undoPick(2)).ok).toBe(
+      true,
+    );
+  });
 });
 
 describe('productUrlKey', () => {

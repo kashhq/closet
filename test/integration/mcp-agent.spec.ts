@@ -964,8 +964,18 @@ describe('MCP: the agent’s tools', () => {
         [turnedDown, 'colour'],
       ]);
 
-      // No "never again": the name may come round.
-      expect(await robinNeed('a linen SHIRT')).toBeGreaterThan(groupId);
+      // No "never again": the name may come round, and while it stands
+      // the owner's Undo is refused rather than make two needs of one name.
+      const again = await robinNeed('a linen SHIRT');
+      expect(again).toBeGreaterThan(groupId);
+      const refused = await robinPost(
+        `/wardrobe/wishlist/needs/${groupId}/undo`,
+      );
+      expect(refused.statusCode).toBe(409);
+      expect(refused.body).toContain('another need with this name');
+      expect((await groupRow(groupId)).dismissedReason).toBe('withdrawn');
+      expect((await garmentRow(t, open))?.dismissedReason).toBe('withdrawn');
+      await tool(t, drafter, 'withdraw_suggestion', { needId: again });
 
       // The owner's Undo restores the need and what was withdrawn with it.
       expect(
@@ -1030,6 +1040,93 @@ describe('MCP: the agent’s tools', () => {
       expect(own.body).toContain('Withdrawn by Drafter');
       expect((await robinPost(`/wardrobe/${lone}/undo`)).statusCode).toBe(303);
       expect((await garmentRow(t, lone))?.dismissedReason).toBeNull();
+    });
+
+    it('refuses the owner’s Undo of a withdrawal that would repeat the agent’s since: the same link, a full need', async () => {
+      const undo = (path: string) => robinPost(`${path}/undo`);
+      const expectRefused = async (path: string, says: string) => {
+        const res = await undo(path);
+        expect(res.statusCode, path).toBe(409);
+        expect(res.body).toContain(says);
+      };
+
+      // A pick withdrawn, its link suggested again in the same need.
+      const coats = await robinNeed('A wool coat');
+      const link = sites.url('/products/wool-coat?utm_source=agent');
+      const coat = await robinPick(coats, 'Wool coat', link);
+      await tool(t, drafter, 'withdraw_suggestion', { garmentId: coat });
+      expect((await suggestionRoom(t.db, robin, coats, link)).same).toBe(
+        undefined,
+      );
+      const resuggested = await robinPick(
+        coats,
+        'Wool coat',
+        sites.url('/products/wool-coat'),
+      );
+      await expectRefused(`/wardrobe/${coat}`, 'among your suggestions again');
+      expect((await garmentRow(t, coat))?.dismissedReason).toBe('withdrawn');
+
+      // A need withdrawn, its pick's link suggested again under another need.
+      const scarves = await robinNeed('A wool scarf');
+      const scarfLink = sites.url('/products/wool-scarf');
+      const scarf = await robinPick(scarves, 'Wool scarf', scarfLink);
+      await tool(t, drafter, 'withdraw_suggestion', { needId: scarves });
+      await robinPick(await robinNeed('A winter scarf'), 'Scarf', scarfLink);
+      await expectRefused(
+        `/wardrobe/wishlist/needs/${scarves}`,
+        'among your suggestions again',
+      );
+      expect((await groupRow(scarves)).dismissedReason).toBe('withdrawn');
+      expect((await garmentRow(t, scarf))?.dismissedReason).toBe('withdrawn');
+
+      // A need filled since: a withdrawn pick, and the owner's own set-aside.
+      const fill = async (groupId: number, from: number) => {
+        for (let i = from; i < MAX_OPTIONS_PER_GROUP; i++) {
+          await robinPick(groupId, `Coat ${i}`);
+        }
+      };
+      await fill(coats, 1);
+      await tool(t, drafter, 'withdraw_suggestion', {
+        garmentId: resuggested,
+      });
+      await robinPick(coats, 'Coat 5');
+      await expectRefused(`/wardrobe/${resuggested}`, 'options already');
+      const [ownAside] = await t.db
+        .select({ id: garment.id })
+        .from(garment)
+        .where(and(eq(garment.ownerId, robin), eq(garment.name, 'Coat 5')));
+      expect(
+        (
+          await robinPost(`/wardrobe/${ownAside.id}/dismiss`, {
+            reason: 'style',
+          })
+        ).statusCode,
+      ).toBe(303);
+      await robinPick(coats, 'Coat 6');
+      await expectRefused(`/wardrobe/${ownAside.id}`, 'options already');
+      expect((await garmentRow(t, ownAside.id))?.dismissedReason).toBe('style');
+    });
+
+    it('offers the need’s Undo on a pick’s page only for a pick withdrawn with its need', async () => {
+      const groupId = await robinNeed('A leather belt');
+      const alone = await robinPick(groupId, 'Brown belt');
+      const withNeed = await robinPick(groupId, 'Black belt');
+      await tool(t, drafter, 'withdraw_suggestion', { garmentId: alone });
+      await tool(t, drafter, 'withdraw_suggestion', { needId: groupId });
+      const page = async (id: number) =>
+        (
+          await t.inject({
+            method: 'GET',
+            url: `/wardrobe/${id}`,
+            headers: { cookie: robinCookie },
+          })
+        ).body;
+      const needUndo = `/wardrobe/wishlist/needs/${groupId}/undo`;
+      const [own, joint] = await Promise.all([page(alone), page(withNeed)]);
+      expect(own).toContain('data-suggestion-state="set-aside"');
+      expect(own).not.toContain(needUndo);
+      expect(joint).toContain('data-suggestion-state="need-set-aside"');
+      expect(joint).toContain(needUndo);
     });
 
     it('refuses what the owner decided (409) and what is not theirs or no suggestion (404)', async () => {

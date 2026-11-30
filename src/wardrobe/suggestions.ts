@@ -24,7 +24,7 @@ import { toCents } from './money';
  *                                                    the siblings it set aside
  *   undo-pick     a pick dismissed (by the owner,    the pick open again
  *                 chose_another or withdrawn), its
- *                 group open (or none)
+ *                 group open with room (or none)
  *   dismiss-group an open group                      group dismissed (reason, note)
  *   undo-group    a dismissed group, or one resolved group open; a choice's
  *                 by a pick still on the wishlist    chose_another siblings, or a
@@ -49,6 +49,11 @@ import { toCents } from './money';
  * withdrawn group also restores the picks withdrawn with it. A withdrawal
  * is the agent's, so it is no feedback and no "never again": the readers of
  * the owner's word (feedback.ts, the never-again checks) skip `withdrawn`.
+ * So the agent may reuse a withdrawn need's name or link, and fill a need
+ * a pick left: an Undo is refused when it would repeat what stands now
+ * (UndoClash): a withdrawn need whose name another need holds (the name
+ * guard), a withdrawn pick whose link another suggestion holds (the
+ * product rule), or any pick into a need already full.
  *
  * Refused on purpose: a purchase is never undone (Returned is its undo),
  * and a pick is restored only into an open group (undo the group's
@@ -232,10 +237,36 @@ interface Dismissal {
   withdrawnBy?: number;
 }
 
+/**
+ * What the rest of the wardrobe holds that an Undo would repeat, read by
+ * the writer for an undo alone (NO_CLASHES otherwise).
+ */
+export interface UndoClashes {
+  /** Another need of the group's name stops it coming back (the name guard). */
+  nameTaken: boolean;
+  /** Picks whose link another suggestion or set-aside garment has now (the product rule). */
+  repeated: ReadonlySet<number>;
+}
+
+export const NO_CLASHES: UndoClashes = {
+  nameTaken: false,
+  repeated: new Set(),
+};
+
+/**
+ * Why an Undo is refused though its subject is where it applies: a 409
+ * that says so, not a stale page.
+ */
+export type UndoClash = 'name-taken' | 'product-repeated' | 'need-full';
+
 /** The garment is not one of the group's (or has no group to decide). */
 const NOT_IN_GROUP = { ok: false, refusal: 'not-in-group' } as const;
 /** The group or pick is not where the decision applies (a stale page, a double tap): a 409. */
 const NOT_ALLOWED = { ok: false, refusal: 'not-allowed' } as const;
+
+function clash(refusal: UndoClash) {
+  return { ok: false, refusal } as const;
+}
 
 export type DecisionOutcome =
   | {
@@ -247,7 +278,8 @@ export type DecisionOutcome =
       restore: number[];
     }
   | typeof NOT_IN_GROUP
-  | typeof NOT_ALLOWED;
+  | typeof NOT_ALLOWED
+  | ReturnType<typeof clash>;
 
 const REOPENED: GroupChange = {
   status: 'open',
@@ -288,16 +320,17 @@ function othersAside(picks: readonly PickState[], kept: number): Dismissal[] {
  * What `decision` changes, or why it is refused. `group` is undefined for
  * a suggestion outside any group (only its own dismissal applies);
  * `picks` are the group's garments (its picks and its resolving garment),
- * or the lone suggestion.
+ * or the lone suggestion. `clashes` matter to an undo alone.
  */
 export function decideSuggestion(
   group: GroupState | undefined,
   picks: readonly PickState[],
   decision: SuggestionDecision,
+  clashes: UndoClashes = NO_CLASHES,
 ): DecisionOutcome {
   switch (decision.kind) {
     case 'undo-group':
-      return undoGroup(group, picks);
+      return undoGroup(group, picks, clashes);
     case 'dismiss-group':
       return dismissGroup(group, decision);
     case 'bought':
@@ -306,7 +339,9 @@ export function decideSuggestion(
       return withdrawGroup(group, picks, decision.tokenId);
     default: {
       const pick = picks.find((p) => p.id === decision.garmentId);
-      return pick ? decideOnPick(group, picks, pick, decision) : NOT_IN_GROUP;
+      return pick
+        ? decideOnPick(group, picks, pick, decision, clashes)
+        : NOT_IN_GROUP;
     }
   }
 }
@@ -467,6 +502,7 @@ function decideOnPick(
         | 'withdraw-pick';
     }
   >,
+  clashes: UndoClashes,
 ): DecisionOutcome {
   switch (decision.kind) {
     case 'choose':
@@ -477,9 +513,7 @@ function decideOnPick(
     case 'dismiss-pick':
       return dismissPick(group, picks, pick, decision);
     case 'undo-pick':
-      return canRestore(group, pick)
-        ? { ok: true, group: undefined, dismiss: [], restore: [pick.id] }
-        : NOT_ALLOWED;
+      return undoPick(group, picks, pick, clashes);
     case 'returned':
       return returnedOf(group, pick);
     case 'withdraw-pick':
@@ -569,21 +603,49 @@ function canRestore(group: GroupState | undefined, pick: PickState): boolean {
   );
 }
 
+/**
+ * A set-aside pick back into its open need (or none). The agent may have
+ * suggested a withdrawn pick's link again since, and a pick set aside by
+ * either frees a place the agent may have filled.
+ */
+function undoPick(
+  group: GroupState | undefined,
+  picks: readonly PickState[],
+  pick: PickState,
+  clashes: UndoClashes,
+): DecisionOutcome {
+  if (!canRestore(group, pick)) return NOT_ALLOWED;
+  if (pick.dismissedReason === 'withdrawn' && clashes.repeated.has(pick.id)) {
+    return clash('product-repeated');
+  }
+  if (group && picks.filter(isOpen).length >= MAX_OPTIONS_PER_GROUP) {
+    return clash('need-full');
+  }
+  return { ok: true, group: undefined, dismiss: [], restore: [pick.id] };
+}
+
+/**
+ * A need's decision undone. Only a withdrawn need can clash: the name
+ * guard and the product rule held the owner's own decisions' names and
+ * links, while a withdrawal freed both. Its room cannot: nothing joins a
+ * dismissed need, and its picks were open together.
+ */
 function undoGroup(
   group: GroupState | undefined,
   picks: readonly PickState[],
+  clashes: UndoClashes,
 ): DecisionOutcome {
   if (!group) return NOT_IN_GROUP;
   if (group.status === 'dismissed') {
-    return {
-      ok: true,
-      group: REOPENED,
-      dismiss: [],
-      restore:
-        group.dismissedReason === 'withdrawn'
-          ? setAsideWith(group, picks, 'withdrawn')
-          : [],
-    };
+    if (group.dismissedReason !== 'withdrawn') {
+      return { ok: true, group: REOPENED, dismiss: [], restore: [] };
+    }
+    if (clashes.nameTaken) return clash('name-taken');
+    const restore = setAsideWith(group, picks, 'withdrawn');
+    if (restore.some((id) => clashes.repeated.has(id))) {
+      return clash('product-repeated');
+    }
+    return { ok: true, group: REOPENED, dismiss: [], restore };
   }
   if (group.status !== 'resolved') return NOT_ALLOWED;
   const resolver = picks.find((p) => p.id === group.resolvedGarmentId);

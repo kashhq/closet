@@ -1112,6 +1112,11 @@
     },
     "REVIEW": "Review",
     "STALE": "This changed since the page was drawn. Reload to see where it stands.",
+    "undo": {
+      "NAME_TAKEN": "Can’t undo: your agent has another need with this name now.",
+      "PRODUCT_REPEATED": "Can’t undo: this product is among your suggestions again.",
+      "NEED_FULL": "Can’t undo: this need has {max} options already. Set one aside first."
+    },
     "toast": {
       "choose": "Chosen: it’s in Ready to buy",
       "love": "Loved. Your agent learns from it.",

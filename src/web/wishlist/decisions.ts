@@ -19,8 +19,11 @@ import {
   type OptionGroupStatus,
   type PickState,
   MAX_OPTIONS_PER_GROUP,
+  NO_CLASHES,
   productUrlKey,
   type SuggestionDecision,
+  type UndoClash,
+  type UndoClashes,
 } from '../../wardrobe/suggestions';
 import type { GarmentStatus } from '../../wardrobe/status';
 import { ownerTransaction } from '../auth/queries';
@@ -64,7 +67,11 @@ export type DecideOutcome =
 const NOT_FOUND = { ok: false, reason: 'not-found' } as const;
 /** Not where the decision applies (a stale page, a double tap): a 409. */
 const NOT_ALLOWED = { ok: false, reason: 'not-allowed' } as const;
-type Refusal = typeof NOT_FOUND | typeof NOT_ALLOWED;
+type Refusal =
+  | typeof NOT_FOUND
+  | typeof NOT_ALLOWED
+  /** An Undo that would repeat what stands now (UndoClash): a 409 saying which. */
+  | { ok: false; reason: UndoClash };
 
 interface GroupRow {
   id: number;
@@ -79,6 +86,7 @@ interface PickRow {
   wanted: boolean;
   dismissedAt: string | null;
   dismissedReason: DismissReason | null;
+  sourceUrl: string | null;
 }
 
 /** The subject's group id, as SQL: named, or the group the garment is a pick of or resolved. */
@@ -96,21 +104,36 @@ function groupIdSql(ownerId: number, subject: DecisionSubject): SQL {
  * The group (null when there is none of the owner's) and the garments the
  * machine judges: its picks, the garment that resolved it, and the
  * subject garment when it is a suggestion of the owner's outside any group.
- * One statement.
+ * For an undo, also what it could repeat (UndoClashes): whether another
+ * need holds the group's name (the name guard, the group left out) and
+ * the products a link is matched against. One statement.
  */
 async function readSubject(
   tx: Queryable,
   ownerId: number,
   subject: DecisionSubject,
-  garmentId: number | undefined,
+  decision: SuggestionDecision,
 ): Promise<{
   group: GroupRow | null;
   picks: PickRow[];
   garmentStatus: GarmentStatus | null;
+  nameTaken: boolean | undefined;
+  products: SuggestedProduct[] | undefined;
 }> {
+  const garmentId = 'garmentId' in decision ? decision.garmentId : undefined;
   const id = groupIdSql(ownerId, subject);
   const resolvedOf = sql`(select ${optionGroup.resolvedGarmentId} from ${optionGroup} where ${optionGroup.id} = ${id})`;
+  const undo = decision.kind === 'undo-group' || decision.kind === 'undo-pick';
   return selectScalars(tx, {
+    nameTaken:
+      decision.kind === 'undo-group'
+        ? sql<boolean>`exists (${sameNameNeedSql(
+            ownerId,
+            sql`(select trim(${optionGroup.name}) from ${optionGroup} where ${optionGroup.id} = ${decision.groupId})`,
+            decision.groupId,
+          )})`
+        : undefined,
+    products: undo ? suggestedProductsSql(ownerId) : undefined,
     // The decision's garment, the owner's: a purchase must name one bought.
     garmentStatus: sql<GarmentStatus | null>`(
       select ${garment.status} from ${garment}
@@ -132,7 +155,8 @@ async function readSubject(
         'id', ${garment.id},
         'wanted', ${garment.status} = 'wishlist',
         'dismissedAt', ${garment.dismissedAt},
-        'dismissedReason', ${garment.dismissedReason}
+        'dismissedReason', ${garment.dismissedReason},
+        'sourceUrl', ${garment.sourceUrl}
       ) order by ${garment.id}), '[]')
       from ${garment}
       where ${eq(garment.ownerId, ownerId)} and (
@@ -154,6 +178,25 @@ function groupState(row: GroupRow): GroupState {
     resolvedGarmentId: row.resolvedGarmentId,
     dismissedReason: row.dismissedReason,
     decidedAt: row.decidedAt === null ? null : new Date(row.decidedAt),
+  };
+}
+
+/** What an undo would repeat (UndoClashes); none unless readSubject read it. */
+function clashesOf(read: Awaited<ReturnType<typeof readSubject>>): UndoClashes {
+  const { products } = read;
+  if (products === undefined) return NO_CLASHES;
+  // A pick never matches itself: set aside by the owner, it is one of the products.
+  const repeated = read.picks.filter(
+    (pick) =>
+      pick.sourceUrl !== null &&
+      sameProduct(
+        products.filter((p) => p.id !== pick.id),
+        pick.sourceUrl,
+      ) !== undefined,
+  );
+  return {
+    nameTaken: read.nameTaken ?? false,
+    repeated: new Set(repeated.map((pick) => pick.id)),
   };
 }
 
@@ -270,6 +313,20 @@ function refusalOf(
   return read.garmentStatus === null ? NOT_FOUND : NOT_ALLOWED;
 }
 
+/** The machine's refusal as decide answers it. */
+function machineRefusal(
+  refusal: Extract<DecisionOutcome, { ok: false }>['refusal'],
+): Refusal {
+  switch (refusal) {
+    case 'not-in-group':
+      return NOT_FOUND;
+    case 'not-allowed':
+      return NOT_ALLOWED;
+    default:
+      return { ok: false, reason: refusal };
+  }
+}
+
 /**
  * Decides `decision` for the owner, in their owner transaction (joined
  * when the caller holds it: "Bought it", buyWishlistItem).
@@ -285,19 +342,17 @@ export function decide(
   decision: SuggestionDecision,
 ): Promise<DecideOutcome> {
   const subject = subjectOf(decision);
-  const garmentId = 'garmentId' in decision ? decision.garmentId : undefined;
   return ownerTransaction(db, ownerId, 'decide', async (tx) => {
-    const read = await readSubject(tx, ownerId, subject, garmentId);
+    const read = await readSubject(tx, ownerId, subject, decision);
     const refusal = refusalOf(subject, decision, read);
     if (refusal) return refusal;
     const outcome = decideSuggestion(
       read.group ? groupState(read.group) : undefined,
       read.picks.map(pickState),
       decision,
+      clashesOf(read),
     );
-    if (!outcome.ok) {
-      return outcome.refusal === 'not-in-group' ? NOT_FOUND : NOT_ALLOWED;
-    }
+    if (!outcome.ok) return machineRefusal(outcome.refusal);
     if (decision.kind === 'returned') {
       const archived = await setGarmentStatus(tx, decision.garmentId, ownerId, {
         event: 'archive',
@@ -379,6 +434,8 @@ function sameProduct(
   url: string,
 ): SuggestedProduct | undefined {
   const key = productUrlKey(url);
+  // A link that is not a URL (a stored one the garment form took) matches nothing.
+  if (key === undefined) return undefined;
   const same = products.filter((p) => productUrlKey(p.sourceUrl) === key);
   return same.find((p) => p.dismissed) ?? same[0];
 }
@@ -564,12 +621,13 @@ interface SameNameRow {
  * the newest; a reworded need passes, and the owner's reasons are the
  * agent's to heed. A need settled by a purchase is history and may come
  * round again, and so may one the agent withdrew (#1358). `exceptId`
- * leaves out the need being renamed (updateOptionGroup). A CTE body of
- * id, status, dismissed_reason.
+ * leaves out the need being renamed (updateOptionGroup) or brought back
+ * (the owner's Undo of a withdrawal, readSubject; `name` its stored name
+ * as SQL, trimmed). A CTE body of id, status, dismissed_reason.
  */
 function sameNameNeedSql(
   ownerId: number,
-  name: string,
+  name: string | SQL,
   exceptId?: number,
 ): SQL {
   return sql`

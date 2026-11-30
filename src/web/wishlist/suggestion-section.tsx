@@ -29,11 +29,6 @@ const STATE = {
 } as const;
 type SuggestionState = (typeof STATE)[keyof typeof STATE];
 
-/** A pick withdrawn with its need (#1358): it comes back with the need's Undo. */
-function withdrawnWithNeed(suggestion: SuggestionContext): boolean {
-  return Boolean(suggestion.withdrawnBy && suggestion.need?.withdrawnBy);
-}
-
 function stateOf(
   garment: GarmentDetail,
   suggestion: SuggestionContext,
@@ -45,7 +40,8 @@ function stateOf(
       : STATE.bought;
   }
   if (garment.dismissedAt !== null) {
-    return withdrawnWithNeed(suggestion) ? STATE.needSetAside : STATE.setAside;
+    // Withdrawn with its need, it comes back with the need's Undo (#1358).
+    return suggestion.withdrawnWithNeed ? STATE.needSetAside : STATE.setAside;
   }
   if (need?.status === 'dismissed') return STATE.needSetAside;
   if (need?.status === 'resolved' && need.resolvedGarmentId === garment.id) {
