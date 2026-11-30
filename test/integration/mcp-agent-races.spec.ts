@@ -4,6 +4,7 @@ import {
   garment,
   pendingPhoto,
   personalAccessToken,
+  stylingSession,
 } from '../../src/db/schema';
 import { MAX_OPTIONS_PER_GROUP } from '../../src/wardrobe/suggestions';
 import { markSuggestion } from '../../src/web/wishlist/decisions';
@@ -16,13 +17,14 @@ import {
   productShot,
   startLinkSites,
 } from './link-sites';
-import { callTool, createAccessToken, tool } from './mcp';
+import { callTool, createAccessToken, startSession, tool } from './mcp';
 
 /**
  * suggest_garment judged again as it writes (#337): its refusals before
  * the fetch (mcp-agent.spec.ts) are read ahead, so a need set aside or
  * filled during the fetch, a link set aside by the owner whoever added
- * it, or the same link marked by a call alongside is refused under the
+ * it, the need's session set aside, or the same link marked by a call
+ * alongside is refused under the
  * owner lock (markSuggestedProduct), leaving no garment and no pending
  * photo. A spec of its own: the link imports' budget is 10 a minute per
  * user.
@@ -31,6 +33,8 @@ describe('suggest_garment, judged again as it writes', () => {
   let t: TestApp;
   let sites: LinkSites;
   let token: string;
+  /** The styling session every suggestion write names (#1359). */
+  let session: number;
   let tokenId: number;
   let products = 0;
 
@@ -60,12 +64,18 @@ describe('suggest_garment, judged again as it writes', () => {
   }
 
   const need = async (name: string) =>
-    (await tool<{ id: number }>(t, token, 'create_option_group', { name })).id;
+    (
+      await tool<{ id: number }>(t, token, 'create_option_group', {
+        sessionId: session,
+        name,
+      })
+    ).id;
 
   beforeAll(async () => {
     sites = await startLinkSites();
     t = await createTestApp({}, { outboundFetch: sites.outboundFetch });
     token = await createAccessToken(t, { name: 'Stylist' });
+    session = await startSession(t, token);
     const [row] = await t.db
       .select({ id: personalAccessToken.id })
       .from(personalAccessToken)
@@ -93,6 +103,7 @@ describe('suggest_garment, judged again as it writes', () => {
         .where(eq(garment.id, own)),
     );
     const refused = await callTool(t, token, 'suggest_garment', {
+      sessionId: session,
       url,
       groupId,
     });
@@ -134,6 +145,7 @@ describe('suggest_garment, judged again as it writes', () => {
       const groupId = await need(`A raincoat, ${what}`);
       const url = await product('Raincoat', '99.00', () => meanwhile(groupId));
       const refused = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url,
         groupId,
         category: 'outerwear',
@@ -160,11 +172,13 @@ describe('suggest_garment, judged again as it writes', () => {
     const url = await product('Peacoat', '180.00');
     const answers = await Promise.all([
       callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url,
         groupId,
         category: 'outerwear',
       }),
       callTool(t, token, 'suggest_garment', {
+        sessionId: session,
         url: `${url}?utm_source=x`,
         groupId,
         category: 'outerwear',
@@ -176,5 +190,47 @@ describe('suggest_garment, judged again as it writes', () => {
       .from(garment)
       .where(eq(garment.suggestionGroupId, groupId));
     expect(rows).toHaveLength(1);
+  });
+
+  it('leaves no garment and no photo when the need’s session is set aside during the fetch (#1359)', async () => {
+    const aside = await startSession(t, token, 'Set aside meanwhile');
+    const groupId = (
+      await tool<{ id: number }>(t, token, 'create_option_group', {
+        name: 'A rain jacket',
+        sessionId: aside,
+      })
+    ).id;
+    // The owner's Set aside (the plan's PR B1 writes it; here by hand).
+    const url = await product('Rain jacket', '99.00', async () => {
+      await t.db
+        .update(stylingSession)
+        .set({ state: 'set_aside', decidedAt: new Date() })
+        .where(eq(stylingSession.id, aside));
+    });
+    const refused = await callTool(t, token, 'suggest_garment', {
+      url,
+      groupId,
+      sessionId: aside,
+      category: 'outerwear',
+    });
+    expect(refused).toEqual({
+      isError: true,
+      value: {
+        error:
+          'The owner set this session aside: start a new session for new work',
+      },
+    });
+    expect(
+      await t.db
+        .select({ id: garment.id })
+        .from(garment)
+        .where(eq(garment.sourceUrl, url)),
+    ).toEqual([]);
+    expect(
+      await t.db
+        .select({ name: pendingPhoto.fileName })
+        .from(pendingPhoto)
+        .where(eq(pendingPhoto.userId, t.owner.id)),
+    ).toEqual([]);
   });
 });

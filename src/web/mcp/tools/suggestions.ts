@@ -3,6 +3,10 @@ import * as z from 'zod';
 import { selectScalars } from '../../../db/select-scalars';
 import type { OutfitCount } from '../../../wardrobe/goes-with';
 import {
+  SESSION_QUESTION_MAX,
+  SESSION_QUESTIONS_MAX,
+} from '../../../wardrobe/styling-sessions';
+import {
   MAX_OPTIONS_PER_GROUP,
   NEED_NAME_MAX,
   NEED_NOTE_MAX,
@@ -35,7 +39,7 @@ import {
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { priceInput, rowId } from './common';
 import { addGarmentFromLink } from './link-import';
-import { sessionIdInput } from './sessions';
+import { sessionIdInput, sessionScopeInput } from './sessions';
 
 /** What the write actions take (#712): the tool's database and the Web logger its op line goes to. */
 const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
@@ -88,6 +92,11 @@ export function needOut(need: Pick<Need, 'id' | 'name' | 'budget' | 'note'>) {
   };
 }
 
+/** A need as list_suggestions answers it: needOut with its session. */
+function inboxNeedOut(need: Need) {
+  return { ...needOut(need), sessionId: need.sessionId };
+}
+
 /**
  * What the owner set aside of the agent's: needs, and options of needs
  * (their own wishlist items set aside are theirs, not the agent's to hear
@@ -100,7 +109,7 @@ function setAsideOut(rows: readonly SetAsideRow[]) {
       row.kind === 'need'
         ? [
             {
-              ...needOut(row.need),
+              ...inboxNeedOut(row.need),
               reason: row.need.dismissedReason,
               ownerNote: row.need.ownerNote,
             },
@@ -115,6 +124,7 @@ function setAsideOut(rows: readonly SetAsideRow[]) {
               name: row.pick.name,
               sourceUrl: row.pick.sourceUrl,
               needId: row.need.id,
+              sessionId: row.need.sessionId,
               reason: row.pick.dismissedReason,
               note: row.pick.dismissedNote,
             },
@@ -132,7 +142,7 @@ function setAsideOut(rows: readonly SetAsideRow[]) {
 function withdrawnOut(rows: readonly SetAsideRow[]) {
   return {
     needs: rows.flatMap((row) =>
-      row.kind === 'need' ? [needOut(row.need)] : [],
+      row.kind === 'need' ? [inboxNeedOut(row.need)] : [],
     ),
     options: rows.flatMap((row) =>
       row.kind === 'pick'
@@ -142,6 +152,8 @@ function withdrawnOut(rows: readonly SetAsideRow[]) {
               name: row.pick.name,
               sourceUrl: row.pick.sourceUrl,
               needId: row.need?.id ?? null,
+              // A lone (legacy) suggestion is in no session.
+              sessionId: row.need?.sessionId ?? null,
             },
           ]
         : [],
@@ -178,32 +190,36 @@ export const suggestionTools = [
     name: 'list_suggestions',
     title: 'List your suggestions',
     description:
-      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion and the owner has not restored: no signal, you may propose them again), and your outfits (`outfits`: proposed, loved, or declined with a reason; pieces set aside make an outfit need a replacement). Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
-    input: z.object({}),
+      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion and the owner has not restored: no signal, you may propose them again), and your outfits (`outfits`: proposed, loved, or declined with a reason; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
+    input: z.object({ sessionId: sessionScopeInput() }),
     writes: false,
-    async run(_args, ctx) {
+    async run({ sessionId }, ctx) {
       const [inbox, read] = await Promise.all([
         readInbox(ctx.db, {
           ownerId: ctx.userId,
           viewerId: ctx.userId,
           role: 'OWN',
+          sessionId,
         }),
-        selectScalars(ctx.db, { outfits: agentOutfitsSql(ctx.userId) }),
+        selectScalars(ctx.db, {
+          outfits: agentOutfitsSql(ctx.userId, sessionId),
+        }),
       ]);
       return {
         needs: inbox.groups.map(({ need, options, unlocks }) => ({
-          ...needOut(need),
+          ...inboxNeedOut(need),
           options: options.map((pick) => pickOut(pick, unlocks)),
         })),
         readyToBuy: inbox.readyToBuy.map(({ need, pick }) => ({
-          need: needOut(need),
+          need: inboxNeedOut(need),
           chosen: pickOut(pick),
         })),
-        stillLooking: inbox.stillLooking.map(needOut),
+        stillLooking: inbox.stillLooking.map(inboxNeedOut),
         setAside: setAsideOut(inbox.setAside),
         withdrawn: withdrawnOut(inbox.withdrawn),
         outfits: read.outfits.map((outfit) => ({
           id: outfit.id,
+          sessionId: outfit.sessionId,
           name: outfit.name,
           note: outfit.note,
           reaction: outfit.reaction,
@@ -224,24 +240,26 @@ export const suggestionTools = [
     name: 'get_suggestion_feedback',
     title: 'Get the owner’s feedback on your suggestions',
     description:
-      'What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen an option, bought, or set aside with a reason and their note), `picksSetAside` (options turned down: the reason, too_pricey, colour, style, already_have, fit_size or not_now, and their note; chose_another when they chose a sibling; returned after buying), `purchases` (with the price paid; `different: true` when they bought something else for the need), `outfits` (your outfits they loved, declined with a reason, or undid), and `wears`: every bought suggestion with how often it has been worn, on every call. Read it first in every conversation and act on every reason. It changes nothing: what it tells stays new until you end your round with finish_round and this answer’s `until` (a few seconds behind the read, so nothing committed meanwhile is missed), so an answer lost on the way is told again. An item may be told twice; its id says which. `all: true` answers everything.',
+      'What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen an option, bought, or set aside with a reason and their note), `picksSetAside` (options turned down: the reason, too_pricey, colour, style, already_have, fit_size or not_now, and their note; chose_another when they chose a sibling; returned after buying), `purchases` (with the price paid; `different: true` when they bought something else for the need), `outfits` (your outfits they loved, declined with a reason, or undid), and `wears`: every bought suggestion with how often it has been worn, on every call. Read it first in every conversation and act on every reason. It changes nothing: what it tells stays new until you end a round with finish_round and this answer’s `until` (a few seconds behind the read, so nothing committed meanwhile is missed), so an answer lost on the way is told again. Every item names its styling session (`sessionId`). `sessionId` given, only that session’s, and `until` is null: what is new is tracked across all your sessions, so only an unscoped read’s `until` ends what you read. An item may be told twice; its id says which. `all: true` answers everything.',
     input: z.object({
       all: z
         .boolean()
         .optional()
         .describe('Everything, not only what is new since your last round.'),
+      sessionId: sessionScopeInput(),
     }),
-    // A pure read: the cursor moves only when the round ends (#337 part
+    // A pure read: the cursor moves only when a round ends (#337 part
     // A2's finish_round takes `until`), so a lost answer is told again.
     writes: false,
-    async run({ all }, ctx) {
+    async run({ all, sessionId }, ctx) {
       const feedback = await readSuggestionFeedback(ctx.db, {
         ownerId: ctx.userId,
         tokenId: ctx.tokenId,
         all: all ?? false,
+        sessionId: sessionId ?? null,
       });
       ctx.webLogger.debug(
-        `Suggestion feedback read by user ${ctx.userId} (MCP, token ${ctx.tokenId}${all ? ', all' : ''}): ${feedback.needs.length} needs, ${feedback.picksSetAside.length} set aside, ${feedback.purchases.length} purchases, ${feedback.outfits.length} outfits`,
+        `Suggestion feedback read by user ${ctx.userId} (MCP, token ${ctx.tokenId}${all ? ', all' : ''}${sessionId === undefined ? '' : `, session ${sessionId}`}): ${feedback.needs.length} needs, ${feedback.picksSetAside.length} set aside, ${feedback.purchases.length} purchases, ${feedback.outfits.length} outfits`,
       );
       return feedback;
     },
@@ -250,7 +268,7 @@ export const suggestionTools = [
   defineTool({
     name: 'create_option_group',
     title: 'Create a need',
-    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again. Its sessionId (start_session) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished). Answers the need's id.`,
+    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again. Its sessionId (start_session) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished, or an empty session past the open-session cap). Answers the need's id.`,
     input: z.object({
       name: needName(),
       budget: needBudget().optional(),
@@ -265,7 +283,7 @@ export const suggestionTools = [
         budget: budget === undefined ? null : budget.toFixed(2),
         note: note ?? null,
         tokenId: ctx.tokenId,
-        sessionId: sessionId ?? null,
+        sessionId,
       });
       return { id };
     },
@@ -396,7 +414,7 @@ export const suggestionTools = [
       // The need's room before the rate limit and the fetch, so a refused
       // call spends neither.
       const actor = actorOf(ctx);
-      const sessionId = args.sessionId ?? null;
+      const { sessionId } = args;
       await checkSuggestionRoom(
         ctx.db,
         actor,
@@ -463,7 +481,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already answer it (alreadyProposed, nothing written); as an outfit of the owner's own, or one they declined, are refused. An option set aside cannot be in one. A sessionId that is not open is refused, writing nothing.`,
+    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already answer it (alreadyProposed, nothing written); as an outfit of the owner's own, or one they declined, are refused. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing.`,
     input: z.object({
       garmentIds: z
         .array(rowId())
@@ -488,11 +506,7 @@ export const suggestionTools = [
         deps(ctx),
         actorOf(ctx),
         { garmentIds, name: name ?? null },
-        {
-          tokenId: ctx.tokenId,
-          note: note ?? null,
-          sessionId: sessionId ?? null,
-        },
+        { tokenId: ctx.tokenId, note: note ?? null, sessionId },
       );
       if ('alreadyProposed' in proposed) {
         return { id: proposed.id, alreadyProposed: proposed.alreadyProposed };
@@ -503,8 +517,9 @@ export const suggestionTools = [
   defineTool({
     name: 'finish_round',
     title: 'Finish a round of suggestions',
-    description: `WRITES: ends your round of suggestions, once, at the end of a conversation: for now one round across all your sessions (it takes no sessionId), filed into your newest open session. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested since your last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's get_suggestion_feedback: what it told you is then not told again (what it did not, a decision made since, still is). With nothing new since your last round there is no card or notification (round: null), and feedbackUntil still ends what you read. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit, with no summary and your feedback told again.`,
+    description: `WRITES: ends a styling session's round of suggestions (sessionId), once per session you worked on, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested in that session since its last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's unscoped get_suggestion_feedback (once, on any of the session rounds): what it told you is then not told again (what it did not, a decision made since, still is). With nothing new in the session since its last round there is no card or notification (round: null), and feedbackUntil still ends what you read. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters; questions, at most ${SESSION_QUESTIONS_MAX}, are what you need the owner to tell you before the next round, shown on the session's card (they answer through Ask your agent). A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit in the session, with no summary and your feedback told again.`,
     input: z.object({
+      sessionId: sessionIdInput(),
       summary: z
         .string()
         .trim()
@@ -513,6 +528,14 @@ export const suggestionTools = [
         .optional()
         .describe(
           'One line on what this round brings: "Autumn layers for the office".',
+        ),
+      questions: z
+        .array(z.string().trim().min(1).max(SESSION_QUESTION_MAX))
+        .min(1)
+        .max(SESSION_QUESTIONS_MAX)
+        .optional()
+        .describe(
+          'What you need the owner to tell you before the next round: "Wool or cotton for the office?".',
         ),
       feedbackUntil: z.iso
         .datetime({ offset: true })
@@ -523,12 +546,18 @@ export const suggestionTools = [
     }),
     writes: true,
     idempotent: false,
-    async run({ summary, feedbackUntil }, ctx) {
-      const finished = await finishAgentRound(deps(ctx), actorOf(ctx), {
-        tokenId: ctx.tokenId,
-        summary: summary ?? null,
-        feedbackUntil: feedbackUntil ?? null,
-      });
+    async run({ sessionId, summary, questions, feedbackUntil }, ctx) {
+      const finished = await finishAgentRound(
+        deps(ctx),
+        actorOf(ctx),
+        sessionId,
+        {
+          tokenId: ctx.tokenId,
+          summary: summary ?? null,
+          questions: questions ?? null,
+          feedbackUntil: feedbackUntil ?? null,
+        },
+      );
       if (!finished.ok) {
         return { round: null, feedbackRead: feedbackUntil !== undefined };
       }

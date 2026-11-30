@@ -11,6 +11,7 @@ import {
   vi,
 } from 'vitest';
 import webpush, { type PushSubscription } from 'web-push';
+import type { Queryable } from '../../src/db/client';
 import { agentRound, personalAccessToken } from '../../src/db/schema';
 import { parsePushPayload, type PushPayload } from '../../src/web/push/payload';
 import {
@@ -33,7 +34,8 @@ import {
   type TestApp,
   userIdOf,
 } from './harness';
-import { createAccessToken, tool } from './mcp';
+import { interleave } from './interleave';
+import { createAccessToken, openSession, startSession, tool } from './mcp';
 
 /**
  * The quiet close of a round (#337): an agent that never calls
@@ -54,6 +56,8 @@ describe('a round its agent left open', () => {
   let t: TestApp;
   let deps: RoundCloseDeps;
   let token: string;
+  /** The styling session every suggestion write names (#1359). */
+  let session: number;
   let tokenId: number;
   let tee: number;
   let jeans: number;
@@ -83,13 +87,17 @@ describe('a round its agent left open', () => {
       .map((record) => record.msg ?? '')
       .filter((msg) => /quiet/i.test(msg));
 
-  /** A need with `count` options, each a wishlist garment marked as the agent's. */
-  async function suggest(count: number): Promise<number[]> {
+  /** A need in `sessionId` with `count` options, each a wishlist garment marked as the agent's. */
+  async function suggest(
+    count: number,
+    sessionId = session,
+  ): Promise<number[]> {
     const need = await createOptionGroup(t.db, t.owner.id, {
       name: `Need ${++seq}`,
       budget: null,
       note: null,
       tokenId,
+      sessionId,
     });
     if (!need.ok) throw new Error('need exists');
     const picks: number[] = [];
@@ -98,21 +106,29 @@ describe('a round its agent left open', () => {
         name: `Option ${seq}.${i}`,
         category: 'tops',
       });
-      expect(
-        await markSuggestion(t.db, t.owner.id, id, {
-          tokenId,
-          groupId: need.id,
-          note: null,
-          rank: null,
-        }),
-      ).toBe('marked');
+      await pick(t.db, id, need.id);
       picks.push(id);
     }
     return picks;
   }
 
+  /** Garment `id` marked as the agent's option for `groupId`, through `db` (a holder's transaction, or the pool). */
+  async function pick(db: Queryable, id: number, groupId: number) {
+    expect(
+      await markSuggestion(db, t.owner.id, id, {
+        tokenId,
+        groupId,
+        note: null,
+        rank: null,
+      }),
+    ).toBe('marked');
+  }
+
   const proposeOutfit = (garmentIds: number[]) =>
-    tool<{ id: number }>(t, token, 'suggest_outfit', { garmentIds });
+    tool<{ id: number }>(t, token, 'suggest_outfit', {
+      sessionId: session,
+      garmentIds,
+    });
 
   beforeAll(async () => {
     t = await createTestApp(PWA_ENV);
@@ -122,6 +138,7 @@ describe('a round its agent left open', () => {
       logger: t.logger.child({ logger: 'Stylist' }),
     };
     token = await createAccessToken(t, { name: 'Stylist' });
+    session = await startSession(t, token);
     const [row] = await t.db
       .select({ id: personalAccessToken.id })
       .from(personalAccessToken)
@@ -156,7 +173,10 @@ describe('a round its agent left open', () => {
       token,
       'get_suggestion_feedback',
     );
-    await tool(t, token, 'finish_round', { feedbackUntil: read.until });
+    await tool(t, token, 'finish_round', {
+      sessionId: session,
+      feedbackUntil: read.until,
+    });
   });
 
   afterAll(() => t?.cleanup());
@@ -203,9 +223,11 @@ describe('a round its agent left open', () => {
     expect(older).toEqual([]);
     expect(round).toMatchObject({
       ownerId: t.owner.id,
+      sessionId: session,
       tokenId,
       since: null,
       summary: null,
+      questions: null,
     });
     // The quiet read; finishRound's transaction (begin, the owner lock,
     // the round, commit); the devices' read for the batch.
@@ -223,7 +245,7 @@ describe('a round its agent left open', () => {
     ]);
     expect(await cursor()).toEqual(before);
     expect(closedLines()).toContain(
-      `Round ${round.id} of user ${t.owner.id} closed after ${QUIET_PERIOD_MS / 60_000} quiet minutes (token ${tokenId}): 1 outfits, 2 pieces, 1 devices notified`,
+      `Round ${round.id} of session ${session} of user ${t.owner.id} closed after ${QUIET_PERIOD_MS / 60_000} quiet minutes (token ${tokenId}): 1 outfits, 2 pieces, 1 devices notified`,
     );
   });
 
@@ -240,7 +262,7 @@ describe('a round its agent left open', () => {
       t,
       token,
       'finish_round',
-      { summary: 'One more' },
+      { sessionId: session, summary: 'One more' },
     );
     expect(finished.round).not.toBeNull();
     sent = [];
@@ -270,14 +292,15 @@ describe('a round its agent left open', () => {
       const later = new Date(Date.now() + QUIET_PERIOD_MS + 1_000);
       expect(
         await quietRounds(t.db, new Date(later.getTime() - QUIET_PERIOD_MS)),
-      ).toEqual([{ ownerId: t.owner.id, tokenId }]);
+      ).toEqual([{ ownerId: t.owner.id, sessionId: session, tokenId }]);
       // The agent's call lands between the quiet read and its finishRound.
-      await tool(t, token, 'finish_round', {});
+      await tool(t, token, 'finish_round', { sessionId: session });
       const count = (await rounds()).length;
       expect(
-        await finishRound(t.db, t.owner.id, {
+        await finishRound(t.db, t.owner.id, session, {
           tokenId,
           summary: null,
+          questions: null,
           feedbackUntil: null,
         }),
       ).toEqual({ ok: false, reason: 'empty' });
@@ -288,7 +311,10 @@ describe('a round its agent left open', () => {
       await suggest(2);
       const count = (await rounds()).length;
       sent = [];
-      await Promise.all([tickLater(), tool(t, token, 'finish_round', {})]);
+      await Promise.all([
+        tickLater(),
+        tool(t, token, 'finish_round', { sessionId: session }),
+      ]);
       expect(await rounds()).toHaveLength(count + 1);
       expect(sent).toHaveLength(1);
     });
@@ -310,6 +336,7 @@ describe('a round its agent left open', () => {
       budget: null,
       note: null,
       tokenId: otherToken.id,
+      sessionId: await openSession(t, otherId, otherToken.id),
     });
     if (!need.ok) throw new Error('need exists');
     const pick = await createWishlistItem(t, { name: 'Raincoat', cookie });
@@ -338,7 +365,7 @@ describe('a round its agent left open', () => {
     expect(await ownerRounds(t.owner.id)).toBe(before);
     expect(await ownerRounds(otherId)).toBe(1);
     expect(closedLines()).toContain(
-      `Quiet round of user ${t.owner.id} not closed`,
+      `Quiet round of session ${session} of user ${t.owner.id} not closed`,
     );
     const { body } = await t.metrics.exposition();
     expect(body).toMatch(
@@ -348,5 +375,79 @@ describe('a round its agent left open', () => {
     // The next minute closes it.
     expect(await closeQuietRounds(deps, later)).toBe(1);
     expect(await ownerRounds(t.owner.id)).toBe(before + 1);
+  });
+
+  /** #1359's PR A2: a round is a session's, so each closes on its own. */
+  describe('per styling session', () => {
+    let office: number;
+    let weekend: number;
+
+    beforeAll(async () => {
+      office = await startSession(t, token, 'Office');
+      weekend = await startSession(t, token, 'Weekend');
+    });
+
+    const roundOf = async (sessionId: number) =>
+      (await rounds()).find((round) => round.sessionId === sessionId);
+
+    it('closes two quiet sessions of one owner as two rounds, each counting only its own', async () => {
+      await suggest(1, office);
+      await suggest(2, weekend);
+      expect(await tickLater()).toBe(2);
+      expect(await roundOf(office)).toMatchObject({ since: null });
+      expect(await roundOf(weekend)).toMatchObject({ since: null });
+      expect(sent.map((s) => s.payload.body).sort()).toEqual([
+        'Stylist: 1 piece to consider',
+        'Stylist: 2 pieces to consider',
+      ]);
+
+      // A new write in one session reopens only that one.
+      sent = [];
+      await suggest(1, office);
+      expect(await tickLater()).toBe(1);
+      expect(sent.map((s) => s.payload.body)).toEqual([
+        'Stylist: 1 piece to consider',
+      ]);
+      const [latest] = await rounds();
+      expect(latest.sessionId).toBe(office);
+    });
+
+    it('closes one session while the other is mid-write, counting none of the other’s rows', async () => {
+      await suggest(1, office);
+      const need = await createOptionGroup(t.db, t.owner.id, {
+        name: `Need ${++seq}`,
+        budget: null,
+        note: null,
+        tokenId,
+        sessionId: weekend,
+      });
+      if (!need.ok) throw new Error('need exists');
+      const option = await createWishlistItem(t, {
+        name: 'Mid-write option',
+        category: 'tops',
+      });
+      // The weekend's pick holds the owner lock while the tick reads (it
+      // sees only the office's quiet round) and then waits on that lock.
+      sent = [];
+      const [, closed] = await interleave(
+        t.db,
+        (tx) => pick(tx, option, need.id),
+        tickLater,
+      );
+      expect(closed).toBe(1);
+      expect(sent.map((s) => s.payload.body)).toEqual([
+        'Stylist: 1 piece to consider',
+      ]);
+      const [latest] = await rounds();
+      expect(latest.sessionId).toBe(office);
+
+      // The weekend's write, committed meanwhile, is its own next round.
+      sent = [];
+      expect(await tickLater()).toBe(1);
+      expect((await rounds())[0].sessionId).toBe(weekend);
+      expect(sent.map((s) => s.payload.body)).toEqual([
+        'Stylist: 1 piece to consider',
+      ]);
+    });
   });
 });

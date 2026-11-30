@@ -15,7 +15,9 @@ import {
   WEATHER_LOCATION_LIMIT,
   WEATHER_SEARCH_LIMIT,
 } from '../../src/web/security/rate-limit';
+import { personalAccessToken } from '../../src/db/schema';
 import { createOptionGroup } from '../../src/web/wishlist/decisions';
+import { insertSession } from '../../src/web/wishlist/sessions';
 import { multipart } from '../../test/support/multipart';
 import { type AuditLimit, auditLimit } from './budget';
 import {
@@ -228,6 +230,28 @@ async function newGarment(f: Fixture, name = 'Audit tee'): Promise<number> {
   return idFrom(res, /^\/wardrobe\/(\d+)/);
 }
 
+/**
+ * The audit's styling session (#1359), which every suggestion write names:
+ * start_session's writer as Theo's first token. The same title answers the
+ * open one again, so every step's prepare may ask for it.
+ */
+async function auditSession(f: Fixture): Promise<number> {
+  const [token] = await f.closet.db
+    .select({ id: personalAccessToken.id })
+    .from(personalAccessToken)
+    .where(eq(personalAccessToken.userId, f.theo.id))
+    .orderBy(personalAccessToken.id)
+    .limit(1);
+  const started = await insertSession(f.closet.db, f.theo.id, {
+    title: 'Audit session',
+    brief: null,
+    requestId: null,
+    tokenId: token.id,
+  });
+  if (!started.ok) throw new Error(`No audit session: ${started.reason}`);
+  return started.id;
+}
+
 async function newOutfit(f: Fixture): Promise<number> {
   const res = await f.send(
     post('/outfits', {
@@ -280,6 +304,7 @@ function mcpRefusal(body: string): string | undefined {
 let mcpCall = 0;
 let mcpTool = 0;
 let auditNeeds = 0;
+let auditSessions = 0;
 let auditWarmths = 0;
 
 /** One tool, called as Claude Code calls it: a token, JSON-RPC, no cookie or Origin. */
@@ -3009,17 +3034,27 @@ const tools: Step[] = [
   mcp('list_suggestions', () => ({})),
   mcp('get_suggestion_feedback', () => ({})),
   // A name per run: an open need's name is refused.
-  mcp('create_option_group', () => ({
-    name: `Audit need ${++auditNeeds}`,
-    budget: 120,
-  })),
+  // A title per run, so each run opens one (an empty one is not counted
+  // against the open-session cap).
+  mcp('start_session', () => ({ title: `Audit start ${++auditSessions}` })),
+  mcp('list_sessions', () => ({})),
+  mcp(
+    'create_option_group',
+    (_f, sessionId: number) => ({
+      name: `Audit need ${++auditNeeds}`,
+      budget: 120,
+      sessionId,
+    }),
+    { prepare: auditSession },
+  ),
   // A need and a link of their own each run: a need holds 5 options, and
   // a link is suggested once.
   mcp(
     'suggest_garment',
-    (f, groupId: number) => ({
+    (f, { groupId, sessionId }: { groupId: number; sessionId: number }) => ({
       url: f.newProductUrl(),
       groupId,
+      sessionId,
       note: 'Audit option',
       rank: 1,
     }),
@@ -3028,30 +3063,46 @@ const tools: Step[] = [
       warmup: 1,
       limits: [LIMIT.mcpLinkImport],
       prepare: async (f) => {
+        const sessionId = await auditSession(f);
         const need = await createOptionGroup(f.closet.db, f.theo.id, {
           name: `Audit need ${++auditNeeds}`,
           budget: null,
           note: null,
           tokenId: null,
+          sessionId,
         });
         if (!need.ok) throw new Error('The audit need exists');
-        return need.id;
+        return { groupId: need.id, sessionId };
       },
     },
   ),
   // A garment of its own each run: one set is proposed once.
   mcp(
     'suggest_outfit',
-    (f, garmentId: number) => ({
+    (
+      f,
+      { garmentId, sessionId }: { garmentId: number; sessionId: number },
+    ) => ({
       garmentIds: [garmentId, f.ids.wishlistId],
       note: AUDIT_OUTFIT,
+      sessionId,
     }),
-    { prepare: (f) => newGarment(f, 'Audit proposal') },
+    {
+      prepare: async (f) => ({
+        garmentId: await newGarment(f, 'Audit proposal'),
+        sessionId: await auditSession(f),
+      }),
+    },
   ),
-  mcp('finish_round', () => ({
-    summary: 'Audit round',
-    feedbackUntil: new Date().toISOString(),
-  })),
+  mcp(
+    'finish_round',
+    (_f, sessionId: number) => ({
+      sessionId,
+      summary: 'Audit round',
+      feedbackUntil: new Date().toISOString(),
+    }),
+    { prepare: auditSession },
+  ),
 ];
 
 // --- jobs (#173) ----------------------------------------------------------

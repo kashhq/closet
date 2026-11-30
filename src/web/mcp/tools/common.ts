@@ -13,7 +13,19 @@ import {
  * schema, not failed in the query.
  */
 
-export const rowId = () => z.number().int().min(1).max(ROW_ID_MAX);
+/** An id; `missing`, the message when it is left out (a required input whose fix needs saying). */
+export const rowId = (missing?: string) =>
+  z
+    .number(
+      missing === undefined
+        ? undefined
+        : {
+            error: (issue) => (issue.input === undefined ? missing : undefined),
+          },
+    )
+    .int()
+    .min(1)
+    .max(ROW_ID_MAX);
 
 export const ownerIdInput = rowId()
   .optional()

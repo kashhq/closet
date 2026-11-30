@@ -232,7 +232,11 @@ list_agent_requests) to link it."
 - **Cap**: at most `MAX_OPEN_SESSIONS` (5) open sessions per owner that hold something (an empty
   one does not count and is not shown, so a retried or abandoned start costs nothing). Past it,
   409 `refusal.session.tooMany`: "The owner has 5 sessions open. Add to one of them (list_sessions)
-  or ask them to finish one."
+  or ask them to finish one." Amended in A2 (#1372): the same refusal for an empty session's first
+  need or outfit past the cap, judged in that write's statement.
+- **Empty sessions** (amended in A2, #1374): a start deletes the owner's open sessions still empty
+  30 minutes after they started (`EMPTY_SESSION_TTL_MS`), but the twin it answers, whose clock
+  restarts. So the lock is `start_session`'s own statement, not folded (2 more statements).
 - `requestId` names the caller's own request in any state but withdrawn, else
   `NotFound('agentRequest')`.
 - `logOp` `session.started` (`sessionId`, `tokenId`, `requestId`).
@@ -264,7 +268,9 @@ list_agent_requests) to link it."
 of its open needs in (its previous round's end, now], inserts the round with `session_id`, summary
 and questions, and moves the token's feedback cursor as now. `questions` (at most 3): "What you
 need the owner to tell you before the next round; shown on the session's card. They answer through
-Ask your agent." Two sessions finish independently; the owner lock still orders them.
+Ask your agent." Two sessions finish independently; the owner lock still orders them. As built
+(A2): a session not the owner's is `NotFound('session')`; one the owner left is not refused (its
+counts are what still waits, usually nothing), so the call still ends the feedback read.
 
 ### 4.4 Reads
 
@@ -430,7 +436,7 @@ the agent section to one session (URL state, lenient: an unknown or another's id
 | --- | --- |
 | inbox, session page, past list | 2 each (session + one `selectScalars`) |
 | `transitionSession` (any item count) | lock, read, write: 3 (+ the session's) |
-| `start_session` | 1 (lock folded) |
+| `start_session` | begin, lock, 1, commit (A2: the prune needs the lock as its own statement) |
 | `finish_round`, quiet close | unchanged |
 | Today, Saved tab | unchanged (a scalar replaced, a join added) |
 | `list_sessions` | 1, pinned in `mcp-statements.spec.ts` |
@@ -443,7 +449,8 @@ the agent section to one session (URL state, lenient: an unknown or another's id
 - A, `mcp-sessions.spec.ts`: `start_session` (alreadyOpen by title, any case; the cap; an empty
   session not counted; `requestId` another's a 404); each write without `sessionId` (the message),
   with another owner's (404), a set-aside or done one (409), `suggest_garment` across sessions
-  (409); a Set aside committed during `suggest_garment`'s fetch rolls the garment back; two
+  (409); a Set aside committed during `suggest_garment`'s fetch rolls the garment back
+  (`mcp-agent-races.spec.ts`, which has the link sites); two
   sessions' `finish_round` each counting only their own rows; feedback and `list_suggestions`
   scoped, a scoped feedback's `until: null`; read-only `tools/list`. `agent-round-close.spec.ts` per
   session (section 5). `migrations.spec.ts` (drift, index names).

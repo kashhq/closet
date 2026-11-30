@@ -9,6 +9,7 @@ import {
   FULL_SCOPE,
   type TokenScope,
 } from '../../src/web/auth/personal-tokens';
+import { insertSession } from '../../src/web/wishlist/sessions';
 import { TEST_PASSWORD, type TestApp } from './harness';
 
 /**
@@ -154,4 +155,33 @@ export async function tool<T = Record<string, unknown>>(
   expect(answer.isError, JSON.stringify(answer.value)).toBe(false);
   // eslint-disable-next-line closet/no-forged-copy -- a test names the shape of a tool's parsed JSON; it ships nowhere
   return answer.value as T;
+}
+
+/**
+ * start_session as `token`'s agent: the session id every suggestion write
+ * takes (#1359). The same title again answers the same open session.
+ */
+export async function startSession(
+  t: TestApp,
+  token: string,
+  title = 'Spec session',
+): Promise<number> {
+  return (await tool<{ id: number }>(t, token, 'start_session', { title })).id;
+}
+
+/** A session opened straight through its writer (insertSession), for a spec that calls the writers below the tools. */
+export async function openSession(
+  t: TestApp,
+  ownerId: number,
+  tokenId: number,
+  title = 'Spec session',
+): Promise<number> {
+  const started = await insertSession(t.db, ownerId, {
+    title,
+    brief: null,
+    requestId: null,
+    tokenId,
+  });
+  if (!started.ok) throw new Error(`No session: ${started.reason}`);
+  return started.id;
 }

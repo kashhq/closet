@@ -34,7 +34,7 @@ import {
   productShot,
   startLinkSites,
 } from './link-sites';
-import { createAccessToken, tool } from './mcp';
+import { createAccessToken, startSession, tool } from './mcp';
 
 /**
  * What the agent did is visible (#682): every MCP tool MCP_WRITES says
@@ -52,6 +52,8 @@ describe('agent writes carry their token (#682)', () => {
   let t: TestApp;
   let sites: LinkSites;
   let token: string;
+  /** The styling session every suggestion write names (#1359). */
+  let session: number;
   let tokenId: number;
   const g: Record<string, number> = {};
   let tripId: number;
@@ -269,6 +271,7 @@ describe('agent writes carry their token (#682)', () => {
     },
     async update_need() {
       const need = await tool<{ id: number }>(t, token, 'create_option_group', {
+        sessionId: session,
         name: 'A need to correct',
       });
       await tool(t, token, 'update_need', { needId: need.id, budget: 80 });
@@ -341,6 +344,7 @@ describe('agent writes carry their token (#682)', () => {
       });
     }
     token = await createAccessToken(t, { name: 'Laptop Claude' });
+    session = await startSession(t, token);
     const [row] = await t.db
       .select({ id: personalAccessToken.id })
       .from(personalAccessToken)
@@ -478,6 +482,7 @@ describe('agent writes carry their token (#682)', () => {
       { url: sites.url('/products/tee') },
     );
     const proposed = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+      sessionId: session,
       garmentIds: await freshPair('proposed'),
       note: 'Weekend',
     });
@@ -685,9 +690,11 @@ describe('agent writes carry their token (#682)', () => {
         })}</script></head><body></body></html>`),
       );
       const need = await tool<{ id: number }>(t, token, 'create_option_group', {
+        sessionId: session,
         name: 'A grey knit',
       });
       const pick = await tool<{ id: number }>(t, token, 'suggest_garment', {
+        sessionId: session,
         url: sites.url('/products/knit'),
         groupId: need.id,
         category: 'tops',

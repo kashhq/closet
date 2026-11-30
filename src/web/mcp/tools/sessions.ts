@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import {
+  EMPTY_SESSION_TTL_MS,
   MAX_OPEN_SESSIONS,
   SESSION_BRIEF_MAX,
   SESSION_STATES,
@@ -17,21 +18,36 @@ const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
 
 /**
  * Styling sessions (#1359; docs/plans/2026-11-30-styling-sessions.md section
- * 4, PR A1): the named pieces of the agent's work. start_session opens one,
- * list_sessions reads them with where each stands. The caller's own
- * wardrobe, no ownerId, as every suggestion tool (tools/suggestions.ts).
+ * 4): the named pieces of the agent's work. start_session opens one,
+ * list_sessions reads them with where each stands, and every suggestion
+ * write names one (sessionIdInput). The caller's own wardrobe, no ownerId,
+ * as every suggestion tool (tools/suggestions.ts).
  */
 
 /**
- * The session a suggestion write belongs to (create_option_group,
- * suggest_garment, suggest_outfit). Optional until the plan's PR A2 makes
- * it required and removes the bridge it falls back on (sessionTargetSql).
+ * What an agent that left sessionId out is told (plan section 4.2, the
+ * owner's decision 3: no Unsorted bucket): the SDK refuses the call with
+ * it before the tool runs, so a stale prompt fails loudly at its first
+ * write.
+ */
+export const SESSION_REQUIRED =
+  'Every suggestion belongs to a styling session: call start_session(title, brief) once for this piece of work, then pass its id as sessionId.';
+
+/**
+ * The session a suggestion write belongs to: create_option_group,
+ * suggest_garment, suggest_outfit and finish_round require it.
  */
 export const sessionIdInput = () =>
+  rowId(SESSION_REQUIRED).describe(
+    'The styling session this belongs to, from start_session (or an open one from list_sessions).',
+  );
+
+/** A read's optional scope to one session (list_suggestions, get_suggestion_feedback). */
+export const sessionScopeInput = () =>
   rowId()
     .optional()
     .describe(
-      'The styling session this belongs to, from start_session or list_sessions; refused when it is not open. Pass it whenever you started one: without it, the write goes into your newest open session.',
+      'Only this styling session’s, from start_session or list_sessions.',
     );
 
 /** A Postgres JSON instant as every tool answers one: ISO 8601, UTC. */
@@ -60,7 +76,7 @@ export const sessionTools = [
   defineTool({
     name: 'start_session',
     title: 'Start a styling session',
-    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment and suggest_outfit (finish_round still ends your round across every session). An open session of the same title is answered, not duplicated (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. Refused when the owner has ${MAX_OPEN_SESSIONS} sessions open that hold something: add to one of them (list_sessions) instead.`,
+    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round. An open session of the same title is answered, not duplicated (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one of them (list_sessions) instead. A session still empty ${EMPTY_SESSION_TTL_MS / 60_000} minutes after it started is removed at the next start_session: fill it in the conversation that opens it.`,
     input: z.object({
       title: z
         .string()

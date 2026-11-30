@@ -77,6 +77,8 @@ export interface AgentPick {
 /** One need (an option group) with its picks still on the wishlist. */
 export interface Need {
   id: number;
+  /** Its styling session (#1359); null only for a row an image rolled back past 0079 wrote. */
+  sessionId: number | null;
   name: string;
   /** Per piece, '300.00'; null when the agent set none. */
   budget: string | null;
@@ -221,6 +223,7 @@ function needsSql(
   return sql<Need[]>`(
     select coalesce(json_agg(json_build_object(
       'id', ${optionGroup.id},
+      'sessionId', ${optionGroup.sessionId},
       'name', ${optionGroup.name},
       'budget', ${optionGroup.budget}::text,
       'note', ${optionGroup.note},
@@ -461,7 +464,8 @@ function sortGroups(
  * per open pick; logged with its time by the route). `groupsOnly`: the
  * next page's cards (GET /wardrobe/wishlist/more), which read the needs and
  * the unlocks alone. The switcher only with `switcher`: the page's, never
- * its next pages', the API's or MCP's.
+ * its next pages', the API's or MCP's. `sessionId`: list_suggestions'
+ * scope (#1359, inboxScope).
  */
 export async function readInbox(
   db: Db,
@@ -471,22 +475,28 @@ export async function readInbox(
     role,
     groupsOnly = false,
     switcher,
+    sessionId,
   }: {
     ownerId: number;
     viewerId: number;
     role: WardrobeRole;
     groupsOnly?: boolean;
     switcher?: boolean;
+    sessionId?: number;
   },
 ): Promise<Inbox & { searchMs: number; counted: number }> {
   const isOwner = role === 'OWN';
   const viewer = { viewerId, ownsWardrobe: isOwner };
+  const scope = inboxScope(sessionId);
   const row = await selectScalars(db, {
-    needs: needsSql(ownerId, inInbox, viewer, role),
-    own: groupsOnly ? undefined : ownItemsSql(ownerId, viewer, role),
+    needs: needsSql(ownerId, scope.needs, viewer, role),
+    own:
+      groupsOnly || !scope.own ? undefined : ownItemsSql(ownerId, viewer, role),
     sharedWardrobes: switcher ? sharedWardrobesSql(viewerId) : undefined,
     brandSizes: isOwner && !groupsOnly ? brandSizesSql(ownerId) : undefined,
-    unlocks: isOwner ? goesWithManyInputsSql(ownerId, OPEN_PICKS) : undefined,
+    unlocks: isOwner
+      ? goesWithManyInputsSql(ownerId, scope.unlocks)
+      : undefined,
   });
   const started = performance.now();
   const inputs = row.unlocks && readManyGoesWithInputs(row.unlocks);
@@ -498,6 +508,29 @@ export async function readInbox(
     brandSizes: row.brandSizes && brandSizeLookup(row.brandSizes),
     searchMs,
     counted: inputs?.items.length ?? 0,
+  };
+}
+
+/**
+ * What readInbox reads of the wardrobe: every need the inbox shows, the
+ * own items and the unlocks of every open pick; or one session's needs
+ * and the unlocks of their picks, with no own items (a lone suggestion is
+ * in no session).
+ */
+function inboxScope(sessionId: number | undefined): {
+  needs: SQL;
+  own: boolean;
+  unlocks: SQL;
+} {
+  if (sessionId === undefined) {
+    return { needs: inInbox, own: true, unlocks: OPEN_PICKS };
+  }
+  return {
+    needs: sql`(${inInbox} and ${optionGroup.sessionId} = ${sessionId})`,
+    own: false,
+    unlocks: sql`(${OPEN_PICKS} and ${garment.suggestionGroupId} in (
+      select ${optionGroup.id} from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId}
+    ))`,
   };
 }
 

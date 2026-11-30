@@ -54,10 +54,18 @@ import { notWithdrawn } from './decisions';
  * which). State, not events: an Undo since leaves the row as it was
  * before the decision, so the agent sees it in list_suggestions. One
  * statement.
+ *
+ * **Scoped to a session** (#1359's PR A2, `sessionId`): every item carries
+ * its session (a need's and outfit's own, a pick's and a purchase's its
+ * need's, null for a lone legacy suggestion), and a scoped read answers
+ * only that session's. The cursor stays the token's, across sessions (the
+ * plan's decision 12.4), so a scoped read answers `until: null`: handed to
+ * finish_round it could move the cursor past another session's feedback.
  */
 
 interface NeedDecision {
   needId: number;
+  sessionId: number | null;
   need: string;
   /** chosen: a pick to buy; bought: settled by a purchase (a pick or a different one); set_aside: not this need. */
   decision: 'chosen' | 'bought' | 'set_aside';
@@ -70,6 +78,7 @@ interface NeedDecision {
 
 interface PickSetAside {
   garmentId: number;
+  sessionId: number | null;
   name: string | null;
   sourceUrl: string | null;
   needId: number | null;
@@ -81,6 +90,7 @@ interface PickSetAside {
 
 interface Purchase {
   garmentId: number;
+  sessionId: number | null;
   name: string | null;
   sourceUrl: string | null;
   needId: number | null;
@@ -94,6 +104,7 @@ interface Purchase {
 
 interface OutfitReaction {
   outfitId: number;
+  sessionId: number | null;
   name: string | null;
   reaction: LookReaction;
   reason: OutfitDismissReason | null;
@@ -105,6 +116,7 @@ interface OutfitReaction {
 
 interface BoughtWears {
   garmentId: number;
+  sessionId: number | null;
   name: string | null;
   status: GarmentStatus;
   boughtOn: string | null;
@@ -116,8 +128,11 @@ interface BoughtWears {
 export type SuggestionFeedback = {
   /** The cursor this call read: null for everything. */
   since: string | null;
-  /** This read's time less FEEDBACK_MARGIN_MS: what finish_round takes to move the cursor (part A2). */
-  until: string;
+  /**
+   * This read's time less FEEDBACK_MARGIN_MS: what finish_round takes to
+   * move the cursor (part A2). Null for a read scoped to a session.
+   */
+  until: string | null;
   needs: NeedDecision[];
   picksSetAside: PickSetAside[];
   purchases: Purchase[];
@@ -151,10 +166,32 @@ function boughtForAgent(ownerId: number): SQL {
   )!;
 }
 
-function needsSql(ownerId: number, since: SQL): SQL<NeedDecision[]> {
+/** The need a bought garment was for (over `garment`): the pick's own, else the need it settled. */
+const boughtNeedId = sql<number | null>`coalesce(${garment.suggestionGroupId}, (
+  select ${optionGroup.id} from ${optionGroup}
+  where ${eq(optionGroup.resolvedGarmentId, garment.id)}
+))`;
+
+/** That need's session (over `garment`); null for a lone legacy suggestion. */
+const boughtSessionId = sql<number | null>`(
+  select ${optionGroup.sessionId} from ${optionGroup}
+  where ${optionGroup.id} = ${boughtNeedId}
+)`;
+
+/** A read's session filter on `session`: none for an unscoped read. */
+function inSession(session: SQL, sessionId: number | null): SQL | undefined {
+  return sessionId === null ? undefined : sql`${session} = ${sessionId}::int`;
+}
+
+function needsSql(
+  ownerId: number,
+  since: SQL,
+  sessionId: number | null,
+): SQL<NeedDecision[]> {
   return sql<NeedDecision[]>`(
     select coalesce(json_agg(json_build_object(
       'needId', ${optionGroup.id},
+      'sessionId', ${optionGroup.sessionId},
       'need', ${optionGroup.name},
       'decision', case
         when ${optionGroup.status} = 'dismissed' then 'set_aside'
@@ -175,14 +212,20 @@ function needsSql(ownerId: number, since: SQL): SQL<NeedDecision[]> {
       ne(optionGroup.status, 'open'),
       notWithdrawn(optionGroup.dismissedReason),
       after(since, sql`${optionGroup.decidedAt}`),
+      inSession(sql`${optionGroup.sessionId}`, sessionId),
     )}
   )`;
 }
 
-function picksSetAsideSql(ownerId: number, since: SQL): SQL<PickSetAside[]> {
+function picksSetAsideSql(
+  ownerId: number,
+  since: SQL,
+  sessionId: number | null,
+): SQL<PickSetAside[]> {
   return sql<PickSetAside[]>`(
     select coalesce(json_agg(json_build_object(
       'garmentId', ${garment.id},
+      'sessionId', ${optionGroup.sessionId},
       'name', ${garment.name},
       'sourceUrl', ${garment.sourceUrl},
       'needId', ${optionGroup.id},
@@ -199,34 +242,46 @@ function picksSetAsideSql(ownerId: number, since: SQL): SQL<PickSetAside[]> {
       isNotNull(garment.dismissedAt),
       notWithdrawn(garment.dismissedReason),
       after(since, sql`${garment.dismissedAt}`),
+      inSession(sql`${optionGroup.sessionId}`, sessionId),
     )}
   )`;
 }
 
-function purchasesSql(ownerId: number, since: SQL): SQL<Purchase[]> {
+function purchasesSql(
+  ownerId: number,
+  since: SQL,
+  sessionId: number | null,
+): SQL<Purchase[]> {
   return sql<Purchase[]>`(
     select coalesce(json_agg(json_build_object(
       'garmentId', ${garment.id},
+      'sessionId', ${boughtSessionId},
       'name', ${garment.name},
       'sourceUrl', ${garment.sourceUrl},
-      'needId', coalesce(${garment.suggestionGroupId}, (
-        select ${optionGroup.id} from ${optionGroup}
-        where ${eq(optionGroup.resolvedGarmentId, garment.id)}
-      )),
+      'needId', ${boughtNeedId},
       'different', ${garment.suggestedAt} is null,
       'pricePaid', ${privateColumns('OWN').price}::text,
       'boughtOn', ${garment.acquiredOn}::text,
       'at', ${garment.boughtAt}
     ) order by ${garment.boughtAt} nulls first, ${garment.id}), '[]')
     from ${garment}
-    where ${and(boughtForAgent(ownerId), after(since, sql`${garment.boughtAt}`))}
+    where ${and(
+      boughtForAgent(ownerId),
+      after(since, sql`${garment.boughtAt}`),
+      inSession(boughtSessionId, sessionId),
+    )}
   )`;
 }
 
-function outfitsSql(ownerId: number, since: SQL): SQL<OutfitReaction[]> {
+function outfitsSql(
+  ownerId: number,
+  since: SQL,
+  sessionId: number | null,
+): SQL<OutfitReaction[]> {
   return sql<OutfitReaction[]>`(
     select coalesce(json_agg(json_build_object(
       'outfitId', ${outfit.id},
+      'sessionId', ${outfit.sessionId},
       'name', ${outfit.name},
       'reaction', ${outfit.reaction},
       'reason', ${outfit.dismissedReason},
@@ -245,14 +300,19 @@ function outfitsSql(ownerId: number, since: SQL): SQL<OutfitReaction[]> {
       // Untouched since the agent proposed it: nothing to tell.
       sql`(${outfit.reaction} <> 'proposed' or ${outfit.reactedAt} is not null)`,
       after(since, sql`${outfit.reactedAt}`),
+      inSession(sql`${outfit.sessionId}`, sessionId),
     )}
   )`;
 }
 
-function wearsSql(ownerId: number): SQL<BoughtWears[]> {
+function wearsSql(
+  ownerId: number,
+  sessionId: number | null,
+): SQL<BoughtWears[]> {
   return sql<BoughtWears[]>`(
     select coalesce(json_agg(json_build_object(
       'garmentId', ${garment.id},
+      'sessionId', ${boughtSessionId},
       'name', ${garment.name},
       'status', ${garment.status},
       'boughtOn', ${garment.acquiredOn}::text,
@@ -260,22 +320,38 @@ function wearsSql(ownerId: number): SQL<BoughtWears[]> {
       'lastWorn', (select max(${garmentWear.day})::text from ${garmentWear} where ${eq(garmentWear.garmentId, garment.id)})
     ) order by ${garment.id}), '[]')
     from ${garment}
-    where ${boughtForAgent(ownerId)}
+    where ${and(boughtForAgent(ownerId), inSession(boughtSessionId, sessionId))}
   )`;
 }
 
 /**
  * The owner's decisions since token `tokenId`'s cursor (or all of them),
- * writing nothing. The token is the caller's own (the MCP endpoint
- * authenticated it), so it names its user's rows only.
+ * of session `sessionId` (null: every session's), writing nothing. The
+ * token is the caller's own (the MCP endpoint authenticated it), so it
+ * names its user's rows only; a session not the owner's matches none of
+ * them, so it answers empty lists.
  */
 export async function readSuggestionFeedback(
   db: Queryable,
-  { ownerId, tokenId, all }: { ownerId: number; tokenId: number; all: boolean },
+  {
+    ownerId,
+    tokenId,
+    all,
+    sessionId,
+  }: {
+    ownerId: number;
+    tokenId: number;
+    all: boolean;
+    sessionId: number | null;
+  },
 ): Promise<SuggestionFeedback> {
   const since = all
     ? sql`null::timestamptz`
     : sql`(select since from ${cursor})`;
+  const until =
+    sessionId === null
+      ? sql`to_json(now() - ${`${FEEDBACK_MARGIN_MS} milliseconds`}::interval) #>> '{}'`
+      : sql`null::text`;
   const { rows } = await db.execute<SuggestionFeedback>(sql`
     with ${cursor} as (
       select ${personalAccessToken.feedbackReadAt} as since
@@ -284,12 +360,12 @@ export async function readSuggestionFeedback(
     select
       -- As JSON, as the lists' times: an ISO string, not the driver's Date.
       to_json(${since}) #>> '{}' as since,
-      to_json(now() - ${`${FEEDBACK_MARGIN_MS} milliseconds`}::interval) #>> '{}' as until,
-      ${needsSql(ownerId, since)} as needs,
-      ${picksSetAsideSql(ownerId, since)} as "picksSetAside",
-      ${purchasesSql(ownerId, since)} as purchases,
-      ${outfitsSql(ownerId, since)} as outfits,
-      ${wearsSql(ownerId)} as wears`);
+      ${until} as until,
+      ${needsSql(ownerId, since, sessionId)} as needs,
+      ${picksSetAsideSql(ownerId, since, sessionId)} as "picksSetAside",
+      ${purchasesSql(ownerId, since, sessionId)} as purchases,
+      ${outfitsSql(ownerId, since, sessionId)} as outfits,
+      ${wearsSql(ownerId, sessionId)} as wears`);
   return rows[0];
 }
 

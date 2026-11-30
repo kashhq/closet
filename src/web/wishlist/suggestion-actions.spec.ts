@@ -37,6 +37,7 @@ vi.mock('./inbox', () => ({ readNeed: vi.fn() }));
 const OWNER = 1;
 const NEED = 30;
 const PICK = 10;
+const SESSION = 40;
 const noStatements = {} as Db;
 const deps = { db: noStatements, logger: captureLogs().logger };
 const sharedAs = (permission: 'VIEW' | 'MANAGE' | null): Actor => ({
@@ -187,14 +188,20 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
       session: null,
     });
     await expect(
-      checkSuggestionRoom(noStatements, stranger, NEED, same.sourceUrl),
+      checkSuggestionRoom(
+        noStatements,
+        stranger,
+        NEED,
+        same.sourceUrl,
+        SESSION,
+      ),
     ).rejects.toMatchObject({ statusCode: 404, message: 'Need not found' });
     expect(suggestionRoom).toHaveBeenCalledWith(
       noStatements,
       stranger.userId,
       NEED,
       same.sourceUrl,
-      null,
+      SESSION,
     );
   });
 
@@ -205,32 +212,43 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
   ] as const)('refuses %o before the fetch', async (room, message) => {
     vi.mocked(suggestionRoom).mockResolvedValue(room);
     await expect(
-      checkSuggestionRoom(noStatements, owner, NEED, same.sourceUrl),
+      checkSuggestionRoom(noStatements, owner, NEED, same.sourceUrl, SESSION),
     ).rejects.toMatchObject({ statusCode: 409, message });
   });
 
   it('rolls a pick back with the refusal markSuggestedProduct answers', async () => {
     const provenance = { tokenId: 3, groupId: NEED, note: null, rank: null };
+    const mark = () =>
+      markSuggestedPick(
+        noStatements,
+        owner,
+        PICK,
+        provenance,
+        same.sourceUrl,
+        SESSION,
+      );
     vi.mocked(markSuggestedProduct).mockResolvedValue('full');
-    await expect(
-      markSuggestedPick(noStatements, owner, PICK, provenance, same.sourceUrl),
-    ).rejects.toMatchObject({ statusCode: 409 });
+    await expect(mark()).rejects.toMatchObject({ statusCode: 409 });
     vi.mocked(markSuggestedProduct).mockResolvedValue('marked');
-    await expect(
-      markSuggestedPick(noStatements, owner, PICK, provenance, same.sourceUrl),
-    ).resolves.toBeUndefined();
+    await expect(mark()).resolves.toBeUndefined();
     expect(markSuggestedProduct).toHaveBeenCalledWith(
       noStatements,
       OWNER,
       PICK,
       provenance,
       same.sourceUrl,
-      null,
+      SESSION,
     );
   });
 
   it('answers the new need, or a 409 naming the one of that name', async () => {
-    const need = { name: 'Blazer', budget: null, note: null, tokenId: 3 };
+    const need = {
+      name: 'Blazer',
+      budget: null,
+      note: null,
+      tokenId: 3,
+      sessionId: SESSION,
+    };
     vi.mocked(createOptionGroup).mockResolvedValue({ ok: true, id: NEED });
     await expect(createNeed(deps, owner, need)).resolves.toBe(NEED);
     vi.mocked(createOptionGroup).mockResolvedValue({

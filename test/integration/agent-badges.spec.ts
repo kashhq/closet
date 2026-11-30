@@ -19,7 +19,7 @@ import {
   productShot,
   startLinkSites,
 } from './link-sites';
-import { createAccessToken, tool } from './mcp';
+import { createAccessToken, startSession, tool } from './mcp';
 import { createTrip } from '../../src/web/trips/queries';
 
 /**
@@ -32,6 +32,8 @@ describe('agent badges (#822)', () => {
   let t: TestApp;
   let sites: LinkSites;
   let token: string;
+  /** The styling session every suggestion write names (#1359). */
+  let session: number;
   let device: string;
   let tripId: number;
   const g: Record<string, number> = {};
@@ -85,6 +87,7 @@ describe('agent badges (#822)', () => {
       });
     }
     token = await createAccessToken(t, { name: 'Laptop Claude' });
+    session = await startSession(t, token);
     device = (await deviceToken(t)).token;
     tripId = await asFixture(t.db, (tx) =>
       createTrip(tx, t.owner.id, {
@@ -200,6 +203,7 @@ describe('agent badges (#822)', () => {
     expect(await badges(`/wardrobe/${added.garment.id}`)).toEqual([]);
 
     const proposed = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+      sessionId: session,
       garmentIds: [g.top3, g.bottom2],
       note: 'Weekend',
     });

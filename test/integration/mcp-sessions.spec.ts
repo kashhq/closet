@@ -9,27 +9,29 @@ import {
   stylingSession,
 } from '../../src/db/schema';
 import {
-  EARLIER_SESSION_TITLE,
+  EMPTY_SESSION_TTL_MS,
   MAX_OPEN_SESSIONS,
   SESSIONS_PAGE_SIZE,
 } from '../../src/wardrobe/styling-sessions';
+import { SESSION_REQUIRED } from '../../src/web/mcp/tools/sessions';
 import { markSuggestedProduct } from '../../src/web/wishlist/decisions';
 import { insertSession } from '../../src/web/wishlist/sessions';
 import { createGarment, createWishlistItem } from './garments';
 import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
 import { interleave } from './interleave';
-import { callTool, mintToken, tool } from './mcp';
+import { callTool, mcpRequest, mintToken, tool } from './mcp';
 
 /**
- * Styling sessions over MCP (#1359, PR A1; docs/plans/2026-11-30-styling-
- * sessions.md section 4): start_session (one open session per title, the
- * cap that counts only sessions holding something, the request it answers),
- * list_sessions (what holds something, open first, then past by verdict,
- * with the latest round and the counts, a page at a time), the session a
- * write names (optional until PR A2: honoured, or refused when it is not
- * the owner's or not open), and the A1 bridge: a write that names none,
- * and every round, lands in the owner's newest open session, else a new
- * Earlier one.
+ * Styling sessions over MCP (#1359; docs/plans/2026-11-30-styling-
+ * sessions.md sections 4 and 11, PRs A1 and A2): start_session (one open
+ * session per title, the cap that counts only sessions holding something,
+ * the request it answers, abandoned empty sessions pruned), list_sessions
+ * (what holds something, open first, then past by verdict, with the latest
+ * round and the counts, a page at a time), the session every suggestion
+ * write names (required: refused without one, when it is not the owner's,
+ * not open, or an empty one past the cap), finish_round per session, and
+ * the reads scoped to one. A Set aside during suggest_garment's fetch is
+ * mcp-agent-races.spec.ts' (it has the link sites).
  * Each describe has an account of its own, so its sessions are its own.
  */
 
@@ -76,8 +78,15 @@ describe('MCP: styling sessions', () => {
   const start = (token: string, args: Record<string, unknown>) =>
     tool<{ id: number; alreadyOpen?: true }>(t, token, 'start_session', args);
 
-  const need = (token: string, name: string) =>
-    tool<{ id: number }>(t, token, 'create_option_group', { name });
+  const need = (token: string, sessionId: number, name: string) =>
+    tool<{ id: number }>(t, token, 'create_option_group', { name, sessionId });
+
+  /** A closet garment of the account's, for its outfits. */
+  const closetGarment = (
+    agent: { cookie: string },
+    name: string,
+    category: string,
+  ) => createGarment(t, { name, category, cookie: agent.cookie });
 
   const sessionOf = async (needId: number) =>
     (
@@ -186,29 +195,55 @@ describe('MCP: styling sessions', () => {
       expect(await sessionsOf(agent.userId)).toHaveLength(1);
     });
 
-    it(`refuses a start past ${MAX_OPEN_SESSIONS} open sessions that hold something; empty ones are not counted, and an open title is still answered`, async () => {
+    it(`refuses a start past ${MAX_OPEN_SESSIONS} open sessions that hold something, and an empty session's first row past them (#1372); an open title is still answered`, async () => {
       const agent = await agentAccount();
-      // Four holding a need each (the bridge files a need into the newest
-      // open session), then three left empty: seven open, four counted.
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
+      // Four holding a need each, then three left empty: seven open, four
+      // counted.
+      const held: number[] = [];
       for (let index = 1; index < MAX_OPEN_SESSIONS; index += 1) {
         const { id } = await start(agent.token, { title: `Held ${index}` });
-        expect(
-          await sessionOf((await need(agent.token, `Need ${index}`)).id),
-        ).toBe(id);
+        await need(agent.token, id, `Need ${index}`);
+        held.push(id);
       }
+      const empty: number[] = [];
       for (let index = 1; index <= 3; index += 1) {
-        await start(agent.token, { title: `Empty ${index}` });
+        empty.push((await start(agent.token, { title: `Empty ${index}` })).id);
       }
-      // The newest empty one fills: five hold something.
-      await need(agent.token, 'Need 5');
+      // An empty one fills: five hold something.
+      await need(agent.token, empty[0], 'Need 5');
 
+      const tooMany = `The owner has ${MAX_OPEN_SESSIONS} sessions open. Add to one of them (list_sessions) or ask them to finish one.`;
       const refused = await callTool(t, agent.token, 'start_session', {
         title: 'One too many',
       });
-      expect(refused.isError).toBe(true);
-      expect(refused.value.error).toBe(
-        `The owner has ${MAX_OPEN_SESSIONS} sessions open. Add to one of them (list_sessions) or ask them to finish one.`,
-      );
+      expect(refused).toEqual({ isError: true, value: { error: tooMany } });
+      // Filling a sixth is refused alike, a need or an outfit, writing nothing.
+      expect(
+        await callTool(t, agent.token, 'create_option_group', {
+          name: 'Need 6',
+          sessionId: empty[1],
+        }),
+      ).toEqual({ isError: true, value: { error: tooMany } });
+      expect(
+        await callTool(t, agent.token, 'suggest_outfit', {
+          garmentIds: [tee, jeans],
+          sessionId: empty[2],
+        }),
+      ).toEqual({ isError: true, value: { error: tooMany } });
+      expect(
+        await t.db
+          .select({ id: optionGroup.id })
+          .from(optionGroup)
+          .where(eq(optionGroup.sessionId, empty[1])),
+      ).toEqual([]);
+      // A session that holds something takes more, cap or not.
+      await need(agent.token, held[0], 'Another for a held one');
+      await tool(t, agent.token, 'suggest_outfit', {
+        garmentIds: [tee, jeans],
+        sessionId: held[1],
+      });
       expect(await sessionsOf(agent.userId)).toHaveLength(
         MAX_OPEN_SESSIONS + 2,
       );
@@ -216,6 +251,60 @@ describe('MCP: styling sessions', () => {
       expect(await start(agent.token, { title: 'held 1' })).toMatchObject({
         alreadyOpen: true,
       });
+
+      // The owner leaving one makes room for an empty one's first row.
+      await leave(held[3], 'done');
+      expect(
+        await sessionOf((await need(agent.token, empty[1], 'Need 6')).id),
+      ).toBe(empty[1]);
+    });
+
+    it(`deletes the owner's sessions still empty ${EMPTY_SESSION_TTL_MS / 60_000} minutes after they started, at the next start (#1374), but a twin it answers, whose clock restarts`, async () => {
+      const agent = await agentAccount();
+      const stranger = await agentAccount();
+      // Started long ago (a pinned instant: the database's clock is real).
+      const long = new Date('2026-11-01T10:00:00.000Z');
+      const old = async (ownerId: number, title: string) =>
+        (
+          await t.db
+            .insert(stylingSession)
+            .values({ ownerId, title, createdAt: long })
+            .returning({ id: stylingSession.id })
+        )[0].id;
+      const abandoned = await old(agent.userId, 'Abandoned');
+      const filled = await old(agent.userId, 'Filled long ago');
+      await need(agent.token, filled, 'Still here');
+      const twin = await old(agent.userId, 'Taken up again');
+      const theirs = await old(stranger.userId, 'Theirs');
+      const left = await old(agent.userId, 'Left');
+      await leave(left, 'set_aside');
+
+      expect(await start(agent.token, { title: 'taken up again' })).toEqual({
+        id: twin,
+        alreadyOpen: true,
+      });
+      expect(t.logs.ops('session.started')).toContainEqual(
+        expect.objectContaining({
+          userId: agent.userId,
+          sessionId: twin,
+          pruned: 1,
+        }),
+      );
+      // Taken up again, its clock restarted: the next start keeps it.
+      const fresh = (await start(agent.token, { title: 'Fresh' })).id;
+      expect(
+        (await sessionsOf(agent.userId)).map((session) => session.id),
+      ).toEqual([filled, twin, left, fresh]);
+      expect(
+        (await sessionsOf(stranger.userId)).map((session) => session.id),
+      ).toEqual([theirs]);
+      // The pruned session's id is unknown now, as any other.
+      expect(
+        await callTool(t, agent.token, 'create_option_group', {
+          name: 'Too late',
+          sessionId: abandoned,
+        }),
+      ).toEqual({ isError: true, value: { error: 'Session not found' } });
     });
 
     it('opens one session when two starts of one title race on the owner lock: the second answers the first’s', async () => {
@@ -235,11 +324,13 @@ describe('MCP: styling sessions', () => {
         ok: true,
         id: expect.any(Number),
         alreadyOpen: false,
+        pruned: 0,
       });
       expect(second).toEqual({
         ok: true,
         id: first.ok && first.id,
         alreadyOpen: true,
+        pruned: 0,
       });
       expect(await sessionsOf(agent.userId)).toHaveLength(1);
     });
@@ -267,34 +358,56 @@ describe('MCP: styling sessions', () => {
         ok: true,
         id: first.ok && first.id,
         alreadyOpen: true,
+        pruned: 0,
       });
       expect(await sessionsOf(agent.userId)).toHaveLength(1);
     });
   });
 
-  describe('a named session (optional until A2)', () => {
-    it('files a need and a proposal into the session named, not the newest open one; without one, the bridge', async () => {
+  describe('the session a suggestion write names', () => {
+    it('refuses each write without one, telling the agent to call start_session, writing nothing', async () => {
+      const agent = await agentAccount();
+      const sessionId = (await start(agent.token, { title: 'Work' })).id;
+      const needId = (await need(agent.token, sessionId, 'A navy blazer')).id;
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
+      const calls: [string, Record<string, unknown>][] = [
+        ['create_option_group', { name: 'A trench' }],
+        [
+          'suggest_garment',
+          { url: 'https://shop.example/products/coat', groupId: needId },
+        ],
+        ['suggest_outfit', { garmentIds: [tee, jeans] }],
+        ['finish_round', { summary: 'Layers' }],
+      ];
+      for (const [name, args] of calls) {
+        const refused = await callTool(t, agent.token, name, args);
+        expect(refused.isError, name).toBe(true);
+        expect(refused.value.error, name).toContain(SESSION_REQUIRED);
+      }
+      expect(
+        await t.db
+          .select({ id: optionGroup.id })
+          .from(optionGroup)
+          .where(eq(optionGroup.ownerId, agent.userId)),
+      ).toEqual([{ id: needId }]);
+      expect(
+        await t.db
+          .select({ id: agentRound.id })
+          .from(agentRound)
+          .where(eq(agentRound.ownerId, agent.userId)),
+      ).toEqual([]);
+    });
+
+    it('files a need and a proposal into the session named', async () => {
       const agent = await agentAccount();
       const named = await start(agent.token, { title: 'Named' });
-      const newest = await start(agent.token, { title: 'Newest' });
-      const needId = (
-        await tool<{ id: number }>(t, agent.token, 'create_option_group', {
-          name: 'A navy blazer',
-          sessionId: named.id,
-        })
-      ).id;
+      await start(agent.token, { title: 'Newest' });
+      const needId = (await need(agent.token, named.id, 'A navy blazer')).id;
       expect(await sessionOf(needId)).toBe(named.id);
 
-      const tee = await createGarment(t, {
-        name: 'Tee',
-        category: 'tops',
-        cookie: agent.cookie,
-      });
-      const jeans = await createGarment(t, {
-        name: 'Jeans',
-        category: 'bottoms',
-        cookie: agent.cookie,
-      });
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
       const proposed = await tool<{ id: number }>(
         t,
         agent.token,
@@ -311,9 +424,13 @@ describe('MCP: styling sessions', () => {
           expect.objectContaining({ needId, sessionId: named.id }),
         ]),
       );
-
-      expect(await sessionOf((await need(agent.token, 'A trench')).id)).toBe(
-        newest.id,
+      expect(t.logs.ops('outfit.proposed')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            outfitId: proposed.id,
+            sessionId: named.id,
+          }),
+        ]),
       );
     });
 
@@ -325,16 +442,8 @@ describe('MCP: styling sessions', () => {
       const setAside = await start(agent.token, { title: 'Set aside' });
       await leave(finished.id, 'done');
       await leave(setAside.id, 'set_aside');
-      const tee = await createGarment(t, {
-        name: 'Tee',
-        category: 'tops',
-        cookie: agent.cookie,
-      });
-      const jeans = await createGarment(t, {
-        name: 'Jeans',
-        category: 'bottoms',
-        cookie: agent.cookie,
-      });
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
 
       const refusals: [number, string][] = [
         [999_999, 'Session not found'],
@@ -362,6 +471,16 @@ describe('MCP: styling sessions', () => {
           }),
         ).toEqual({ isError: true, value: { error } });
       }
+      // finish_round takes the owner's word on the session: only another
+      // owner's or an unknown one is refused.
+      for (const sessionId of [999_999, theirs.id]) {
+        expect(
+          await callTool(t, agent.token, 'finish_round', { sessionId }),
+        ).toEqual({ isError: true, value: { error: 'Session not found' } });
+      }
+      expect(
+        await tool(t, agent.token, 'finish_round', { sessionId: finished.id }),
+      ).toEqual({ round: null, feedbackRead: false });
 
       expect(
         await t.db
@@ -377,7 +496,6 @@ describe('MCP: styling sessions', () => {
             and(eq(outfit.ownerId, agent.userId), isNotNull(outfit.proposedAt)),
           ),
       ).toEqual([]);
-      // No Earlier session either: a named write never falls back.
       expect(await sessionsOf(agent.userId)).toHaveLength(2);
     });
 
@@ -385,12 +503,7 @@ describe('MCP: styling sessions', () => {
       const agent = await agentAccount();
       const first = await start(agent.token, { title: 'First' });
       const second = await start(agent.token, { title: 'Second' });
-      const needId = (
-        await tool<{ id: number }>(t, agent.token, 'create_option_group', {
-          name: 'A wool coat',
-          sessionId: first.id,
-        })
-      ).id;
+      const needId = (await need(agent.token, first.id, 'A wool coat')).id;
       const url = 'https://shop.example/products/coat';
       const suggest = (sessionId: number) =>
         callTool(t, agent.token, 'suggest_garment', {
@@ -437,7 +550,7 @@ describe('MCP: styling sessions', () => {
       await leave(first.id, 'done');
       expect(
         await mark('https://shop.example/products/third', first.id),
-      ).toEqual({ ok: false, reason: 'session', state: 'done' });
+      ).toEqual({ ok: false, reason: 'session', bar: 'done' });
       expect(await suggest(first.id)).toEqual({
         isError: true,
         value: {
@@ -448,73 +561,207 @@ describe('MCP: styling sessions', () => {
     });
   });
 
-  describe('the A1 bridge', () => {
-    it('files a need, a proposal and a round into the newest open session', async () => {
+  describe('finish_round per session', () => {
+    it('ends each session’s round apart, each counting only its own rows, its questions stored', async () => {
       const agent = await agentAccount();
-      await start(agent.token, { title: 'Older' });
-      const newest = await start(agent.token, { title: 'Newest' });
-      const needId = (await need(agent.token, 'A navy blazer')).id;
-      expect(await sessionOf(needId)).toBe(newest.id);
+      const office = (await start(agent.token, { title: 'Office' })).id;
+      const weekend = (await start(agent.token, { title: 'Weekend' })).id;
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
+      const shoes = await closetGarment(agent, 'Shoes', 'footwear');
+      const coat = await closetGarment(agent, 'Coat', 'outerwear');
+      const propose = (sessionId: number, garmentIds: number[]) =>
+        tool(t, agent.token, 'suggest_outfit', { garmentIds, sessionId });
+      await propose(office, [tee, jeans]);
+      await propose(office, [tee, shoes]);
+      await propose(weekend, [coat, jeans]);
 
-      const tee = await createGarment(t, {
-        name: 'Tee',
-        category: 'tops',
-        cookie: agent.cookie,
+      type Finished = {
+        round: { id: number; outfits: number; pieces: number } | null;
+      };
+      const ended = await tool<Finished>(t, agent.token, 'finish_round', {
+        sessionId: office,
+        summary: 'Office layers',
+        questions: ['Wool or cotton?'],
       });
-      const jeans = await createGarment(t, {
-        name: 'Jeans',
-        category: 'bottoms',
-        cookie: agent.cookie,
-      });
-      const proposed = await tool<{ id: number }>(
+      expect(ended.round).toMatchObject({ outfits: 2, pieces: 0 });
+      // The other session's round is still its own to end.
+      const weekendEnded = await tool<Finished>(
         t,
         agent.token,
-        'suggest_outfit',
-        { garmentIds: [tee, jeans] },
+        'finish_round',
+        { sessionId: weekend },
       );
-      const [row] = await t.db
-        .select({ sessionId: outfit.sessionId })
-        .from(outfit)
-        .where(eq(outfit.id, proposed.id));
-      expect(row.sessionId).toBe(newest.id);
+      expect(weekendEnded.round).toMatchObject({ outfits: 1, pieces: 0 });
+      expect(
+        (
+          await tool<Finished>(t, agent.token, 'finish_round', {
+            sessionId: office,
+          })
+        ).round,
+      ).toBeNull();
 
-      await tool(t, agent.token, 'finish_round', { summary: 'Layers' });
-      const [round] = await t.db
-        .select({ sessionId: agentRound.sessionId })
+      const stored = await t.db
+        .select()
         .from(agentRound)
-        .where(eq(agentRound.ownerId, agent.userId));
-      expect(round.sessionId).toBe(newest.id);
-    });
-
-    it('opens an Earlier session for a write with none open, and none for a refused one', async () => {
-      const agent = await agentAccount();
-      const first = (await need(agent.token, 'Chelsea boots')).id;
-      const sessions = await sessionsOf(agent.userId);
-      expect(sessions).toEqual([
+        .where(eq(agentRound.ownerId, agent.userId))
+        .orderBy(agentRound.id);
+      expect(stored).toEqual([
         expect.objectContaining({
-          title: EARLIER_SESSION_TITLE,
-          tokenId: agent.tokenId,
-          state: 'open',
+          id: ended.round!.id,
+          sessionId: office,
+          summary: 'Office layers',
+          questions: ['Wool or cotton?'],
+        }),
+        expect.objectContaining({
+          id: weekendEnded.round!.id,
+          sessionId: weekend,
+          summary: null,
+          questions: null,
         }),
       ]);
-      expect(await sessionOf(first)).toBe(sessions[0].id);
-      // Into it the next time, not a second one.
-      expect(await sessionOf((await need(agent.token, 'A trench')).id)).toBe(
-        sessions[0].id,
+      expect(t.logs.ops('round.finished')).toContainEqual(
+        expect.objectContaining({
+          roundId: ended.round!.id,
+          sessionId: office,
+          questions: 1,
+        }),
+      );
+      // The agent's questions are never logged.
+      expect(JSON.stringify(t.logs.ops('round.finished'))).not.toContain(
+        'Wool',
+      );
+      // list_sessions reads each session's latest round.
+      const listed = await tool<Listed>(t, agent.token, 'list_sessions');
+      expect(
+        Object.fromEntries(
+          listed.sessions.map((session) => [
+            session.id,
+            session.latestRound?.questions ?? null,
+          ]),
+        ),
+      ).toEqual({ [office]: ['Wool or cotton?'], [weekend]: null });
+    });
+  });
+
+  describe('reads scoped to a session', () => {
+    it('list_suggestions and get_suggestion_feedback name every item’s session, and answer only one’s when asked; a scoped feedback has no until', async () => {
+      const agent = await agentAccount();
+      const office = (await start(agent.token, { title: 'Office' })).id;
+      const weekend = (await start(agent.token, { title: 'Weekend' })).id;
+      const officeNeed = (await need(agent.token, office, 'A blazer')).id;
+      const weekendNeed = (await need(agent.token, weekend, 'A parka')).id;
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
+      const outfitId = (
+        await tool<{ id: number }>(t, agent.token, 'suggest_outfit', {
+          garmentIds: [tee, jeans],
+          sessionId: weekend,
+        })
+      ).id;
+
+      type Suggestions = {
+        stillLooking: { id: number; sessionId: number }[];
+        setAside: { needs: { id: number; sessionId: number }[] };
+        outfits: { id: number; sessionId: number }[];
+      };
+      const suggestions = (args: Record<string, unknown> = {}) =>
+        tool<Suggestions>(t, agent.token, 'list_suggestions', args);
+      const all = await suggestions();
+      expect(all.stillLooking).toEqual([
+        expect.objectContaining({ id: officeNeed, sessionId: office }),
+        expect.objectContaining({ id: weekendNeed, sessionId: weekend }),
+      ]);
+      expect(all.outfits).toEqual([
+        expect.objectContaining({ id: outfitId, sessionId: weekend }),
+      ]);
+      const officeOnly = await suggestions({ sessionId: office });
+      expect(officeOnly.stillLooking.map((n) => n.id)).toEqual([officeNeed]);
+      expect(officeOnly.outfits).toEqual([]);
+      expect(
+        (await suggestions({ sessionId: weekend })).outfits.map((o) => o.id),
+      ).toEqual([outfitId]);
+
+      // The owner sets both needs aside and declines the outfit.
+      const asOwner = (url: string, payload: Record<string, unknown>) =>
+        t.inject({
+          method: 'POST',
+          url,
+          payload,
+          headers: { cookie: agent.cookie },
+        });
+      for (const id of [officeNeed, weekendNeed]) {
+        await asOwner(`/wardrobe/wishlist/needs/${id}/dismiss`, {
+          reason: 'not_now',
+        });
+      }
+      await asOwner(`/outfits/${outfitId}/dismiss`, { reason: 'style' });
+      expect((await suggestions({ sessionId: office })).setAside.needs).toEqual(
+        [expect.objectContaining({ id: officeNeed, sessionId: office })],
       );
 
-      // A refused write (the name guard) opens nothing.
-      const other = await agentAccount();
-      await t.db.insert(optionGroup).values({
-        ownerId: other.userId,
-        name: 'Chelsea boots',
-      });
-      const refused = await callTool(t, other.token, 'create_option_group', {
-        name: 'Chelsea boots',
-      });
-      expect(refused.isError).toBe(true);
-      expect(await sessionsOf(other.userId)).toEqual([]);
+      type Feedback = {
+        until: string | null;
+        needs: { needId: number; sessionId: number }[];
+        outfits: { outfitId: number; sessionId: number }[];
+      };
+      const feedback = (args: Record<string, unknown> = {}) =>
+        tool<Feedback>(t, agent.token, 'get_suggestion_feedback', args);
+      const told = await feedback();
+      expect(told.until).toEqual(expect.any(String));
+      expect(told.needs).toEqual([
+        expect.objectContaining({ needId: officeNeed, sessionId: office }),
+        expect.objectContaining({ needId: weekendNeed, sessionId: weekend }),
+      ]);
+      expect(told.outfits).toEqual([
+        expect.objectContaining({ outfitId, sessionId: weekend }),
+      ]);
+      const scoped = await feedback({ sessionId: office });
+      expect(scoped.until).toBeNull();
+      expect(scoped.needs.map((n) => n.needId)).toEqual([officeNeed]);
+      expect(scoped.outfits).toEqual([]);
+      // Another owner's session answers nothing of this owner's.
+      const stranger = await agentAccount();
+      const theirs = (await start(stranger.token, { title: 'Theirs' })).id;
+      const leaked = await feedback({ sessionId: theirs });
+      expect([leaked.needs, leaked.outfits]).toEqual([[], []]);
     });
+  });
+
+  it('lists none of the session writes to a read-only token, and list_sessions and the scoped reads among its reads', async () => {
+    const agent = await agentAccount();
+    const minted = await mintToken(t, agent.userId, 'Reader', 'mcp', {
+      readOnly: true,
+      ownWardrobeOnly: false,
+    });
+    if (!minted.created) throw new Error('No token');
+    const res = await mcpRequest(t, minted.token, 'tools/list');
+    const listed = new Set(
+      res
+        .json<{ result: { tools: { name: string }[] } }>()
+        .result.tools.map((listedTool) => listedTool.name),
+    );
+    for (const write of [
+      'start_session',
+      'create_option_group',
+      'suggest_garment',
+      'suggest_outfit',
+      'finish_round',
+    ]) {
+      expect(listed.has(write), write).toBe(false);
+    }
+    for (const read of [
+      'list_sessions',
+      'list_suggestions',
+      'get_suggestion_feedback',
+    ]) {
+      expect(listed.has(read), read).toBe(true);
+    }
+    const refused = await callTool(t, minted.token, 'start_session', {
+      title: 'Not mine to start',
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.value.error).toContain('Tool start_session not found');
   });
 
   describe('list_sessions', () => {
@@ -547,14 +794,14 @@ describe('MCP: styling sessions', () => {
         );
         return id;
       };
-      const open = (await need(agent.token, 'Open need')).id;
+      const open = (await need(agent.token, work.id, 'Open need')).id;
       await wishlistPick(open);
-      const looking = (await need(agent.token, 'Still looking')).id;
+      const looking = (await need(agent.token, work.id, 'Still looking')).id;
       await wishlistPick(looking, {
         dismissedAt: new Date('2026-11-03T10:00:00.000Z'),
         dismissedReason: 'colour',
       });
-      const ready = (await need(agent.token, 'Ready')).id;
+      const ready = (await need(agent.token, work.id, 'Ready')).id;
       const chosen = await wishlistPick(ready);
       await t.db
         .update(optionGroup)
@@ -564,7 +811,7 @@ describe('MCP: styling sessions', () => {
           decidedAt: new Date('2026-11-04T10:00:00.000Z'),
         })
         .where(eq(optionGroup.id, ready));
-      const withdrawn = (await need(agent.token, 'Withdrawn')).id;
+      const withdrawn = (await need(agent.token, work.id, 'Withdrawn')).id;
       await t.db
         .update(optionGroup)
         .set({
@@ -590,12 +837,13 @@ describe('MCP: styling sessions', () => {
       });
       await tool(t, agent.token, 'suggest_outfit', {
         garmentIds: [shirt, trousers],
+        sessionId: work.id,
       });
       const declined = await tool<{ id: number }>(
         t,
         agent.token,
         'suggest_outfit',
-        { garmentIds: [shirt, shoes] },
+        { garmentIds: [shirt, shoes], sessionId: work.id },
       );
       await asFixture(t.db, (tx) =>
         tx
@@ -701,7 +949,7 @@ describe('MCP: styling sessions', () => {
     it(`pages past ${SESSIONS_PAGE_SIZE}, by the verdict's time then the id, open first`, async () => {
       const agent = await agentAccount();
       const open = await start(agent.token, { title: 'Open now' });
-      await need(agent.token, 'Holds it');
+      await need(agent.token, open.id, 'Holds it');
       // Past sessions, two decided at one instant (the id breaks the tie).
       const decided = (day: number) =>
         new Date(Date.UTC(2026, 9, Math.ceil(day / 2), 10));
@@ -767,8 +1015,8 @@ describe('MCP: styling sessions', () => {
 
   it('never lists another owner’s sessions', async () => {
     const agent = await agentAccount();
-    await start(agent.token, { title: 'Mine' });
-    await need(agent.token, 'Mine too');
+    const mine = await start(agent.token, { title: 'Mine' });
+    await need(agent.token, mine.id, 'Mine too');
     const stranger = await agentAccount();
     expect(
       (await tool<Listed>(t, agent.token, 'list_sessions')).sessions,
