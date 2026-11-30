@@ -47,8 +47,8 @@ describe('assignSurface', () => {
       route('/oauth/authorize', { surface: 'oauth' }),
     ],
     [
-      'oauth on another well-known name',
-      route('/.well-known/assetlinks.json', { surface: 'oauth' }),
+      'oauth outside the well-known tree and /oauth/token',
+      route('/oauth/authorize', { surface: 'oauth' }),
     ],
   ])('stops the boot for %s', (_case, options) => {
     expect(() => assignSurface(options)).toThrow();
