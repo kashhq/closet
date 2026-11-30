@@ -1919,11 +1919,11 @@ Why: `centred`'s body only centred its children; each block brought its own `w-f
 Decision: the body is the column, `--container-page-account` (28rem, the issue's) plus its 1rem sides, children stretched; the centred layout's `.input` is `width: 100%` in main.css (a `@layer utilities` rule, since daisyUI's layers outrank components), so the shared `Field` keeps daisyUI's 20rem on Agent Access; `ErrorAlert` and `Fieldset` have only centred callers and bring no width or margin.
 Consequence: a centred page's piece never adds a `max-w-*`; a narrower block inside the column is a design choice to make in main.css, not per page. Phones are unchanged in kind (the column is the screen below 30rem).
 
-## 2026-11-30 — Adopted PD-0012: MCP OAuth is on exactly when MCP_PUBLIC_URL is set (#1293)
+## 2026-11-30 — Adopted PD-0011, PD-0012: discovery and the MCP_PUBLIC_URL switch (#1293)
 
-Why: PD-0012 asks the public MCP URL to be the one switch, and a bad value to stop the boot.
-Decision: already met by #1289. `mcpPublicUrlProblems` (`src/config.ts`) refuses a non-https URL, any path but `/mcp`, a query, fragment or credentials, a host the app does not serve, and an http `SITE_URL`, each naming the key; `oauthRoutes` logs which state it booted in.
-Consequence: `src/config.spec.ts` holds each refusal; `pages.spec.ts` holds the JSON 404s for discovery and `/oauth/token` with the value unset. PD-0011 is not adopted here: the shell's `/.well-known/*` catch-all still answers `{}` for names that are not OAuth's (`src/web/shell/routes.tsx`).
+Why: a `{}` from `/.well-known/*` reads as broken metadata to a discovering client, and PD-0012 makes `MCP_PUBLIC_URL` the one switch, a bad value a boot refusal.
+Decision: the shell's `/.well-known/*` catch-all is a route that throws `NotServed` on the `oauth` surface (`src/web/shell/routes.tsx`, `onOAuthPath` in `src/web/surface.ts`), so any unowned well-known name is OAuth's JSON 404, and the exact OAuth names win over it. `mcpPublicUrlProblems` (`src/config.ts`) refuses a non-https URL, any path but `/mcp`, a query, fragment or credentials, a host the app does not serve, and an http `SITE_URL`, each naming the key; `oauthRoutes` logs the state it booted in. The 401, Protected Resource and Authorization Server documents were already met (#1289).
+Consequence: `pages.spec.ts` and `oauth-discovery.spec.ts` hold the 404s and the 200s; `config.spec.ts` the refusals.
 
 ## 2026-11-30 — Adopted PD-0013, PD-0014: CIMD clients and a bound PKCE request (#1293)
 

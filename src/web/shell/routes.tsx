@@ -3,6 +3,7 @@ import { sessionUserId } from '../auth/require-session';
 import { todayIn } from '../../calendar-date';
 import { PAGE_ACCOUNT_HEADER } from '../page-cache';
 import type { WebOptions } from '../plugin';
+import { NotServed } from '../refusals';
 import { renderPage } from '../render';
 import { viewContext } from '../view-context';
 import { AboutPage } from './about-page';
@@ -70,13 +71,17 @@ export const shellRoutes: FastifyPluginCallback<WebOptions> = (
       .send(list);
   });
 
-  // Browsers and tools probe /.well-known/ (Chrome DevTools, app links); an
-  // empty object keeps those probes out of the error log. OAuth's names are
+  // Browsers and tools probe /.well-known/ (Chrome DevTools, app links). A
+  // route, not the not-found handler, so a probe stays out of the error log,
+  // and a JSON 404 (the `oauth` surface's body), never a 200 `{}`: that reads
+  // as broken metadata to a discovering client (PD-0011). OAuth's names are
   // exact routes that win over this one (src/web/oauth/routes.ts).
   app.get(
     '/.well-known/*',
-    { config: { public: true } },
-    async (_request, reply) => reply.send({}),
+    { config: { public: true, surface: 'oauth' } },
+    () => {
+      throw new NotServed({ logDetail: 'an unknown /.well-known/ name' });
+    },
   );
   done();
 };

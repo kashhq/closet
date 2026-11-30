@@ -45,7 +45,8 @@ import type { MatrixGroup, Via } from './authorization-matrix';
 const EXEMPT: Record<RouteKey, string> = {
   'GET /*':
     'public by design: public/ (scripts, styles, icons), static files that belong to nobody',
-  'GET /.well-known/*': 'public by design: well-known static files',
+  'GET /.well-known/*':
+    'public by design: a JSON 404 for any well-known name no route owns (PD-0011)',
   'GET /wardrobe-share/invite/:token':
     'public by design: the invite landing page, a capability URL whose token is the credential; covered by share-lifecycle.spec.ts "the public invite page never shows the inviter email"',
   'POST /wardrobe-share/invite/:token/accept':
