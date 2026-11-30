@@ -4,6 +4,7 @@ import { dateLabel } from '../date-labels';
 import { t } from '../i18n';
 import { PAIR_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
+import { requestUrl } from '../requests/urls';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
 import {
@@ -22,7 +23,12 @@ import {
   StillLooking,
 } from './inbox-page';
 import type { SessionView } from './session-actions';
-import { SessionAction, SessionFacts, SessionQuestions } from './session-parts';
+import {
+  SessionAction,
+  SessionAsk,
+  SessionFacts,
+  SessionQuestions,
+} from './session-parts';
 import type { SessionDetail } from './sessions';
 import {
   type DecisionToastState,
@@ -46,8 +52,10 @@ export interface SessionPageModel {
 /**
  * GET /wardrobe/wishlist/sessions/:id, a styling session's page (#1359,
  * docs/plans/2026-11-30-styling-sessions.md, section 6.2): the session's
- * agent, what it holds, its brief, its one move (Set aside or Done; a past
- * session's verdict, its day and Undo), the open questions, then its needs
+ * agent, what it holds, its brief, the request it answers (the owner's
+ * link back, plan section 9), its one move (Set aside or Done; a past
+ * session's verdict, its day and Undo), the open questions with Ask your
+ * agent about the session (the owner's), then its needs
  * in the inbox's sections scoped to it (Ready to buy, its picks paged with
  * the sentinel, still looking, bought, set aside, withdrawn and set aside
  * with the session), and every round's summary, newest first (its
@@ -83,6 +91,16 @@ export function SessionPage(props: {
         {session.brief && (
           <p class="text-sm whitespace-pre-line break-words">{session.brief}</p>
         )}
+        {/* A request is its asker's alone: a grantee gets no link. */}
+        {isOwner && session.requestId !== null && (
+          <a
+            href={requestUrl(session.requestId)}
+            class="link link-hover text-sm self-start"
+            data-session-request={String(session.requestId)}
+          >
+            {t('agent.session.ANSWERS_REQUEST')}
+          </a>
+        )}
         <Verdict
           session={session}
           isOwner={isOwner}
@@ -90,6 +108,7 @@ export function SessionPage(props: {
           dayOf={dayOf}
         />
         <SessionQuestions questions={session.latestRound?.questions} />
+        {isOwner && <SessionAsk session={session} />}
       </header>
       <ReadyToBuy
         rows={inbox.readyToBuy}

@@ -20,7 +20,7 @@ import {
   DecisionToastView,
 } from '../wishlist/suggestion-parts';
 import { AgentSection } from './agent-cards';
-import type { AgentOutfit } from './proposals';
+import type { AgentOutfit, SessionFilter } from './proposals';
 import { buyFirstNote, toBuyLine } from './to-buy';
 import type { OutfitList } from './outfit-list';
 import { OutfitListTabs } from './outfit-list-tabs';
@@ -51,7 +51,12 @@ export interface SavedModel {
    * unlock (#335): the From the agent section above the grid. Never read while
    * picking.
    */
-  agent: { outfits: AgentOutfit[]; unlocks: Map<number, OutfitCount> };
+  agent: {
+    outfits: AgentOutfit[];
+    unlocks: Map<number, OutfitCount>;
+    /** `?session=` (#1359): the section shows this styling session's alone. */
+    session?: SessionFilter;
+  };
   /** A reaction's toast (`?decided=`). */
   toast: DecisionToastState | undefined;
 }

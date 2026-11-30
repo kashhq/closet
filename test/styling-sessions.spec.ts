@@ -12,7 +12,9 @@ import { expectTouchTargets } from './support/touch-targets';
  * sections at 390 px, Set aside's native post landing with its toast, and
  * the toast's Undo (an htmx post answered with the page's own navigation)
  * bringing the session back. The sections, the moves' rows and the
- * statement counts are test/integration/agent-inbox.spec.ts's.
+ * statement counts are test/integration/agent-inbox.spec.ts's. And Today's
+ * session card at its fullest (#1359 PR C, plan section 7): three rows still
+ * leave the day's first row on the first screen.
  */
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -47,12 +49,8 @@ async function callTool<T>(
   return JSON.parse(body.result.content[0].text) as T;
 }
 
-test('two sessions at phone width: Set aside one, and the toast’s Undo brings it back', async ({
-  page,
-}) => {
-  const errors = pageErrors(page);
-  await signIn(page, 'sessions');
-  await createGarment(page, 'White tee');
+/** An agent token that can make changes, minted on the signed-in page. */
+async function mintAgent(page: Page): Promise<string> {
   const minted = await page.request.post('/auth/tokens', {
     data: { name: 'Stylist', currentPassword: E2E_PASSWORD, writes: 'on' },
     headers: SAME_ORIGIN,
@@ -60,6 +58,16 @@ test('two sessions at phone width: Set aside one, and the toast’s Undo brings 
   expect(minted.ok()).toBe(true);
   const token = /closet_[A-Za-z0-9_-]{43}/.exec(await minted.text())?.[0];
   expect(token).toBeDefined();
+  return token!;
+}
+
+test('two sessions at phone width: Set aside one, and the toast’s Undo brings it back', async ({
+  page,
+}) => {
+  const errors = pageErrors(page);
+  await signIn(page, 'sessions');
+  await createGarment(page, 'White tee');
+  const token = await mintAgent(page);
 
   const sessions: Record<string, number> = {};
   for (const [title, needs] of [
@@ -68,7 +76,7 @@ test('two sessions at phone width: Set aside one, and the toast’s Undo brings 
   ] as const) {
     const { id } = await callTool<{ id: number }>(
       page,
-      token!,
+      token,
       'start_session',
       {
         title,
@@ -77,7 +85,7 @@ test('two sessions at phone width: Set aside one, and the toast’s Undo brings 
     );
     sessions[title] = id;
     for (const name of needs) {
-      await callTool(page, token!, 'create_option_group', {
+      await callTool(page, token, 'create_option_group', {
         name,
         sessionId: id,
       });
@@ -120,5 +128,47 @@ test('two sessions at phone width: Set aside one, and the toast’s Undo brings 
   await expect(weekend).toBeVisible();
   await expect(weekend).toContainText('A weekend bag');
   await expect(page.locator('[data-past-sessions]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Today’s session card with three rows leaves the day’s first row on the first screen', async ({
+  page,
+}) => {
+  const errors = pageErrors(page);
+  await signIn(page, 'sessions-today');
+  const jeans = await createGarment(page, 'Raw jeans', 'bottoms');
+  const token = await mintAgent(page);
+  for (const [title, top] of [
+    ['Autumn office layers for the cold mornings', 'Navy knit'],
+    ['A weekend away in the hills', 'Linen shirt'],
+    ['Dinner with the in-laws', 'Silk blouse'],
+  ] as const) {
+    const sessionId = (
+      await callTool<{ id: number }>(page, token, 'start_session', { title })
+    ).id;
+    await callTool(page, token, 'suggest_outfit', {
+      sessionId,
+      garmentIds: [await createGarment(page, top), jeans],
+    });
+    await callTool(page, token, 'finish_round', {
+      sessionId,
+      summary: `Ideas for ${title.toLowerCase()}, with what you own`,
+    });
+  }
+
+  await page.goto('/');
+  const card = page.locator('[data-today-sessions="3"]');
+  await expect(card.locator('[data-today-session]')).toHaveCount(3);
+  // The height budget: the card at its fullest (TODAY_SESSIONS rows, long
+  // titles wrapping) still leaves the day's first row starting on the
+  // first screen, where the phone opens.
+  const firstRow = page.locator('[data-today-row]').first();
+  await expect(firstRow).toBeVisible();
+  const top = (await firstRow.boundingBox())!.y;
+  expect(top).toBeLessThan(844);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await expectTouchTargets(page);
   expect(errors).toEqual([]);
 });

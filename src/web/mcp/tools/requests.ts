@@ -15,10 +15,12 @@ import {
   garmentListRecord,
 } from '../../wardrobe/garment-resource';
 import { garmentsByIds } from '../../wardrobe/queries';
+import { sessionsByIds } from '../../wishlist/sessions';
 import { sharedWardrobesOf } from '../../sharing/access';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { rowId } from './common';
 import { GARMENT_SUMMARY_FOR_MCP } from './garments';
+import { sessionOut } from './sessions';
 import { needOut } from './suggestions';
 import { TRIP_LIST_ITEM_FOR_MCP } from './trips';
 
@@ -79,49 +81,49 @@ async function garmentSubjects(
 /**
  * Each request's subject as its resource's own mapper answers it: a garment
  * as search_garments' hit, a trip as list_trips' row, a need as
- * list_suggestions' need. A request with none, or whose subject the asker
- * no longer sees (readRequests judged that), has no entry.
+ * list_suggestions' need, a styling session as list_sessions' session. A
+ * request with none, or whose subject the asker no longer sees
+ * (readRequests judged that), has no entry.
  */
 async function subjectsForAgent(
   ctx: ToolContext,
   rows: readonly AgentRequestRow[],
 ): Promise<Map<number, object>> {
   const today = todayIn(ctx.timeZone, new Date());
-  const idsOf = (kind: 'trip' | 'need') =>
+  const idsOf = (kind: 'trip' | 'need' | 'session') =>
     rows.flatMap((row) => (row.subject?.kind === kind ? [row.subject.id] : []));
   const needIds = idsOf('need');
-  const [trips, needs, garments] = await Promise.all([
+  const sessionIds = idsOf('session');
+  const [trips, needs, sessions, garments] = await Promise.all([
     idsOf('trip').length > 0 ? listTrips(ctx.db, ctx.userId, today) : [],
     needIds.length > 0 ? needsOf(ctx.db, ctx.userId, needIds) : [],
+    sessionIds.length > 0 ? sessionsByIds(ctx.db, ctx.userId, sessionIds) : [],
     garmentSubjects(ctx, rows),
   ]);
+  // Each kind's records by id; the garments' are by request, read above.
+  const records: Record<'trip' | 'need' | 'session', Map<number, object>> = {
+    trip: new Map(
+      trips.map((trip) => {
+        const record = tripListRecord(trip, today);
+        return [
+          trip.id,
+          project(record, TripListItem, TRIP_LIST_ITEM_FOR_MCP, {
+            outfits: record.outfitCount,
+            extras: record.extraCount,
+          }),
+        ];
+      }),
+    ),
+    need: new Map(needs.map((need) => [need.id, needOut(need)])),
+    session: new Map(
+      sessions.map((session) => [session.id, sessionOut(session)]),
+    ),
+  };
   const subjects = new Map<number, object>(garments);
-  for (const row of rows) {
-    const { subject } = row;
-    if (!subject) continue;
-    switch (subject.kind) {
-      case 'garment':
-        break; // read in one statement, above
-      case 'trip': {
-        const trip = trips.find((candidate) => candidate.id === subject.id);
-        if (trip) {
-          const record = tripListRecord(trip, today);
-          subjects.set(
-            row.id,
-            project(record, TripListItem, TRIP_LIST_ITEM_FOR_MCP, {
-              outfits: record.outfitCount,
-              extras: record.extraCount,
-            }),
-          );
-        }
-        break;
-      }
-      case 'need': {
-        const need = needs.find((candidate) => candidate.id === subject.id);
-        if (need) subjects.set(row.id, needOut(need));
-        break;
-      }
-    }
+  for (const { id, subject } of rows) {
+    if (!subject || subject.kind === 'garment') continue;
+    const record = records[subject.kind].get(subject.id);
+    if (record) subjects.set(id, record);
   }
   return subjects;
 }
@@ -132,7 +134,7 @@ export const requestTools = [
   defineTool({
     name: 'list_agent_requests',
     title: 'List requests to my agent',
-    description: `What the owner asked of you in the app ("Ask your agent"): the open requests, the ones this token holds, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (what they asked), createdAt, status (open or claimed), claimedByYou, and subject: the garment (as search_garments answers one), trip (as list_trips) or need (as list_suggestions) it is about, null when none. Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only token you can read the requests but not claim them, so ask the owner to connect a token that can make changes.`,
+    description: `What the owner asked of you in the app ("Ask your agent"): the open requests, the ones this token holds, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (what they asked), createdAt, status (open or claimed), claimedByYou, and subject: the garment (as search_garments answers one), trip (as list_trips), need (as list_suggestions) or styling session (as list_sessions: the owner answering its open questions) it is about, null when none. Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only token you can read the requests but not claim them, so ask the owner to connect a token that can make changes.`,
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {

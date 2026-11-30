@@ -1,5 +1,11 @@
 import { and, eq, type SQL, sql } from 'drizzle-orm';
-import { file, garment, outfit, outfitSlot } from '../../db/schema';
+import {
+  file,
+  garment,
+  outfit,
+  outfitSlot,
+  stylingSession,
+} from '../../db/schema';
 import type { GarmentStatus } from '../../wardrobe/status';
 import { photoRefJson } from '../files/queries';
 import type { SignablePhotoRef } from '../files/image-url';
@@ -49,6 +55,8 @@ export interface AgentOutfit {
   id: number;
   /** Its styling session (#1359); null only for a row an image rolled back past 0079 wrote. */
   sessionId: number | null;
+  /** That session's title, never changed after its insert, so a cached card's badge stays true. */
+  sessionTitle: string | null;
   name: string | null;
   note: string | null;
   reaction: LookReaction;
@@ -92,6 +100,10 @@ export function agentOutfitsSql(
     select coalesce(json_agg(json_build_object(
       'id', ${outfit.id},
       'sessionId', ${outfit.sessionId},
+      'sessionTitle', (
+        select ${stylingSession.title} from ${stylingSession}
+        where ${stylingSession.id} = ${outfit.sessionId}
+      ),
       'name', ${outfit.name},
       'note', ${outfit.proposalNote},
       'reaction', ${outfit.reaction},
@@ -128,6 +140,34 @@ export function readAgentUnlocks(
   json: ManyGoesWithInputsJson,
 ): Map<number, OutfitCount> {
   return unlocksOf(readManyGoesWithInputs(json));
+}
+
+/** The session `?session=` filters Outfits' From the agent section to (#1359). */
+export interface SessionFilter {
+  id: number;
+  title: string;
+}
+
+/**
+ * The From the agent section filtered to session `sessionId` (`?session=`,
+ * plan section 8): its outfits alone, and the session, when it has any
+ * here; otherwise every outfit and no filter. URL state, so lenient: an
+ * unknown id, another owner's, or a session with none of its outfits left
+ * shows them all, never a 400.
+ */
+export function filterBySession(
+  outfits: readonly AgentOutfit[],
+  sessionId: number | undefined,
+): { outfits: AgentOutfit[]; session: SessionFilter | undefined } {
+  const of = outfits.filter((item) => item.sessionId === sessionId);
+  const [first] = of;
+  if (first?.sessionId == null || first.sessionTitle === null) {
+    return { outfits: [...outfits], session: undefined };
+  }
+  return {
+    outfits: of,
+    session: { id: first.sessionId, title: first.sessionTitle },
+  };
 }
 
 /** Which of the agent's outfits a section shows: awaiting the owner, or set aside. */

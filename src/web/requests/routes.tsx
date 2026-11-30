@@ -21,6 +21,7 @@ import {
 } from './request-actions';
 import { RequestPage, RequestsPage } from './requests-page';
 import { REQUESTS_PATH, requestUrl } from './urls';
+import { requestSessionsSql } from '../wishlist/sessions';
 
 /**
  * "Ask your agent"'s page routes (#1286; docs/plans/2026-11-27-mcp-oauth.md
@@ -128,15 +129,22 @@ export const requestRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     { schema: { params: RequestParams } },
     async (request, reply) => {
       const actor = actorOf(request);
-      const [row, connected] = await Promise.all([
-        requireRequest(deps, actor, request.params.id),
-        agentConnected(actor.userId),
+      const { id } = request.params;
+      // The sessions answering it ride the no-agent line's statement: an
+      // unknown id's are none, and requireRequest's 404 wins.
+      const [row, { connected, sessions }] = await Promise.all([
+        requireRequest(deps, actor, id),
+        selectScalars(db, {
+          connected: agentConnectedSql(actor.userId),
+          sessions: requestSessionsSql(actor.userId, id),
+        }),
       ]);
       return renderPage(
         reply,
         <RequestPage
           ctx={viewContext(reply)}
           row={row}
+          sessions={sessions}
           connected={connected}
           timeZone={config.timeZone}
           now={new Date()}

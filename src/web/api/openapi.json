@@ -3692,6 +3692,48 @@
           }
         }
       },
+      "TodaySession": {
+        "title": "TodaySession",
+        "description": "A styling session whose latest round still has something waiting, counted live",
+        "type": "object",
+        "required": [
+          "sessionId",
+          "title",
+          "roundId",
+          "outfits",
+          "pieces"
+        ],
+        "properties": {
+          "sessionId": {
+            "description": "The styling session (GET /styling-sessions/{id})",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "roundId": {
+            "description": "Its latest round",
+            "type": "integer"
+          },
+          "agent": {
+            "description": "The round’s agent token name; absent once gone",
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "outfits": {
+            "minimum": 0,
+            "description": "Its outfits not decided yet (GET /outfits?proposed=true, each with its sessionId)",
+            "type": "integer"
+          },
+          "pieces": {
+            "minimum": 0,
+            "description": "Its options of needs still open (GET /wishlist)",
+            "type": "integer"
+          }
+        }
+      },
       "TodayAgent": {
         "title": "TodayAgent",
         "description": "Today's one agent card, counted live: it shrinks as you decide and goes at zero",
@@ -3701,31 +3743,28 @@
         ],
         "properties": {
           "kind": {
-            "description": "`round`: the agent’s latest round while any of it waits; `needs`: else its needs with an option to choose (GET /wishlist)",
+            "description": "`sessions`: the styling sessions whose latest round still waits; `needs`: else the agent’s needs with an option to choose (GET /wishlist)",
             "type": "string",
             "enum": [
-              "round",
+              "sessions",
               "needs"
             ]
           },
           "agent": {
-            "description": "The agent’s token name; absent once gone",
+            "description": "`needs`: the agent’s token name; absent once gone",
             "type": "string"
           },
-          "roundId": {
-            "type": "integer"
+          "sessions": {
+            "maxItems": 3,
+            "description": "`sessions`: the newest 3, by their latest round",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodaySession"
+            }
           },
-          "summary": {
-            "type": "string"
-          },
-          "outfits": {
-            "minimum": 0,
-            "description": "Its outfits not decided yet",
-            "type": "integer"
-          },
-          "pieces": {
-            "minimum": 0,
-            "description": "Its options of needs still open (GET /wishlist)",
+          "moreSessions": {
+            "minimum": 1,
+            "description": "`sessions`: how many more wait beyond those listed",
             "type": "integer"
           },
           "needs": {
@@ -9226,7 +9265,7 @@
       },
       "AgentRequestSubject": {
         "title": "AgentRequestSubject",
-        "description": "What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, or one of your wishlist needs",
+        "description": "What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, one of your wishlist needs, or one of your styling sessions (GET /styling-sessions/{id}: how you answer its open questions)",
         "type": "object",
         "required": [
           "kind",
@@ -9238,7 +9277,8 @@
             "enum": [
               "garment",
               "trip",
-              "need"
+              "need",
+              "session"
             ]
           },
           "id": {
@@ -9350,7 +9390,7 @@
             "type": "string"
           },
           "subject": {
-            "description": "What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, or one of your wishlist needs. One you cannot see is the 404 of its kind",
+            "description": "What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, one of your wishlist needs, or one of your styling sessions (GET /styling-sessions/{id}: how you answer its open questions). One you cannot see is the 404 of its kind",
             "type": "object",
             "required": [
               "kind",
@@ -9362,7 +9402,8 @@
                 "enum": [
                   "garment",
                   "trip",
-                  "need"
+                  "need",
+                  "session"
                 ]
               },
               "id": {

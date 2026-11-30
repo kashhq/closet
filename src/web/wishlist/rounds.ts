@@ -20,7 +20,7 @@ import { OPEN_PICKS } from './inbox';
  * and nothing of what: a round is the session's outfits proposed and
  * options suggested in (`since`, `finished_at`], counted on every read, so
  * Today's card shrinks as the owner decides and goes at zero, with nothing
- * to dismiss. One writer, finishRound; one read, agentRoundSql (Today's
+ * to dismiss. One writer, finishRound; one read, sessionRoundsSql (Today's
  * statement). A session whose agent never calls finish_round has its round
  * closed for it once it has been quiet a while (quietRounds, then
  * round-end.ts's closeQuietRounds on the minute).
@@ -37,13 +37,26 @@ export interface RoundCounts {
   pieces: number;
 }
 
-/** The latest round as Today's card shows it. */
-export interface AgentRound extends RoundCounts {
-  id: number;
-  /** The agent: Today is the owner's alone, so its token's name, or "Agent". */
+/** A session whose latest round still waits, as a row of Today's card shows it. */
+export interface WaitingSession extends RoundCounts {
+  /** Its latest round's id. */
+  roundId: number;
+  sessionId: number;
+  /** The session's title: never changed, so a cached Today never shows a stale one. */
+  title: string;
+  /** The round's agent: Today is the owner's alone, so its token's name, or "Agent". */
   agent: AgentLabel | null;
   summary: string | null;
 }
+
+/** Today's session card: the newest TODAY_SESSIONS rows, and how many sessions wait in all. */
+export interface WaitingSessions {
+  shown: WaitingSession[];
+  count: number;
+}
+
+/** How many sessions Today's card lists before "N more" (plan section 7). */
+export const TODAY_SESSIONS = 3;
 
 /** `time` inside the round (`since`, `until`]: a null `since` is the beginning. */
 function inRound(time: SQL, since: SQL, until: SQL) {
@@ -84,17 +97,16 @@ const latest = sql.identifier('latest');
 const waiting = sql.identifier('waiting');
 
 /**
- * What the owner's rounds still have waiting (null when nothing), as a
- * scalar subquery: Today reads it beside the day in one statement
- * (todayFor's `needs`, src/web/today/today.ts). Each session's latest
- * round counts its session's rows; the card sums every session whose
- * latest round still waits, and names the newest of them (its id, agent
- * and summary), so a session finished after another neither hides the
- * first's counts nor blanks the card while the first's still wait. A
- * round without a session (an image rolled back past 0079 wrote it)
- * counts nothing. The plan's PR C reads a card per session instead.
+ * The owner's styling sessions whose latest round still has something
+ * waiting (plan section 7), as a scalar subquery: Today reads it beside
+ * the day in one statement (todayFor's `needs`, src/web/today/today.ts),
+ * null when none waits. Each session's latest round counts its session's
+ * rows live, so a row shrinks as the owner decides and goes at zero;
+ * newest round first, the first TODAY_SESSIONS of them, and the count
+ * behind "N more". A round without a session (an image rolled back past
+ * 0079 wrote it) counts nothing.
  */
-export function agentRoundSql(ownerId: number): SQL<AgentRound | null> {
+export function sessionRoundsSql(ownerId: number): SQL<WaitingSessions | null> {
   const counts = countsSql(
     ownerId,
     sql`${latest}.session_id`,
@@ -102,38 +114,54 @@ export function agentRoundSql(ownerId: number): SQL<AgentRound | null> {
     sql`${latest}.finished_at`,
   );
   // Deduplicated before counting, so only one round per session is counted.
-  return sql<AgentRound | null>`(
-    select json_build_object(
-      'id', ${waiting}.id,
-      'agent', ${waiting}.agent,
-      'summary', ${waiting}.summary,
-      'outfits', (sum(${waiting}.outfits) over ())::int,
-      'pieces', (sum(${waiting}.pieces) over ())::int
-    )
+  return sql<WaitingSessions | null>`(
+    select case when count(*) > 0 then json_build_object(
+      'shown', json_agg(json_build_object(
+        'roundId', ${waiting}.id,
+        'sessionId', ${waiting}.session_id,
+        'title', ${waiting}.title,
+        'agent', ${waiting}.agent,
+        'summary', ${waiting}.summary,
+        'outfits', ${waiting}.outfits,
+        'pieces', ${waiting}.pieces
+      ) order by ${waiting}.finished_at desc, ${waiting}.id desc)
+        filter (where ${waiting}.place <= ${TODAY_SESSIONS}),
+      'count', count(*)
+    ) end
     from (
-      select ${latest}.id, ${latest}.summary, ${latest}.finished_at,
-        ${agentLabelSql(sql`${latest}.token_id`, OWNER_READS)} as agent,
-        ${counts.outfits} as outfits,
-        ${counts.pieces} as pieces
+      select counted.*,
+        row_number() over (order by counted.finished_at desc, counted.id desc) as place
       from (
-        select distinct on (${agentRound.sessionId}) ${agentRound.id} as id,
-          ${agentRound.sessionId} as session_id, ${agentRound.tokenId} as token_id,
-          ${agentRound.since} as since, ${agentRound.finishedAt} as finished_at,
-          ${agentRound.summary} as summary
-        from ${agentRound}
-        where ${agentRound.ownerId} = ${ownerId} and ${isNotNull(agentRound.sessionId)}
-        order by ${agentRound.sessionId}, ${agentRound.finishedAt} desc, ${agentRound.id} desc
-      ) as ${latest}
+        select ${latest}.id, ${latest}.session_id, ${latest}.summary, ${latest}.finished_at,
+          ${stylingSession.title} as title,
+          ${agentLabelSql(sql`${latest}.token_id`, OWNER_READS)} as agent,
+          ${counts.outfits} as outfits,
+          ${counts.pieces} as pieces
+        from (
+          select distinct on (${agentRound.sessionId}) ${agentRound.id} as id,
+            ${agentRound.sessionId} as session_id, ${agentRound.tokenId} as token_id,
+            ${agentRound.since} as since, ${agentRound.finishedAt} as finished_at,
+            ${agentRound.summary} as summary
+          from ${agentRound}
+          where ${agentRound.ownerId} = ${ownerId} and ${isNotNull(agentRound.sessionId)}
+          order by ${agentRound.sessionId}, ${agentRound.finishedAt} desc, ${agentRound.id} desc
+        ) as ${latest}
+        join ${stylingSession} on ${stylingSession.id} = ${latest}.session_id
+      ) as counted
+      where counted.outfits + counted.pieces > 0
     ) as ${waiting}
-    where ${waiting}.outfits + ${waiting}.pieces > 0
-    order by ${waiting}.finished_at desc, ${waiting}.id desc
-    limit 1
   )`;
 }
 
 export type FinishOutcome =
-  /** The round stored: what it brought. */
-  | ({ ok: true; id: number; agent: AgentLabel | null } & RoundCounts)
+  /** The round stored: what it brought, and its session's title (the push names it). */
+  | ({
+      ok: true;
+      id: number;
+      agent: AgentLabel | null;
+      sessionId: number;
+      title: string;
+    } & RoundCounts)
   /** Nothing new in the session since its last round: no round, so no card and no notification. */
   | { ok: false; reason: 'empty' }
   /** The session is not the owner's: nothing written, the cursor unmoved. */
@@ -188,14 +216,15 @@ export function finishRound(
     const since = sql`(select finished_at from previous)`;
     const counts = countsSql(ownerId, sessionId, since, sql`now()`);
     const { rows } = await tx.execute<{
-      found: boolean;
+      /** Null when the session is not the owner's. */
+      title: string | null;
       id: number | null;
       agent: AgentLabel | null;
       outfits: number;
       pieces: number;
     }>(sql`
       with session as (
-        select from ${stylingSession}
+        select ${stylingSession.title} as title from ${stylingSession}
         where ${stylingSession.id} = ${sessionId}::int
           and ${stylingSession.ownerId} = ${ownerId}
       ),
@@ -216,13 +245,13 @@ export function finishRound(
         where counted.outfits + counted.pieces > 0 and exists (select from session)
         returning id
       )
-      select exists (select from session) as found,
+      select (select title from session) as title,
         (select id from created) as id,
         ${agentLabelSql(sql`${round.tokenId}::int`, OWNER_READS)} as agent,
         counted.outfits, counted.pieces
       from counted`);
     const [row] = rows;
-    if (!row.found) return { ok: false, reason: 'no-session' };
+    if (row.title === null) return { ok: false, reason: 'no-session' };
     if (round.feedbackUntil !== null) {
       await moveFeedbackCursor(tx, round.tokenId, round.feedbackUntil);
     }
@@ -231,6 +260,8 @@ export function finishRound(
       ok: true,
       id: row.id,
       agent: row.agent,
+      sessionId,
+      title: row.title,
       outfits: row.outfits,
       pieces: row.pieces,
     };

@@ -15,10 +15,16 @@ import { GarmentMark, markLabel } from '../layout/garment-mark';
 import { HangerIcon } from '../layout/parts';
 import { stylingUrl } from '../styling/urls';
 import { categoryLabel, priceLabel } from '../wardrobe/garment';
+import { sessionUrl } from '../wardrobe/urls';
 import { NotForMe, reasonText, UndoForm } from '../wishlist/suggestion-parts';
-import { isSetAside, type AgentOutfit, type AgentPiece } from './proposals';
+import {
+  isSetAside,
+  type AgentOutfit,
+  type AgentPiece,
+  type SessionFilter,
+} from './proposals';
 import { isPieceToBuy } from './references';
-import { outfitUrl } from './urls';
+import { outfitUrl, SAVED_PATH, sessionOutfitsUrl } from './urls';
 
 /**
  * The Outfits tab's From the agent section (#335, docs/plans/2026-10-05-agent-
@@ -27,21 +33,41 @@ import { outfitUrl } from './urls';
  * badged with their price and what they unlock; then those set aside,
  * collapsed, each with Undo. One markup: a card per row on a phone, two
  * from `lg` (AGENT_GRID), the four pieces of a row filling the card. Static: the bytes change only
- * when an outfit or a piece does, so bare /outfits stays byte-stable.
+ * when an outfit or a piece does, so bare /outfits stays byte-stable (a
+ * card's session badge is a title, never changed after its insert).
+ * Filtered to one styling session (`?session=`, #1359) it says which, with
+ * the way back to all, and every move returns to the filtered page.
  */
 export function AgentSection(props: {
   outfits: readonly AgentOutfit[];
   unlocks: ReadonlyMap<number, OutfitCount>;
+  session?: SessionFilter;
 }) {
   const waiting = props.outfits.filter((item) => !isSetAside(item));
   const setAside = props.outfits.filter(isSetAside);
   if (props.outfits.length === 0) return null;
+  const returnTo = props.session
+    ? sessionOutfitsUrl(props.session.id)
+    : SAVED_PATH;
   return (
     <section
       class="flex flex-col gap-3"
       aria-labelledby="agent-outfits-title"
       data-agent-outfits=""
     >
+      {props.session && (
+        <p
+          class="flex flex-wrap items-center gap-x-2 text-sm px-1"
+          data-session-filter={String(props.session.id)}
+        >
+          <span class="text-muted">
+            {t('outfits.agent.ONLY_SESSION', { title: props.session.title })}
+          </span>
+          <a href={SAVED_PATH} class="link py-2">
+            {t('outfits.agent.ALL_SESSIONS')}
+          </a>
+        </p>
+      )}
       {waiting.length > 0 && (
         <>
           <h2 id="agent-outfits-title" class="font-semibold px-1">
@@ -54,12 +80,16 @@ export function AgentSection(props: {
                 item={item}
                 unlocks={props.unlocks}
                 eager={index < 2}
+                returnTo={returnTo}
+                badged={!props.session}
               />
             ))}
           </ul>
         </>
       )}
-      {setAside.length > 0 && <SetAside outfits={setAside} />}
+      {setAside.length > 0 && (
+        <SetAside outfits={setAside} returnTo={returnTo} />
+      )}
     </section>
   );
 }
@@ -68,9 +98,6 @@ export function AgentSection(props: {
 function agentOf(outfits: readonly AgentOutfit[]): string {
   return suggestingAgentName(outfits.find((o) => o.agent)?.agent ?? null);
 }
-
-/** Where a card's moves come back to: the tab, at the card. */
-const RETURN_TO = '/outfits';
 
 /** What the card leads with, by where the outfit stands (one primary). */
 type Primary =
@@ -87,12 +114,19 @@ function primaryOf(item: AgentOutfit): Primary {
   return { kind: toBuy ? 'love' : 'save' };
 }
 
+/**
+ * One outfit of the agent's. `returnTo`: where its moves come back to (the
+ * tab, filtered as it was). `badged`: "From <session>" under its name,
+ * linking to the session's page; not while the section is filtered to it.
+ */
 function AgentCard(props: {
   item: AgentOutfit;
   unlocks: ReadonlyMap<number, OutfitCount>;
   eager: boolean;
+  returnTo: string;
+  badged: boolean;
 }) {
-  const { item } = props;
+  const { item, returnTo } = props;
   const viewerSet = `agent-outfit-${item.id}-photos`;
   const primary = primaryOf(item);
   const name = item.name || t('UNTITLED_OUTFIT');
@@ -116,6 +150,7 @@ function AgentCard(props: {
             </span>
           )}
         </div>
+        {props.badged && <SessionBadge item={item} />}
         {item.note && (
           <p class="text-sm text-muted line-clamp-2" data-agent-note="">
             {item.note}
@@ -151,13 +186,13 @@ function AgentCard(props: {
         ))}
       </ul>
       <div class="mt-auto flex flex-wrap items-center gap-2 border-t border-base-300 pt-3">
-        <PrimaryAction item={item} primary={primary} />
+        <PrimaryAction item={item} primary={primary} returnTo={returnTo} />
         {primary.kind !== 'replace' && (
           <a
             href={stylingUrl({
               outfitId: item.id,
               picks: true,
-              returnTo: RETURN_TO,
+              returnTo,
             })}
             class="link link-hover text-sm"
           >
@@ -167,7 +202,7 @@ function AgentCard(props: {
         <div class="ml-auto">
           <NotForMe
             action={`${outfitUrl(item.id)}/dismiss`}
-            returnTo={RETURN_TO}
+            returnTo={returnTo}
             reasons={OUTFIT_DISMISS_REASONS}
             label={`× ${t('agent.NOT_FOR_ME')}`}
           />
@@ -177,14 +212,18 @@ function AgentCard(props: {
   );
 }
 
-function PrimaryAction(props: { item: AgentOutfit; primary: Primary }) {
-  const { item, primary } = props;
+function PrimaryAction(props: {
+  item: AgentOutfit;
+  primary: Primary;
+  returnTo: string;
+}) {
+  const { item, primary, returnTo } = props;
   switch (primary.kind) {
     case 'save':
     case 'love':
       return (
         <PostForm action={`${outfitUrl(item.id)}/love`}>
-          <input type="hidden" name="returnTo" value={RETURN_TO} />
+          <input type="hidden" name="returnTo" value={returnTo} />
           <button
             type="submit"
             class="btn btn-primary"
@@ -214,7 +253,7 @@ function PrimaryAction(props: { item: AgentOutfit; primary: Primary }) {
           href={stylingUrl({
             outfitId: item.id,
             picks: true,
-            returnTo: RETURN_TO,
+            returnTo,
           })}
           class="btn btn-primary"
           data-agent-primary="replace"
@@ -323,8 +362,36 @@ function PieceTile(props: {
   );
 }
 
+/**
+ * "From Autumn office layers": the styling session the outfit came in
+ * (#1359, plan section 8), linking to the session's page. Outfits are the
+ * owner's alone, so the page is theirs (no `?ownerId=`).
+ */
+export function SessionBadge({
+  item,
+}: {
+  item: Pick<AgentOutfit, 'sessionId' | 'sessionTitle'>;
+}) {
+  if (item.sessionId === null || item.sessionTitle === null) return null;
+  return (
+    <a
+      href={sessionUrl(item.sessionId, undefined)}
+      class="link link-hover text-xs text-muted self-start break-words"
+      data-outfit-session={String(item.sessionId)}
+    >
+      {t('outfits.agent.FROM_SESSION', { title: item.sessionTitle })}
+    </a>
+  );
+}
+
 /** The agent's outfits set aside, collapsed under one count: each with its reason and Undo. */
-function SetAside({ outfits }: { outfits: readonly AgentOutfit[] }) {
+function SetAside({
+  outfits,
+  returnTo,
+}: {
+  outfits: readonly AgentOutfit[];
+  returnTo: string;
+}) {
   return (
     <details class="px-1" data-agent-set-aside="">
       <summary class="link link-hover text-sm text-muted flex items-center">
@@ -349,7 +416,7 @@ function SetAside({ outfits }: { outfits: readonly AgentOutfit[] }) {
             {item.dismissedReason !== SESSION_SET_ASIDE && (
               <UndoForm
                 action={`${outfitUrl(item.id)}/undo`}
-                returnTo={RETURN_TO}
+                returnTo={returnTo}
                 ariaLabel={t('outfits.agent.UNDO_LABEL', {
                   name: item.name || t('UNTITLED_OUTFIT'),
                 })}

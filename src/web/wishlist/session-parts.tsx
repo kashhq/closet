@@ -1,7 +1,8 @@
 import type { SessionEvent } from '../../wardrobe/styling-sessions';
 import { t } from '../i18n';
 import { PostForm } from '../form';
-import { SAVED_PATH } from '../outfits/urls';
+import { AskAgent } from '../requests/ask-sheet';
+import { sessionOutfitsUrl } from '../outfits/urls';
 import { sessionUrl } from '../wardrobe/urls';
 import { type SessionSummary, sessionWaits } from './sessions';
 
@@ -18,8 +19,8 @@ import { type SessionSummary, sessionWaits } from './sessions';
 /**
  * "4 needs · 2 still looking · 3 outfits · 1 ready to buy": what the
  * session holds that still asks something of the owner, each part only
- * when there is some. The outfits link to Outfits, where they are decided
- * (owner decision 2; a grantee reads the count alone: From the agent is
+ * when there is some. The outfits link to Outfits filtered to the session,
+ * where they are decided (owner decision 2; a grantee reads the count alone: From the agent is
  * the owner's).
  */
 export function SessionFacts(props: {
@@ -41,7 +42,11 @@ export function SessionFacts(props: {
     stillLooking > 0 && t('agent.session.LOOKING', { count: stillLooking }),
     outfitsWaiting > 0 &&
       (props.linkOutfits ? (
-        <a href={SAVED_PATH} class="link link-hover" data-session-outfits="">
+        <a
+          href={sessionOutfitsUrl(props.session.id)}
+          class="link link-hover"
+          data-session-outfits=""
+        >
           {outfits}
         </a>
       ) : (
@@ -65,7 +70,7 @@ export function SessionFacts(props: {
 /**
  * The agent's open questions, its latest round's (at most
  * SESSION_QUESTIONS_MAX), behind a tap: answered through Ask your agent
- * (PR C).
+ * with the session as the subject (SessionAsk).
  */
 export function SessionQuestions({
   questions,
@@ -147,4 +152,20 @@ function sessionMove(session: SessionSummary): {
         ariaLabel: t('agent.session.DONE_LABEL', title),
         primary: true,
       };
+}
+
+/**
+ * Ask your agent about the session (plan section 9, decision 12.5): how the
+ * owner answers its open questions. The owner's alone, as a need's: a
+ * request is its asker's, about their own session. Static markup (the
+ * sheet's), so the inbox stays a byte-stable tab root.
+ */
+export function SessionAsk({ session }: { session: SessionSummary }) {
+  return (
+    <AskAgent
+      subject={{ kind: 'session', id: session.id }}
+      label={session.title}
+      class="self-start"
+    />
+  );
 }

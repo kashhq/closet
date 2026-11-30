@@ -3,7 +3,7 @@ import type { Logger } from '../../logger';
 import { OwnerLockTimeout } from '../errors';
 import type { AgentLabel } from '../write-origin';
 import type { DeviceMessage, PushSender } from '../push/sender';
-import { roundCard, roundPushTitle, roundReviewPath } from './round-text';
+import { roundPushBody, roundPushTitle, roundReviewPath } from './round-text';
 import {
   finishRound,
   type QuietRound,
@@ -30,8 +30,14 @@ import {
  */
 export const QUIET_PERIOD_MS = 30 * 60_000;
 
-/** A newer round's notification replaces an unread one (the reminders' tags are today-morning, today-evening). */
-const ROUND_TAG = 'agent-round';
+/**
+ * A session's newer round replaces its unread notification, one session's
+ * never another's (the reminders' tags are today-morning, today-evening).
+ * The id is opaque: the tag names nothing.
+ */
+export function roundTag(sessionId: number): string {
+  return `agent-round-${sessionId}`;
+}
 /** A round's notification is worth a day: past it, Today's card says it. */
 const ROUND_TTL_SECONDS = 24 * 60 * 60;
 
@@ -40,6 +46,9 @@ export interface EndedRound extends RoundCounts {
   ownerId: number;
   id: number;
   agent: AgentLabel | null;
+  sessionId: number;
+  /** The session's title, which the body names. */
+  title: string;
 }
 
 function roundMessage(round: EndedRound): DeviceMessage {
@@ -48,9 +57,9 @@ function roundMessage(round: EndedRound): DeviceMessage {
     devices: 'agent-rounds',
     payload: {
       title: roundPushTitle(round.agent),
-      body: roundCard(round.agent, round),
-      url: roundReviewPath(round),
-      tag: ROUND_TAG,
+      body: roundPushBody(round.title, round),
+      url: roundReviewPath(round.sessionId, round),
+      tag: roundTag(round.sessionId),
     },
     options: { ttlSeconds: ROUND_TTL_SECONDS },
   };
@@ -59,7 +68,7 @@ function roundMessage(round: EndedRound): DeviceMessage {
 /**
  * Each round's one notification (doc section 4 A), in one batch
  * (sendEach: one read of the devices): to its owner's devices taking
- * The agent's rounds, tagged so a newer round replaces an unread one, kept a
+ * The agent's rounds, tagged by session so its newer round replaces an unread one, kept a
  * day by the push service. After the rounds' commit: a failed send never
  * undoes a round, it is logged (the sender's own lines say which device).
  * How many devices each reached, in the rounds' order; none without
@@ -111,10 +120,7 @@ export async function closeQuietRounds(
     deps.db,
     new Date(now.getTime() - QUIET_PERIOD_MS),
   );
-  const closed: (EndedRound & {
-    sessionId: number;
-    tokenId: number | null;
-  })[] = [];
+  const closed: (EndedRound & { tokenId: number | null })[] = [];
   const failed: Pick<QuietRound, 'ownerId' | 'sessionId'>[] = [];
   for (const { ownerId, sessionId, tokenId } of open) {
     const which = `Quiet round of session ${sessionId} of user ${ownerId}`;
@@ -132,7 +138,7 @@ export async function closeQuietRounds(
         deps.logger.info(`${which} had nothing left to close`);
         continue;
       }
-      closed.push({ ...finished, ownerId, sessionId, tokenId });
+      closed.push({ ...finished, ownerId, tokenId });
     } catch (error) {
       if (error instanceof OwnerLockTimeout) {
         deps.logger.warn(`${which} deferred: ${error.logDetail}`);

@@ -1,14 +1,14 @@
 import { t, type Translated } from '../i18n';
-import { SAVED_PATH } from '../outfits/urls';
-import { WISHLIST_PATH } from '../wardrobe/urls';
+import { sessionOutfitsUrl } from '../outfits/urls';
+import { sessionUrl } from '../wardrobe/urls';
 import { type AgentLabel, agentName } from '../write-origin';
 import type { RoundCounts } from './rounds';
 
 /**
- * How an agent's round is said and where it leads (#337), the same on
- * Today's card and in its notification: "3 outfits, 7 pieces", and the
- * Outfits tab (the agent's outfits first) when it brought any, else the
- * Wishlist inbox.
+ * How an agent's round is said and where it leads (#337; per styling
+ * session since #1359's PR C), the same on Today's card and in its
+ * notification: "Autumn office layers: 3 outfits, 7 pieces", and Outfits
+ * filtered to the session when it brought outfits, else the session's page.
  */
 
 /** "3 outfits, 7 pieces", "1 outfit", "7 pieces": only what there is. */
@@ -27,18 +27,20 @@ export function roundWhat({ outfits, pieces }: RoundCounts): Translated {
 }
 
 /**
- * "Dana’s agent: 3 outfits to consider" on Today's card and in the push
- * body. Sentence-initial, so an agent with no token ("Your agent") has its
- * own key rather than a capitalised fallback name.
+ * A row of Today's session card: "Dana’s agent · Autumn office layers: 3
+ * outfits, 7 pieces to consider". Sentence-initial, so an agent with no
+ * token ("Your agent") has its own key rather than a capitalised fallback
+ * name.
  */
 export function roundCard(
   agent: AgentLabel | null,
+  title: string,
   counts: RoundCounts,
 ): Translated {
   const what = roundWhat(counts);
   return agent
-    ? t('agent.round.CARD', { agent: agentName(agent), what })
-    : t('agent.round.CARD_UNNAMED', { what });
+    ? t('agent.round.CARD', { agent: agentName(agent), title, what })
+    : t('agent.round.CARD_UNNAMED', { title, what });
 }
 
 /** The push title: the same two-key split as roundCard. */
@@ -48,7 +50,22 @@ export function roundPushTitle(agent: AgentLabel | null): Translated {
     : t('agent.round.PUSH_TITLE_UNNAMED');
 }
 
-/** Where Review goes: the outfits first (doc section 1), else the options. */
-export function roundReviewPath({ outfits }: RoundCounts): string {
-  return outfits > 0 ? SAVED_PATH : WISHLIST_PATH;
+/**
+ * The push body: "Autumn office layers: 3 outfits, 7 pieces". The title is
+ * the agent's words (at most SESSION_TITLE_MAX characters), never the
+ * owner's; the lock screen shows no summary and no question, as the
+ * request's push never shows the answer (src/web/requests/AGENTS.md).
+ */
+export function roundPushBody(title: string, counts: RoundCounts): Translated {
+  return t('agent.round.PUSH_BODY', { title, what: roundWhat(counts) });
+}
+
+/** Where Review goes: the session's outfits first (doc section 1), else its page. */
+export function roundReviewPath(
+  sessionId: number,
+  { outfits }: RoundCounts,
+): string {
+  return outfits > 0
+    ? sessionOutfitsUrl(sessionId)
+    : sessionUrl(sessionId, undefined);
 }

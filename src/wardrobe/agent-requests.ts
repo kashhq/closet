@@ -64,8 +64,13 @@ export function storedText(raw: string): string {
   return raw.trim();
 }
 
-/** What a request may be about: one of these, or nothing (Today's sheet). */
-export const REQUEST_SUBJECT_KINDS = ['garment', 'trip', 'need'] as const;
+/** What a request may be about: one of these, or nothing (Today's sheet). A session's is how the owner answers its open questions (#1359). */
+export const REQUEST_SUBJECT_KINDS = [
+  'garment',
+  'trip',
+  'need',
+  'session',
+] as const;
 export type RequestSubjectKind = (typeof REQUEST_SUBJECT_KINDS)[number];
 
 export interface RequestSubject {

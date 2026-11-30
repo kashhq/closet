@@ -21,6 +21,7 @@ import {
   outfitCalendar,
   outfitSlot,
   selfie,
+  stylingSession,
   tripOutfit,
 } from '../../db/schema';
 import type { AwayReason } from '../../wardrobe/availability';
@@ -505,9 +506,12 @@ export interface OutfitProposal {
   agent: AgentLabel | null;
 }
 
-/** The outfit page's outfit: with its proposal when the agent proposed it. */
+/**
+ * The outfit page's outfit: with its proposal when the agent proposed it,
+ * and the title of its styling session (#1359), which the page names.
+ */
 export type OutfitPageDetail = OutfitDetail & {
-  proposal: OutfitProposal | null;
+  proposal: (OutfitProposal & { sessionTitle: string | null }) | null;
 };
 
 /**
@@ -536,12 +540,16 @@ export function outfitDetailSql(
 
 /**
  * The outfit row's proposal as JSON, null for the owner's own: the outfit
- * page's (with the agent, agentLabelSql), the MCP tools'
- * and the changes feed's (outfitsByIds) without it.
+ * page's (with the agent, agentLabelSql, and its session's title), the MCP
+ * tools' and the changes feed's (outfitsByIds) without them.
  */
 function proposalSql({ agent }: { agent: boolean }): SQL {
   const agentName = agent
-    ? sql`, 'agent', ${agentLabelSql(outfit.addedByTokenId, OWNER_READS)}`
+    ? sql`, 'agent', ${agentLabelSql(outfit.addedByTokenId, OWNER_READS)},
+      'sessionTitle', (
+        select ${stylingSession.title} from ${stylingSession}
+        where ${stylingSession.id} = ${outfit.sessionId}
+      )`
     : sql``;
   return sql`case when ${outfit.proposedAt} is null then null else json_build_object(
     'note', ${outfit.proposalNote},

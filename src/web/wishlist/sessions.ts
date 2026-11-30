@@ -292,8 +292,9 @@ export type StartOutcome =
  * handed (nothing shows an empty session's `created_at`). An empty session
  * is never listed or counted, and nothing references it (a round is stored
  * only for rows it counts; the round check guards a session whose only
- * outfit was deleted), so the delete loses nothing; behind the lock no
- * writer is putting a first row in. Not in one statement with the lock
+ * outfit was deleted, and the request check one a request to the agent is
+ * about, #1359's PR C: its key has no ON DELETE action), so the delete
+ * loses nothing; behind the lock no writer is putting a first row in. Not in one statement with the lock
  * folded: that statement's snapshot predates its lock wait, so a first row
  * committed meanwhile would be unseen and the delete would fail its
  * foreign key.
@@ -325,6 +326,9 @@ export function insertSession(
           and not ${sessionHolds(sql`${stylingSession.id}`)}
           and not exists (
             select 1 from ${agentRound} where ${agentRound.sessionId} = ${stylingSession.id}
+          )
+          and not exists (
+            select 1 from ${agentRequest} where ${agentRequest.sessionId} = ${stylingSession.id}
           )
         returning 1
       ),
@@ -512,6 +516,25 @@ export async function readSessions(
 }
 
 /**
+ * The owner's sessions `ids` as list_sessions answers each, in one
+ * statement, an id not the owner's left out: list_agent_requests' session
+ * subjects (src/web/mcp/tools/requests.ts). The agent reads them, so
+ * OWNER_READS.
+ */
+export async function sessionsByIds(
+  db: Queryable,
+  ownerId: number,
+  ids: readonly number[],
+): Promise<SessionSummary[]> {
+  const { rows } = await db.execute<{ session: SessionSummary }>(sql`
+    select ${sessionJsonSql(OWNER_READS)} as session
+    from ${stylingSession}
+    where ${stylingSession.ownerId} = ${ownerId}
+      and ${stylingSession.id} = any(${sql.param([...ids])}::int[])`);
+  return rows.map((row) => row.session);
+}
+
+/**
  * What became of a past session's needs, its row on the past list (plan
  * section 6.4): chosen and not bought yet, bought, and set aside (by the
  * owner one by one, or with the session; never a withdrawal, the agent's
@@ -650,6 +673,34 @@ export function sessionPagesSql(
     ) order by ${stylingSession.id} desc), '[]')
     from ${stylingSession}
     where ${stylingSession.ownerId} = ${ownerId}
+      and ${sessionHolds(sql`${stylingSession.id}`)}
+  )`;
+}
+
+/** A session as a page links it: its id and its title (never changed, so a cached link stays true). */
+export interface SessionLink {
+  id: number;
+  title: string;
+}
+
+/**
+ * The owner's sessions opened to answer request `requestId`
+ * (start_session's requestId) that hold something, oldest first, as a
+ * selectScalars column: the request's page lists each (plan section 9).
+ * An empty one is not shown, as everywhere.
+ */
+export function requestSessionsSql(
+  ownerId: number,
+  requestId: number,
+): SQL<SessionLink[]> {
+  return sql<SessionLink[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${stylingSession.id},
+      'title', ${stylingSession.title}
+    ) order by ${stylingSession.id}), '[]')
+    from ${stylingSession}
+    where ${stylingSession.ownerId} = ${ownerId}
+      and ${stylingSession.requestId} = ${requestId}::int
       and ${sessionHolds(sql`${stylingSession.id}`)}
   )`;
 }

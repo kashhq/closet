@@ -5,6 +5,7 @@ import {
   garment,
   garmentWear,
   outfit,
+  stylingSession,
   syncEpoch,
   user,
   wardrobeShare,
@@ -718,6 +719,25 @@ describe("the owner's own resources (#196b-2)", () => {
       status: 'withdrawn',
       withdrawnAt: expect.any(String),
     });
+
+    // A styling session as the subject (#1359's PR C): its stored id, as a
+    // need's; the session itself is read online (not a synced table).
+    const [session] = await t.db
+      .insert(stylingSession)
+      .values({ ownerId: a.id, title: 'Office layers' })
+      .returning({ id: stylingSession.id });
+    const about = await api(a.other, 'POST', '/agent-requests', {
+      body: 'Wool, not cotton',
+      subject: { kind: 'session', id: session.id },
+    });
+    expect(about.statusCode, about.body).toBe(201);
+    const next = await syncAll(a.device, { cursor: delta.cursor, limit: 100 });
+    expect(dataOf(next.pages, 'agentRequest')).toMatchObject([
+      {
+        body: 'Wool, not cotton',
+        subject: { kind: 'session', id: session.id },
+      },
+    ]);
   });
 
   it('the week template and outfit rules (#716): a write on one device is the other device’s delta, the rules in the profile', async () => {

@@ -30,6 +30,8 @@ import {
 } from './harness';
 import { interleave } from './interleave';
 import { mintToken } from './mcp';
+import { createOptionGroup } from '../../src/web/wishlist/decisions';
+import { insertSession } from '../../src/web/wishlist/sessions';
 
 /**
  * "Ask your agent" requests (#681 B1, src/web/requests/AGENTS.md): the
@@ -247,6 +249,74 @@ describe('the asker', () => {
     expect(
       Array.from(list.matchAll(/data-request="(\d+)"/g), (m) => Number(m[1])),
     ).toEqual([gone, answered, claimed, open]);
+  });
+
+  // #1359's PR C: a session the agent opened for a request is listed on the
+  // request's page and links back; asking about a session is how the owner
+  // answers its questions, the owner's alone.
+  it('links a request and the sessions opened for it both ways, and asks about a session from its page', async () => {
+    const a = await asker('requests-sessions@example.com');
+    const b = await asker('requests-sessions-other@example.com');
+    const page = async (url: string) => {
+      const res = await t.inject({
+        method: 'GET',
+        url,
+        headers: { cookie: a.cookie },
+      });
+      expect(res.statusCode, url).toBe(200);
+      return unescapeHtml(res.body);
+    };
+    const tokenId = await a.agent('Stylist');
+    const requestId = await asked(a, 'Autumn office layers, please');
+    const started = await insertSession(t.db, a.id, {
+      title: 'Autumn office layers',
+      brief: null,
+      requestId,
+      tokenId,
+    });
+    if (!started.ok) throw new Error('no session');
+    const need = await createOptionGroup(t.db, a.id, {
+      name: 'A navy blazer',
+      budget: null,
+      note: null,
+      tokenId,
+      sessionId: started.id,
+    });
+    expect(need.ok).toBe(true);
+    const sessionHref = `/wardrobe/wishlist/sessions/${started.id}`;
+
+    const detail = await page(`/requests/${requestId}`);
+    expect(detail).toMatch(
+      new RegExp(
+        `href="${sessionHref}"[^>]*data-request-session="${started.id}">Autumn office layers`,
+      ),
+    );
+    const session = await page(sessionHref);
+    expect(session).toContain(`href="/requests/${requestId}"`);
+    expect(session).toContain('data-ask-agent="session"');
+
+    const asks = await t.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        body: 'Wool, not cotton',
+        subjectKind: 'session',
+        subjectId: String(started.id),
+      },
+      headers: { cookie: a.cookie },
+    });
+    expect(asks.statusCode, asks.body).toBe(303);
+    expect(await page(asks.headers.location!)).toContain(
+      `<a href="${sessionHref}" class="link">Autumn office layers</a>`,
+    );
+    // Another's session is not theirs to name: the session's 404.
+    const refused = await ask(b, {
+      body: 'Wool?',
+      subject: { kind: 'session', id: started.id },
+    });
+    expect(expectProblem(refused, 404, 'not_found').detail).toBe(
+      'Session not found',
+    );
   });
 
   it('names a subject it sees (a shared garment), never one it does not; a replayed client id answers the first', async () => {

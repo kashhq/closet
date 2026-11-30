@@ -36,9 +36,10 @@ import { callTool, createAccessToken, startSession, tool } from './mcp';
  * The moment a round lands (#337; docs/plans/2026-10-05-muse-suggestions.md
  * section 4 A): finish_round stores the round (agent_round), moves the
  * agent's feedback cursor to the `until` it hands back, and sends one
- * notification, tagged agent-round, to the devices that turned the agent's
- * rounds on; Today shows one card while anything of the round waits,
- * counted live, in its three statements. web-push's sendNotification is
+ * notification, tagged by its styling session, to the devices that turned
+ * the agent's rounds on; Today shows a row per session while anything of
+ * its latest round waits (#1359's PR C), counted live, in its three
+ * statements. web-push's sendNotification is
  * stubbed: nothing leaves the process.
  */
 
@@ -214,9 +215,9 @@ describe('a round of the agent’s', () => {
         endpoint: agentDevice,
         payload: {
           title: 'Stylist finished a round',
-          body: 'Stylist: 1 outfit, 2 pieces to consider',
-          url: '/outfits',
-          tag: 'agent-round',
+          body: 'Spec session: 1 outfit, 2 pieces',
+          url: `/outfits?session=${session}`,
+          tag: `agent-round-${session}`,
         },
         ttl: 24 * 60 * 60,
       },
@@ -246,8 +247,8 @@ describe('a round of the agent’s', () => {
     expect(finished.round).toMatchObject({ outfits: 0, pieces: 1 });
     expect(sent.map((s) => s.payload)).toEqual([
       expect.objectContaining({
-        body: 'Stylist: 1 piece to consider',
-        url: '/wardrobe/wishlist',
+        body: 'Spec session: 1 piece',
+        url: `/wardrobe/wishlist/sessions/${session}`,
       }),
     ]);
     const [row] = await t.db
@@ -300,7 +301,7 @@ describe('a round of the agent’s', () => {
   });
 
   describe('Today’s card', () => {
-    it('shows the latest round while it waits, in the same three statements, then the needs’ card once it is decided', async () => {
+    it('shows the session’s latest round while it waits, in the same three statements, then the needs’ card once it is decided', async () => {
       const picks = await suggest(2);
       const outfit = await tool<{ id: number }>(t, token, 'suggest_outfit', {
         sessionId: session,
@@ -313,9 +314,13 @@ describe('a round of the agent’s', () => {
       expect(record.statements).toBe(3);
       const html = await todayHtml();
       expect(html).toContain(`data-agent-round="${roundId}"`);
-      expect(html).toContain('Stylist: 1 outfit, 2 pieces to consider');
+      expect(html).toContain(
+        'Stylist · Spec session: 1 outfit, 2 pieces to consider',
+      );
       expect(html).toContain('Office basics');
-      expect(html).toMatch(/href="\/outfits" class="btn btn-primary/);
+      expect(html).toContain(
+        `href="/outfits?session=${session}" class="btn btn-primary`,
+      );
       // One the agent card: the needs' waits behind the round's.
       expect(html).not.toContain('data-agent-needs');
 
@@ -329,39 +334,98 @@ describe('a round of the agent’s', () => {
       expect(shrunk).toContain('data-agent-needs');
     });
 
-    it('counts every session whose latest round still waits, naming the newest, until PR C’s card per session', async () => {
+    it('lists each session whose latest round waits, newest first, at most three, then how many more', async () => {
       const shirt = await createGarment(t, { name: 'Shirt', category: 'tops' });
+      const cardigan = await createGarment(t, {
+        name: 'Cardigan',
+        category: 'tops',
+      });
       const skirt = await createGarment(t, {
         name: 'Skirt',
         category: 'bottoms',
       });
-      const weekend = await startSession(t, token, 'Weekend');
-      const office = await tool<{ id: number }>(t, token, 'suggest_outfit', {
-        sessionId: session,
-        garmentIds: [shirt, jeans],
-      });
-      const first = await finish({ summary: 'Office' });
-      const second = await tool<{ id: number }>(t, token, 'suggest_outfit', {
-        sessionId: weekend,
-        garmentIds: [shirt, skirt],
-      });
-      const latest = await tool<Finished>(t, token, 'finish_round', {
-        sessionId: weekend,
-        summary: 'Weekend',
-      });
+      const rows: { session: number; round: number; outfit: number }[] = [];
+      for (const [title, garmentIds] of [
+        ['Spec session', [shirt, jeans]],
+        ['Weekend', [shirt, skirt]],
+        ['Dinner', [cardigan, jeans]],
+        ['Travel', [cardigan, skirt]],
+      ] as const) {
+        const sessionId =
+          title === 'Spec session'
+            ? session
+            : await startSession(t, token, title);
+        const outfit = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+          sessionId,
+          garmentIds,
+        });
+        const ended = await tool<Finished>(t, token, 'finish_round', {
+          sessionId,
+          summary: title,
+        });
+        rows.push({
+          session: sessionId,
+          round: ended.round!.id,
+          outfit: outfit.id,
+        });
+      }
+      const shown = (html: string) =>
+        Array.from(html.matchAll(/data-today-session="(\d+)"/g), (m) =>
+          Number(m[1]),
+        );
 
-      const both = await todayHtml();
-      expect(both).toContain(`data-agent-round="${latest.round!.id}"`);
-      expect(both).toContain('Stylist: 2 outfits');
+      const four = await todayHtml();
+      expect(four).toContain('data-today-sessions="4"');
+      expect(shown(four)).toEqual(
+        rows
+          .slice(1)
+          .reverse()
+          .map((row) => row.session),
+      );
+      expect(four).toContain('Stylist · Travel: 1 outfit to consider');
+      expect(four).toMatch(/href="\/wardrobe\/wishlist"[^>]*>1 more session</);
 
-      // All of the second session's decided: the first's still waits.
-      await post(`/outfits/${second.id}/dismiss`, { reason: 'colour' });
-      const after = await todayHtml();
-      expect(after).toContain(`data-agent-round="${first.round!.id}"`);
-      expect(after).toContain('Stylist: 1 outfit');
-      expect(after).toContain('Office');
+      // Outfits (plan section 8): each card names its session, and
+      // ?session= shows one session's alone, its moves coming back to it;
+      // URL state, so an unknown or malformed id shows them all.
+      const outfits = async (query: string) =>
+        unescapeHtml((await get(`/outfits${query}`)).body);
+      const cards = (html: string) =>
+        Array.from(html.matchAll(/data-agent-outfit="(\d+)"/g), (m) =>
+          Number(m[1]),
+        );
+      const weekend = rows[1];
+      const bare = await outfits('');
+      expect(bare).toContain(
+        `href="/wardrobe/wishlist/sessions/${weekend.session}" class="link link-hover text-xs text-muted self-start break-words" data-outfit-session="${weekend.session}">From Weekend`,
+      );
+      expect(cards(bare)).toHaveLength(4);
+      const filtered = await outfits(`?session=${weekend.session}`);
+      expect(filtered).toContain(`data-session-filter="${weekend.session}"`);
+      expect(cards(filtered)).toEqual([weekend.outfit]);
+      expect(filtered).toContain(
+        `name="returnTo" value="/outfits?session=${weekend.session}"`,
+      );
+      for (const query of ['?session=999999', '?session=abc']) {
+        const all = await outfits(query);
+        expect(all).not.toContain('data-session-filter');
+        expect(cards(all)).toHaveLength(4);
+      }
 
-      await post(`/outfits/${office.id}/dismiss`, { reason: 'colour' });
+      // The newest decided: it leaves, and the oldest shows again.
+      await post(`/outfits/${rows[3].outfit}/dismiss`, { reason: 'colour' });
+      const three = await todayHtml();
+      expect(shown(three)).toEqual(
+        rows
+          .slice(0, 3)
+          .reverse()
+          .map((row) => row.session),
+      );
+      expect(three).not.toContain('data-today-sessions-more');
+
+      for (const row of rows.slice(0, 3)) {
+        await post(`/outfits/${row.outfit}/dismiss`, { reason: 'colour' });
+      }
       expect(await todayHtml()).not.toContain('data-agent-round');
     });
 

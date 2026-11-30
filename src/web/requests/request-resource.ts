@@ -19,7 +19,7 @@ import type { AgentRequestRow, SyncedAgentRequestRow } from './queries';
  */
 
 const SUBJECT_DESCRIPTION =
-  'What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, or one of your wishlist needs';
+  'What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, one of your wishlist needs, or one of your styling sessions (GET /styling-sessions/{id}: how you answer its open questions)';
 
 export const AgentRequestSubject = Type.Object(
   {
@@ -178,6 +178,7 @@ function storedSubject(row: SyncedAgentRequestRow): RequestSubject | null {
   if (row.optionGroupId !== null) {
     return { kind: 'need', id: row.optionGroupId };
   }
+  if (row.sessionId !== null) return { kind: 'session', id: row.sessionId };
   return null;
 }
 

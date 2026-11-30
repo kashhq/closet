@@ -9,7 +9,7 @@ import { EmptyState } from '../layout/parts';
 import { tripUrl } from '../trips/urls';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
-import { garmentUrl, needUrl } from '../wardrobe/urls';
+import { garmentUrl, needUrl, sessionUrl } from '../wardrobe/urls';
 import {
   AnswerView,
   GotItForm,
@@ -17,6 +17,7 @@ import {
   RequestStatusLine,
   WithdrawForm,
 } from './parts';
+import type { SessionLink } from '../wishlist/sessions';
 import type { AgentRequestRow, SubjectView } from './queries';
 import { olderRequestsUrl, REQUESTS_PATH, requestUrl } from './urls';
 
@@ -24,7 +25,8 @@ import { olderRequestsUrl, REQUESTS_PATH, requestUrl } from './urls';
  * "Ask your agent"'s pages (#1286, plan section 3.6): GET /requests (the
  * Profile row's, Today's "N more"), every request newest first, and GET
  * /requests/:id, one request with its subject linked, where it stands, the
- * answer with its agent, and Withdraw (open, claimed) or Got it (answered,
+ * answer with its agent, the styling sessions the agent opened for it
+ * (#1359: "Opened <title>", each linking to its page), and Withdraw (open, claimed) or Got it (answered,
  * not seen yet). The asker's alone: anyone else's id is the unknown id's
  * 404 (request-actions.ts).
  */
@@ -95,6 +97,8 @@ export function RequestsPage(props: {
 export function RequestPage(props: {
   ctx: ViewContext;
   row: AgentRequestRow;
+  /** The styling sessions the agent opened to answer it (start_session's requestId). */
+  sessions: readonly SessionLink[];
   connected: boolean;
   timeZone: string;
   now: Date;
@@ -127,6 +131,7 @@ export function RequestPage(props: {
         ) : (
           <RequestStatusLine status={row.status} claimedBy={row.claimedBy} />
         )}
+        <RequestSessions sessions={props.sessions} />
         {!props.connected && waits(row) && <NoAgentLine />}
         {waits(row) && <WithdrawForm id={row.id} />}
         {row.status === 'answered' && row.answerSeenAt === null && (
@@ -134,6 +139,27 @@ export function RequestPage(props: {
         )}
       </Card>
     </PageShell>
+  );
+}
+
+/** "Your agent opened Autumn office layers": each session start_session opened for the request, linked. */
+function RequestSessions(props: { sessions: readonly SessionLink[] }) {
+  if (props.sessions.length === 0) return null;
+  return (
+    <ul class="flex flex-col gap-1 text-sm" data-request-sessions="">
+      {props.sessions.map((session) => (
+        <li>
+          {t('requests.OPENED')}{' '}
+          <a
+            href={sessionUrl(session.id, undefined)}
+            class="link break-words"
+            data-request-session={String(session.id)}
+          >
+            {session.title}
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -159,6 +185,8 @@ function subjectHref(subject: RequestSubject, view: SubjectView): string {
       return tripUrl(subject.id);
     case 'need':
       return needUrl(subject.id, undefined);
+    case 'session':
+      return sessionUrl(subject.id, undefined);
   }
 }
 
