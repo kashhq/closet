@@ -164,6 +164,7 @@ export const PLACEHOLDER_KINDS = {
   'agent.SET_ASIDE_COUNT': { count: 'data' },
   'agent.WITHDRAWN_COUNT': { count: 'data' },
   'agent.WITHDRAWN_BY': { agent: 'data' },
+  'agent.undo.NEED_FULL': { max: 'data' },
   'agent.OPTIONS': { count: 'data' },
   'agent.UP_TO': { price: 'data' },
   'agent.NEW_MORE': { count: 'data' },
