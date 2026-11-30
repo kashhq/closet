@@ -405,6 +405,9 @@
       "productSetAside": "The owner set this product aside (garment {id}, {reason}): never propose it again",
       "productSuggested": "This product is suggested already (garment {id})"
     },
+    "session": {
+      "tooMany": "The owner has {max} sessions open. Add to one of them (list_sessions) or ask them to finish one."
+    },
     "form": {
       "reminderTime": "body/{kind} must be one of the reminder times",
       "outfitRows": "Each outfit row needs a category and a garment id (empty for none)",

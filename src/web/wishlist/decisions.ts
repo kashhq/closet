@@ -28,6 +28,7 @@ import {
 import type { GarmentStatus } from '../../wardrobe/status';
 import { ownerTransaction } from '../auth/queries';
 import { onWishlist, setGarmentStatus, wanted } from '../wardrobe/status';
+import { BRIDGED_SESSION_ID, bridgeSessionSql } from './sessions';
 
 /**
  * The writers of suggestions and option groups (the agent, #333). decide is the
@@ -667,7 +668,8 @@ function sameNameRefusal(row: SameNameRow): NameRefusal {
  * The one writer of a new option group: the owner's open need, its
  * provenance the agent's token, refused by the name guard
  * (sameNameNeedSql). Under the owner lock, so two calls with one name
- * make one need; the lookup and the insert are one statement.
+ * make one need; the lookup and the insert are one statement. Its session
+ * is the A1 bridge's (bridgeSessionSql) until the agent names one.
  */
 export function createOptionGroup(
   db: Queryable,
@@ -681,10 +683,11 @@ export function createOptionGroup(
       dismissedReason: DismissReason | null;
     }>(sql`
       with same as (${sameNameNeedSql(ownerId, need.name)}),
+      ${bridgeSessionSql(ownerId, need.tokenId, sql`not exists (select from same)`)},
       created as (
-        insert into ${optionGroup} (owner_id, name, budget, note, suggested_by_token_id)
+        insert into ${optionGroup} (owner_id, name, budget, note, suggested_by_token_id, session_id)
         select ${ownerId}::int, ${need.name}::text, ${need.budget}::numeric,
-          ${need.note}::text, ${need.tokenId}::int
+          ${need.note}::text, ${need.tokenId}::int, ${BRIDGED_SESSION_ID}
         where not exists (select from same)
         returning id
       )

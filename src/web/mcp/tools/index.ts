@@ -9,6 +9,7 @@ import { insightTools } from './insights';
 import { inspirationTools } from './inspiration';
 import { outfitTools } from './outfits';
 import { requestTools } from './requests';
+import { sessionTools } from './sessions';
 import { sharingTools } from './sharing';
 import { sizeTools } from './sizes';
 import { styleTools } from './style';
@@ -26,7 +27,8 @@ import { weekPlanTools } from './week-plan';
  * (the packing list, and the destination's forecast with WEATHER_ENABLED)
  * and plan_trip_outfit. The agent's (#337) are tools/suggestions.ts (needs,
  * options, outfits, the inbox and the owner's feedback) and
- * tools/coverage.ts (get_closet_coverage). The outfit gallery (#9)
+ * tools/coverage.ts (get_closet_coverage); their styling sessions (#1359)
+ * tools/sessions.ts (start_session, list_sessions). The outfit gallery (#9)
  * is tools/gallery.ts, with "Goes with my closet" for a wishlist item
  * (#18b, goes_with_closet), insights (#17) tools/insights.ts's
  * wardrobe_stats, Today (#15) tools/today.ts. A garment's photo for
@@ -54,6 +56,7 @@ export function mcpTools(options: {
     ...styleTools,
     ...sizeTools,
     ...coverageTools,
+    ...sessionTools,
     ...suggestionTools,
     ...requestTools,
   ];

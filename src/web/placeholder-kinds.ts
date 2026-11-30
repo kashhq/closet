@@ -60,6 +60,7 @@ export const PLACEHOLDER_KINDS = {
   'refusal.agentRequest.answerTooLong': { max: 'data' },
   'refusal.need.productSetAside': { id: 'data', reason: 'data' },
   'refusal.need.productSuggested': { id: 'data' },
+  'refusal.session.tooMany': { max: 'data' },
   'refusal.form.reminderTime': { kind: 'data' },
   'refusal.form.fieldErrors': { field: 'data', errors: 'copy' },
   'refusal.inspiration.tooManyPieces': { max: 'data' },

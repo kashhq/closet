@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, getTableColumns } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  agentRequest,
   file,
   garment,
   garmentRepair,
   optionGroup,
+  stylingSession,
   wardrobeShare,
 } from '../../src/db/schema';
 import { AWAY_REASONS } from '../../src/wardrobe/availability';
@@ -104,6 +106,8 @@ describe('the wardrobe export', () => {
   let t: TestApp;
   let fullId: number;
   let needId: number;
+  let sessionId: number;
+  let requestId: number;
   let plainId: number;
   let fullPhoto: {
     fileName: string;
@@ -136,7 +140,27 @@ describe('the wardrobe export', () => {
       url: `/wardrobe/${fullId}/share`,
     });
     expect(shared.statusCode).toBe(200);
-    // Its agent need (#333): a name a spreadsheet would run, defused too.
+    // Its agent need (#333): a name a spreadsheet would run, defused too,
+    // in a styling session (#1359) with every column set, answering a
+    // request of the owner's.
+    [{ id: requestId }] = await asFixture(t.db, (tx) =>
+      tx
+        .insert(agentRequest)
+        .values({ ownerId: t.owner.id, body: 'Something for the rain' })
+        .returning({ id: agentRequest.id }),
+    );
+    [{ id: sessionId }] = await t.db
+      .insert(stylingSession)
+      .values({
+        ownerId: t.owner.id,
+        title: 'Wet months',
+        brief: 'Rain gear that goes with the raw jeans',
+        requestId,
+        state: 'done',
+        decidedAt: new Date('2026-10-05T08:00:00.000Z'),
+        createdAt: new Date('2026-10-01T09:00:00.000Z'),
+      })
+      .returning({ id: stylingSession.id });
     [{ id: needId }] = await t.db
       .insert(optionGroup)
       .values({
@@ -144,6 +168,7 @@ describe('the wardrobe export', () => {
         name: '=Rain jacket',
         budget: '150',
         note: 'For the wet months',
+        sessionId,
       })
       .returning({ id: optionGroup.id });
     // Every column set: the round trip below proves each one.
@@ -245,6 +270,7 @@ describe('the wardrobe export', () => {
       exportedAt: string;
       garments: Record<string, unknown>[];
       optionGroups: Record<string, unknown>[];
+      stylingSessions: Record<string, unknown>[];
     };
     // The needs, without whose they are or their token.
     expect(bundle.optionGroups).toEqual([
@@ -254,7 +280,20 @@ describe('the wardrobe export', () => {
         budget: '150.00',
         note: 'For the wet months',
         status: 'open',
+        session_id: sessionId,
       }),
+    ]);
+    // Their sessions (#1359), every column but whose and the token.
+    expect(bundle.stylingSessions).toEqual([
+      {
+        id: sessionId,
+        title: 'Wet months',
+        brief: 'Rain gear that goes with the raw jeans',
+        request_id: requestId,
+        state: 'done',
+        decided_at: '2026-10-05T08:00:00.000Z',
+        created_at: '2026-10-01T09:00:00.000Z',
+      },
     ]);
     for (const omitted of [
       'owner_id',

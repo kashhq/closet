@@ -61,12 +61,20 @@ export const OutfitGarmentResource = Type.Object(
   },
 );
 
+// The styling session a proposal belongs to (#1359). The feed carries the
+// id only: a session is not synced, and its title never changes.
+const SessionIdField = Type.Integer({
+  description:
+    'The styling session your agent proposed it in: the named piece of work it belongs to',
+});
+
 const OutfitProposalResource = Type.Object(
   {
     reaction: literals(LOOK_REACTIONS),
     note: Type.Optional(Type.String()),
     ownerNote: Type.Optional(Type.String()),
     dismissedReason: Type.Optional(literals(OUTFIT_DISMISS_REASONS)),
+    sessionId: Type.Optional(SessionIdField),
     /** The agent's name, on GET /outfits/{id} only, while its token exists. */
     agent: Type.Optional(Type.String()),
   },
@@ -247,6 +255,7 @@ export const SyncedOutfit = Type.Object(
           note: Type.Optional(Type.String()),
           ownerNote: Type.Optional(Type.String()),
           dismissedReason: Type.Optional(literals(OUTFIT_DISMISS_REASONS)),
+          sessionId: Type.Optional(SessionIdField),
         },
         {
           title: 'SyncedOutfitProposal',

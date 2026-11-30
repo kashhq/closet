@@ -10,15 +10,15 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        property's value set (schema.ts builds the check constraints from them), which
                        properties each role has (propertyApplies), the types per category with their
                        presets and weight steps, and applyPresets. See Wardrobe, Properties.
-                       availability.ts: the wash and copies rules, away reasons and isAvailable
-                       (the generator-facing rule). See Wears and washes.
+                       availability.ts: the wash and copies rules, away reasons and isAvailable.
+                       See Wears and washes.
                        status.ts: the garment status state machine (wishlist, closet, archived;
                        garmentStatusTransition, pure). See Wishlist
                        marks.ts: a garment's status marks, ordered, from its status, away,
                        wash and set-aside (garmentMarks; ownerView keeps away and the wash
                        from a share's viewer). Drawn by GarmentMark. See Layout
                        occasions.ts: a calendar entry's occasions, their order, weather window and
-                       formality hint (#14's weather and #9's generator read them). See Calendar
+                       formality hint. See Calendar
                        generator.ts: the outfit generator (templates, rotation, colour rules, outfit
                        rules, the weather and formality score; seeded, paged). See Outfit gallery
                        outfit-rules.ts: the owner's outfit rules (never A with B, always B with A;
@@ -55,7 +55,8 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        materials (carePresetsFor, applyCarePresets), the repair
                        kinds. See Wardrobe, care-and-repairs.md
                        suggestions.ts: the agent's suggestions and option groups
-                       (decideSuggestion, pure; the dismissal reasons, budgetFit). See
+                       (decideSuggestion, pure; the dismissal reasons, budgetFit);
+                       styling-sessions.ts: the sessions' states and limits. See
                        Wishlist, suggestions.md
 ```
 

@@ -46,6 +46,7 @@ import { entrySelfieSql, type SelfieRef } from '../selfies/queries';
 import { prunePacked, tripsOfOutfit } from '../trips/packed';
 import { detachOutfitWears } from '../wears/queries';
 import { adoptOutfit } from '../week-plan/adopt';
+import { BRIDGED_SESSION_ID, bridgeSessionSql } from '../wishlist/sessions';
 import type { OutfitList } from './outfit-list';
 import { OUTFIT_PAGE_SIZE } from './page-size';
 import { adoptProposal } from './reactions';
@@ -487,6 +488,8 @@ export interface OutfitProposal {
   reaction: LookReaction;
   ownerNote: string | null;
   dismissedReason: OutfitDismissReason | null;
+  /** The styling session it belongs to (#1359); null only before 0079 filed it. */
+  sessionId: number | null;
   /** The agent: outfits are their owner's alone, so its token's name, or "Agent". */
   agent: AgentLabel | null;
 }
@@ -533,7 +536,8 @@ function proposalSql({ agent }: { agent: boolean }): SQL {
     'note', ${outfit.proposalNote},
     'reaction', ${outfit.reaction},
     'ownerNote', ${outfit.ownerNote},
-    'dismissedReason', ${outfit.dismissedReason}${agentName}
+    'dismissedReason', ${outfit.dismissedReason},
+    'sessionId', ${outfit.sessionId}${agentName}
   ) end`;
 }
 
@@ -880,16 +884,6 @@ export function sameGarmentsOutfit(
     .limit(1);
 }
 
-/**
- * The outfit row of a save, once: inserted only when no outfit of the
- * owner's already has exactly these garments, else that one, in one
- * statement (a CTE: the lookup, the insert where it found nothing, and
- * whichever row there is). Race-free only under the owner lock, which
- * createOutfit holds: two saves of the same garments take turns, and the
- * second's statement sees the first's commit. Without garments (the
- * outfit form's empty outfit) there is nothing to be the same as: a plain
- * insert.
- */
 /** The agent's mark on an outfit it proposes (proposeOutfit): its token and its note. */
 export interface OutfitProposalInput {
   tokenId: number;
@@ -906,6 +900,17 @@ type OutfitOnce = {
   reaction: LookReaction | null;
 };
 
+/**
+ * The outfit row of a save, once: inserted only when no outfit of the
+ * owner's already has exactly these garments, else that one, in one
+ * statement (a CTE: the lookup, the insert where it found nothing, and
+ * whichever row there is). Race-free only under the owner lock, which
+ * createOutfit holds: two saves of the same garments take turns, and the
+ * second's statement sees the first's commit. Without garments (the
+ * outfit form's empty outfit) there is nothing to be the same as: a plain
+ * insert. A proposal is filed into the A1 bridge's session
+ * (bridgeSessionSql) until the agent names one.
+ */
 async function insertOutfitOnce(
   tx: Queryable,
   ownerId: number,
@@ -928,12 +933,16 @@ async function insertOutfitOnce(
   }
   // A proposal is inserted marked (proposals.ts), waiting on the owner.
   const marked = proposal
-    ? sql`now(), ${proposal.note}::text, 'proposed'`
-    : sql`null, null, null`;
+    ? sql`now(), ${proposal.note}::text, 'proposed', ${BRIDGED_SESSION_ID}`
+    : sql`null, null, null, null::int`;
+  const bridge = proposal
+    ? sql`${bridgeSessionSql(ownerId, fields.addedByTokenId, sql`not exists (select from existing)`)},`
+    : sql``;
   const { rows } = await tx.execute<OutfitOnce>(sql`
     with existing as (${sameGarmentsOutfit(tx, ownerId, garmentIds)}),
+    ${bridge}
     created as (
-      insert into ${outfit} (owner_id, name, notes, origin, proposed_by_token_id, proposed_at, proposal_note, reaction)
+      insert into ${outfit} (owner_id, name, notes, origin, proposed_by_token_id, proposed_at, proposal_note, reaction, session_id)
       select ${ownerId}::int, ${fields.name}::text, ${fields.notes}::text, ${fields.origin}::text, ${fields.addedByTokenId}::int, ${marked}
       where not exists (select from existing)
       returning id, name
