@@ -9,7 +9,8 @@
  *   src/web/announce.ts) to an htmx write, with an Undo button when the
  *   write is reversible (`undo`: a post of its fields, #686), and SavedToast's inert
  *   `<template data-status-message>` (src/web/layout/parts.tsx) on the page
- *   a native post lands on; both handled here;
+ *   a native post lands on, with the same Undo in its `data-undo-*` when it
+ *   has one (a styling session's Set aside, #1359); both handled here;
  * - a failed request (request-failures.js), the outbox's notices
  *   (outbox.ts), connectivity changes (connectivity.js), service worker
  *   updates (pwa.js) and a newer page (freshness.js), through showToast.
@@ -86,6 +87,20 @@ function showResult(text, undo) {
 }
 
 /**
+ * A SavedToast's Undo (its `data-undo-*`, src/web/layout/parts.tsx), in
+ * STATUS_EVENT's shape; undefined when it has none.
+ */
+function landingUndo(template) {
+  const { undoLabel, undoAction, undoFields } = template.dataset;
+  if (!undoLabel || !undoAction) return undefined;
+  return {
+    label: undoLabel,
+    action: undoAction,
+    fields: undoFields ? JSON.parse(undoFields) : {},
+  };
+}
+
+/**
  * Says each SavedToast the page (or a swap) brought, once, a frame later: the
  * region has been rendered and attached by then, and text added to a live
  * region that is already on screen is what a screen reader reads.
@@ -94,8 +109,9 @@ function sayLandingMessages() {
   requestAnimationFrame(() => {
     for (const template of document.querySelectorAll(SAVED_MESSAGE)) {
       const text = template.content.textContent?.trim();
+      const undo = landingUndo(template);
       template.remove();
-      if (text) showResult(text);
+      if (text) showResult(text, undo);
     }
   });
 }

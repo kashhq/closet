@@ -16,6 +16,7 @@ import {
 } from '../write-origin';
 import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
 import { priceLabel } from '../wardrobe/garment';
+import { sessionUrl } from '../wardrobe/urls';
 
 /**
  * What the agent inbox (inbox-page.tsx), a need's decision screen
@@ -40,14 +41,40 @@ const DECISION_TOASTS = [
   'undo',
   'returned',
   'boughtFor',
+  'session-set-aside',
+  'session-done',
+  'session-undo',
 ] as const;
 export type DecisionToast = (typeof DECISION_TOASTS)[number];
 
-/** `?decided=` as a toast: URL state, so anything else is no toast, never a 400. */
+/** A session move's toast whose Undo is the session's (plan section 6.3). */
+const SESSION_UNDOABLE: readonly DecisionToast[] = [
+  'session-set-aside',
+  'session-done',
+];
+
+/**
+ * The toast a page's `?decided=` and `?session=` ask for (URL state, so
+ * anything else is no toast, never a 400): with the session's Undo after a
+ * session's Set aside or Done (one tap, no confirm: the Undo is the
+ * safety), its target the page it lands on, for the owner alone.
+ */
+export interface DecisionToastState {
+  toast: DecisionToast;
+  /** The session a Set aside or Done took: its Undo's target. */
+  sessionUndo: number | undefined;
+}
+
 export function decisionToastOf(
   flag: string | undefined,
-): DecisionToast | undefined {
-  return DECISION_TOASTS.find((toast) => toast === flag);
+  session?: number,
+): DecisionToastState | undefined {
+  const toast = DECISION_TOASTS.find((known) => known === flag);
+  if (!toast) return undefined;
+  return {
+    toast,
+    sessionUndo: SESSION_UNDOABLE.includes(toast) ? session : undefined,
+  };
 }
 
 /** Why something was set aside, as the owner reads it; null for one the plans' review set aside before #337 (its words are the note). */
@@ -275,18 +302,38 @@ export function FromAgent({ agent }: { agent: AgentLabel | null }) {
   );
 }
 
-/** The toast a decision's 303 asks for, and the script that drops its flag. */
+/**
+ * The toast a decision's 303 asks for, and the script that drops its flags.
+ * A session's Set aside or Done carries the session's Undo (`returnTo`: the
+ * page it lands on, without the flags), posted through htmx: the undo
+ * route answers it with its own navigation and toast.
+ */
 export function DecisionToastView({
   toast,
+  returnTo,
 }: {
-  toast: DecisionToast | undefined;
+  toast: DecisionToastState | undefined;
+  returnTo?: string;
 }) {
+  const undo = toast?.sessionUndo;
   return (
     <>
       {toast && (
-        <SavedToast id="decision-toast" text={t(`agent.toast.${toast}`)} />
+        <SavedToast
+          id="decision-toast"
+          text={t(`agent.toast.${toast.toast}`)}
+          undo={
+            undo === undefined
+              ? undefined
+              : {
+                  label: t('agent.UNDO'),
+                  action: sessionUrl(undo, undefined, '/undo'),
+                  fields: returnTo === undefined ? {} : { returnTo },
+                }
+          }
+        />
       )}
-      <StripFlags names={[DECISION_FLAG]} />
+      <StripFlags names={[DECISION_FLAG, SESSION_FLAG]} />
     </>
   );
 }

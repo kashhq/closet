@@ -10,7 +10,7 @@ import { agentConnectedSql } from '../auth/personal-tokens';
 import { answerReplay, isReplay } from '../offline-writes';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
-import { RowId } from '../schemas';
+import { lenientRowId, RowId } from '../schemas';
 import { safeReturnTo } from '../security/return-to';
 import { actorOf } from '../sharing/access';
 import { viewContext } from '../view-context';
@@ -66,12 +66,6 @@ const ListQuery = Type.Object({ before: Type.Optional(Type.String()) });
 /** A page of the list: what the API's list shows at once too. */
 const REQUESTS_PAGE_SIZE = 20;
 
-function parseBefore(value: string | undefined): number | undefined {
-  return value !== undefined && /^[1-9]\d{0,8}$/.test(value)
-    ? Number(value)
-    : undefined;
-}
-
 export const requestRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   app,
   { db, config, logger },
@@ -91,7 +85,7 @@ export const requestRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const actor = actorOf(request);
       const [{ rows, more }, connected] = await Promise.all([
         listRequests(deps, actor, {
-          before: parseBefore(request.query.before),
+          before: lenientRowId(request.query.before),
           limit: REQUESTS_PAGE_SIZE,
         }),
         agentConnected(actor.userId),

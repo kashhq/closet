@@ -699,21 +699,73 @@ export const ROUTES: Route[] = [
   // The agent's needs and notes), decided by the owner alone: with ?ownerId= a
   // grantee's decision is a 403, without it the pick is not in their
   // wardrobe (decide's 404).
+  // The styling sessions (#1359): read like the wishlist (a grantee reads
+  // the agent's text, as its notes); the past list without ?ownerId= is the
+  // requester's own, a session not in the addressed wardrobe its 404.
   {
-    name: 'GET /wardrobe/wishlist/more',
+    name: 'GET /wardrobe/wishlist/sessions',
     kind: 'read',
     ok: 200,
     secret: needName,
     vias: BOTH,
     request: (_, q) => ({
       method: 'GET',
-      url: `/wardrobe/wishlist/more?page=2${q && `&${q.slice(1)}`}`,
+      url: `/wardrobe/wishlist/sessions${q}`,
     }),
     expect: {
       owner: 'ok',
       manager: ['hidden', 'ok'],
       viewer: ['hidden', 'ok'],
       stranger: ['hidden', 'notFound'],
+    },
+    api: {
+      ok: 200,
+      request: (_, q) => ({
+        method: 'GET',
+        url: `/api/v1/styling-sessions${q}`,
+      }),
+    },
+  },
+  {
+    name: 'GET /wardrobe/wishlist/sessions/:id',
+    kind: 'read',
+    ok: 200,
+    secret: needName,
+    shows: true,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'GET',
+      url: `/wardrobe/wishlist/sessions/${f.sessionId}${q}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: ['notFound', 'ok'],
+      viewer: ['notFound', 'ok'],
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f, q) => ({
+        method: 'GET',
+        url: `/api/v1/styling-sessions/${f.sessionId}${q}`,
+      }),
+    },
+  },
+  {
+    name: 'GET /wardrobe/wishlist/sessions/:id/more',
+    kind: 'read',
+    ok: 200,
+    secret: needName,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'GET',
+      url: `/wardrobe/wishlist/sessions/${f.sessionId}/more?page=2${q && `&${q.slice(1)}`}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: ['notFound', 'ok'],
+      viewer: ['notFound', 'ok'],
+      stranger: 'notFound',
     },
   },
   {

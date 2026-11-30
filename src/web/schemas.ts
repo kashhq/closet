@@ -30,6 +30,17 @@ export const RowId = Type.Integer({
 });
 
 /**
+ * A row id read leniently from URL state (a list's `?before=` cursor, a
+ * toast's `?session=`): anything but one is undefined, never a 400. The
+ * querystring schema takes such a parameter as a plain string.
+ */
+export function lenientRowId(value: string | undefined): number | undefined {
+  return value !== undefined && /^[1-9]\d{0,8}$/.test(value)
+    ? Number(value)
+    : undefined;
+}
+
+/**
  * A calendar day, 'YYYY-MM-DD'. `format: 'date'` is ajv-formats' full-date
  * (a real calendar date), the rule parseIsoDate (src/web/calendar/
  * calendar-date.ts) applies to query parameters that fall back instead.

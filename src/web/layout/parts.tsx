@@ -6,6 +6,7 @@ import {
   type PlinthPhoto,
 } from '../files/image-url';
 import { categoryRole, type GarmentRole } from '../../wardrobe/properties';
+import type { StatusUndo } from '../announce';
 import { t } from '../i18n';
 import { historyBack, pageModule, STRIP_FLAGS } from '../page-contract';
 import { Icon } from './icon';
@@ -294,10 +295,25 @@ export function EmptyState(props: {
  * writes' STATUS_EVENT (src/web/announce.ts) does. A live region of its own,
  * inserted with the page, was not reliably read. Pair it with StripFlags so
  * a reload or a shared link does not say it again; specs find it by `id`.
+ * `undo`: the landing write is reversible in one tap, so the toast carries
+ * an Undo button, as an htmx write's does (announce's StatusUndo: the tap
+ * posts `fields` to `action` through htmx, and that route answers htmx
+ * with its own navigation and status; a styling session's Set aside, #1359).
  */
-export function SavedToast(props: { id: string; text: string }) {
+export function SavedToast(props: {
+  id: string;
+  text: string;
+  undo?: StatusUndo;
+}) {
+  const { undo } = props;
   return (
-    <template id={props.id} data-status-message="">
+    <template
+      id={props.id}
+      data-status-message=""
+      data-undo-label={undo?.label}
+      data-undo-action={undo?.action}
+      data-undo-fields={undo && JSON.stringify(undo.fields)}
+    >
       {props.text}
     </template>
   );

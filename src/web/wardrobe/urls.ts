@@ -176,6 +176,22 @@ export function needUrl(
   });
 }
 
+/** The past styling sessions' list (#1359, plan section 6.4). */
+export const SESSIONS_PATH = `${WISHLIST_PATH}/sessions`;
+
+/** A styling session's page (#1359, plan section 6.2), or one of its sub-routes (`/more`, `/undo`, ...). */
+export function sessionUrl(
+  id: number,
+  viewOwner: number | undefined,
+  suffix = '',
+  params: Record<string, string | number | undefined> = {},
+): string {
+  return withQuery(`${SESSIONS_PATH}/${id}${suffix}`, {
+    ...params,
+    ownerId: viewOwner,
+  });
+}
+
 /** `path` (a same-site path, possibly with a query) with `params` set on it. */
 export function withParams(
   path: string,

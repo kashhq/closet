@@ -5,8 +5,10 @@ import type { SessionEvent } from '../../wardrobe/styling-sessions';
 import { OWNER_DISMISS_REASONS } from '../../wardrobe/suggestions';
 import { sessionUserId } from '../auth/require-session';
 import type { WebOptions } from '../plugin';
+import { announce } from '../announce';
+import { t } from '../i18n';
 import { navigateTo, renderFragment, renderPage } from '../render';
-import { GarmentParams, OwnerQuery, RowId } from '../schemas';
+import { GarmentParams, lenientRowId, OwnerQuery, RowId } from '../schemas';
 import { safeReturnTo } from '../security/return-to';
 import {
   actorOf,
@@ -17,6 +19,7 @@ import { viewContext } from '../view-context';
 import {
   garmentUrl,
   needUrl,
+  SESSIONS_PATH,
   WISHLIST_PATH,
   withParams,
 } from '../wardrobe/urls';
@@ -24,11 +27,12 @@ import { NeedPage } from './group-page';
 import { readInbox } from './inbox';
 import {
   GroupCards,
-  INBOX_MORE_PATH,
   INBOX_SEEN_PATH,
   InboxPage,
   NewFromAgent,
 } from './inbox-page';
+import { PastSessionsPage } from './past-sessions-page';
+import { SessionPage, sessionMoreHref } from './session-page';
 import {
   DECISION_FLAG,
   type DecisionToast,
@@ -41,20 +45,38 @@ import {
   type OwnerDecision,
   requireNeed,
 } from './suggestion-actions';
-import { decideSession } from './session-actions';
+import {
+  decideSession,
+  readWardrobePastSessions,
+  requireSession,
+} from './session-actions';
 
 /** `?decided=`: a decision's toast (decisionToastOf); long enough for SESSION_TOASTS'. */
 const DecidedFlag = Type.Optional(Type.String({ maxLength: 32 }));
 
-const InboxQuery = Type.Object({
+/**
+ * `?session=`: the session a Set aside or Done took (its toast's Undo):
+ * URL state read by lenientRowId, so anything else is no Undo, never a 400.
+ */
+const SessionFlag = Type.Optional(Type.String({ maxLength: 12 }));
+
+/** A page a decision lands on: its toast's flags. */
+const LandingQuery = Type.Object({
   ...OwnerQuery.properties,
   [DECISION_FLAG]: DecidedFlag,
+  [SESSION_FLAG]: SessionFlag,
 });
 
-/** The next page of need cards; the first is the page's own. */
+/** A session's next page of need cards; the first is the page's own. */
 const MoreQuery = Type.Object({
   ...OwnerQuery.properties,
   page: Type.Integer({ minimum: 2, maximum: 100 }),
+});
+
+/** The past sessions' `?before=`: a cursor, lenient (lenientRowId), as the requests list's. */
+const PastQuery = Type.Object({
+  ...OwnerQuery.properties,
+  before: Type.Optional(Type.String({ maxLength: 12 })),
 });
 
 const NeedParams = Type.Object({ id: RowId });
@@ -76,6 +98,7 @@ const NeedQuery = Type.Object({
   // an id that is none of the options centres the first.
   option: Type.Optional(Type.Union([Type.Literal(''), RowId])),
   [DECISION_FLAG]: DecidedFlag,
+  [SESSION_FLAG]: SessionFlag,
 });
 
 /** Where a decision comes back to: the page it was made on (checked by safeReturnTo). */
@@ -120,30 +143,28 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   options,
   done,
 ) => {
-  const { db, logger } = options;
+  const { db, logger, config } = options;
 
   const authorize = wardrobeGuard(db, 'wardrobe');
 
-  /** The addressed wardrobe's inbox: the page's, and its next pages' groups alone. */
-  async function addressedInbox(request: WardrobeRequest, groupsOnly: boolean) {
-    const { access, viewOwner } = await authorize(request, 'view');
-    const inbox = await readInbox(db, {
-      ownerId: access.ownerId,
-      viewerId: sessionUserId(request),
-      role: access.role,
-      groupsOnly,
-      switcher: !groupsOnly,
-    });
-    return { access, viewOwner, inbox };
-  }
+  /** A landing page's toast, from its `?decided=` and `?session=`. */
+  const toastOf = (query: { decided?: string; session?: string }) =>
+    decisionToastOf(query[DECISION_FLAG], lenientRowId(query[SESSION_FLAG]));
 
   app.get(
     WISHLIST_PATH,
-    { schema: { querystring: InboxQuery } },
+    { schema: { querystring: LandingQuery } },
     async (request, reply) => {
-      const { access, viewOwner, inbox } = await addressedInbox(request, false);
+      const { access, viewOwner } = await authorize(request, 'view');
+      const inbox = await readInbox(db, {
+        ownerId: access.ownerId,
+        viewerId: sessionUserId(request),
+        role: access.role,
+        switcher: true,
+        bySession: true,
+      });
       logger.debug(
-        `Inbox of wardrobe ${access.ownerId}: ${inbox.groups.length} needs with options, ${inbox.counted} options counted in ${inbox.searchMs.toFixed(0)}ms`,
+        `Inbox of wardrobe ${access.ownerId}: ${inbox.sessions.length} sessions, ${inbox.groups.length} needs with options, ${inbox.counted} options counted in ${inbox.searchMs.toFixed(0)}ms`,
       );
       return renderPage(
         reply,
@@ -154,26 +175,93 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             viewOwner,
             isOwner: access.isOwner,
             canEdit: access.canManage,
-            toast: decisionToastOf(request.query[DECISION_FLAG]),
+            toast: toastOf(request.query),
           }}
         />,
       );
     },
   );
 
-  // The next page of need cards (the sentinel's `intersect once`): always
-  // a fragment.
+  // The past sessions (#1359, plan section 6.4), a page at a time: read by
+  // whoever reads the wishlist.
   app.get(
-    INBOX_MORE_PATH,
-    { schema: { querystring: MoreQuery } },
+    SESSIONS_PATH,
+    { schema: { querystring: PastQuery } },
     async (request, reply) => {
-      const { viewOwner, inbox } = await addressedInbox(request, true);
+      const { viewOwner, sessions, next } = await readWardrobePastSessions(
+        db,
+        actorOf(request),
+        request.query.ownerId,
+        lenientRowId(request.query.before) ?? null,
+      );
+      return renderPage(
+        reply,
+        <PastSessionsPage
+          ctx={viewContext(reply)}
+          model={{
+            sessions,
+            next,
+            viewOwner,
+            timeZone: config.timeZone,
+            now: new Date(),
+          }}
+        />,
+      );
+    },
+  );
+
+  // A styling session's page (#1359, plan section 6.2): read by whoever
+  // reads the wishlist; its move, decisions and unlocks the owner's.
+  app.get(
+    `${SESSIONS_PATH}/:id`,
+    { schema: { params: SessionParams, querystring: LandingQuery } },
+    async (request, reply) => {
+      const view = await requireSession(db, actorOf(request), {
+        id: request.params.id,
+        ownerId: request.query.ownerId,
+      });
+      const { access, viewOwner } = view;
+      logger.debug(
+        `Session ${view.session.id} of wardrobe ${access.ownerId}: ${view.inbox.groups.length} needs with options, ${view.inbox.counted} options counted in ${view.inbox.searchMs.toFixed(0)}ms`,
+      );
+      return renderPage(
+        reply,
+        <SessionPage
+          ctx={viewContext(reply)}
+          model={{
+            view,
+            viewOwner,
+            isOwner: access.isOwner,
+            canEdit: access.canManage,
+            toast: toastOf(request.query),
+            timeZone: config.timeZone,
+            now: new Date(),
+          }}
+        />,
+      );
+    },
+  );
+
+  // A session's next page of need cards (the sentinel's `intersect once`):
+  // always a fragment.
+  app.get(
+    `${SESSIONS_PATH}/:id/more`,
+    { schema: { params: SessionParams, querystring: MoreQuery } },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { viewOwner, inbox } = await requireSession(
+        db,
+        actorOf(request),
+        { id, ownerId: request.query.ownerId },
+        true,
+      );
       return renderFragment(
         reply,
         <GroupCards
           groups={inbox.groups}
           page={request.query.page}
           viewOwner={viewOwner}
+          moreHref={sessionMoreHref(id, viewOwner)}
         />,
       );
     },
@@ -209,7 +297,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             isOwner: access.isOwner,
             canEdit: access.canManage,
             option: request.query.option || undefined,
-            toast: decisionToastOf(request.query[DECISION_FLAG]),
+            toast: toastOf(request.query),
           }}
         />,
       );
@@ -357,7 +445,9 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   // A styling session's Set aside, Done and Undo (#1359, plan section 6.3):
   // the owner's alone, one transitionSession each, answering 303 to the
   // page it was made on with `?decided=` and `session=` for the toast. One
-  // tap, no confirm: the toast's Undo is the safety.
+  // tap, no confirm: the toast's Undo is the safety. That Undo is an htmx
+  // post (public/js/toast.js), answered with the page's own navigation
+  // and the toast said through the status region.
   for (const { event, toast } of SESSION_MOVES) {
     app.post(
       `${WISHLIST_PATH}/sessions/:id/${event}`,
@@ -377,11 +467,13 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           id,
           event,
         );
+        const back = safeReturnTo(request.body?.returnTo, WISHLIST_PATH);
+        if (request.headers['hx-request']) {
+          announce(reply, t(`agent.toast.${toast}`));
+          return navigateTo(reply, back);
+        }
         return reply.redirect(
-          withParams(safeReturnTo(request.body?.returnTo, WISHLIST_PATH), {
-            [DECISION_FLAG]: toast,
-            [SESSION_FLAG]: id,
-          }),
+          withParams(back, { [DECISION_FLAG]: toast, [SESSION_FLAG]: id }),
           303,
         );
       },

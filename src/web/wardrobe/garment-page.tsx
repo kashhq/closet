@@ -44,7 +44,7 @@ import {
 import type { SuggestionContext } from '../wishlist/inbox';
 import type { AgentLabel } from '../write-origin';
 import type { GarmentRef } from '../wishlist/queries';
-import type { DecisionToast } from '../wishlist/suggestion-parts';
+import type { DecisionToastState } from '../wishlist/suggestion-parts';
 import { SuggestionSection } from '../wishlist/suggestion-section';
 import type { BrandSize } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
@@ -125,7 +125,7 @@ export interface GarmentPageModel {
   /** The agent that made it over MCP, as the viewer may see it (#822). */
   agent: AgentLabel | null;
   /** An agent decision made on this page landed here: its toast. */
-  decided: DecisionToast | undefined;
+  decided: DecisionToastState | undefined;
 }
 
 /** The one-shot flags the garment page's toasts read (GarmentPageQuery). */
@@ -366,7 +366,7 @@ function Toasts({ model }: { model: GarmentPageModel }) {
       {model.decided && (
         <SavedToast
           id="decision-toast"
-          text={t(`agent.toast.${model.decided}`)}
+          text={t(`agent.toast.${model.decided.toast}`)}
         />
       )}
       <StripFlags names={GARMENT_PAGE_FLAGS} />

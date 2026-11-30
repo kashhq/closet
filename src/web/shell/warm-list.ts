@@ -18,8 +18,14 @@ import { outfitUrl } from '../outfits/urls';
 import { tripUrl } from '../trips/urls';
 import { GRID_PAGE_SIZE } from '../wardrobe/grid-page-size';
 import { inCloset, onWishlist, wanted } from '../wardrobe/status';
-import { garmentUrl, needUrl, WISHLIST_PATH } from '../wardrobe/urls';
+import {
+  garmentUrl,
+  needUrl,
+  sessionUrl,
+  WISHLIST_PATH,
+} from '../wardrobe/urls';
 import { inboxNeedIdsSql } from '../wishlist/inbox';
+import { sessionPagesSql } from '../wishlist/sessions';
 // eslint-disable-next-line closet/no-foreign-page-import -- EMPTY_SEARCH and tilesUrl are wardrobe url rules that belong in wardrobe/urls.ts (#718)
 import { EMPTY_SEARCH, tilesUrl } from '../wardrobe/wardrobe-page';
 import {
@@ -39,8 +45,9 @@ import {
  * queueable controls (#657: the laundry and the trips ahead or on, nearest
  * first, right after next week, since they are few and what a phone offline
  * needs most), the agent inbox
- * (#333: the Wishlist tab, its needs' decision screens and the pages of
- * what is still wanted, capped), the closet grid's later pages, and the
+ * (#333: the Wishlist tab, its open styling sessions' pages (#1359; a past
+ * one's only kept), its needs' decision screens and the pages of what is
+ * still wanted, capped), the closet grid's later pages, and the
  * thumbs they show. Never a tab root
  * (TAB_ROOTS): they open stale-while-revalidate, so a warmed copy would open
  * stale after the user's own edits; they are cached when first opened.
@@ -58,7 +65,7 @@ export async function warmList(
 ): Promise<WarmList> {
   const thisWeekStart = weekOf(today).start;
   const nextWeekEnd = weekOf(addDays(thisWeekStart, 7)).end;
-  const { garments, kept, nearTerm, outfitIds, needs, trips } =
+  const { garments, kept, nearTerm, outfitIds, needs, sessions, trips } =
     await selectScalars(db, {
       garments: ownGarmentsSql(ownerId),
       // No more kept ones can be warmed: the near-term one-offs come first.
@@ -69,15 +76,19 @@ export async function warmList(
       nearTerm: heldOneOffsSql(ownerId, thisWeekStart, nextWeekEnd),
       outfitIds: ownOutfitIdsSql(ownerId),
       needs: inboxNeedIdsSql(ownerId),
+      sessions: sessionPagesSql(ownerId),
       trips: ownTripsSql(ownerId, today),
     });
   const aheadTrips = trips.filter((row) => row.ahead);
   const warmedTrips = aheadTrips.slice(0, WARM_TRIP_CAP);
   const closet = garments.filter((row) => row.status === 'closet');
   const warmed = closet.slice(0, WARM_GARMENT_CAP);
-  // The inbox, then its needs, then what is still wanted, within the cap.
+  // The inbox, its open sessions' pages, then its needs, then what is still
+  // wanted, within the cap.
+  const sessionPage = (row: { id: number }) => sessionUrl(row.id, undefined);
   const inboxPages = [
     WISHLIST_PATH,
+    ...sessions.filter((row) => row.open).map(sessionPage),
     ...needs.map((id) => needUrl(id, undefined)),
   ].slice(0, WARM_WISHLIST_CAP);
   const stillWanted = garments
@@ -129,6 +140,8 @@ export async function warmList(
       ...outfitIds
         .filter((id) => !warmedOutfitIds.has(id))
         .map((id) => outfitUrl(id)),
+      // A past session's page is its history: kept if visited, never warmed.
+      ...sessions.filter((row) => !row.open).map(sessionPage),
       // Trips past the cap and the ended ones still exist: their visited
       // copies stay.
       ...[

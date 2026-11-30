@@ -22,7 +22,7 @@ import { type AgentPick, type NeedDetail, sharedUnlocks } from './inbox';
 import { Unlocks } from './inbox-page';
 import {
   ChooseForm,
-  type DecisionToast,
+  type DecisionToastState,
   DecisionToastView,
   FromAgent,
   NeedFacts,
@@ -44,7 +44,7 @@ export interface NeedPageModel {
   canEdit: boolean;
   /** `?option=`: the option centred first (a thumb tapped in the inbox). */
   option: number | undefined;
-  toast: DecisionToast | undefined;
+  toast: DecisionToastState | undefined;
 }
 
 const PHOTO_SET = 'need-options';
