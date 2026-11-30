@@ -1960,3 +1960,9 @@ Consequence: a deleted token's work renders with the generic noun (`agent-reques
 Why: two agents must never both hold a request, and moves spread over call sites forget the guard.
 Decision: met by #1285-#1288. `src/wardrobe/agent-requests.ts` is the pure judge over `claim`, `answer`, `withdraw` and `seen` with a 30-minute lease (`CLAIM_LEASE_MINUTES`), one writer `transitionRequest` (`request-actions.ts`) shared by pages, API and MCP; `claim_agent_request` and `answer_agent_request` are write tools, absent for a read-only token; the push (`request-push.ts`) names the agent and carries the first line only.
 Consequence: `agent-requests.spec.ts` and `mcp-requests.spec.ts` hold the race, the lease takeover, the revoked holder and the replayed ask.
+
+## 2026-11-30 — Styling sessions: the owner's five decisions (#1359)
+
+Why: a round is only a time range, so one agent's new work and a superseded plan, or two agents at once, blur into one flat inbox.
+Decision: a session is a row the agent opens (`start_session`); every suggestion write requires its id and refuses without one (no Unsorted bucket). The owner's session actions are Set aside and Done only, owner alone like `decide`. A Today card per finished session replaces the round card; outfits stay under Outfits, badged. Owner dismissals stay global never-again across sessions; withdrawals (#1358) do not.
+Consequence: the design, its open questions and the three PRs are `docs/plans/2026-11-30-styling-sessions.md`.
