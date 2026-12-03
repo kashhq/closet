@@ -650,6 +650,9 @@ describe('styling sessions: the owner’s moves', () => {
     expect(page.body).toContain('Withdrawn by your agent on');
     expect(page.body).toContain('data-session-move="undo"');
     expect(page.body).not.toContain(`/wardrobe/wishlist/needs/${looking}/undo`);
+    // A pick of a need still dismissed comes back with its need: no Undo of its own.
+    expect(page.body).not.toContain(`/wardrobe/${scarf}/undo`);
+    expect((await agent.post(`/wardrobe/${scarf}/undo`)).statusCode).toBe(409);
     const pastList = await t.inject({
       method: 'GET',
       url: '/wardrobe/wishlist/sessions',
@@ -745,6 +748,46 @@ describe('styling sessions: the owner’s moves', () => {
         expect.objectContaining({ needId: shoes, outfitsRestored: 2 }),
       ]),
     );
+  });
+
+  it('a session’s Undo of its Set aside leaves withdrawn an outfit whose piece was withdrawn meanwhile; the piece’s Undo brings it back (#1383)', async () => {
+    const agent = await agentAccount();
+    const work = await agent.start('Layers');
+    const scarves = await agent.need(work, 'A wool scarf');
+    const scarf = await agent.pick(
+      scarves,
+      'Scarf',
+      'https://shop.example/scarf-4',
+      'accessories',
+    );
+    const weekend = await agent.start('Weekend');
+    const withScarf = await agent.outfit(weekend, [agent.tee, scarf]);
+    const plain = await agent.outfit(weekend, [agent.tee, agent.jeans]);
+    const asProposed = await outfitOf(withScarf);
+    const plainBefore = await outfitOf(plain);
+
+    expect((await move(agent, weekend, 'set-aside')).statusCode).toBe(303);
+    // Set aside, so the scarf's withdrawal does not take it.
+    expect(
+      await agent.call('withdraw_suggestion', { garmentId: scarf }),
+    ).toEqual({ needId: scarves, withdrawn: [scarf], outfits: [] });
+
+    expect((await move(agent, weekend, 'undo')).statusCode).toBe(303);
+    expect(await outfitOf(withScarf)).toEqual({
+      ...asProposed,
+      reaction: 'declined',
+      reason: 'withdrawn',
+      setAsideFrom: 'proposed',
+    });
+    expect(await outfitOf(plain)).toEqual(plainBefore);
+    expect(t.logs.ops('session.reopened')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sessionId: weekend, outfits: 2 }),
+      ]),
+    );
+
+    expect((await agent.post(`/wardrobe/${scarf}/undo`)).statusCode).toBe(303);
+    expect(await outfitOf(withScarf)).toEqual(asProposed);
   });
 
   it('a piece’s Undo leaves an outfit of a past session withdrawn, and suggest_outfit proposes one again only once none of its pieces stays withdrawn (#1383)', async () => {

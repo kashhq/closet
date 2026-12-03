@@ -729,13 +729,24 @@ function returnedOf(
   };
 }
 
+/**
+ * Whether a set-aside pick's own Undo may bring it back as far as its need
+ * goes: it has none, or the need is open. One dismissed comes back with
+ * the need (undoGroup), so the pages offer no Undo on its pick.
+ */
+export function pickUndoIsOwners(
+  need: { status: OptionGroupStatus } | undefined,
+): boolean {
+  return need === undefined || need.status === 'open';
+}
+
 /** A pick set aside (not returned) and still wanted, whose group is open. */
 function canRestore(group: GroupState | undefined, pick: PickState): boolean {
   return (
     pick.wanted &&
     pick.dismissedAt !== null &&
     pick.dismissedReason !== 'returned' &&
-    (group === undefined || group.status === 'open')
+    pickUndoIsOwners(group)
   );
 }
 

@@ -8,6 +8,7 @@ import {
   type LookReaction,
   type LookNoteEffect,
   lookReactionTransition,
+  piecesStillWithdrawn,
   type SetAsideFrom,
   type Withdrawal,
   withdrawalCascade,
@@ -180,6 +181,33 @@ export function judgeCascade(
     }
     return judged;
   });
+}
+
+/**
+ * A session's Undo of its Set aside on one outfit (transitionSession):
+ * restore, unless it would come back `proposed` holding a piece another
+ * withdrawal took meanwhile (piecesStillWithdrawn), the orphan
+ * withdrawalCascade keeps out. Then it lands where that cascade would have
+ * put it, withdrawn (restore, then withdraw, each judged by the machine),
+ * so the piece's own Undo brings it back through the cascade. A look the
+ * owner reacted to comes back as it was: no withdrawal takes one.
+ */
+export function judgeSetAsideRestore(
+  row: CascadeRow,
+): JudgedReaction | ReactRefusal {
+  const restored = judgeReaction(row, { event: 'restore' });
+  if (
+    'ok' in restored ||
+    restored.to !== 'proposed' ||
+    piecesStillWithdrawn(row).length === 0
+  ) {
+    return restored;
+  }
+  const withdrawn = judgeReaction(
+    { ...row, reaction: restored.to, setAsideFrom: null },
+    { event: 'withdraw' },
+  );
+  return 'ok' in withdrawn ? withdrawn : { ...withdrawn, from: restored.from };
 }
 
 /** A reaction the machine took. */

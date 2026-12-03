@@ -29,7 +29,9 @@ import {
   judgeCascade,
   type JudgedReaction,
   judgeReaction,
+  judgeSetAsideRestore,
   reactionWrites,
+  type ReactRefusal,
 } from '../outfits/reactions';
 import { agentOutfitWaiting } from '../outfits/references';
 import {
@@ -212,7 +214,9 @@ interface ItemsRead {
 
 /**
  * The session's outfits as `items` moves them: a Set aside and its Undo
- * each one read (the read named exactly them), a withdrawal and its Undo
+ * each one read (the read named exactly them; the Undo through
+ * judgeSetAsideRestore, which keeps a piece withdrawn since withdrawn), a
+ * withdrawal and its Undo
  * through judgeCascade, given the picks the needs' moves withdrew or
  * brought back.
  */
@@ -222,9 +226,11 @@ function judgeOutfits(
   outfits: readonly CascadeRow[],
   judged: readonly Judged[],
 ): JudgedReaction[] {
-  const one = (event: 'set-aside' | 'restore') =>
+  const each = (
+    judge: (row: CascadeRow) => JudgedReaction | ReactRefusal,
+  ): JudgedReaction[] =>
     outfits.map((row) => {
-      const reacted = judgeReaction(row, { event });
+      const reacted = judge(row);
       if ('ok' in reacted) {
         throw new Error(
           `Session ${sessionId} ${items}: outfit ${row.id} refused (${reacted.reason})`,
@@ -234,9 +240,9 @@ function judgeOutfits(
     });
   switch (items) {
     case 'set-aside':
-      return one('set-aside');
+      return each((row) => judgeReaction(row, { event: 'set-aside' }));
     case 'restore-set-aside':
-      return one('restore');
+      return each(judgeSetAsideRestore);
     case 'withdraw':
       return judgeCascade(outfits, {
         withdrawn: new Set(
