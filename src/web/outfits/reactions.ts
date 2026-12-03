@@ -133,7 +133,7 @@ export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
 /**
  * reactionRowsSql's rows of the agent's outfits in `ids`, with what a
  * withdrawal's cascade judges (CascadeLook): the reason, the session and
- * whether it is withdrawn, the wishlist pieces and those of them
+ * whether it is open, the wishlist pieces and those of them
  * withdrawn. Used by decideMany and transitionSession.
  */
 export function cascadeRowsSql(ownerId: number, ids: SQL): SQL<CascadeRow[]> {
@@ -150,9 +150,9 @@ export function cascadeRowsSql(ownerId: number, ids: SQL): SQL<CascadeRow[]> {
     sql`,
       'dismissedReason', locked.dismissed_reason,
       'sessionId', locked.session_id,
-      'sessionWithdrawn', exists (
+      'sessionOpen', locked.session_id is null or exists (
         select 1 from ${stylingSession}
-        where ${stylingSession.id} = locked.session_id and ${stylingSession.state} = 'withdrawn'
+        where ${stylingSession.id} = locked.session_id and ${stylingSession.state} = 'open'
       ),
       'pieces', ${pieces(sql`true`)},
       'withdrawnPieces', ${pieces(sql`${garment.dismissedReason} = 'withdrawn'`)}`,

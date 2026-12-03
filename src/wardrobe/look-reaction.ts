@@ -1,3 +1,5 @@
+import type { OutfitSetAsideReason } from './suggestions';
+
 /**
  * Where an agent outfit is in the owner's reaction to their agent's design
  * (#335; first the plans' looks, #290): an outfit the agent proposed,
@@ -153,10 +155,14 @@ export interface CascadeLook {
   id: number;
   reaction: LookReaction;
   /** Why it was declined; null unless declined. */
-  dismissedReason: string | null;
+  dismissedReason: OutfitSetAsideReason | null;
   sessionId: number | null;
-  /** Its session is withdrawn: only that session's Undo brings it back. */
-  sessionWithdrawn: boolean;
+  /**
+   * Its session is open (or it has none): a piece's Undo brings it back
+   * only then, as needUndoIsOwners (src/wardrobe/suggestions.ts) rules for
+   * a need, so no proposal waits in a session that is past.
+   */
+  sessionOpen: boolean;
   /** Its wishlist pieces. */
   pieces: readonly number[];
   /** Of its pieces, those withdrawn now (dismissed `withdrawn`). */
@@ -180,12 +186,32 @@ export interface Withdrawal {
 }
 
 /**
+ * The look's pieces that stay withdrawn once `change` is written (none
+ * given: as stored). A withdrawn outfit comes back (withdrawalCascade), or
+ * is proposed afresh (proposeOutfit, src/web/outfits/queries.ts), only
+ * when there are none, so no proposal holds what the agent took back.
+ */
+export function piecesStillWithdrawn(
+  look: Pick<CascadeLook, 'pieces' | 'withdrawnPieces'>,
+  change: Pick<Withdrawal, 'withdrawn' | 'restored'> = {
+    withdrawn: new Set(),
+    restored: new Set(),
+  },
+): number[] {
+  return look.pieces.filter(
+    (id) =>
+      change.withdrawn.has(id) ||
+      (look.withdrawnPieces.includes(id) && !change.restored.has(id)),
+  );
+}
+
+/**
  * The agent outfits a withdrawal takes with it, or its Undo brings back
  * (#1383): one waiting on the owner (`proposed`) is withdrawn with its
  * session or with any piece of it, so no proposal points at what the
  * agent took back; one withdrawn comes back once none of its pieces stays
  * withdrawn, with its session's Undo, or with a piece's Undo while its
- * session is not withdrawn (that session's Undo is its own). What the
+ * session is open (a past session's Undo, if any, is the way back). What the
  * owner reacted to (loved, sent back, declined) is never taken. One rule
  * for withdraw_session and withdraw_suggestion, so they cannot drift.
  * Pure: the caller judges each move by lookReactionTransition.
@@ -207,15 +233,10 @@ export function withdrawalCascade(
     if (look.reaction !== 'declined' || look.dismissedReason !== 'withdrawn') {
       return [];
     }
-    const stillWithdrawn = look.pieces.some(
-      (id) =>
-        withdrawn.has(id) ||
-        (look.withdrawnPieces.includes(id) && !restored.has(id)),
-    );
-    if (stillWithdrawn) return [];
+    if (piecesStillWithdrawn(look, change).length > 0) return [];
     const back =
       sessionMoves(look, 'restore') ||
-      (!look.sessionWithdrawn && look.pieces.some((id) => restored.has(id)));
+      (look.sessionOpen && look.pieces.some((id) => restored.has(id)));
     return back ? [{ id: look.id, event: 'restore' }] : [];
   });
 }

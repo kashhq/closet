@@ -26,7 +26,10 @@ import {
 } from '../../db/schema';
 import type { AwayReason } from '../../wardrobe/availability';
 import type { Occasion } from '../../wardrobe/occasions';
-import type { LookReaction } from '../../wardrobe/look-reaction';
+import {
+  type LookReaction,
+  piecesStillWithdrawn,
+} from '../../wardrobe/look-reaction';
 import type { GarmentStatus } from '../../wardrobe/status';
 import {
   type OutfitDismissReason,
@@ -62,7 +65,7 @@ import {
 } from '../wishlist/sessions';
 import type { OutfitList } from './outfit-list';
 import { OUTFIT_PAGE_SIZE } from './page-size';
-import { adoptProposal } from './reactions';
+import { adoptProposal, cascadeRowsSql } from './reactions';
 import {
   offeredIntoSql,
   OutfitGarmentsGone,
@@ -1111,7 +1114,8 @@ export type ProposeOutcome =
  * the owner's own or one they set aside is refused, and one set aside
  * with its session (#1359: "not this batch", never "never again") or
  * withdrawn (#1383: the agent's own act) is proposed again into the
- * session named (reproposeWithoutSignal); a proposal is never
+ * session named (reproposeWithoutSignal), unless a piece of it stays
+ * withdrawn (OutfitGarmentsGone, as a new outfit naming it); a proposal is never
  * adopted here, only by a person's save (reuseOutfit). A session the agent
  * named that is not the owner's or not open refuses it first. Under the
  * owner lock, as createOutfit.
@@ -1147,20 +1151,33 @@ export function proposeOutfit(
     if (saved.reaction !== 'declined') {
       return { ok: true, id: saved.id, alreadyProposed: saved.reaction };
     }
-    const [declined] = await tx
-      .select({ reason: outfit.dismissedReason })
-      .from(outfit)
-      .where(eq(outfit.id, saved.id));
-    if (isNoSignal(declined.reason)) {
-      await reproposeWithoutSignal(tx, saved.id, proposal);
-      return { ok: true, id: saved.id, slots: input.slots.length };
+    // The withdrawal cascade's own row (locked), so a piece still withdrawn
+    // is judged by the rule that withdrew the outfit.
+    const {
+      declined: [declined],
+    } = await selectScalars(tx, {
+      declined: cascadeRowsSql(ownerId, sql`${saved.id}::int`),
+    });
+    if (!isNoSignal(declined.dismissedReason)) {
+      return {
+        ok: false,
+        reason: 'declined',
+        id: saved.id,
+        dismissedReason: declined.dismissedReason,
+      };
     }
-    return {
-      ok: false,
-      reason: 'declined',
-      id: saved.id,
-      dismissedReason: declined.reason,
-    };
+    // Proposed again holding a piece the agent withdrew, it would wait on
+    // the owner for what was taken back (#1383): refused as a new outfit
+    // naming that pick is (insertSlots).
+    const withdrawn = piecesStillWithdrawn(declined);
+    if (withdrawn.length > 0) {
+      throw new OutfitGarmentsGone(
+        await slotRefusals(tx, ownerId, withdrawn, false),
+        `outfit ${saved.id} proposed again`,
+      );
+    }
+    await reproposeWithoutSignal(tx, saved.id, proposal);
+    return { ok: true, id: saved.id, slots: input.slots.length };
   });
 }
 

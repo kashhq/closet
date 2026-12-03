@@ -108,7 +108,7 @@ describe('withdrawalCascade (#1383)', () => {
     reaction: 'proposed',
     dismissedReason: null,
     sessionId: 1,
-    sessionWithdrawn: false,
+    sessionOpen: true,
     pieces: [],
     withdrawnPieces: [],
     ...extra,
@@ -137,14 +137,14 @@ describe('withdrawalCascade (#1383)', () => {
     ).toEqual([{ id: 5, event: 'withdraw' }]);
   });
 
-  it('brings one back only once none of its pieces stays withdrawn, and one of a withdrawn session only with that session', () => {
+  it('brings one back only once none of its pieces stays withdrawn, and one of a session not open only with that session', () => {
     const looks = [
       withdrawnLook(1, { pieces: [10], withdrawnPieces: [10] }),
       withdrawnLook(2, { pieces: [10, 11], withdrawnPieces: [10, 11] }),
       withdrawnLook(3, {
         pieces: [10],
         withdrawnPieces: [10],
-        sessionWithdrawn: true,
+        sessionOpen: false,
       }),
       look(4, { reaction: 'declined', dismissedReason: 'style', pieces: [10] }),
     ];

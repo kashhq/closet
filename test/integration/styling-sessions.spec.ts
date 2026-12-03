@@ -746,4 +746,80 @@ describe('styling sessions: the owner’s moves', () => {
       ]),
     );
   });
+
+  it('a piece’s Undo leaves an outfit of a past session withdrawn, and suggest_outfit proposes one again only once none of its pieces stays withdrawn (#1383)', async () => {
+    const agent = await agentAccount();
+    const work = await agent.start('Layers');
+    const scarves = await agent.need(work, 'A wool scarf');
+    const scarf = await agent.pick(
+      scarves,
+      'Scarf',
+      'https://shop.example/scarf-3',
+      'accessories',
+    );
+    const asideSession = await agent.start('Weekend');
+    const doneSession = await agent.start('Office');
+    const aside = await agent.outfit(asideSession, [agent.tee, scarf]);
+    const done = await agent.outfit(doneSession, [agent.jeans, scarf]);
+    const reactionOf = async (id: number) => {
+      const row = await outfitOf(id);
+      return [row.reaction, row.reason, row.sessionId];
+    };
+    expect(
+      await agent.call('withdraw_suggestion', { garmentId: scarf }),
+    ).toEqual({ needId: scarves, withdrawn: [scarf], outfits: [aside, done] });
+
+    // Proposed again while the scarf stays withdrawn: refused as a new
+    // outfit naming it would be, nothing written.
+    expect(
+      await callTool(t, agent.token, 'suggest_outfit', {
+        garmentIds: [agent.tee, scarf],
+        sessionId: work,
+      }),
+    ).toEqual({
+      isError: true,
+      value: {
+        error: expect.stringContaining(
+          'Scarf was set aside, so it is not on offer to style',
+        ),
+      },
+    });
+    expect(await reactionOf(aside)).toEqual([
+      'declined',
+      'withdrawn',
+      asideSession,
+    ]);
+
+    for (const [id, state] of [
+      [asideSession, 'set_aside'],
+      [doneSession, 'done'],
+    ] as const) {
+      await t.db
+        .update(stylingSession)
+        .set({ state, decidedAt: new Date() })
+        .where(eq(stylingSession.id, id));
+    }
+    // The scarf back, in its open session: no proposal wakes in a past one.
+    expect((await agent.post(`/wardrobe/${scarf}/undo`)).statusCode).toBe(303);
+    expect(await pickReason(scarf)).toBeNull();
+    expect(await reactionOf(aside)).toEqual([
+      'declined',
+      'withdrawn',
+      asideSession,
+    ]);
+    expect(await reactionOf(done)).toEqual([
+      'declined',
+      'withdrawn',
+      doneSession,
+    ]);
+
+    // Nothing of it withdrawn now: proposed afresh into the open session.
+    expect(
+      await agent.call('suggest_outfit', {
+        garmentIds: [agent.tee, scarf],
+        sessionId: work,
+      }),
+    ).toMatchObject({ id: aside });
+    expect(await reactionOf(aside)).toEqual(['proposed', null, work]);
+  });
 });
