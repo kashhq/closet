@@ -190,7 +190,7 @@ export const suggestionTools = [
     name: 'list_suggestions',
     title: 'List your suggestions',
     description:
-      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion and the owner has not restored: no signal, you may propose them again), `sessionSetAside` (needs the owner set aside with their whole session: "not this batch", no signal about each, so you may propose them again in another session), and your outfits (`outfits`: proposed, loved, or declined with a reason, `session_set_aside` when with its whole session, which you may propose again; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
+      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion, or with their whole session with withdraw_session, and the owner has not restored: no signal, you may propose them again), `sessionSetAside` (needs the owner set aside with their whole session: "not this batch", no signal about each, so you may propose them again in another session), and your outfits (`outfits`: proposed, loved, or declined with a reason, `session_set_aside` when with its whole session and `withdrawn` when you withdrew it (withdraw_session, or a piece of it with withdraw_suggestion), both of which you may propose again; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
     input: z.object({ sessionId: sessionScopeInput() }),
     writes: false,
     async run({ sessionId }, ctx) {
@@ -334,7 +334,7 @@ export const suggestionTools = [
     name: 'withdraw_suggestion',
     title: 'Withdraw a suggestion',
     description:
-      "WRITES: takes back one of your suggestions the owner has not decided yet, because it was superseded or a mistake: a need (`needId`, with its open options) or one option (`garmentId`, of an open need, or a lone one). Nothing is deleted: the owner sees it withdrawn by you, apart from what they set aside, and may Undo it. It teaches nothing and is not feedback: it is no 'never again', so you may suggest the product or the need later, and it never appears in get_suggestion_feedback. To correct a need's name, budget or note use update_need instead of withdrawing and recreating it. Refused (409) once the owner chose, bought or set it aside, or it is withdrawn already; never withdraw to tidy away what the owner turned down. Answers the need and the options withdrawn.",
+      "WRITES: takes back one of your suggestions the owner has not decided yet, because it was superseded or a mistake: a need (`needId`, with its open options) or one option (`garmentId`, of an open need, or a lone one). Your proposed outfits (suggest_outfit) that hold an option it withdraws are withdrawn with it, so none points at what you took back; the owner's Undo brings them back too. Nothing is deleted: the owner sees it withdrawn by you, apart from what they set aside, and may Undo it. To start a whole session over, use withdraw_session instead of withdrawing need by need. It teaches nothing and is not feedback: it is no 'never again', so you may suggest the product or the need later, and it never appears in get_suggestion_feedback. To correct a need's name, budget or note use update_need instead of withdrawing and recreating it. Refused (409) once the owner chose, bought or set it aside, or it is withdrawn already; never withdraw to tidy away what the owner turned down. Answers the need, the options withdrawn and the outfits withdrawn with them.",
     input: z
       .object({
         needId: rowId().optional().describe('A need, from list_suggestions.'),
@@ -362,7 +362,11 @@ export const suggestionTools = [
             }
           : { kind: 'withdraw-group', groupId: needId, tokenId: ctx.tokenId },
       );
-      return { needId: withdrawn.needId, withdrawn: withdrawn.withdrawn };
+      return {
+        needId: withdrawn.needId,
+        withdrawn: withdrawn.withdrawn,
+        outfits: withdrawn.outfits,
+      };
     },
   }),
 

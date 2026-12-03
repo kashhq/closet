@@ -636,12 +636,9 @@ export function describeMatrix(
         (await need(`Bought need ${tag}`, idleSessionId)).id,
       );
       const { sessionId: asideSessionId } = await need(`Set aside ${tag}`);
-      const setAside = await transitionSession(
-        t.db,
-        ownerId,
-        asideSessionId,
-        'set-aside',
-      );
+      const setAside = await transitionSession(t.db, ownerId, asideSessionId, {
+        event: 'set-aside',
+      });
       if (!setAside.ok) throw new Error(`Set aside ${tag}: ${setAside.reason}`);
       const bought = await setGarmentStatus(t.db, boughtPickId, ownerId, {
         event: 'buy',

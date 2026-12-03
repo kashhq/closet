@@ -51,13 +51,17 @@ import { toCents } from './money';
  *   undo-set-aside- a group dismissed                group open again; its open
  *     group        `session_set_aside` (its          picks show again
  *                  session's Undo)
+ *   undo-withdrawn- a group withdrawn (its session's  group open again; the picks
+ *     group        withdrawal's Undo, #1383)         withdrawn with it restored
  *
- * A need set aside with its session comes back with its session
- * (undo-set-aside-group): undo-group refuses it while the session is past,
- * so no open need sits in a session the owner left. One the session's
- * Undo kept set aside (a clash) sits in an open session, and is the
- * owner's own to undo then, clash checks still applying
- * (needUndoIsOwners); it still teaches nothing.
+ * A need set aside or withdrawn comes back on its own only while its
+ * session is open (needUndoIsOwners): one set aside with its session
+ * comes back with its session's Undo (undo-set-aside-group), one withdrawn
+ * with it (withdraw_session, #1383) with that Undo (undo-withdrawn-group),
+ * so no open need sits in a session that is past. One the session's
+ * Undo kept (a clash) sits in an open session, and is the
+ * owner's own to undo then, clash checks still applying; it still teaches
+ * nothing.
  *
  * Undo is the owner's for a withdrawal as for their own decision: undo-pick
  * restores a withdrawn pick into an open group, and undo-group on a
@@ -134,6 +138,7 @@ export const NO_SIGNAL_REASONS = [
   'withdrawn',
   SESSION_SET_ASIDE,
 ] as const satisfies readonly DismissReason[];
+export type NoSignalReason = (typeof NO_SIGNAL_REASONS)[number];
 
 /** The reasons the owner may give ("Not for me"). */
 export const OWNER_DISMISS_REASONS = [
@@ -161,11 +166,13 @@ export type OutfitDismissReason = (typeof OUTFIT_DISMISS_REASONS)[number];
 
 /**
  * What outfit.dismissed_reason holds (outfit_dismissed_reason_check): the
- * owner's reasons, and a session's Set aside (#1359).
+ * owner's reasons, and the app's that are no signal: a session's Set aside
+ * (#1359) and a withdrawal (#1383: withdraw_session, or a piece of it
+ * withdrawn).
  */
 export const OUTFIT_SET_ASIDE_REASONS = [
   ...OUTFIT_DISMISS_REASONS,
-  SESSION_SET_ASIDE,
+  ...NO_SIGNAL_REASONS,
 ] as const;
 export type OutfitSetAsideReason = (typeof OUTFIT_SET_ASIDE_REASONS)[number];
 
@@ -281,7 +288,9 @@ export type SuggestionDecision =
   | { kind: 'withdraw-group'; groupId: number; tokenId: number }
   /** Its whole session set aside by the owner, and undone (transitionSession, #1359). */
   | { kind: 'set-aside-group'; groupId: number }
-  | { kind: 'undo-set-aside-group'; groupId: number };
+  | { kind: 'undo-set-aside-group'; groupId: number }
+  /** Withdrawn with its session (withdraw-group), back with that session's Undo (#1383). */
+  | { kind: 'undo-withdrawn-group'; groupId: number };
 
 /** The group's new state; `decided` stamps decided_at with the transaction's time, else clears it. */
 interface GroupChange {
@@ -413,6 +422,8 @@ export function decideSuggestion(
       return setAsideGroup(group);
     case 'undo-set-aside-group':
       return undoSetAsideGroup(group, picks, clashes);
+    case 'undo-withdrawn-group':
+      return undoWithdrawnGroup(group, picks, clashes);
     default: {
       const pick = picks.find((p) => p.id === decision.garmentId);
       return pick
@@ -718,13 +729,24 @@ function returnedOf(
   };
 }
 
+/**
+ * Whether a set-aside pick's own Undo may bring it back as far as its need
+ * goes: it has none, or the need is open. One dismissed comes back with
+ * the need (undoGroup), so the pages offer no Undo on its pick.
+ */
+export function pickUndoIsOwners(
+  need: { status: OptionGroupStatus } | undefined,
+): boolean {
+  return need === undefined || need.status === 'open';
+}
+
 /** A pick set aside (not returned) and still wanted, whose group is open. */
 function canRestore(group: GroupState | undefined, pick: PickState): boolean {
   return (
     pick.wanted &&
     pick.dismissedAt !== null &&
     pick.dismissedReason !== 'returned' &&
-    (group === undefined || group.status === 'open')
+    pickUndoIsOwners(group)
   );
 }
 
@@ -751,26 +773,53 @@ function undoPick(
 
 /**
  * Whether the owner may undo a dismissed need on its own (undoGroup, and
- * the pages' Undo): any but one set aside with its session while that
- * session is past, which only the session's Undo brings back. Once the
- * session is open again, a need its Undo kept set aside (UndoClash) is
- * the owner's: never stuck.
+ * the pages' Undo): any the owner dismissed, and one the app did (set
+ * aside with its session, or withdrawn: NO_SIGNAL_REASONS) only while its
+ * session is open, so no open need sits in a session that is past; the
+ * session's Undo brings back what it took. Once the session is open again,
+ * a need its Undo kept (UndoClash) is the owner's: never stuck.
  */
 export function needUndoIsOwners(need: {
   dismissedReason: DismissReason | null;
   sessionOpen: boolean;
 }): boolean {
-  return need.dismissedReason !== SESSION_SET_ASIDE || need.sessionOpen;
+  return !isNoSignal(need.dismissedReason) || need.sessionOpen;
+}
+
+/** A reason of NO_SIGNAL_REASONS: the app's, never the owner's word. */
+export function isNoSignal(reason: string | null): reason is NoSignalReason {
+  return (NO_SIGNAL_REASONS as readonly (string | null)[]).includes(reason);
+}
+
+/**
+ * A withdrawn need back, with the picks withdrawn with it: the owner's
+ * Undo of withdraw_suggestion (undoGroup), or its session's Undo of
+ * withdraw_session. The withdrawal freed its name and its picks' links, so
+ * either may stand elsewhere now (UndoClash).
+ */
+function undoWithdrawnGroup(
+  group: GroupState | undefined,
+  picks: readonly PickState[],
+  clashes: UndoClashes,
+): DecisionOutcome {
+  if (!group) return NOT_IN_GROUP;
+  if (group.dismissedReason !== 'withdrawn') return NOT_ALLOWED;
+  if (clashes.nameTaken) return NAME_TAKEN;
+  const restore = setAsideWith(group, picks, 'withdrawn');
+  if (restore.some((id) => clashes.repeated.has(id))) {
+    return PRODUCT_REPEATED;
+  }
+  return { ok: true, group: REOPENED, dismiss: [], restore };
 }
 
 /**
  * A need's decision undone. Only a withdrawn need can clash: the name
  * guard and the product rule held the owner's own decisions' names and
  * links, while a withdrawal freed both. Its room cannot: nothing joins a
- * dismissed need, and its picks were open together. A need set aside with
- * its session is its session's to bring back (undoSetAsideGroup), unless
- * that Undo kept it (needUndoIsOwners): then undoSetAsideGroup's own
- * checks.
+ * dismissed need, and its picks were open together. A need set aside or
+ * withdrawn with a session now past is its session's to bring back
+ * (needUndoIsOwners); otherwise undoSetAsideGroup's or
+ * undoWithdrawnGroup's own checks.
  */
 function undoGroup(
   group: GroupState | undefined,
@@ -779,20 +828,15 @@ function undoGroup(
 ): DecisionOutcome {
   if (!group) return NOT_IN_GROUP;
   if (group.status === 'dismissed') {
-    if (group.dismissedReason === SESSION_SET_ASIDE) {
-      return needUndoIsOwners(group)
-        ? undoSetAsideGroup(group, picks, clashes)
-        : NOT_ALLOWED;
+    if (!needUndoIsOwners(group)) return NOT_ALLOWED;
+    switch (group.dismissedReason) {
+      case SESSION_SET_ASIDE:
+        return undoSetAsideGroup(group, picks, clashes);
+      case 'withdrawn':
+        return undoWithdrawnGroup(group, picks, clashes);
+      default:
+        return { ok: true, group: REOPENED, dismiss: [], restore: [] };
     }
-    if (group.dismissedReason !== 'withdrawn') {
-      return { ok: true, group: REOPENED, dismiss: [], restore: [] };
-    }
-    if (clashes.nameTaken) return NAME_TAKEN;
-    const restore = setAsideWith(group, picks, 'withdrawn');
-    if (restore.some((id) => clashes.repeated.has(id))) {
-      return PRODUCT_REPEATED;
-    }
-    return { ok: true, group: REOPENED, dismiss: [], restore };
   }
   if (group.status !== 'resolved') return NOT_ALLOWED;
   const resolver = picks.find((p) => p.id === group.resolvedGarmentId);

@@ -10,6 +10,7 @@ import {
   WISHLIST_PATH,
 } from '../wardrobe/urls';
 import { agentName } from '../write-origin';
+import { verdictText } from './session-parts';
 import type { PastSession, SessionOutcome } from './sessions';
 
 export interface PastSessionsModel {
@@ -24,8 +25,8 @@ export interface PastSessionsModel {
 
 /**
  * GET /wardrobe/wishlist/sessions, the past styling sessions (#1359,
- * docs/plans/2026-11-30-styling-sessions.md, section 6.4): set aside and
- * done ones, newest verdict first, a page at a time (`?before=`, a plain
+ * docs/plans/2026-11-30-styling-sessions.md, section 6.4): set aside,
+ * done and withdrawn ones (#1383), newest verdict first, a page at a time (`?before=`, a plain
  * link: the list is short and read rarely). Each row: its title (a link to
  * its page, where its Undo is), its agent, the verdict and its day, and
  * what became of its needs. Read by whoever reads the wishlist.
@@ -70,13 +71,9 @@ export function PastSessionsPage(props: {
               <p class="text-xs text-muted">
                 {[
                   session.agent && agentName(session.agent),
-                  session.decidedAt &&
-                    t(
-                      session.state === 'done'
-                        ? 'agent.session.VERDICT_DONE'
-                        : 'agent.session.VERDICT_SET_ASIDE',
-                      { day: dayOf(session.decidedAt) },
-                    ),
+                  session.state !== 'open' &&
+                    session.decidedAt &&
+                    verdictText(session.state, dayOf(session.decidedAt)),
                   outcomeText(session.outcome),
                 ]
                   .filter(Boolean)

@@ -22,6 +22,11 @@ const EXPECTED: Record<
       { ok: false, reason: 'still-waiting' },
       { ok: true, from: 'open', to: 'done', items: 'none' },
     ],
+    // The agent's: what waits does not matter, nothing of the owner's is taken.
+    withdraw: [
+      { ok: true, from: 'open', to: 'withdrawn', items: 'withdraw' },
+      { ok: true, from: 'open', to: 'withdrawn', items: 'withdraw' },
+    ],
     undo: [
       { ok: false, reason: 'not-allowed' },
       { ok: false, reason: 'not-allowed' },
@@ -36,10 +41,14 @@ const EXPECTED: Record<
       { ok: false, reason: 'not-allowed' },
       { ok: false, reason: 'not-allowed' },
     ],
+    withdraw: [
+      { ok: false, reason: 'not-allowed' },
+      { ok: false, reason: 'not-allowed' },
+    ],
     // What waits does not matter: the items set aside come back.
     undo: [
-      { ok: true, from: 'set_aside', to: 'open', items: 'restore' },
-      { ok: true, from: 'set_aside', to: 'open', items: 'restore' },
+      { ok: true, from: 'set_aside', to: 'open', items: 'restore-set-aside' },
+      { ok: true, from: 'set_aside', to: 'open', items: 'restore-set-aside' },
     ],
   },
   done: {
@@ -51,9 +60,31 @@ const EXPECTED: Record<
       { ok: false, reason: 'not-allowed' },
       { ok: false, reason: 'not-allowed' },
     ],
+    withdraw: [
+      { ok: false, reason: 'not-allowed' },
+      { ok: false, reason: 'not-allowed' },
+    ],
     undo: [
       { ok: true, from: 'done', to: 'open', items: 'none' },
       { ok: true, from: 'done', to: 'open', items: 'none' },
+    ],
+  },
+  withdrawn: {
+    'set-aside': [
+      { ok: false, reason: 'not-allowed' },
+      { ok: false, reason: 'not-allowed' },
+    ],
+    done: [
+      { ok: false, reason: 'not-allowed' },
+      { ok: false, reason: 'not-allowed' },
+    ],
+    withdraw: [
+      { ok: false, reason: 'not-allowed' },
+      { ok: false, reason: 'not-allowed' },
+    ],
+    undo: [
+      { ok: true, from: 'withdrawn', to: 'open', items: 'restore-withdrawn' },
+      { ok: true, from: 'withdrawn', to: 'open', items: 'restore-withdrawn' },
     ],
   },
 };
@@ -80,7 +111,7 @@ describe('sessionTransition', () => {
 
   it('refuses an undo that may not open the session again, and only an undo', () => {
     for (const bar of ['title-open', 'too-many'] as const) {
-      for (const state of ['set_aside', 'done'] as const) {
+      for (const state of ['set_aside', 'done', 'withdrawn'] as const) {
         expect(sessionTransition(state, 'undo', false, bar)).toEqual({
           ok: false,
           reason: bar,

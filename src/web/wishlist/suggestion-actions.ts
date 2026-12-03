@@ -88,8 +88,8 @@ export async function requireNeed(
 /**
  * A decision the owner makes on a page; "Bought it" settles its need
  * itself (purchase.ts), a withdrawal is the agent's (withdrawSuggestion),
- * and a need's Set aside with its session and its Undo are the session's
- * (decideSession).
+ * and a need's Set aside or withdrawal with its session and their Undo
+ * are the session's (decideSession, withdrawSession).
  */
 export type OwnerDecision = Exclude<
   SuggestionDecision,
@@ -99,7 +99,8 @@ export type OwnerDecision = Exclude<
       | 'withdraw-pick'
       | 'withdraw-group'
       | 'set-aside-group'
-      | 'undo-set-aside-group';
+      | 'undo-set-aside-group'
+      | 'undo-withdrawn-group';
   }
 >;
 
@@ -173,6 +174,7 @@ export async function makeDecision(
     ownerId: wardrobe.access.ownerId,
     dismissed: outcome.dismissed.length,
     restored: outcome.restored.length,
+    outfitsRestored: outcome.outfits.restored.length,
   });
   return {
     ...wardrobe,
@@ -382,16 +384,17 @@ export type AgentWithdrawal = Extract<
 /**
  * The agent takes back an open suggestion of the actor's own wardrobe
  * (withdraw_suggestion, #1358): decide's withdraw-pick or withdraw-group,
- * by any of the owner's tokens. Not the owner's, or not a suggestion of
- * theirs, is the 404 of what it names; one the owner decided (chosen,
- * bought, set aside) or withdrawn already a 409. Answers the picks it
- * withdrew.
+ * by any of the owner's tokens, with the `proposed` outfits holding a
+ * piece it withdrew (#1383, decide's cascade). Not the owner's, or not a
+ * suggestion of theirs, is the 404 of what it names; one the owner
+ * decided (chosen, bought, set aside) or withdrawn already a 409. Answers
+ * the picks and the outfits it withdrew.
  */
 export async function withdrawSuggestion(
   { db, logger }: ActionDeps,
   actor: Actor,
   withdrawal: AgentWithdrawal,
-): Promise<{ needId: number | null; withdrawn: number[] }> {
+): Promise<{ needId: number | null; withdrawn: number[]; outfits: number[] }> {
   const subject = subjectOf(withdrawal);
   const outcome = await decide(db, actor.userId, withdrawal);
   if (!outcome.ok) {
@@ -412,9 +415,14 @@ export async function withdrawSuggestion(
     garmentId: 'garmentId' in withdrawal ? withdrawal.garmentId : undefined,
     needId: outcome.groupId,
     withdrawn: outcome.dismissed.length,
+    outfits: outcome.outfits.withdrawn.length,
     tokenId: withdrawal.tokenId,
   });
-  return { needId: outcome.groupId, withdrawn: outcome.dismissed };
+  return {
+    needId: outcome.groupId,
+    withdrawn: outcome.dismissed,
+    outfits: outcome.outfits.withdrawn,
+  };
 }
 
 /**

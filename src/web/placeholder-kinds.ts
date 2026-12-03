@@ -200,6 +200,7 @@ export const PLACEHOLDER_KINDS = {
   'agent.session.QUESTIONS': { count: 'data' },
   'agent.session.VERDICT_SET_ASIDE': { day: 'data' },
   'agent.session.VERDICT_DONE': { day: 'data' },
+  'agent.session.VERDICT_WITHDRAWN': { day: 'data' },
   'agent.session.WITH_SESSION_COUNT': { count: 'data' },
   'agent.session.PAST_LINK': { count: 'data' },
   'agent.session.CHOSEN': { count: 'data' },

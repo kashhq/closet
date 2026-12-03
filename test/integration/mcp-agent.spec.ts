@@ -943,7 +943,11 @@ describe('MCP: the agent’s tools', () => {
         'withdraw_suggestion',
         { needId: groupId },
       );
-      expect(answer).toEqual({ needId: groupId, withdrawn: [open] });
+      expect(answer).toEqual({
+        needId: groupId,
+        withdrawn: [open],
+        outfits: [],
+      });
       const need = await groupRow(groupId);
       expect(need).toMatchObject({
         status: 'dismissed',
@@ -1033,7 +1037,7 @@ describe('MCP: the agent’s tools', () => {
       // And it may be withdrawn again, by the drafter this time.
       expect(
         await tool(t, drafter, 'withdraw_suggestion', { needId: groupId }),
-      ).toEqual({ needId: groupId, withdrawn: [open] });
+      ).toEqual({ needId: groupId, withdrawn: [open], outfits: [] });
       expect((await groupRow(groupId)).withdrawnByTokenId).toBe(drafterId);
     });
 
@@ -1050,10 +1054,10 @@ describe('MCP: the agent’s tools', () => {
 
       expect(
         await tool(t, drafter, 'withdraw_suggestion', { garmentId: dropped }),
-      ).toEqual({ needId: groupId, withdrawn: [dropped] });
+      ).toEqual({ needId: groupId, withdrawn: [dropped], outfits: [] });
       expect(
         await tool(t, drafter, 'withdraw_suggestion', { garmentId: lone }),
-      ).toEqual({ needId: null, withdrawn: [lone] });
+      ).toEqual({ needId: null, withdrawn: [lone], outfits: [] });
       expect((await groupRow(groupId)).status).toBe('open');
       expect((await garmentRow(t, kept))?.dismissedAt).toBeNull();
       expect(

@@ -372,6 +372,7 @@ describe('the MCP endpoint', () => {
           'update_garment',
           'update_need',
           'wardrobe_stats',
+          'withdraw_session',
           'withdraw_suggestion',
         ].sort(),
       );

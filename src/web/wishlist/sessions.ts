@@ -152,11 +152,11 @@ export type NamedSessionRow = {
 
 /**
  * Why a writer may not file into the session named: `unknown` (or another
- * owner's), left by the owner (`set_aside`, `done`), or `too-many` (its
- * first row would pass MAX_OPEN_SESSIONS). namedSessionRefusal
- * (session-actions.ts) words it.
+ * owner's), past (a state not `open`: left by the owner, or withdrawn by
+ * the agent), or `too-many` (its first row would pass MAX_OPEN_SESSIONS).
+ * namedSessionRefusal (session-actions.ts) words it.
  */
-export type SessionBar = 'unknown' | 'set_aside' | 'done' | 'too-many';
+export type SessionBar = 'unknown' | Exclude<SessionState, 'open'> | 'too-many';
 
 export interface SessionRefusal {
   ok: false;
@@ -550,7 +550,7 @@ export interface SessionOutcome {
 export type PastSession = SessionSummary & { outcome: SessionOutcome };
 
 /**
- * The owner's past sessions (set aside or done) that hold something, newest
+ * The owner's past sessions (set aside, done or withdrawn) that hold something, newest
  * verdict first, a page after `before` as readSessions pages, each with its
  * outcome: GET /wardrobe/wishlist/sessions. One statement.
  */

@@ -1,5 +1,6 @@
 import {
   MAX_OPEN_SESSIONS,
+  type OwnerSessionEvent,
   type SessionEvent,
   type SessionState,
 } from '../../wardrobe/styling-sessions';
@@ -34,8 +35,10 @@ type Db = WebOptions['db'];
  * list_sessions, the caller's own wardrobe (a token acts as its user, no
  * ownerId, as every suggestion tool); the sessions of a wardrobe read by
  * whoever reads its wishlist (a grantee reads titles, briefs, summaries and
- * questions, as the agent's notes: plan section 10); and the session
- * actions (Set aside, Done, Undo), the owner's alone (decision 5).
+ * questions, as the agent's notes: plan section 10); the session
+ * actions (Set aside, Done, Undo), the owner's alone (decision 5); and the
+ * agent's withdrawal of its own open session (withdraw_session, #1383),
+ * whose Undo is the owner's.
  */
 
 /**
@@ -85,6 +88,8 @@ export function namedSessionRefusal({ bar }: SessionRefusal): HttpError {
       return new HttpError(409, t('refusal.session.setAside'));
     case 'done':
       return new HttpError(409, t('refusal.session.done'));
+    case 'withdrawn':
+      return new HttpError(409, t('refusal.session.withdrawn'));
   }
 }
 
@@ -201,6 +206,7 @@ export async function requireSession(
 const SESSION_OPS = {
   'set-aside': 'session.set_aside',
   done: 'session.done',
+  withdraw: 'session.withdrawn',
   undo: 'session.reopened',
 } as const satisfies Record<SessionEvent, `session.${string}`>;
 
@@ -217,7 +223,7 @@ export async function decideSession(
   actor: Actor,
   ownerId: number | '' | undefined,
   sessionId: number,
-  event: SessionEvent,
+  event: OwnerSessionEvent,
 ): Promise<
   AuthorizedWardrobe & {
     state: SessionState;
@@ -234,7 +240,7 @@ export async function decideSession(
     'session',
   );
   const ownerOf = wardrobe.access.ownerId;
-  const outcome = await transitionSession(db, ownerOf, sessionId, event);
+  const outcome = await transitionSession(db, ownerOf, sessionId, { event });
   if (!outcome.ok) {
     const logDetail = `${event} on session ${sessionId}: ${outcome.reason}`;
     switch (outcome.reason) {
@@ -278,4 +284,41 @@ export async function decideSession(
     outfits: outcome.outfits,
     kept: outcome.kept,
   };
+}
+
+/**
+ * The agent retires one of the actor's own open sessions (withdraw_session,
+ * #1383; transitionSession's `withdraw`): its open needs with their open
+ * options and its `proposed` outfits withdrawn at one instant, with the
+ * outfits elsewhere holding a piece withdrawn, and nothing the owner
+ * decided. Not the actor's, or unknown, is the session's 404; one already
+ * past (done, set aside, withdrawn) a 409. Teaches nothing; the owner's
+ * Undo (decideSession) brings back exactly what it took. Answers what it
+ * withdrew.
+ */
+export async function withdrawSession(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  sessionId: number,
+  tokenId: number,
+): Promise<{ needs: number; outfits: number }> {
+  const outcome = await transitionSession(db, actor.userId, sessionId, {
+    event: 'withdraw',
+    tokenId,
+  });
+  if (!outcome.ok) {
+    const logDetail = `withdraw on session ${sessionId}: ${outcome.reason}`;
+    if (outcome.reason === 'not-found') {
+      throw new NotFound('session', { logDetail });
+    }
+    // The machine refuses a withdrawal only from a state that does not take it.
+    throw new HttpError(409, t('refusal.session.notOpen'), { logDetail });
+  }
+  logOp(logger, actor, SESSION_OPS.withdraw, {
+    sessionId,
+    needs: outcome.needs,
+    outfits: outcome.outfits,
+    tokenId,
+  });
+  return { needs: outcome.needs, outfits: outcome.outfits };
 }

@@ -1,5 +1,4 @@
 import { type IsoDate, todayIn } from '../../calendar-date';
-import { needUndoIsOwners } from '../../wardrobe/suggestions';
 import { dateLabel } from '../date-labels';
 import { t } from '../i18n';
 import { PAIR_GRID } from '../layout/columns';
@@ -28,6 +27,7 @@ import {
   SessionAsk,
   SessionFacts,
   SessionQuestions,
+  verdictText,
 } from './session-parts';
 import type { SessionDetail } from './sessions';
 import {
@@ -173,7 +173,6 @@ export function SessionPage(props: {
         isOwner={isOwner}
         viewOwner={viewOwner}
         returnTo={self}
-        undoable={(row) => row.kind === 'need' && needUndoIsOwners(row.need)}
       />
       <Rounds session={session} dayOf={dayOf} />
     </PageShell>
@@ -200,8 +199,9 @@ function dayLabeller(timeZone: string, now: Date): (instant: string) => string {
 
 /**
  * The session's one move for the owner: an open one's Set aside or Done,
- * a past one's verdict, its day and Undo (plan section 6.3: the verdict
- * line carries the Undo for as long as the session is past).
+ * a past one's verdict ("Withdrawn by your agent" too, #1383), its day and
+ * Undo (plan section 6.3: the verdict line carries the Undo for as long as
+ * the session is past).
  */
 function Verdict(props: {
   session: SessionDetail;
@@ -223,9 +223,7 @@ function Verdict(props: {
       data-session-verdict={session.state}
     >
       <span class="badge badge-soft badge-neutral">
-        {session.state === 'done'
-          ? t('agent.session.VERDICT_DONE', { day })
-          : t('agent.session.VERDICT_SET_ASIDE', { day })}
+        {verdictText(session.state, day)}
       </span>
       {action}
     </div>

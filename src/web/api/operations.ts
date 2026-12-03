@@ -570,6 +570,8 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
   suggest_garment: { ...AGENT_ROUND, attribution: AGENT },
   // The agent's own round (#1358): the owner's side is Undo, the decisions' routes.
   withdraw_suggestion: { ...AGENT_ROUND, attribution: AGENT },
+  // The agent retires its own open session (#1383): the owner's side is the session's Undo.
+  withdraw_session: { ...AGENT_ROUND, attribution: AGENT },
   update_need: { ...AGENT_ROUND, attribution: EDITS },
   suggest_outfit: { ...AGENT_ROUND, attribution: AGENT },
   finish_round: { ...AGENT_ROUND, attribution: AGENT },

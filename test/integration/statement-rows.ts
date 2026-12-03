@@ -240,12 +240,9 @@ export async function sessionRows(
     expect(decided.ok).toBe(true);
   }
   if (given === 'set-aside') {
-    const moved = await transitionSession(
-      t.db,
-      ownerId,
-      sessionId,
-      'set-aside',
-    );
+    const moved = await transitionSession(t.db, ownerId, sessionId, {
+      event: 'set-aside',
+    });
     expect(moved.ok).toBe(true);
   }
   return { sessionId, needId };

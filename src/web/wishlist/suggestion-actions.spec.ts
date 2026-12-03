@@ -101,6 +101,7 @@ describe('a decision is the owner’s alone', () => {
       groupId: NEED,
       dismissed: [11],
       restored: [],
+      outfits: { withdrawn: [], restored: [] },
     });
     const decided = await makeDecision(deps, owner, '', {
       kind: 'choose',

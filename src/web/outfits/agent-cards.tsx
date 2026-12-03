@@ -1,9 +1,6 @@
 import type { OutfitCount } from '../../wardrobe/goes-with';
 import { garmentMarks } from '../../wardrobe/marks';
-import {
-  OUTFIT_DISMISS_REASONS,
-  SESSION_SET_ASIDE,
-} from '../../wardrobe/suggestions';
+import { isNoSignal, OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
 import { PostForm } from '../form';
 import { imageUrl } from '../files/image-url';
 import { enlargeLabel, PhotoSet, viewerTrigger } from '../files/photo-viewer';
@@ -412,8 +409,9 @@ function SetAside({
                 </span>
               )}
             </span>
-            {/* Set aside with its session: its session's Undo brings it back. */}
-            {item.dismissedReason !== SESSION_SET_ASIDE && (
+            {/* Set aside with its session, or withdrawn by the agent: that
+                session's or piece's Undo brings it back (reconsider refuses it). */}
+            {!isNoSignal(item.dismissedReason) && (
               <UndoForm
                 action={`${outfitUrl(item.id)}/undo`}
                 returnTo={returnTo}
