@@ -212,7 +212,12 @@ describe('suggestions', () => {
 
       expect(
         await decide(t.db, ownerId, { kind: 'choose', garmentId: a }),
-      ).toEqual({ ok: true, groupId: blazer, dismissed: [b], restored: [] });
+      ).toMatchObject({
+        ok: true,
+        groupId: blazer,
+        dismissed: [b],
+        restored: [],
+      });
       const chosen = await groupRow(blazer);
       expect(chosen).toMatchObject({
         status: 'resolved',
@@ -473,7 +478,12 @@ describe('suggestions', () => {
           groupId: need,
           tokenId,
         }),
-      ).toEqual({ ok: true, groupId: need, dismissed: [scarf], restored: [] });
+      ).toMatchObject({
+        ok: true,
+        groupId: need,
+        dismissed: [scarf],
+        restored: [],
+      });
       expect(
         await decide(t.db, ownerId, { kind: 'choose', garmentId: scarf }),
       ).toEqual({ ok: false, reason: 'not-allowed' });

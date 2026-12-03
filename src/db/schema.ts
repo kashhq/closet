@@ -91,8 +91,8 @@ import {
   OUTFIT_SET_ASIDE_REASONS,
   type OutfitSetAsideReason,
   type DismissReason,
+  NO_SIGNAL_REASONS,
   PICK_DISMISS_REASONS,
-  SESSION_SET_ASIDE,
   type PickDismissReason,
   MAX_OPTIONS_PER_GROUP,
   OPTION_GROUP_STATUSES,
@@ -1381,9 +1381,10 @@ export const outfit = pgTable(
     ownerNote: text('owner_note'),
     dismissedReason: text('dismissed_reason').$type<OutfitSetAsideReason>(),
     reactedAt: timestamp('reacted_at', { withTimezone: true }),
-    // Where a styling session's Set aside found the proposal (#1359), so its
-    // Undo puts back exactly that (lookReactionTransition's restore): set
-    // exactly while declined `session_set_aside` (outfit_set_aside_from_check).
+    // Where a styling session's Set aside (#1359) or a withdrawal (#1383)
+    // found the proposal, so its Undo puts back exactly that
+    // (lookReactionTransition's restore): set exactly while declined for a
+    // NO_SIGNAL_REASONS reason (outfit_set_aside_from_check).
     setAsideFrom: text('set_aside_from').$type<SetAsideFrom>(),
     // Who made it (#659, src/wardrobe/outfit-origin.ts): the Saved tab and
     // the pickers list the kept ones (keptOutfit). Written by createOutfit,
@@ -1460,7 +1461,7 @@ export const outfit = pgTable(
     ),
     check(
       'outfit_set_aside_from_check',
-      sql`(${table.setAsideFrom} is not null) = (${table.dismissedReason} is not distinct from ${sqlList([SESSION_SET_ASIDE])}) and (${table.setAsideFrom} is null or ${table.setAsideFrom} in (${sqlList(SET_ASIDE_FROM)}))`,
+      sql`(${table.setAsideFrom} is not null) = coalesce(${table.dismissedReason} in (${sqlList(NO_SIGNAL_REASONS)}), false) and (${table.setAsideFrom} is null or ${table.setAsideFrom} in (${sqlList(SET_ASIDE_FROM)}))`,
     ),
   ],
 );

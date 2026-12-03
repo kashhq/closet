@@ -31,7 +31,8 @@ import type { GarmentStatus } from '../../wardrobe/status';
 import {
   type OutfitDismissReason,
   type OutfitSetAsideReason,
-  SESSION_SET_ASIDE,
+  isNoSignal,
+  NO_SIGNAL_REASONS,
 } from '../../wardrobe/suggestions';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
 import { ownerTransaction } from '../auth/queries';
@@ -1108,8 +1109,9 @@ export type ProposeOutcome =
  * garments are an outfit already, nothing is written and the answer says
  * whose: a proposal not set aside is the answer (a retry creates nothing),
  * the owner's own or one they set aside is refused, and one set aside
- * with its session (#1359: "not this batch", never "never again") is
- * proposed again into the session named (reproposeSetAside); a proposal is never
+ * with its session (#1359: "not this batch", never "never again") or
+ * withdrawn (#1383: the agent's own act) is proposed again into the
+ * session named (reproposeWithoutSignal); a proposal is never
  * adopted here, only by a person's save (reuseOutfit). A session the agent
  * named that is not the owner's or not open refuses it first. Under the
  * owner lock, as createOutfit.
@@ -1149,8 +1151,8 @@ export function proposeOutfit(
       .select({ reason: outfit.dismissedReason })
       .from(outfit)
       .where(eq(outfit.id, saved.id));
-    if (declined.reason === SESSION_SET_ASIDE) {
-      await reproposeSetAside(tx, saved.id, proposal);
+    if (isNoSignal(declined.reason)) {
+      await reproposeWithoutSignal(tx, saved.id, proposal);
       return { ok: true, id: saved.id, slots: input.slots.length };
     }
     return {
@@ -1163,7 +1165,8 @@ export function proposeOutfit(
 }
 
 /**
- * A proposal its session's Set aside declined, proposed again (#1359): the
+ * A proposal declined for no signal (its session's Set aside, #1359, or a
+ * withdrawal, #1383: NO_SIGNAL_REASONS), proposed again: the
  * proposal's mark written afresh as insertOutfitOnce writes it (now, the
  * token, the note, the session named, which insertOutfitOnce judged open
  * in its statement), the reaction `proposed` and untouched (no reaction
@@ -1172,7 +1175,7 @@ export function proposeOutfit(
  * reaction: the machine gives the agent no move from declined. Under
  * proposeOutfit's owner lock.
  */
-async function reproposeSetAside(
+async function reproposeWithoutSignal(
   tx: Queryable,
   outfitId: number,
   proposal: OutfitProposalInput,
@@ -1193,7 +1196,7 @@ async function reproposeSetAside(
     .where(
       and(
         eq(outfit.id, outfitId),
-        eq(outfit.dismissedReason, SESSION_SET_ASIDE),
+        inArray(outfit.dismissedReason, [...NO_SIGNAL_REASONS]),
       ),
     );
 }

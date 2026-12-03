@@ -448,6 +448,49 @@ describe('decideSuggestion', () => {
     ).toBe(true);
   });
 
+  it('a need withdrawn with its session comes back with the picks withdrawn with it, and only by that session’s Undo while it is past (#1383)', () => {
+    const withdrawn: GroupState = {
+      status: 'dismissed',
+      resolvedGarmentId: null,
+      decidedAt: AT,
+      sessionOpen: false,
+      dismissedReason: 'withdrawn',
+    };
+    const after = [
+      pick(1, { dismissedAt: AT, dismissedReason: 'withdrawn' }),
+      pick(2, { dismissedAt: EARLIER, dismissedReason: 'withdrawn' }),
+      pick(3, { dismissedAt: EARLIER, dismissedReason: 'style' }),
+    ];
+    const undo = { kind: 'undo-withdrawn-group', groupId: 7 } as const;
+    // Only what was withdrawn at its instant: pick 2 was withdrawn alone before.
+    expect(decideSuggestion(withdrawn, after, undo)).toMatchObject({
+      ok: true,
+      group: { status: 'open' },
+      restore: [1],
+    });
+    const ownUndo = { kind: 'undo-group', groupId: 7 } as const;
+    expect(decideSuggestion(withdrawn, after, ownUndo)).toEqual({
+      ok: false,
+      refusal: 'not-allowed',
+    });
+    expect(
+      decideSuggestion({ ...withdrawn, sessionOpen: true }, after, ownUndo),
+    ).toMatchObject({ ok: true, restore: [1] });
+    expect(
+      decideSuggestion(
+        { ...withdrawn, dismissedReason: 'not_now' },
+        after,
+        undo,
+      ),
+    ).toEqual({ ok: false, refusal: 'not-allowed' });
+    expect(
+      decideSuggestion(withdrawn, after, undo, {
+        nameTaken: false,
+        repeated: new Set([1]),
+      }),
+    ).toEqual({ ok: false, refusal: 'product-repeated' });
+  });
+
   it('a group whose resolving garment was deleted can still be undone', () => {
     const orphaned: GroupState = {
       status: 'resolved',

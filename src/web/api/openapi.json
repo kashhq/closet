@@ -2656,6 +2656,7 @@
               "style",
               "already_have",
               "not_now",
+              "withdrawn",
               "session_set_aside"
             ]
           },
@@ -6255,12 +6256,13 @@
             "type": "string"
           },
           "state": {
-            "description": "`open` while the agent works in it; `set_aside`, you turned the batch down (its waiting needs and outfits set aside with it); `done`, you decided all of it",
+            "description": "`open` while the agent works in it; `set_aside`, you turned the batch down (its waiting needs and outfits set aside with it); `done`, you decided all of it; `withdrawn`, your agent took it back (its undecided needs, their options and its proposed outfits withdrawn with it)",
             "type": "string",
             "enum": [
               "open",
               "set_aside",
-              "done"
+              "done",
+              "withdrawn"
             ]
           },
           "agent": {
@@ -6272,7 +6274,7 @@
           },
           "decidedAt": {
             "format": "date-time",
-            "description": "When it was set aside or done; absent while open",
+            "description": "When it was set aside, done or withdrawn; absent while open",
             "type": "string"
           },
           "requestId": {
@@ -6340,7 +6342,7 @@
         ],
         "properties": {
           "event": {
-            "description": "`set_aside` while something waits on you (its waiting needs and outfits set aside with it: no signal about each to the agent); `done` once nothing does; `undo` a session set aside or done (what its Set aside took back)",
+            "description": "`set_aside` while something waits on you (its waiting needs and outfits set aside with it: no signal about each to the agent); `done` once nothing does; `undo` a session set aside, done or withdrawn by your agent (what its Set aside or withdrawal took back)",
             "type": "string",
             "enum": [
               "set_aside",
@@ -6365,7 +6367,8 @@
             "enum": [
               "open",
               "set_aside",
-              "done"
+              "done",
+              "withdrawn"
             ]
           },
           "needs": {
@@ -9853,6 +9856,7 @@
               "style",
               "already_have",
               "not_now",
+              "withdrawn",
               "session_set_aside"
             ]
           },
@@ -15721,7 +15725,8 @@
               "enum": [
                 "open",
                 "set_aside",
-                "done"
+                "done",
+                "withdrawn"
               ]
             },
             "in": "query",

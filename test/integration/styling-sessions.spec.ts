@@ -21,7 +21,7 @@ import {
   type TestApp,
   userIdOf,
 } from './harness';
-import { mintToken, tool } from './mcp';
+import { callTool, mintToken, tool } from './mcp';
 
 /**
  * A styling session's Set aside, Done and Undo (#1359, PR B1; docs/plans/
@@ -31,8 +31,10 @@ import { mintToken, tool } from './mcp';
  * that never grows with them, the outfits it restores exactly as they were,
  * the Undo its title or the open-session cap bars, and the readers that hear
  * no "never again" (nor a decision) in a Set aside. Also Returned's reopen and a need of its name since (#1367's
- * carry-over). The machine's every edge is styling-sessions.spec.ts'; the
- * API twins' counts api-statements.spec.ts', its refusals the matrix's.
+ * carry-over). The agent's withdraw_session and its Undo, and the outfits
+ * withdraw_suggestion takes with a piece (#1383). The machine's every edge
+ * is styling-sessions.spec.ts'; the API twins' counts
+ * api-statements.spec.ts', its refusals the matrix's.
  * Each test has an account of its own.
  */
 
@@ -68,6 +70,7 @@ describe('styling sessions: the owner’s moves', () => {
     return {
       userId,
       cookie,
+      token: minted.token,
       tokenId: minted.id,
       tee,
       jeans,
@@ -85,8 +88,18 @@ describe('styling sessions: the owner’s moves', () => {
         ).id,
       call,
       /** A wishlist pick of the need, by the agent's token, with its link. */
-      pick: async (groupId: number, name: string, sourceUrl: string) => {
-        const id = await createWishlistItem(t, { name, sourceUrl, cookie });
+      pick: async (
+        groupId: number,
+        name: string,
+        sourceUrl: string,
+        category = 'tops',
+      ) => {
+        const id = await createWishlistItem(t, {
+          name,
+          sourceUrl,
+          category,
+          cookie,
+        });
         const marked = await markSuggestion(t.db, userId, id, {
           tokenId: minted.id,
           groupId,
@@ -144,6 +157,14 @@ describe('styling sessions: the owner’s moves', () => {
         .from(outfit)
         .where(eq(outfit.id, id))
     )[0];
+
+  const pickReason = async (id: number) =>
+    (
+      await t.db
+        .select({ reason: garment.dismissedReason })
+        .from(garment)
+        .where(eq(garment.id, id))
+    )[0].reason;
 
   /** The session's counts as list_sessions reports them. */
   const countsOf = async (agent: Agent, id: number) =>
@@ -476,10 +497,253 @@ describe('styling sessions: the owner’s moves', () => {
 
     expect(
       await decide(t.db, agent.userId, { kind: 'returned', garmentId: bought }),
-    ).toEqual({ ok: true, groupId: coat, dismissed: [bought], restored: [] });
+    ).toEqual({
+      ok: true,
+      groupId: coat,
+      dismissed: [bought],
+      restored: [],
+      outfits: { withdrawn: [], restored: [] },
+    });
     expect((await needsOf([coat, newer])).map((n) => n.status)).toEqual([
       'resolved',
       'open',
     ]);
+  });
+
+  it('withdraw_session takes what is undecided at one instant, leaves the owner’s decisions, teaches nothing; the owner’s Undo restores exactly (#1383)', async () => {
+    const agent = await agentAccount();
+    const work = await agent.start('Start fresh');
+    const looking = await agent.need(work, 'A navy blazer');
+    const picked = await agent.need(work, 'A wool scarf');
+    const scarfUrl = 'https://shop.example/scarf';
+    const scarf = await agent.pick(picked, 'Scarf', scarfUrl, 'accessories');
+    const chosen = await agent.need(work, 'White sneakers');
+    const sneakers = await agent.pick(
+      chosen,
+      'Sneakers',
+      'https://shop.example/sneakers',
+    );
+    expect((await agent.post(`/wardrobe/${sneakers}/choose`)).statusCode).toBe(
+      303,
+    );
+    const ownAside = await agent.need(work, 'A rain jacket');
+    await agent.post(`/wardrobe/wishlist/needs/${ownAside}/dismiss`, {
+      reason: 'not_now',
+    });
+    const shirt = await createGarment(t, {
+      name: 'Shirt',
+      category: 'tops',
+      cookie: agent.cookie,
+    });
+    const proposed = await agent.outfit(work, [agent.tee, agent.jeans]);
+    const withScarf = await agent.outfit(work, [agent.tee, scarf]);
+    const loved = await agent.outfit(work, [shirt, agent.jeans]);
+    expect((await agent.post(`/outfits/${loved}/love`)).statusCode).toBe(303);
+    // Another session's proposal holding the scarf goes with the piece.
+    const other = await agent.start('Weekend');
+    const elsewhere = await agent.outfit(other, [shirt, scarf]);
+    const taken = [proposed, withScarf, elsewhere];
+    const asProposed = await Promise.all(taken.map(outfitOf));
+    const lovedBefore = await outfitOf(loved);
+    const decidedBefore = await needsOf([chosen, ownAside]);
+
+    expect(await agent.call('withdraw_session', { sessionId: work })).toEqual({
+      id: work,
+      state: 'withdrawn',
+      needs: 2,
+      outfits: 3,
+    });
+    const session = await sessionRow(work);
+    expect(session.state).toBe('withdrawn');
+    expect(await needsOf([looking, picked])).toEqual(
+      [looking, picked].map((id) => ({
+        id,
+        status: 'dismissed',
+        reason: 'withdrawn',
+        decidedAt: session.decidedAt,
+      })),
+    );
+    expect(await needsOf([chosen, ownAside])).toEqual(decidedBefore);
+    expect(await pickReason(scarf)).toBe('withdrawn');
+    expect(await pickReason(sneakers)).toBeNull();
+    expect(await Promise.all(taken.map(outfitOf))).toEqual(
+      asProposed.map((row) => ({
+        ...row,
+        reaction: 'declined',
+        reason: 'withdrawn',
+        setAsideFrom: 'proposed',
+      })),
+    );
+    expect(await outfitOf(loved)).toEqual(lovedBefore);
+    expect(t.logs.ops('session.withdrawn')).toEqual([
+      expect.objectContaining({
+        sessionId: work,
+        needs: 2,
+        outfits: 3,
+        tokenId: agent.tokenId,
+        surface: 'mcp',
+      }),
+    ]);
+
+    // Refused from any state but open, and for another owner's session.
+    expect(
+      await callTool(t, agent.token, 'withdraw_session', { sessionId: work }),
+    ).toEqual({
+      isError: true,
+      value: {
+        error:
+          'Only an open session can be withdrawn: this one is done, set aside or withdrawn already',
+      },
+    });
+    const past = await agent.start('Past');
+    const pastNeed = await agent.need(past, 'A belt');
+    for (const state of ['done', 'set_aside'] as const) {
+      await t.db
+        .update(stylingSession)
+        .set({ state, decidedAt: new Date() })
+        .where(eq(stylingSession.id, past));
+      expect(
+        (
+          await callTool(t, agent.token, 'withdraw_session', {
+            sessionId: past,
+          })
+        ).isError,
+      ).toBe(true);
+    }
+    expect((await needsOf([pastNeed]))[0].status).toBe('open');
+    const stranger = await agentAccount();
+    expect(
+      await callTool(t, stranger.token, 'withdraw_session', {
+        sessionId: other,
+      }),
+    ).toEqual({ isError: true, value: { error: 'Session not found' } });
+    expect((await sessionRow(other)).state).toBe('open');
+
+    // Teaches nothing: no feedback, no decision counted, no never again.
+    const feedback = await agent.call<{
+      needs: { needId: number }[];
+      picksSetAside: { garmentId: number }[];
+      outfits: { outfitId: number }[];
+    }>('get_suggestion_feedback', { all: true });
+    expect(
+      feedback.needs.map((row) => row.needId).sort((a, b) => a - b),
+    ).toEqual([chosen, ownAside]);
+    expect(feedback.picksSetAside.map((row) => row.garmentId)).not.toContain(
+      scarf,
+    );
+    expect(feedback.outfits.map((row) => row.outfitId)).toEqual([loved]);
+    expect(await countsOf(agent, work)).toMatchObject({ decided: 3 });
+    const fresh = await agent.start('Fresh');
+    const scarves = await agent.need(fresh, 'A silk scarf');
+    expect(
+      (await suggestionRoom(t.db, agent.userId, scarves, scarfUrl, fresh)).same,
+    ).toBeUndefined();
+
+    // The owner reads "withdrawn by your agent" with the session's Undo;
+    // a need's and an outfit's own Undo wait for it.
+    const page = await t.inject({
+      method: 'GET',
+      url: `/wardrobe/wishlist/sessions/${work}`,
+      headers: { cookie: agent.cookie },
+    });
+    expect(page.body).toContain('data-session-verdict="withdrawn"');
+    expect(page.body).toContain('Withdrawn by your agent on');
+    expect(page.body).toContain('data-session-move="undo"');
+    expect(page.body).not.toContain(`/wardrobe/wishlist/needs/${looking}/undo`);
+    const pastList = await t.inject({
+      method: 'GET',
+      url: '/wardrobe/wishlist/sessions',
+      headers: { cookie: agent.cookie },
+    });
+    expect(pastList.body).toContain('Withdrawn by your agent on');
+    expect(
+      (await agent.post(`/wardrobe/wishlist/needs/${looking}/undo`)).statusCode,
+    ).toBe(409);
+    expect((await agent.post(`/outfits/${proposed}/undo`)).statusCode).toBe(
+      409,
+    );
+
+    expect((await move(agent, work, 'undo')).statusCode).toBe(303);
+    expect(await sessionRow(work)).toEqual({ state: 'open', decidedAt: null });
+    expect(
+      (await needsOf([looking, picked])).map((n) => [n.status, n.reason]),
+    ).toEqual([
+      ['open', null],
+      ['open', null],
+    ]);
+    expect(await pickReason(scarf)).toBeNull();
+    expect(await Promise.all(taken.map(outfitOf))).toEqual(asProposed);
+    expect(await outfitOf(loved)).toEqual(lovedBefore);
+    expect(t.logs.ops('session.reopened')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sessionId: work, needs: 2, outfits: 3 }),
+      ]),
+    );
+  });
+
+  it('withdraw_suggestion takes the proposals holding what it withdraws, and an Undo brings each back once none of its pieces stays withdrawn (#1383)', async () => {
+    const agent = await agentAccount();
+    const work = await agent.start('Layers');
+    const scarves = await agent.need(work, 'A wool scarf');
+    const scarf = await agent.pick(
+      scarves,
+      'Scarf',
+      'https://shop.example/scarf-2',
+      'accessories',
+    );
+    const shoes = await agent.need(work, 'Loafers');
+    const loafers = await agent.pick(
+      shoes,
+      'Loafers',
+      'https://shop.example/loafers',
+      'footwear',
+    );
+    const withScarf = await agent.outfit(work, [agent.tee, scarf]);
+    const both = await agent.outfit(work, [agent.jeans, scarf, loafers]);
+    const withLoafers = await agent.outfit(work, [agent.tee, loafers]);
+    const lovedWithScarf = await agent.outfit(work, [agent.jeans, scarf]);
+    expect(
+      (await agent.post(`/outfits/${lovedWithScarf}/love`)).statusCode,
+    ).toBe(303);
+    const all = [withScarf, both, withLoafers];
+    const asProposed = await Promise.all(all.map(outfitOf));
+    const lovedBefore = await outfitOf(lovedWithScarf);
+    const reactions = async () =>
+      (await Promise.all(all.map(outfitOf))).map((row) => [
+        row.reaction,
+        row.reason,
+      ]);
+    const withdrawn = ['declined', 'withdrawn'];
+    const waiting = ['proposed', null];
+
+    expect(
+      await agent.call('withdraw_suggestion', { garmentId: scarf }),
+    ).toEqual({
+      needId: scarves,
+      withdrawn: [scarf],
+      outfits: [withScarf, both],
+    });
+    expect(await agent.call('withdraw_suggestion', { needId: shoes })).toEqual({
+      needId: shoes,
+      withdrawn: [loafers],
+      outfits: [withLoafers],
+    });
+    expect(await reactions()).toEqual([withdrawn, withdrawn, withdrawn]);
+    // What the owner reacted to stays theirs.
+    expect(await outfitOf(lovedWithScarf)).toEqual(lovedBefore);
+
+    // The scarf back: its own outfit comes back, the one holding the
+    // loafers waits for them.
+    expect((await agent.post(`/wardrobe/${scarf}/undo`)).statusCode).toBe(303);
+    expect(await reactions()).toEqual([waiting, withdrawn, withdrawn]);
+    expect(
+      (await agent.post(`/wardrobe/wishlist/needs/${shoes}/undo`)).statusCode,
+    ).toBe(303);
+    expect(await Promise.all(all.map(outfitOf))).toEqual(asProposed);
+    expect(t.logs.ops('suggestion.decided')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ needId: shoes, outfitsRestored: 2 }),
+      ]),
+    );
   });
 });

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentRewriteEvent,
+  type CascadeLook,
   LOOK_REACTION_EVENTS,
   LOOK_REACTIONS,
   type LookNoteEffect,
   type LookReaction,
   type LookReactionEvent,
   lookReactionTransition,
+  withdrawalCascade,
 } from './look-reaction';
 
 /** Every edge the machine allows, as (from, event, to, note). */
@@ -29,6 +31,7 @@ const ALLOWED: [
   ['proposed', 'set-aside', 'declined', 'keep'],
   ['revise', 'set-aside', 'declined', 'keep'],
   ['loved', 'set-aside', 'declined', 'keep'],
+  ['proposed', 'withdraw', 'declined', 'keep'],
 ];
 
 const allowed = (reaction: LookReaction, event: LookReactionEvent) =>
@@ -58,8 +61,8 @@ describe('look reaction machine', () => {
     });
   });
 
-  it('checks every pair: 4 reactions by 7 events (restore without a Set aside refused)', () => {
-    expect(ALLOWED.length + REFUSED.length).toBe(28);
+  it('checks every pair: 4 reactions by 8 events (restore without a Set aside refused)', () => {
+    expect(ALLOWED.length + REFUSED.length).toBe(32);
   });
 
   it('restore returns a look its session set aside to exactly where it was, note kept', () => {
@@ -96,5 +99,67 @@ describe('look reaction machine', () => {
     expect(
       lookReactionTransition('declined', agentRewriteEvent('declined')!),
     ).toEqual({ ok: false, reaction: 'declined' });
+  });
+});
+
+describe('withdrawalCascade (#1383)', () => {
+  const look = (id: number, extra: Partial<CascadeLook> = {}): CascadeLook => ({
+    id,
+    reaction: 'proposed',
+    dismissedReason: null,
+    sessionId: 1,
+    sessionWithdrawn: false,
+    pieces: [],
+    withdrawnPieces: [],
+    ...extra,
+  });
+  const none = new Set<number>();
+  const withdrawnLook = (id: number, extra: Partial<CascadeLook> = {}) =>
+    look(id, { reaction: 'declined', dismissedReason: 'withdrawn', ...extra });
+
+  it('withdraws a proposal holding a piece withdrawn, or of the session withdrawn, never one the owner reacted to', () => {
+    const looks = [
+      look(1, { pieces: [10] }),
+      look(2, { pieces: [11] }),
+      look(3, { reaction: 'loved', pieces: [10] }),
+      look(4, { reaction: 'revise', sessionId: 2 }),
+      look(5, { sessionId: 2 }),
+    ];
+    expect(
+      withdrawalCascade(looks, { withdrawn: new Set([10]), restored: none }),
+    ).toEqual([{ id: 1, event: 'withdraw' }]);
+    expect(
+      withdrawalCascade(looks, {
+        withdrawn: none,
+        restored: none,
+        session: { id: 2, move: 'withdraw' },
+      }),
+    ).toEqual([{ id: 5, event: 'withdraw' }]);
+  });
+
+  it('brings one back only once none of its pieces stays withdrawn, and one of a withdrawn session only with that session', () => {
+    const looks = [
+      withdrawnLook(1, { pieces: [10], withdrawnPieces: [10] }),
+      withdrawnLook(2, { pieces: [10, 11], withdrawnPieces: [10, 11] }),
+      withdrawnLook(3, {
+        pieces: [10],
+        withdrawnPieces: [10],
+        sessionWithdrawn: true,
+      }),
+      look(4, { reaction: 'declined', dismissedReason: 'style', pieces: [10] }),
+    ];
+    expect(
+      withdrawalCascade(looks, { withdrawn: none, restored: new Set([10]) }),
+    ).toEqual([{ id: 1, event: 'restore' }]);
+    expect(
+      withdrawalCascade(looks, {
+        withdrawn: none,
+        restored: new Set([10]),
+        session: { id: 1, move: 'restore' },
+      }),
+    ).toEqual([
+      { id: 1, event: 'restore' },
+      { id: 3, event: 'restore' },
+    ]);
   });
 });

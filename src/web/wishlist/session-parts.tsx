@@ -1,5 +1,8 @@
-import type { SessionEvent } from '../../wardrobe/styling-sessions';
-import { t } from '../i18n';
+import type {
+  OwnerSessionEvent,
+  SessionState,
+} from '../../wardrobe/styling-sessions';
+import { t, type Translated } from '../i18n';
 import { PostForm } from '../form';
 import { AskAgent } from '../requests/ask-sheet';
 import { sessionOutfitsUrl } from '../outfits/urls';
@@ -122,9 +125,27 @@ export function SessionAction(props: {
   );
 }
 
+/**
+ * A past session's verdict and its day ("Set aside on Tue, Nov 28"), as
+ * its page and the past list say it; a withdrawal is the agent's (#1383).
+ */
+export function verdictText(
+  state: Exclude<SessionState, 'open'>,
+  day: string,
+): Translated {
+  switch (state) {
+    case 'done':
+      return t('agent.session.VERDICT_DONE', { day });
+    case 'set_aside':
+      return t('agent.session.VERDICT_SET_ASIDE', { day });
+    case 'withdrawn':
+      return t('agent.session.VERDICT_WITHDRAWN', { day });
+  }
+}
+
 /** The move SessionAction offers, and how it is worded. */
 function sessionMove(session: SessionSummary): {
-  move: SessionEvent;
+  move: OwnerSessionEvent;
   label: string;
   ariaLabel: string;
   primary: boolean;

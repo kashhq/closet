@@ -398,7 +398,7 @@ describe('the agent inbox', () => {
         ).ok,
       ).toBe(true);
       // Its session finished: no section of its own.
-      await transitionSession(t.db, asideOwner, sessionId, 'done');
+      await transitionSession(t.db, asideOwner, sessionId, { event: 'done' });
       const html = unescapeHtml((await get('/wardrobe/wishlist', cookie)).body);
       expect(html).toContain('Nothing on the wishlist yet');
       expect(html).toContain(`data-set-aside="need:${row.id}"`);
@@ -1116,8 +1116,11 @@ describe('the agent inbox', () => {
           ),
         );
       for (const { id } of open) {
-        const aside = await transitionSession(t.db, ownerId, id, 'set-aside');
-        if (!aside.ok) await transitionSession(t.db, ownerId, id, 'done');
+        const aside = await transitionSession(t.db, ownerId, id, {
+          event: 'set-aside',
+        });
+        if (!aside.ok)
+          await transitionSession(t.db, ownerId, id, { event: 'done' });
       }
       busy = await openSession(t.db, ownerId, 'Autumn office layers');
       busyNeed = await need('An office blazer', '300', busy);

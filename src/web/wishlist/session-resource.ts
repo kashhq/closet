@@ -43,7 +43,7 @@ const StylingSession = Type.Object(
     ),
     state: literals(SESSION_STATES, {
       description:
-        '`open` while the agent works in it; `set_aside`, you turned the batch down (its waiting needs and outfits set aside with it); `done`, you decided all of it',
+        '`open` while the agent works in it; `set_aside`, you turned the batch down (its waiting needs and outfits set aside with it); `done`, you decided all of it; `withdrawn`, your agent took it back (its undecided needs, their options and its proposed outfits withdrawn with it)',
     }),
     /** The agent that started it, as you may see it. */
     agent: Type.Optional(Type.String()),
@@ -51,7 +51,8 @@ const StylingSession = Type.Object(
     decidedAt: Type.Optional(
       Type.String({
         format: 'date-time',
-        description: 'When it was set aside or done; absent while open',
+        description:
+          'When it was set aside, done or withdrawn; absent while open',
       }),
     ),
     requestId: Type.Optional(
@@ -161,7 +162,7 @@ export const SessionDecisionInput = Type.Object(
   {
     event: literals(SESSION_DECISION_EVENTS, {
       description:
-        '`set_aside` while something waits on you (its waiting needs and outfits set aside with it: no signal about each to the agent); `done` once nothing does; `undo` a session set aside or done (what its Set aside took back)',
+        '`set_aside` while something waits on you (its waiting needs and outfits set aside with it: no signal about each to the agent); `done` once nothing does; `undo` a session set aside, done or withdrawn by your agent (what its Set aside or withdrawal took back)',
     }),
   },
   { title: 'StylingSessionDecision' },

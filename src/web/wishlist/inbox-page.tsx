@@ -1,6 +1,7 @@
 import { Card } from '../card';
 import type { Child } from 'hono/jsx';
 import type { OutfitCount } from '../../wardrobe/goes-with';
+import { needUndoIsOwners } from '../../wardrobe/suggestions';
 import { unlocksText } from '../gallery/goes-with';
 import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
@@ -661,9 +662,10 @@ export function StillLooking(props: {
  * withdrew (#1358: "Withdrawn by <agent>", never the owner's feedback).
  * Picks a choice set aside come back with its own Undo, on the need's
  * screen; a withdrawn need's picks with the need's. `withSession`: each
- * need's row names its session (the inbox's global lists). `undoable`:
- * which rows offer their own Undo (a need set aside with its session only
- * once its session's Undo kept it, needUndoIsOwners); all by default.
+ * need's row names its session (the inbox's global lists). A need's row
+ * offers its own Undo only where needUndoIsOwners allows it: one set
+ * aside or withdrawn while its session is past comes back with that
+ * session's Undo.
  */
 export function Collapsed(props: {
   rows: readonly SetAsideRow[];
@@ -673,9 +675,8 @@ export function Collapsed(props: {
   viewOwner: number | undefined;
   returnTo: string;
   withSession?: boolean;
-  undoable?: (row: SetAsideRow) => boolean;
 }) {
-  const { rows, undoable } = props;
+  const { rows } = props;
   if (rows.length === 0) return null;
   return (
     <details
@@ -689,7 +690,10 @@ export function Collapsed(props: {
         {rows.map((row) => (
           <SetAsideItem
             row={row}
-            canUndo={props.isOwner && (undoable?.(row) ?? true)}
+            canUndo={
+              props.isOwner &&
+              (row.kind === 'pick' || needUndoIsOwners(row.need))
+            }
             viewOwner={props.viewOwner}
             returnTo={props.returnTo}
             withSession={props.withSession === true}

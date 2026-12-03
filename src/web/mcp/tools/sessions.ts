@@ -8,7 +8,11 @@ import {
   SESSIONS_PAGE_SIZE,
 } from '../../../wardrobe/styling-sessions';
 import { agentNameOf } from '../../write-origin';
-import { listSessions, startSession } from '../../wishlist/session-actions';
+import {
+  listSessions,
+  startSession,
+  withdrawSession,
+} from '../../wishlist/session-actions';
 import type { SessionSummary } from '../../wishlist/sessions';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { rowId } from './common';
@@ -19,8 +23,9 @@ const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
 /**
  * Styling sessions (#1359; docs/plans/2026-11-30-styling-sessions.md section
  * 4): the named pieces of the agent's work. start_session opens one,
- * list_sessions reads them with where each stands, and every suggestion
- * write names one (sessionIdInput). The caller's own wardrobe, no ownerId,
+ * list_sessions reads them with where each stands, withdraw_session
+ * retires one the agent no longer stands behind (#1383), and every
+ * suggestion write names one (sessionIdInput). The caller's own wardrobe, no ownerId,
  * as every suggestion tool (tools/suggestions.ts).
  */
 
@@ -117,7 +122,7 @@ export const sessionTools = [
   defineTool({
     name: 'list_sessions',
     title: 'List your styling sessions',
-    description: `The owner's styling sessions that hold something, open first (newest first), then past ones by when the owner decided them, at most ${SESSIONS_PAGE_SIZE}; \`next\` back as \`before\` for more, \`state\` to filter. Each: id, title, brief, state, agent, createdAt, decidedAt, requestId (the request it answers), latestRound (finishedAt, summary, questions) and counts: needsOpen (with options to decide), stillLooking (open needs with no option), readyToBuy (chosen, not bought yet), outfitsWaiting, decided. States: \`open\`, you may add to it; \`done\`, the owner decided all of it (get_suggestion_feedback says how); \`set_aside\`, the owner turned this batch down, not its items: they are set aside \`session_set_aside\` and may be suggested again in another session (only a per-item reason means never again). Continue an open one rather than starting another for the same work.`,
+    description: `The owner's styling sessions that hold something, open first (newest first), then past ones by when the owner decided them, at most ${SESSIONS_PAGE_SIZE}; \`next\` back as \`before\` for more, \`state\` to filter. Each: id, title, brief, state, agent, createdAt, decidedAt, requestId (the request it answers), latestRound (finishedAt, summary, questions) and counts: needsOpen (with options to decide), stillLooking (open needs with no option), readyToBuy (chosen, not bought yet), outfitsWaiting, decided. States: \`open\`, you may add to it; \`done\`, the owner decided all of it (get_suggestion_feedback says how); \`set_aside\`, the owner turned this batch down, not its items: they are set aside \`session_set_aside\` and may be suggested again in another session (only a per-item reason means never again); \`withdrawn\`, you withdrew it (withdraw_session): no signal, its items may be suggested again, and the owner may Undo it. Continue an open one rather than starting another for the same work.`,
     input: z.object({
       state: z
         .enum(SESSION_STATES)
@@ -132,6 +137,28 @@ export const sessionTools = [
         before: before ?? null,
       });
       return { sessions: page.sessions.map(sessionOut), next: page.next };
+    },
+  }),
+
+  defineTool({
+    name: 'withdraw_session',
+    title: 'Withdraw a styling session',
+    description:
+      "WRITES: retires one of your open styling sessions you no longer stand behind (the owner asked you to start fresh, or the plan changed): every need the owner has not decided, with its open options, and every outfit still `proposed` are withdrawn at once, with any other proposed outfit holding an option it withdraws, and the session becomes `withdrawn`. What the owner decided stays as it is: chosen, bought, set aside, loved or sent back. Nothing is deleted: the owner sees the session “withdrawn by your agent” and may Undo it, which brings back exactly what it took. It teaches nothing: no 'never again' (you may suggest the needs and products again, in a new session) and none of it appears in get_suggestion_feedback. Use it instead of withdrawing need by need (withdraw_suggestion). Refused (409) when the session is not open (done, set aside or withdrawn already). Answers the session's new state and how many needs and outfits it withdrew.",
+    input: z.object({
+      sessionId: rowId().describe('An open session, from list_sessions.'),
+    }),
+    writes: true,
+    // A second call finds it withdrawn: a 409, nothing written.
+    idempotent: false,
+    async run({ sessionId }, ctx) {
+      const withdrawn = await withdrawSession(
+        deps(ctx),
+        actorOf(ctx),
+        sessionId,
+        ctx.tokenId,
+      );
+      return { id: sessionId, state: 'withdrawn', ...withdrawn };
     },
   }),
 ];

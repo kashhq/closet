@@ -1,13 +1,16 @@
 import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import type { Queryable } from '../../db/client';
-import { outfit } from '../../db/schema';
+import { garment, outfit, outfitSlot, stylingSession } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import { writeAll } from '../../db/write-all';
 import {
+  type CascadeLook,
   type LookReaction,
   type LookNoteEffect,
   lookReactionTransition,
   type SetAsideFrom,
+  type Withdrawal,
+  withdrawalCascade,
 } from '../../wardrobe/look-reaction';
 import {
   type OutfitDismissReason,
@@ -22,30 +25,34 @@ import { outfitIsComplete, ownersOutfit } from './references';
  * which list each reaction puts it on): reactToOutfits, reactToOutfit its
  * one-item case. Its own module, as the outfit writers (queries.ts:
  * reuseOutfit, a save that meets a proposal) call it; a styling session's
- * Set aside and Undo (transitionSession, #1359) fold its read and write
- * into their own statements.
+ * moves (transitionSession, #1359) and the decisions' writer (decideMany,
+ * a withdrawal's cascade, #1383) fold its read and write into their own
+ * statements.
  */
 
 /**
  * A reaction to one of the agent's outfits: the owner's on the Outfits tab
- * (Not for me with one of OUTFIT_DISMISS_REASONS), or a session's Set
- * aside (declined `session_set_aside`) and its Undo (`restore`). The
- * agent's own moves are its tools'.
+ * (Not for me with one of OUTFIT_DISMISS_REASONS), a session's Set aside
+ * (declined `session_set_aside`), a withdrawal (declined `withdrawn`, its
+ * session's or a piece's, #1383) and their Undo (`restore`). The agent's
+ * own edits are its tools'.
  */
 export type OutfitReaction =
   | { event: 'love' }
   | { event: 'decline'; reason: OutfitDismissReason; note: string | null }
   | { event: 'reconsider' }
   | { event: 'set-aside' }
+  | { event: 'withdraw' }
   | { event: 'restore' };
 
 /**
- * A session's moves are "not this batch", never the owner's word on the
- * look (#1359, decision 6): they leave reacted_at, the agent's "feedback
- * since", where it was, so neither reaches get_suggestion_feedback.
+ * The moves that are no signal, never the owner's word on the look (#1359,
+ * decision 6; #1383): they leave reacted_at, the agent's "feedback since",
+ * where it was, so none reaches get_suggestion_feedback.
  */
-const SESSION_MOVES: ReadonlySet<OutfitReaction['event']> = new Set([
+const NO_SIGNAL_MOVES: ReadonlySet<OutfitReaction['event']> = new Set([
   'set-aside',
+  'withdraw',
   'restore',
 ]);
 
@@ -77,20 +84,24 @@ export interface ReactionRow {
   /** Null on an outfit of the owner's own. */
   reaction: LookReaction | null;
   ownerNote: string | null;
-  /** Where its session's Set aside found it; null unless set aside so. */
+  /** Where its session's Set aside or a withdrawal found it; null unless so. */
   setAsideFrom: SetAsideFrom | null;
   complete: boolean;
   owners: boolean;
 }
 
+/** An agent outfit as a withdrawal's cascade judges it (cascadeRowsSql). */
+export type CascadeRow = ReactionRow & CascadeLook;
+
 /**
  * The owner's outfits whose id is in `ids` (a list or a subquery, inside
  * `in (...)`), locked FOR UPDATE, as one JSON list in id order: a column
  * of the caller's statement (selectScalars). The row lock keeps a
- * reaction and an edit of the same outfit apart.
+ * reaction and an edit of the same outfit apart. `extra`: more fields of
+ * the locked row (cascadeRowsSql's).
  */
-export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
-  return sql<ReactionRow[]>`(
+function lockedRowsSql<T>(ownerId: number, ids: SQL, extra?: SQL): SQL<T[]> {
+  return sql<T[]>`(
     select coalesce(json_agg(json_build_object(
       'id', locked.id,
       'reaction', locked.reaction,
@@ -98,11 +109,14 @@ export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
       'setAsideFrom', locked.set_aside_from,
       'complete', locked.complete,
       'owners', locked.owners
+      ${extra ?? sql``}
     ) order by locked.id), '[]')
     from (
       select ${outfit.id} as id, ${outfit.reaction} as reaction,
         ${outfit.ownerNote} as owner_note,
         ${outfit.setAsideFrom} as set_aside_from,
+        ${outfit.dismissedReason} as dismissed_reason,
+        ${outfit.sessionId} as session_id,
         ${outfitIsComplete(outfit.id)} as complete,
         ${ownersOutfit(outfit.id)} as owners
       from ${outfit}
@@ -110,6 +124,62 @@ export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
       for update of ${outfit}
     ) as locked
   )`;
+}
+
+export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
+  return lockedRowsSql<ReactionRow>(ownerId, ids);
+}
+
+/**
+ * reactionRowsSql's rows of the agent's outfits in `ids`, with what a
+ * withdrawal's cascade judges (CascadeLook): the reason, the session and
+ * whether it is withdrawn, the wishlist pieces and those of them
+ * withdrawn. Used by decideMany and transitionSession.
+ */
+export function cascadeRowsSql(ownerId: number, ids: SQL): SQL<CascadeRow[]> {
+  const pieces = (which: SQL) => sql`(
+    select coalesce(json_agg(distinct ${garment.id}), '[]')
+    from ${outfitSlot}
+    join ${garment} on ${garment.id} = ${outfitSlot.garmentId}
+    where ${outfitSlot.outfitId} = locked.id and ${garment.status} = 'wishlist' and ${which}
+  )`;
+  return lockedRowsSql<CascadeRow>(
+    ownerId,
+    sql`select ${outfit.id} from ${outfit}
+      where ${outfit.id} in (${ids}) and ${outfit.proposedAt} is not null`,
+    sql`,
+      'dismissedReason', locked.dismissed_reason,
+      'sessionId', locked.session_id,
+      'sessionWithdrawn', exists (
+        select 1 from ${stylingSession}
+        where ${stylingSession.id} = locked.session_id and ${stylingSession.state} = 'withdrawn'
+      ),
+      'pieces', ${pieces(sql`true`)},
+      'withdrawnPieces', ${pieces(sql`${garment.dismissedReason} = 'withdrawn'`)}`,
+  );
+}
+
+/**
+ * The outfits a withdrawal, or its Undo, takes (withdrawalCascade) as the
+ * reactions it writes, each judged by the machine: a refusal means the
+ * read and the rule disagree, a bug to surface, never to skip. The one
+ * path of withdraw_suggestion and a need's or pick's Undo (decideMany) and
+ * of withdraw_session and its Undo (transitionSession).
+ */
+export function judgeCascade(
+  rows: readonly CascadeRow[],
+  change: Withdrawal,
+): JudgedReaction[] {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return withdrawalCascade(rows, change).map(({ id, event }) => {
+    const judged = judgeReaction(byId.get(id), { event });
+    if ('ok' in judged) {
+      throw new Error(
+        `Withdrawal: outfit ${id} ${event} refused (${judged.reason})`,
+      );
+    }
+    return judged;
+  });
 }
 
 /** A reaction the machine took. */
@@ -121,20 +191,22 @@ export interface JudgedReaction {
   /** The note written with Not for me. */
   written: string | null;
   reason: OutfitSetAsideReason | null;
-  /** Written with a session's Set aside: where it found the outfit. */
+  /** Written with a session's Set aside or a withdrawal: where it found the outfit. */
   setAsideFrom: SetAsideFrom | null;
   /** The owner's word: stamps reacted_at (a session's move does not). */
   ownersWord: boolean;
   complete: boolean;
 }
 
-/** The reason a move writes: the owner's with Not for me, the app's with a session's Set aside. */
+/** The reason a move writes: the owner's with Not for me, the app's with a Set aside or a withdrawal. */
 function reasonOf(change: OutfitReaction): OutfitSetAsideReason | null {
   switch (change.event) {
     case 'decline':
       return change.reason;
     case 'set-aside':
       return SESSION_SET_ASIDE;
+    case 'withdraw':
+      return 'withdrawn';
     default:
       return null;
   }
@@ -161,7 +233,7 @@ export function judgeReaction(
     return { ok: false, reason: 'not-allowed', reaction: move.reaction };
   }
   const decline = change.event === 'decline';
-  const setAside = change.event === 'set-aside';
+  const remembers = change.event === 'set-aside' || change.event === 'withdraw';
   return {
     outfitId: row.id,
     from: move.from,
@@ -169,9 +241,9 @@ export function judgeReaction(
     note: move.note,
     written: decline ? change.note : null,
     reason: reasonOf(change),
-    // set-aside's sources are never declined (SET_ASIDE_FROM).
-    setAsideFrom: setAside && move.from !== 'declined' ? move.from : null,
-    ownersWord: !SESSION_MOVES.has(change.event),
+    // Their sources are never declined (SET_ASIDE_FROM).
+    setAsideFrom: remembers && move.from !== 'declined' ? move.from : null,
+    ownersWord: !NO_SIGNAL_MOVES.has(change.event),
     complete: row.complete,
   };
 }

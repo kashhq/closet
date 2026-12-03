@@ -104,6 +104,8 @@ describe('MCP statements per tool (#172)', () => {
     need: 0,
     /** Open needs withdraw_suggestion takes, one a call. */
     withdrawable: [] as number[],
+    /** Open sessions withdraw_session takes, one a call. */
+    withdrawableSessions: [] as number[],
     look: 0,
     claimable: 0,
   };
@@ -246,6 +248,11 @@ describe('MCP statements per tool (#172)', () => {
       if (!withdrawable.ok) throw new Error(`${name} exists`);
       ids.withdrawable.push(withdrawable.id);
     }
+    for (const title of ['Statements retired 1', 'Statements retired 2']) {
+      ids.withdrawableSessions.push(
+        await openSession(t, ids.theo, token.id, title),
+      );
+    }
     const worn = sql<number>`count(*)`;
     const [favourite] = await t.db
       .select({ id: outfit.id, worn })
@@ -352,6 +359,7 @@ describe('MCP statements per tool (#172)', () => {
   // (the token's read included). Before #172 in the comment where it changed.
   let needs = 0;
   let withdrawals = 0;
+  let sessionWithdrawals = 0;
   let products = 0;
   let warmths = 0;
   /** A product page of its own: suggest_garment refuses a link twice. */
@@ -491,6 +499,13 @@ describe('MCP statements per tool (#172)', () => {
     [
       'withdraw_suggestion',
       () => ({ needId: ids.withdrawable[withdrawals++] }),
+      6,
+    ],
+    // transitionSession's: begin, owner lock, the session with its needs
+    // and outfits read, the writes in one, commit.
+    [
+      'withdraw_session',
+      () => ({ sessionId: ids.withdrawableSessions[sessionWithdrawals++] }),
       6,
     ],
     // The room and the links read before the fetch (one), the link

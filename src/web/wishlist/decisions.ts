@@ -1,7 +1,12 @@
 import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
-import { garment, optionGroup, stylingSession } from '../../db/schema';
+import {
+  garment,
+  optionGroup,
+  outfitSlot,
+  stylingSession,
+} from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import { writeAll } from '../../db/write-all';
 import {
@@ -21,6 +26,12 @@ import {
 } from '../../wardrobe/suggestions';
 import type { GarmentStatus } from '../../wardrobe/status';
 import { ownerTransaction } from '../auth/queries';
+import {
+  cascadeRowsSql,
+  judgeCascade,
+  type JudgedReaction,
+  reactionWrites,
+} from '../outfits/reactions';
 import { onWishlist, setGarmentStatus, wanted } from '../wardrobe/status';
 import {
   judgePickSession,
@@ -39,9 +50,9 @@ import { ownersWord } from './owners-word';
  * The writers of suggestions and option groups (the agent, #333). decideMany
  * is the one writer of a decision, decide its one-item case: every This
  * one, Not for me, Bought it's settling of the group, Returned and Undo,
- * the agent's withdrawals (#1358), and a session's Set aside and its Undo
- * (transitionSession folds its read and writes into its own statements,
- * #1359). markSuggestion is the one writer of provenance,
+ * the agent's withdrawals (#1358) with the agent outfits they take
+ * (judgeCascade, #1383), and a session's moves (transitionSession folds
+ * its read and writes into its own statements, #1359). markSuggestion is the one writer of provenance,
  * createOptionGroup of a new need and updateOptionGroup of an open need's
  * words (the agent's tools, #337, #1358). All four hold the owner lock, and so does every other writer of option_group and
  * of a suggestion's columns (only drizzle/0040's migration wrote them
@@ -69,11 +80,22 @@ export interface Decided {
   restored: number[];
 }
 
-export type DecideOutcome = ({ ok: true } & Decided) | Refusal;
+/**
+ * The agent outfits a withdrawal took with it, or an Undo of one brought
+ * back (judgeCascade): the batch's, not one decision's.
+ */
+export interface CascadedOutfits {
+  withdrawn: number[];
+  restored: number[];
+}
+
+export type DecideOutcome =
+  | ({ ok: true; outfits: CascadedOutfits } & Decided)
+  | Refusal;
 
 /** Every decision made, or the first refused (`index` its place), nothing written. */
 export type DecideManyOutcome =
-  | { ok: true; decided: Decided[] }
+  | { ok: true; decided: Decided[]; outfits: CascadedOutfits }
   | (Refusal & { index: number });
 
 /** Not the owner's group, or not a suggestion of theirs: a 404 like an unknown id. */
@@ -115,18 +137,28 @@ export interface SubjectRead {
   nameTaken: boolean;
 }
 
-/** The decisions that ask what the rest of the wardrobe holds (UndoClashes). */
-const CLASH_KINDS: ReadonlySet<SuggestionDecision['kind']> = new Set([
-  'undo-group',
-  'undo-pick',
-  'undo-set-aside-group',
-  'returned',
-]);
-/** Of those, the ones a link may clash for (the product rule). */
+/** The decisions a link may clash for (the product rule, UndoClashes). */
 const PRODUCT_KINDS: ReadonlySet<SuggestionDecision['kind']> = new Set([
   'undo-group',
   'undo-pick',
   'undo-set-aside-group',
+  'undo-withdrawn-group',
+]);
+/** The decisions that ask what the rest of the wardrobe holds: those, and Returned (the name). */
+const CLASH_KINDS: ReadonlySet<SuggestionDecision['kind']> = new Set([
+  ...PRODUCT_KINDS,
+  'returned',
+]);
+
+/**
+ * The decisions that may withdraw a piece or bring one back, and so take
+ * or restore the agent outfits holding it (judgeCascade, #1383).
+ */
+const CASCADE_KINDS: ReadonlySet<SuggestionDecision['kind']> = new Set([
+  'withdraw-pick',
+  'withdraw-group',
+  'undo-pick',
+  'undo-group',
 ]);
 
 /** The subject group's row, aliased: its name and id correlate the reads beside it. */
@@ -442,16 +474,77 @@ export function decisionWrites(
 }
 
 /**
+ * The agent outfits that hold a piece the decisions name, as
+ * cascadeRowsSql's `ids`: the picks of each need named, and each garment
+ * named. A superset: judgeCascade takes only those a withdrawal or its
+ * Undo moves.
+ */
+function outfitsHoldingSql(
+  ownerId: number,
+  decisions: readonly SuggestionDecision[],
+): SQL {
+  const groupIds = decisions.flatMap((d) =>
+    'groupId' in d && d.groupId !== undefined ? [d.groupId] : [],
+  );
+  const garmentIds = decisions.flatMap((d) =>
+    'garmentId' in d ? [d.garmentId] : [],
+  );
+  return sql`select ${outfitSlot.outfitId} from ${outfitSlot}
+    where ${outfitSlot.garmentId} in (
+      select ${garment.id} from ${garment}
+      where ${eq(garment.ownerId, ownerId)} and (
+        ${garment.suggestionGroupId} = any(${sql.param(groupIds)}::int[])
+        or ${garment.id} = any(${sql.param(garmentIds)}::int[])
+      )
+    )`;
+}
+
+/**
+ * The outfits the judged decisions take or bring back (judgeCascade): the
+ * picks they withdraw, and those they restore that were withdrawn (a
+ * choice's siblings restored never were).
+ */
+function cascadeOf(
+  judged: readonly Judged[],
+  reads: readonly SubjectRead[],
+  rows: Parameters<typeof judgeCascade>[0],
+): JudgedReaction[] {
+  const wasWithdrawn = new Set(
+    reads.flatMap((read) =>
+      read.picks.flatMap((pick) =>
+        pick.dismissedReason === 'withdrawn' ? [pick.id] : [],
+      ),
+    ),
+  );
+  return judgeCascade(rows, {
+    withdrawn: new Set(
+      judged.flatMap(({ outcome }) =>
+        outcome.dismiss.flatMap((d) =>
+          d.reason === 'withdrawn' ? [d.garmentId] : [],
+        ),
+      ),
+    ),
+    restored: new Set(
+      judged.flatMap(({ outcome }) =>
+        outcome.restore.filter((id) => wasWithdrawn.has(id)),
+      ),
+    ),
+  });
+}
+
+/**
  * Decides every one of `decisions` for the owner, in their owner
  * transaction (joined when the caller holds it: "Bought it",
  * buyWishlistItem), or none: the first refused is the answer and nothing
  * is written. Each decision's group is the one it names, else its
  * garment's; they must be about distinct needs and garments. One read
- * (subjectsReadSql) and one write (decisionWrites) for any count, plus
- * Returned's archive of each garment it takes back (setGarmentStatus).
- * Dismissals and the groups' decided_at are stamped with the transaction's
- * time (now()), so a choice and the siblings it set aside share one
- * instant, which is how its undo finds them.
+ * (subjectsReadSql, and for a withdrawal or an Undo the agent outfits
+ * holding its pieces, locked) and one write (decisionWrites, and the
+ * outfits judgeCascade moves) for any count, plus Returned's archive of
+ * each garment it takes back (setGarmentStatus). Dismissals and the
+ * groups' decided_at are stamped with the transaction's time (now()), so a
+ * choice and the siblings it set aside share one instant, which is how its
+ * undo finds them.
  */
 export function decideMany(
   db: Queryable,
@@ -460,10 +553,14 @@ export function decideMany(
 ): Promise<DecideManyOutcome> {
   const clashes = decisions.some((d) => CLASH_KINDS.has(d.kind));
   const products = decisions.some((d) => PRODUCT_KINDS.has(d.kind));
+  const cascades = decisions.some((d) => CASCADE_KINDS.has(d.kind));
   return ownerTransaction(db, ownerId, 'decide', async (tx) => {
     const read = await selectScalars(tx, {
       subjects: subjectsReadSql(ownerId, subjectValues(decisions), clashes),
       products: products ? suggestedProductsSql(ownerId) : undefined,
+      outfits: cascades
+        ? cascadeRowsSql(ownerId, outfitsHoldingSql(ownerId, decisions))
+        : undefined,
     });
     const judged: Judged[] = [];
     for (const [index, decision] of decisions.entries()) {
@@ -478,7 +575,13 @@ export function decideMany(
       });
       if (!archived.ok) return { ...NOT_ALLOWED, index };
     }
-    await writeAll(tx, decisionWrites(tx, ownerId, judged));
+    const reacted = read.outfits
+      ? cascadeOf(judged, read.subjects, read.outfits)
+      : [];
+    await writeAll(tx, [
+      ...decisionWrites(tx, ownerId, judged),
+      ...reactionWrites(tx, ownerId, reacted),
+    ]);
     return {
       ok: true,
       decided: judged.map(({ groupId, outcome }) => ({
@@ -486,8 +589,21 @@ export function decideMany(
         dismissed: outcome.dismiss.map((d) => d.garmentId),
         restored: outcome.restore,
       })),
+      outfits: cascadedOutfits(reacted),
     };
   });
+}
+
+/** The outfits a cascade moved, by which way. */
+export function cascadedOutfits(
+  reacted: readonly JudgedReaction[],
+): CascadedOutfits {
+  return {
+    withdrawn: reacted.flatMap((r) =>
+      r.to === 'declined' ? [r.outfitId] : [],
+    ),
+    restored: reacted.flatMap((r) => (r.to === 'declined' ? [] : [r.outfitId])),
+  };
 }
 
 /**
@@ -502,7 +618,7 @@ export async function decide(
 ): Promise<DecideOutcome> {
   const outcome = await decideMany(db, ownerId, [decision]);
   if (!outcome.ok) return { ok: false, reason: outcome.reason };
-  return { ok: true, ...outcome.decided[0] };
+  return { ok: true, ...outcome.decided[0], outfits: outcome.outfits };
 }
 
 /** The group's open options (on the wishlist, not set aside): what MAX_OPTIONS_PER_GROUP bounds. */
