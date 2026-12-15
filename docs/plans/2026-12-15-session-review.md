@@ -1,6 +1,6 @@
 # Reviewing a session: the agent's proposals in one place (#1390)
 
-Status: design, 2026-12-15, waiting on the owner's decisions in section 11. Nothing here is built.
+Status: approved 2026-12-15 (section 11: the owner left every decision to the recommendation).
 It follows a UX audit of the same day and revisits three decisions of
 `docs/plans/2026-11-30-styling-sessions.md` (section 11, decisions 1 to 3).
 
@@ -217,20 +217,22 @@ swap. They are: the two `daisyui/theme` blocks in `views/assets/main.css` hold e
 refuses a hardcoded one in a view, and the only literals outside them are `theme-colors.ts` (the
 manifest's and the browser bar's) and `files/photos.ts`. Nothing in this plan adds a literal.
 
-## 11. Decisions for the owner
+## 11. Decided 2026-12-15
+
+The owner: "use your best judgement on all of them". Each recommendation stands as decided.
 
 1. **Outfits are reviewed in their session, and the Outfits tab shows a line per session.**
-   Reverses 2026-11-30's decision 2 ("outfits stay under Outfits"). Recommended: yes.
+   Reverses 2026-11-30's decision 2 ("outfits stay under Outfits"). Decided: yes.
 2. **The inbox drops the two-sessions-side-by-side grid** for a list of session cards, and desktop
    gets list beside detail instead. Reverses 2026-11-30's 6.1 ("two sessions compare side by
-   side, which is the owner's ask"). Recommended: yes.
+   side, which is the owner's ask"). Decided: yes.
 3. **One bulk move now: Love and choose its pieces.** 2026-11-30's decision 1 deferred bulk moves
-   "if deciding item by item proves slow". Recommended: yes; "Take every pick of the agent" waits.
+   "if deciding item by item proves slow". Decided: yes; "Take every pick of the agent" waits.
 4. **Questions get two columns on `agent_request`** (section 6) rather than an answer quoted into
-   a free-text request. Recommended: yes.
+   a free-text request. Decided: yes.
 5. **No sixth nav entry**: the agent's work stays under Wardrobe, Wishlist, reached from Today.
-   Recommended: yes for now, judged again once the queue is in use.
-6. **Robustness stays bounded** (section 10), no second full audit. Recommended: yes.
+   Decided: yes for now, judged again once the queue is in use.
+6. **Robustness stays bounded** (section 10), no second full audit. Decided: yes.
 
 ## 12. Not in this plan
 
