@@ -14,6 +14,7 @@ import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
 import { transitionSession } from '../../src/web/wishlist/session-transitions';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import {
+  asFixture,
   createTestApp,
   hxLocationPath,
   recordQueries,
@@ -290,7 +291,7 @@ describe('the agent inbox', () => {
       expect(record.statements).toBe(2);
     });
 
-    it('shows a session’s top three needs, and its page pages the rest with the sentinel past ten', async () => {
+    it('shows a session’s top three needs, and its page lists every need as a row', async () => {
       const session = await openSession(t.db, ownerId);
       const extra: number[] = [];
       for (let index = 0; index < 11; index += 1) {
@@ -313,18 +314,11 @@ describe('the agent inbox', () => {
       );
       expect(html).not.toContain('/wardrobe/wishlist/more');
 
+      // A row is a line, not a card: the whole session on one page (#1393).
       const page = await get(`/wardrobe/wishlist/sessions/${session}`);
       expect(page.statusCode).toBe(200);
-      expect(page.body.match(/data-need="/g)).toHaveLength(10);
-      expect(page.body).toContain(
-        `hx-get="/wardrobe/wishlist/sessions/${session}/more?page=2"`,
-      );
-      const more = await get(
-        `/wardrobe/wishlist/sessions/${session}/more?page=2`,
-      );
-      expect(more.statusCode).toBe(200);
-      expect(more.body).not.toContain('<html');
-      expect(more.body.match(/data-need="/g)).toHaveLength(1);
+      expect(page.body.match(/data-need="/g)).toHaveLength(11);
+      expect(page.body).not.toContain('/more?page=');
       for (const id of extra) {
         await decide(t.db, ownerId, {
           kind: 'dismiss-group',
@@ -375,6 +369,11 @@ describe('the agent inbox', () => {
       expect(page).toContain('Navy blazer');
       expect(page).not.toContain('/choose"');
       expect(page).not.toContain('data-unlocks');
+      // The review list and its place read the same, with no form (#1393).
+      expect(page).toContain('data-review-needs');
+      expect(page).toContain('data-review-position');
+      expect(page).not.toContain('method="post"');
+      expect(sessionPage).toContain('data-review-progress');
     });
   });
 
@@ -535,10 +534,11 @@ describe('the agent inbox', () => {
         note: 'After the move',
       });
       expect(res.statusCode).toBe(303);
-      expect(res.headers.location).toBe(
-        `/wardrobe/wishlist/needs/${id}?decided=dismiss`,
-      );
+      // Nothing else in its session waits: the session's page (#1393).
       const row = await groupRow(id);
+      expect(res.headers.location).toBe(
+        `/wardrobe/wishlist/sessions/${row.sessionId}?decided=dismiss`,
+      );
       expect(row.status).toBe('dismissed');
       expect(row.dismissedReason).toBe('not_now');
       expect(row.ownerNote).toBe('After the move');
@@ -874,7 +874,10 @@ describe('the agent inbox', () => {
       expect(html).toContain(`data-option="${second}"`);
       expect(html).toContain('data-budget="within"');
       expect(html).toContain('data-budget="over"');
-      expect(html).toMatch(/data-unlocks(-each)?="\d+\+?"/);
+      // Unlocks on each option only where they differ: a count every option
+      // shares decides nothing and is not said at all (#1393).
+      expect(html).not.toContain('data-unlocks-each');
+      expect([0, 2]).toContain(html.match(/data-unlocks="/g)?.length ?? 0);
       expect(html).toContain(`action="/wardrobe/${first}/choose"`);
       expect(html).toContain(`action="/wardrobe/${second}/dismiss"`);
       expect(html).toContain('value="too_pricey"');
@@ -1096,6 +1099,161 @@ describe('the agent inbox', () => {
   // sections 6.1 to 6.5): the inbox in a section per session, a session's
   // page, the past list, the moves' toast and its Undo, the warm list. The
   // moves' rows are styling-sessions.spec.ts's.
+  // The review queue (#1393; docs/plans/2026-12-15-session-review.md,
+  // sections 4.1 to 4.3): the session page as the list, the need page as
+  // the detail, and a decision leading on to the next need that waits.
+  describe('reviewing a session (#1393)', () => {
+    let session: number;
+    let coat: number;
+    let coatPick: number;
+    let coatOther: number;
+    let knit: number;
+    let knitPick: number;
+    let gloves: number;
+    let scarf: number;
+    let scarfPick: number;
+    const sessionPath = () => `/wardrobe/wishlist/sessions/${session}`;
+    const needPath = (id: number) => `/wardrobe/wishlist/needs/${id}`;
+
+    beforeAll(async () => {
+      session = await openSession(t.db, ownerId, 'Winter review');
+      // Created in this order: the agent's order, whatever they unlock.
+      coat = await need('A camel overcoat', '400', session);
+      coatOther = await pick('Raglan coat', coat, { rank: 2 });
+      coatPick = await pick('Camel wool overcoat', coat, { rank: 1 });
+      // The size and a two-line note, as suggest_garment would store them.
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({
+            size: 'M',
+            suggestionNote:
+              'Wool and cashmere, true to size.\nGoes with the grey flannels.',
+          })
+          .where(eq(garment.id, coatPick)),
+      );
+      knit = await need('A charcoal knit', '120', session);
+      knitPick = await pick('Zip-neck knit', knit, { rank: 1 });
+      gloves = await need('Leather gloves', '90', session);
+      scarf = await need('A navy scarf', '70', session);
+      scarfPick = await pick('Wool scarf', scarf, {
+        rank: 1,
+        category: 'accessories',
+      });
+    });
+
+    it('lists every need in the agent’s order, with its pick, the first line of its note and the progress', async () => {
+      const html = unescapeHtml((await get(sessionPath())).body);
+      const rows = [
+        ...html.matchAll(/data-need="(\d+)" data-standing="([a-z-]+)"/g),
+      ];
+      expect(rows.map((m) => [Number(m[1]), m[2]])).toEqual([
+        [coat, 'to-decide'],
+        [knit, 'to-decide'],
+        [gloves, 'looking'],
+        [scarf, 'to-decide'],
+      ]);
+      expect(html).toContain('0 of 4 needs decided');
+      const coatRow = html.slice(
+        html.indexOf(`data-need="${coat}"`),
+        html.indexOf(`data-need="${knit}"`),
+      );
+      expect(coatRow).toContain(`data-row-pick="${coatPick}"`);
+      expect(coatRow).toContain('Camel wool overcoat');
+      expect(coatRow).toContain('Wool and cashmere, true to size.');
+      expect(coatRow).not.toContain('grey flannels');
+      expect(coatRow).toContain('Up to $400.00');
+      // Still looking: a labelled one-tap Not now, back to this page.
+      const glovesRow = html.slice(
+        html.indexOf(`data-need="${gloves}"`),
+        html.indexOf(`data-need="${scarf}"`),
+      );
+      expect(glovesRow).toContain(`action="${needPath(gloves)}/dismiss"`);
+      expect(glovesRow).toContain(`value="${sessionPath()}"`);
+      // The session's move comes last, named for what it takes.
+      expect(html.indexOf('data-session-foot')).toBeGreaterThan(
+        html.indexOf(`data-need="${scarf}"`),
+      );
+      expect(html).toContain('Set aside the whole session');
+    });
+
+    it('marks the agent’s pick, shows the size to buy and the whole note, and says where the need sits', async () => {
+      const html = unescapeHtml((await get(needPath(coat))).body);
+      // The agent's order: its pick first, marked.
+      expect(html.indexOf(`data-option="${coatPick}"`)).toBeLessThan(
+        html.indexOf(`data-option="${coatOther}"`),
+      );
+      const card = html.slice(
+        html.indexOf(`data-option="${coatPick}"`),
+        html.indexOf(`data-option="${coatOther}"`),
+      );
+      expect(card).toContain('data-agent-pick');
+      expect(card).toContain('Size to buy: M');
+      expect(card).toContain('Goes with the grey flannels.');
+      expect(html).toContain('1 of 4');
+      expect(html).toContain(
+        `href="${needPath(knit)}" class="btn btn-ghost btn-sm" rel="next"`,
+      );
+      // The list beside it from lg: the session page's rows, this one current.
+      expect(html).toContain('data-layout="review"');
+      expect(html).toMatch(
+        new RegExp(`href="${needPath(coat)}"[^>]*aria-current="page"`),
+      );
+      // This one and Not for me send no returnTo: the route leads on.
+      const choose = card.slice(card.indexOf(`/wardrobe/${coatPick}/choose`));
+      expect(choose.slice(0, choose.indexOf('</form>'))).not.toContain(
+        'name="returnTo"',
+      );
+    });
+
+    it('leads each decision on to the next need that waits, and lands on the session once none does', async () => {
+      // One option of two set aside: the need still waits, so it stays.
+      const other = await post(`/wardrobe/${coatOther}/dismiss`, {
+        reason: 'style',
+      });
+      expect(other.headers.location).toBe(`${needPath(coat)}?decided=dismiss`);
+      // Chosen: on to the next.
+      const chose = await post(`/wardrobe/${coatPick}/choose`);
+      expect(chose.statusCode).toBe(303);
+      expect(chose.headers.location).toBe(`${needPath(knit)}?decided=choose`);
+      // Its only option set aside: past the one still looking, to the last.
+      const knitAside = await post(`/wardrobe/${knitPick}/dismiss`, {
+        reason: 'too_pricey',
+      });
+      expect(knitAside.headers.location).toBe(
+        `${needPath(scarf)}?decided=dismiss`,
+      );
+      // A page that sends returnTo still gets it back.
+      const sent = await post(`/wardrobe/${scarfPick}/dismiss`, {
+        reason: 'colour',
+        returnTo: sessionPath(),
+      });
+      expect(sent.headers.location).toBe(`${sessionPath()}?decided=dismiss`);
+      await post(`/wardrobe/${scarfPick}/undo`);
+      // The last need set aside: nothing waits, the session's page.
+      const last = await post(`${needPath(scarf)}/dismiss`, {
+        reason: 'not_now',
+      });
+      expect(last.headers.location).toBe(`${sessionPath()}?decided=dismiss`);
+
+      const html = unescapeHtml((await get(sessionPath())).body);
+      // Chosen and set aside are decided; the knit (its option gone) and
+      // the gloves still wait on the agent.
+      expect(html).toContain('2 of 4 needs decided');
+      expect(html).toContain(`data-need="${coat}" data-standing="chosen"`);
+      expect(html).toContain('You chose Camel wool overcoat');
+      expect(html).toContain(`data-need="${knit}" data-standing="looking"`);
+      expect(html).toContain(`data-need="${scarf}" data-standing="set-aside"`);
+    });
+
+    it('is two statements each, the list folded into the page’s one read', async () => {
+      for (const url of [sessionPath(), needPath(coat)]) {
+        const record = await recordQueries(() => get(url));
+        expect(record.statements, url).toBe(2);
+      }
+    });
+  });
+
   describe('styling sessions (#1359)', () => {
     let busy: number;
     let fresh: number;
@@ -1242,14 +1400,14 @@ describe('the agent inbox', () => {
       expect(past).toContain(
         `action="/wardrobe/wishlist/sessions/${busy}/undo"`,
       );
-      const withSession = past.slice(
-        past.indexOf('data-inbox-section="session-set-aside"'),
+      // Its row says it went with the session, which counts as undecided.
+      expect(past).toContain(
+        `data-need="${busyNeed}" data-standing="set-aside"`,
       );
-      expect(withSession).toContain(`data-set-aside="need:${busyNeed}"`);
+      expect(past).toContain('Set aside with its session');
+      expect(past).toContain('data-decided="0/1"');
       // Only the session's Undo brings it back while the session is past.
-      expect(withSession).not.toContain(
-        `/wardrobe/wishlist/needs/${busyNeed}/undo`,
-      );
+      expect(past).not.toContain(`/wardrobe/wishlist/needs/${busyNeed}/undo`);
       await post(`/wardrobe/wishlist/sessions/${busy}/undo`);
     });
 
@@ -1269,10 +1427,9 @@ describe('the agent inbox', () => {
       await post(`/wardrobe/wishlist/sessions/${idle}/undo`);
     });
 
-    it('is two statements each: the session page, its next page and the past list', async () => {
+    it('is two statements each: the session page and the past list', async () => {
       for (const url of [
         `/wardrobe/wishlist/sessions/${busy}`,
-        `/wardrobe/wishlist/sessions/${busy}/more?page=2`,
         '/wardrobe/wishlist/sessions',
       ]) {
         const record = await recordQueries(() => get(url));

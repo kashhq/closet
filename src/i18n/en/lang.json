@@ -1176,7 +1176,35 @@
       "CHOSEN": "{count} chosen",
       "BOUGHT_COUNT": "{count} bought",
       "SET_ASIDE_COUNT": "{count} set aside",
-      "NOTHING_DECIDED": "Nothing decided"
+      "NOTHING_DECIDED": "Nothing decided",
+      "SET_ASIDE_WHOLE": "Set aside the whole session",
+      "QUESTIONS_HEADING": "Questions for you"
+    },
+    "review": {
+      "NEEDS_HEADING": "Needs",
+      "PROGRESS": "{decided} of {total} needs decided",
+      "PROGRESS_ONE": "{decided} of 1 need decided",
+      "OUTFITS": "{count} outfits to look at",
+      "OUTFITS_ONE": "1 outfit to look at",
+      "PICKED_BY": "Picked by {agent}:",
+      "PICK_BADGE": "Picked by {agent}",
+      "YOU_CHOSE": "You chose {name}",
+      "LOOKING": "{agent} is still looking for options",
+      "NOT_NOW": "Not now",
+      "SIZE": "Size to buy: {size}",
+      "POSITION": "{position} of {total}",
+      "PREVIOUS": "Previous",
+      "NEXT": "Next",
+      "STEPS_LABEL": "Needs of this session",
+      "LIST_LABEL": "The needs of {title}",
+      "standing": {
+        "to-decide": "To decide",
+        "looking": "Still looking",
+        "chosen": "Chosen",
+        "bought": "Bought",
+        "set-aside": "Set aside",
+        "withdrawn": "Withdrawn"
+      }
     },
     "reason": {
       "too_pricey": "Too pricey",

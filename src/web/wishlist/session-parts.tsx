@@ -107,19 +107,28 @@ export function SessionQuestions({
 export function SessionAction(props: {
   session: SessionSummary;
   returnTo: string;
+  /**
+   * "Set aside the whole session": the session page's, where the move sits
+   * under the needs it would take with it (#1393), so it names its noun.
+   */
+  whole?: boolean;
 }) {
   const { session } = props;
   const { move, label, ariaLabel, primary } = sessionMove(session);
+  // Its visible words name the session already, and are the whole name
+  // (label in name): the page holds one session's move.
+  const whole = props.whole === true && move === 'set-aside';
+  const shown = whole ? t('agent.session.SET_ASIDE_WHOLE') : label;
   return (
     <PostForm action={sessionUrl(session.id, undefined, `/${move}`)}>
       <input type="hidden" name="returnTo" value={props.returnTo} />
       <button
         type="submit"
         class={`btn btn-sm ${primary ? 'btn-primary' : 'btn-outline'}`}
-        aria-label={ariaLabel}
+        aria-label={whole ? undefined : ariaLabel}
         data-session-move={move}
       >
-        {label}
+        {shown}
       </button>
     </PostForm>
   );

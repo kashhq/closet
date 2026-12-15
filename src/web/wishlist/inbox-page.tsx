@@ -5,7 +5,6 @@ import { needUndoIsOwners, pickUndoIsOwners } from '../../wardrobe/suggestions';
 import { unlocksText } from '../gallery/goes-with';
 import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
-import { PageSentinel } from '../page-sentinel';
 import { CANDIDATE_GRID, OPTION_ROW, PAIR_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
 import { AskAgent } from '../requests/ask-sheet';
@@ -31,7 +30,6 @@ import {
   type WardrobeHeaderProps,
 } from '../wardrobe/wardrobe-header';
 import {
-  GROUPS_PAGE_SIZE,
   type Inbox,
   type InboxGroup,
   type InboxSession,
@@ -450,40 +448,6 @@ function SessionSection(props: {
         returnTo={props.returnTo}
       />
     </section>
-  );
-}
-
-/**
- * One page of need cards and, when there are more, the sentinel that
- * fetches the next as it comes into view (the Ideas page's pattern): a
- * session's page (GET .../sessions/:id/more answers with this alone).
- */
-export function GroupCards(props: {
-  groups: readonly InboxGroup[];
-  page: number;
-  viewOwner: number | undefined;
-  /** The next page's address. */
-  moreHref: (page: number) => string;
-}) {
-  const { page, viewOwner } = props;
-  const start = (page - 1) * GROUPS_PAGE_SIZE;
-  const shown = props.groups.slice(start, start + GROUPS_PAGE_SIZE);
-  const more = props.groups.length > start + GROUPS_PAGE_SIZE;
-  return (
-    <>
-      {shown.map((group) => (
-        <GroupCard group={group} viewOwner={viewOwner} />
-      ))}
-      {more && (
-        <PageSentinel
-          as="li"
-          class="flex justify-center py-4 lg:col-span-2"
-          href={props.moreHref(page + 1)}
-          trigger="intersect once"
-          marker="inbox"
-        />
-      )}
-    </>
   );
 }
 
