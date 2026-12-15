@@ -108,10 +108,12 @@ describe('a decision is the owner’s alone', () => {
       garmentId: PICK,
     });
     expect(decided).toMatchObject({ groupId: NEED, dismissed: [11] });
-    expect(decide).toHaveBeenCalledWith(noStatements, OWNER, {
-      kind: 'choose',
-      garmentId: PICK,
-    });
+    expect(decide).toHaveBeenCalledWith(
+      noStatements,
+      OWNER,
+      { kind: 'choose', garmentId: PICK },
+      {},
+    );
   });
 
   it("is the 404 of what it names when decide finds it not the owner's", async () => {
