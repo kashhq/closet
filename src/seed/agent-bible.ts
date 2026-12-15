@@ -383,7 +383,31 @@ function readLook(
   if (!known.sessionKeys.has(session)) {
     throw new BibleError(at, `no session ${session}`);
   }
-  const pieces = list(row.Pieces);
+  const pieces = readPieces(at, row.Pieces, session, known);
+  return {
+    key,
+    session,
+    name: text(at, row.Name, OUTFIT_NAME_MAX),
+    pieces,
+    note: text(at, row.Note, PICK_NOTE_MAX),
+  };
+}
+
+/**
+ * A proposed outfit's pieces: 2..OUTFIT_GARMENTS_MAX distinct closet
+ * garments and options of its own session, at least one an option, no
+ * Clash pair.
+ */
+function readPieces(
+  at: string,
+  cell: string,
+  session: string,
+  known: {
+    sessionOfOption: Map<string, string>;
+    context: AgentBibleContext;
+  },
+): string[] {
+  const pieces = list(cell);
   if (pieces.length < 2 || pieces.length > OUTFIT_GARMENTS_MAX) {
     throw new BibleError(at, `2..${OUTFIT_GARMENTS_MAX} pieces`);
   }
@@ -412,13 +436,7 @@ function readLook(
   if (clash) {
     throw new BibleError(at, `${clash[0]} and ${clash[1]} are a Clash`);
   }
-  return {
-    key,
-    session,
-    name: text(at, row.Name, OUTFIT_NAME_MAX),
-    pieces,
-    note: text(at, row.Note, PICK_NOTE_MAX),
-  };
+  return pieces;
 }
 
 /**
