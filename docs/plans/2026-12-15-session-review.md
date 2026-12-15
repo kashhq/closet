@@ -190,10 +190,27 @@ PWA is the primary interface), the open review findings #1309, #1313 and #1362 t
 review pass over sessions, requests and OAuth. Not judged by this audit: the error and signed-out
 pages, tap-target sizes.
 
-**The installed PWA is a surface of its own** (owner, 2026-12-15): the captures behind this plan
-ran in a browser tab with the PWA off. A second pass (standalone display, phone and desktop window,
-offline, a deploy while installed) is running; its findings join this section before the plan is
-approved. From R2 on, every PR's check (section 9) includes the standalone window at both widths.
+**The installed PWA is a surface of its own** (owner, 2026-12-15). A second pass ran the same data
+in a Chromium app window (where `display-mode: standalone` really matches) at 390 px and 1280 px,
+offline and back. It could not show a real iOS install (safe areas, where a `_blank` link opens),
+real push, or a deploy between two builds. Nothing blocks a task; what holds: the arrow alone
+walks option, need, session, inbox and Wardrobe back; cached pages render offline with their age;
+a wear and an ask queue and replay; an update waits behind a Reload toast. To fix, in R7:
+
+- The fixed offline banners cover the first 100 to 170 px under the app bar (Today's weather row
+  and its own offline line).
+- "Bought it" stays enabled offline and lands on "This page wasn't saved on this device".
+- "This one" and the Not for me reasons are disabled offline with no reason beside them.
+- Read from the code, not reproduced: nothing calls `registration.update()` and taps are boosted
+  swaps, so an installed app left open checks for a new worker only on a relaunch or a native post.
+- The manifest for a desktop install: no `display_override`, shortcuts without icons, icons of two
+  sizes only (`screenshots` are left out on purpose, #4).
+- Smaller: the offline fallback says "Updated 2 minutes ago" under "Offline"; "Send a test
+  notification" shows while notifications are off; the desktop window stacks the OS title bar on
+  the app's 64 px bar; Today's Review opens Outfits, two taps from the inbox (4.1 makes the
+  session page its one target).
+
+From R2 on, every PR's check (section 9) includes the app window at both widths.
 
 **Dark mode is audited later** (owner, 2026-12-15), on the condition that colours stay easy to
 swap. They are: the two `daisyui/theme` blocks in `views/assets/main.css` hold every colour, ESLint
