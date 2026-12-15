@@ -35,7 +35,9 @@ COPY patches/ patches/
 # onnxruntime-node (server-side background removal) ships binaries for six
 # platforms; the image keeps only its own (TARGETARCH, which BuildKit sets from
 # --platform; the fallback below covers a builder that does not), so the rest
-# (~170 MB) go.
+# (~170 MB) go. The last test fails the build if .npmrc's
+# onnxruntime-node-install=skip stopped being read and the postinstall fetched
+# the CUDA/TensorRT providers (300+ MB, never used: CPU only).
 # No default on the ARG: a default would shadow BuildKit's value.
 ARG TARGETARCH
 RUN npm ci --omit=dev && npm cache clean --force \
@@ -47,7 +49,8 @@ RUN npm ci --omit=dev && npm cache clean --force \
   && ort=node_modules/onnxruntime-node/bin/napi-v6 \
   && rm -rf "$ort/darwin" "$ort/win32" \
   && find "$ort/linux" -mindepth 1 -maxdepth 1 ! -name "$keep" -exec rm -rf {} + \
-  && test -d "$ort/linux/$keep"
+  && test -d "$ort/linux/$keep" \
+  && test -z "$(find "$ort" -name 'libonnxruntime_providers_*')"
 
 # The compiled server and the public/ the build generated into.
 COPY --from=build /app/dist/ dist/
