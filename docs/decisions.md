@@ -2038,3 +2038,9 @@ Consequence: no override is needed; the 2026-11-14 entry's pin rule stands at th
 Why: every row an agent leaves (needs, options, proposed outfits, rounds, a request's claim) names a token, and the epic's screens must be judged on production's shape, so the demo persona seeds a session of 12 needs, 27 options and 15 outfits.
 Decision: the persona's transaction mints an `mcp` token named by the bible's Account `Agent` row (`mintToken`, Agent access's own writer) and drops its secret; every agent row goes through the writers the MCP tools call, nested as savepoints. `--token`'s printed token stays separate: the seeded data never depends on a flag.
 Consequence: the demo shows an agent connected; no one can present its token; agent rows carry the seed's `now()`, so the identical-twice proof compares them by name, not instant.
+
+## 2026-12-15 — A decision leads on inside decide's own read; the need page gets a `review` layout (#1393)
+
+Why: the review queue's 303 needs the session's next waiting need after a decision, and statements are pinned (a decision is 6); `index`'s 15rem nav and 40rem body cannot hold a row of thumbs beside three options compared side by side.
+Decision: `decide(..., { leadOn })` reads the subject group's session's needs (`subjectsReadSql`'s `queue`) in its one read under the owner lock and answers `next` (`nextWaitingNeed`: the need itself while it still waits, then later ones, then earlier, else the session page); only a page post without `returnTo` asks. A `review` layout (22rem list, the rest the detail, hidden below lg) joins `page-shell.tsx`. The session page drops its paging and its unlocks.
+Consequence: no pin moved; the API twins answer as before; a still-looking need is skipped (nothing to choose) and a need set aside with its session counts as undecided.

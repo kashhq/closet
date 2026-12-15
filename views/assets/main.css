@@ -661,7 +661,8 @@ html {
   }
   /* On a phone the settings index is Profile itself, and a setting's page is
      the narrow column it was before it had a nav beside it. */
-  .page-shell[data-layout="index"] > .page-aside {
+  .page-shell[data-layout="index"] > .page-aside,
+  .page-shell[data-layout="review"] > .page-aside {
     display: none;
   }
   @media (max-width: 1023.98px) {
@@ -754,6 +755,22 @@ html {
     }
     .page-shell[data-layout="index"] > .page-aside {
       display: block;
+    }
+    /* A detail beside its list (a need beside its session's needs, #1393):
+       the list a column wide enough for a row's thumbs and line of
+       reasoning, scrolling inside itself under the bar so the current row
+       stays in reach; the detail the rest. Below lg the list is a page of
+       its own and the aside takes no room. */
+    .page-shell[data-layout="review"] {
+      grid-template:
+        "aside body" auto / 22rem 1fr;
+    }
+    .page-shell[data-layout="review"] > .page-aside {
+      display: block;
+      max-height: calc(100dvh - var(--app-bar-h));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-bottom: 1rem;
     }
     /* The facets scroll inside their sticky column, the aside itself the
        scroller: a fragment swaps its content in place (PageFragment), so

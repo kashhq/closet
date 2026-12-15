@@ -58,6 +58,8 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        (decideSuggestion, pure; the dismissal reasons, budgetFit);
                        styling-sessions.ts: the sessions' machine and limits. See
                        Wishlist, suggestions.md
+                       review-queue.ts: where a decision on a session's need leads
+                       (nextWaitingNeed, #1393). See suggestions.md
 ```
 
 ## Gotchas

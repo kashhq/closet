@@ -82,6 +82,12 @@ export function regionId(name: string, region: PageRegion): string {
  *    phone the aside takes no room, its sheet closed).
  *  - `index`: a `<nav>`, the settings index, left from lg, hidden below it
  *    (on a phone the index is Profile itself).
+ *  - `review`: a `<nav>`, the list a detail page belongs to, left from lg
+ *    and hidden below it, where the list is a page of its own (a
+ *    session's needs beside a need's options, #1393). Wider than `index`
+ *    (a row holds thumbs and a line of reasoning) and its body is the
+ *    whole rest of the frame (the detail compares options side by side);
+ *    the list scrolls inside its sticky column.
  * Only `single` takes a `width`: the others are wide frames whose columns
  * main.css sizes, so a split body cannot be squeezed into a narrow one.
  * `panel`'s aside follows the body; on a phone it continues the body's
@@ -145,7 +151,7 @@ export type PageLayout =
       asideBelowLg?: 'after' | 'bar';
     }
   | {
-      layout: 'facets' | 'index';
+      layout: 'facets' | 'index' | 'review';
       width?: never;
       aside: Child;
       /** The landmark's accessible name. */
@@ -170,6 +176,7 @@ const ASIDE_FIRST: Readonly<Record<ShellLayout, boolean>> = {
   panel: false,
   facets: true,
   index: true,
+  review: true,
 };
 
 export type PageShellProps = PageLayout & {
@@ -376,6 +383,7 @@ function PageAside(props: {
     case 'split':
       return <section {...region}>{props.children}</section>;
     case 'index':
+    case 'review':
       return (
         <nav {...region} aria-label={props.label}>
           {props.children}
