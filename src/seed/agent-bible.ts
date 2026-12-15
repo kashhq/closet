@@ -401,6 +401,11 @@ function readLook(
       throw new BibleError(at, `${piece} is an option of another session`);
     }
   }
+  // A closet-only look could repeat an outfit the planned week saved, which
+  // depends on the anchor and the weather: refused at some anchors only.
+  if (!pieces.some((piece) => known.sessionOfOption.has(piece))) {
+    throw new BibleError(at, 'a proposed outfit holds none of the options');
+  }
   const clash = known.context.avoid.find(
     ([a, b]) => pieces.includes(a) && pieces.includes(b),
   );
@@ -418,8 +423,8 @@ function readLook(
 
 /**
  * His decisions, each on its own need (a choice sets its siblings aside, so
- * a second decision there would be refused), leaving at most
- * MAX_OPEN_SESSIONS sessions open.
+ * a second decision there would be refused); at most MAX_OPEN_SESSIONS
+ * sessions in all, since all are open until his set-asides come last.
  */
 function readDecisions(
   where: (what: string) => string,
@@ -438,8 +443,9 @@ function readDecisions(
         : known.options.find((o) => o.id === d.option)!.need,
     ),
   );
-  const setAside = decisions.filter((d) => d.kind === 'set-aside').length;
-  if (known.sessions.length - setAside > MAX_OPEN_SESSIONS) {
+  // Every session is started and filled before any is set aside
+  // (agent.ts), so all of them count against the cap at once.
+  if (known.sessions.length > MAX_OPEN_SESSIONS) {
     throw new BibleError(
       where('Styling sessions'),
       `more than ${MAX_OPEN_SESSIONS} open`,

@@ -463,6 +463,11 @@ describe('persona bibles', () => {
       /P01 is an option of another session/,
     ],
     [
+      'a proposed outfit of closet garments only',
+      agent({ looks: '| L01 | S1 | Look | F01, F02 | Fine. |' }),
+      /holds none of the options/,
+    ],
+    [
       'a proposed outfit of one piece',
       agent({ looks: '| L01 | S1 | Look | P01 | Fine. |' }),
       /2..20 pieces/,
