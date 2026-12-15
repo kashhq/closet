@@ -84,7 +84,7 @@
     "hono": "^4.13.18",
     "htmx.org": "^2.0.10",
     "jsonwebtoken": "^9.0.3",
-    "onnxruntime-node": "1.21.0",
+    "onnxruntime-node": "1.31.1",
     "patch-package": "^8.0.1",
     "pg": "8.20.0",
     "pino": "^10.3.1",

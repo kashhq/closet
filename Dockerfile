@@ -44,7 +44,7 @@ RUN npm ci --omit=dev && npm cache clean --force \
     arm64) keep=arm64 ;; \
     *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
   esac \
-  && ort=node_modules/onnxruntime-node/bin/napi-v3 \
+  && ort=node_modules/onnxruntime-node/bin/napi-v6 \
   && rm -rf "$ort/darwin" "$ort/win32" \
   && find "$ort/linux" -mindepth 1 -maxdepth 1 ! -name "$keep" -exec rm -rf {} + \
   && test -d "$ort/linux/$keep"
