@@ -2038,3 +2038,9 @@ Consequence: no override is needed; the 2026-11-14 entry's pin rule stands at th
 Why: every row an agent leaves (needs, options, proposed outfits, rounds, a request's claim) names a token, and the epic's screens must be judged on production's shape, so the demo persona seeds a session of 12 needs, 27 options and 15 outfits.
 Decision: the persona's transaction mints an `mcp` token named by the bible's Account `Agent` row (`mintToken`, Agent access's own writer) and drops its secret; every agent row goes through the writers the MCP tools call, nested as savepoints. `--token`'s printed token stays separate: the seeded data never depends on a flag.
 Consequence: the demo shows an agent connected; no one can present its token; agent rows carry the seed's `now()`, so the identical-twice proof compares them by name, not instant.
+
+## 2026-12-15 — devkit holds the rules, not the enforcement: the merge path and metrics go
+
+Why: devkit 7b66fbb (#576, #577) removed the metrics ratchet, scorecard, tier budgets and floors, and its merge, review, PR and gate scripts with the commit-msg trailer check; closet's targets and plan variables for them ran or set nothing.
+Decision: drop `make ci-metrics`/`metrics-*`/`gate`/`pr`/`merge`/`review`, `docs/metrics/` and its merge driver, `GATE_MERGE_REQUIRES`/`GATE_CODEX_REVIEW` and `.githooks/commit-msg`; the tiers pass only `--floor <runner>` (the clock shift's reach check); `scripts/ci/metrics.conf` keeps only the vuln watch's line. A PR merges after one review round with a plain `gh pr merge --squash --delete-branch --match-head-commit`.
+Consequence: the publisher's check_tree is the only proof of main; the test-time aims in AGENTS.md are advice. knip, dependency-cruiser, `knip.jsonc`, `.jscpd.json` and the statements report now have no reader (a lockfile follow-up).

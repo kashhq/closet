@@ -1,12 +1,10 @@
 name: CI
 
-# PRs are gated on the Mac / the production host, not here (owner, 2026-09-28: GitHub Actions limits):
-# `make gate PR=<n>` (devkit/bin/local_gate.sh + scripts/ci/gate_plan.sh) runs the Makefile's
-# ci-* targets on the PR merged into main and posts one `local-gate` status, which branch
-# protection requires with `codex-review`. Images ship from the publisher host (`make publish`, homelab's
-# devkit-publish@closet.timer; docs/decisions.md 2026-10-28), not from here.
-# What is left is a manual cloud run of the gate's test jobs: they call the same make targets as
-# the gate, so the two cannot drift.
+# No PR runs here (owner, 2026-09-28: GitHub Actions limits) and there is no pre-merge gate: the
+# publisher host (`make publish`, homelab's devkit-publish@closet.timer; docs/decisions.md
+# 2026-10-28) proves main with check_tree over scripts/ci/gate_plan.sh's Makefile ci-* targets
+# before an image ships. What is left is a manual cloud run of those test jobs: they call the
+# same make targets, so the two cannot drift.
 on:
   workflow_dispatch:
 
@@ -62,8 +60,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       # Every core: vitest.config.mts gives the tests all of them under CI.
-      # ci-db is test:cov (every Vitest project, v8 coverage). Coverage is gated by the PR
-      # gate's metrics ratchet (make ci-metrics), not here.
+      # ci-db is test:cov (every Vitest project, v8 coverage); coverage is a report, never a gate.
       - run: make ci-deps ci-db
 
   e2e:

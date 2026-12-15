@@ -253,7 +253,7 @@ npm run test:all        # both Vitest tiers in one run
 npm run test:e2e        # build, then Playwright end-to-end (all browsers, the critical-path scenarios;
                         # make screenshots for the shots); starts start:test on :3000 unless one is
                         # running, and the PWA scenarios skip unless PWA_ENABLED (test/AGENTS.md)
-npm run test:cov        # both Vitest tiers with v8 coverage (coverage/); the plan's metrics ratchet holds lines and branches
+npm run test:cov        # both Vitest tiers with v8 coverage (coverage/), a report
 npm run audit:pages     # every page and action measured as the demo persona, see below
 npm run generate:icons  # regenerate public/assets/icon.png, icon-192.png, icon-512.png and favicon.ico from icon.svg
 npm run lint            # eslint --fix over src, test, scripts; lint:check is the no-fix, cached gate
@@ -294,15 +294,9 @@ own throwaway Postgres 18 container, so none needs a database running.
 ```bash
 make ci-deps ci-quick         # npm ci; ci-guards, secrets-check, ci-lint, ci-typecheck
 make ci-unit                  # the unit projects
-make ci-db                    # test:cov on Postgres 18 (coverage feeds the metrics ratchet)
+make ci-db                    # test:cov on Postgres 18
 make ci-e2e                   # build + Chromium Playwright, PWA on, a random PORT
-                              # (each of the three reports against its budget, 60/110/180 s, and a floor)
-make ci-metrics               # the metrics report (never fails, not in the plan): scripts/ci/metrics.conf
-                              # vs docs/metrics/ratchet.json
-make metrics-tighten          # a cleanup round keeps its gains in docs/metrics/ratchet.json
 make ci-image ci-smoke CI_BUILD_VERSION=<v>   # build the image and boot it (docs/operations.md)
-make review PR=<n>            # one local review round (when Codex is out of budget)
-make merge PR=<n>             # squash-merge once the review rounds allow it
 ```
 
 devkit is not in the tree: `.devkit-rev` pins its commit and `.devkit-bootstrap.sh`

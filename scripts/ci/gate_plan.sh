@@ -10,9 +10,8 @@
 #   anything else ("other": closet's      -> deps + quick, then closet's own rules
 #     src/ and test/ lie outside the       (gate_plan_extra), per path:
 #     fleet's backend/frontend dirs)
-#       LICENSE, .github/**             -> nothing more (Actions files; no plan job reads them)
-#       docs/metrics/ratchet.json,      -> + db (the cov collector reads its coverage report)
-#         scripts/ci/metrics.conf
+#       LICENSE, .github/**,            -> nothing more (Actions files and the nightly vuln watch's
+#         scripts/ci/metrics.conf            conf; no plan job reads them)
 #       test/integration/**             -> + db
 #       test/support/**                 -> + db + e2e: scratch-database.ts and the integration
 #                                          globalSetup, which both tiers import
@@ -20,12 +19,10 @@
 #       anything else                   -> + db + e2e (src, views, public, drizzle, scripts,
 #                                          package*.json, configs, Makefile, devkit/ job scripts)
 #   any app path but GATE_IMAGE_EXCLUDE_PATHS -> + image (ci-image, then ci-smoke)
-#   any non-docs path                  -> + metrics (ci-metrics, devkit's METRICS group, last)
 #
 # db and e2e live in gate_plan_extra, not the BACKEND/E2E groups: closet's whole app is the
 # fleet's "other", and an area group would run both tiers for a Playwright-only or .github-only
-# change. Order: deps, quick, image, db, e2e, metrics (the default plan runs its groups, then the
-# extra, then METRICS).
+# change. Order: deps, quick, image, db, e2e (the default plan runs its groups, then the extra).
 # shellcheck disable=SC2034  # read by the sourcing skeleton and devkit_default_gate_plan
 GATE_SLUG=kashhq/closet
 # Public and forked: devkit-check's check_public_topology refuses homelab topology (devkit 2026-11-12).
@@ -37,13 +34,6 @@ PUBLISH_IMAGE=ghcr.io/kashhq/closet
 # How main ships, and so what proves it (devkit README "Deploy kinds").
 # shellcheck disable=SC2034
 DEPLOY_KINDS=image
-# make merge (devkit/bin/pr_merge.sh) posts the review round as this status on the head before
-# merging (devkit/bin/merge_rules.sh header); never post it by hand.
-# shellcheck disable=SC2034
-GATE_MERGE_REQUIRES=codex-review
-# The scorecard's codex_review track reads this line; make merge decides on review rounds alone.
-# shellcheck disable=SC2034
-GATE_CODEX_REVIEW=1
 
 PG_CONTAINER="closet-gate-pg-$PR"
 SMOKE_PG_CONTAINER="closet-gate-smoke-pg-$PR"
@@ -57,7 +47,7 @@ GATE_JOBS_QUICK="deps ci-deps|quick ci-quick"
 GATE_JOBS_DOCS="docs docs-check"
 # The build, then the image booted on its own throwaway Postgres (scripts/smoke-image.sh:
 # /health/ready names CI_BUILD_VERSION, the observability contract probe): what publish.sh runs at
-# main on the bytes it pushes, proved here before the merge.
+# main on the bytes it pushes.
 # shellcheck disable=SC2034
 GATE_JOBS_IMAGE="image ci-image ci-smoke CI_IMAGE=$IMAGE CI_BUILD_VERSION=gate-$PR SMOKE_PG_CONTAINER=$SMOKE_PG_CONTAINER"
 # Every app path runs the image (devkit #115 retired the per-area override). These are the app
@@ -65,11 +55,10 @@ GATE_JOBS_IMAGE="image ci-image ci-smoke CI_IMAGE=$IMAGE CI_BUILD_VERSION=gate-$
 # image's input set), so they cannot change what the image builds or boots. Keep it in step with
 # the Dockerfile: a new COPY of one of these paths must drop it from here.
 # shellcheck disable=SC2034
-GATE_IMAGE_EXCLUDE_PATHS='^(\.github/|test/|docs/metrics/|(playwright|vitest|drizzle)\.config\.ts$|eslint\.config\.mjs$|knip\.jsonc$|lighthouserc\.js$|renovate\.json$)'
+GATE_IMAGE_EXCLUDE_PATHS='^(\.github/|test/|(playwright|vitest|drizzle)\.config\.ts$|eslint\.config\.mjs$|knip\.jsonc$|lighthouserc\.js$|renovate\.json$)'
 
 # Both vitest tiers again with the wall clock shifted (devkit README "Clock shift"), each once per
-# offset before the real-clock db run, which rewrites the coverage report the ratchet reads. The
-# CLOCK group runs on every "other" path, so a .github- or Playwright-only change pays for it too:
+# offset before the real-clock db run. The CLOCK group runs on every "other" path, so a .github- or Playwright-only change pays for it too:
 # no finer area exists, and a date bug is cheapest caught on the PR that writes it.
 # Exceptions: scripts/ci/clock_shift.conf.
 # shellcheck disable=SC2034
@@ -91,9 +80,8 @@ gate_plan_extra() {
     case "$(devkit_classify_path "$path")" in docs|tooling|native) continue ;; esac
     case "$path" in
       LICENSE|.github/*) ;;
-      # The ratchet's bounds and collectors (other since devkit f6bf01f): db, so the cov
-      # collector (job:db) measures instead of SKIPPING; no browser can see them.
-      docs/metrics/ratchet.json|scripts/ci/metrics.conf) db=1 ;;
+      # The vuln watch's conf (nightly, not a plan job): nothing a test tier reads.
+      scripts/ci/metrics.conf) ;;
       test/support/*) db=1; e2e=1 ;;
       test/integration/*) db=1 ;;
       test/*) e2e=1 ;;
