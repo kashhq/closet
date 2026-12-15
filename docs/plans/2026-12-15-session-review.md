@@ -119,9 +119,10 @@ grid. The one-tap `×` on a still-looking need moves to the session page with a 
 - **Waiting means the owner can act.** `agentOutfitWaiting` leaves out an outfit holding a
   set-aside piece; it is listed apart as "Needs a replacement" (the agent's to fix, as
   `list_suggestions` already tells it) and leaves the counts and Today's card.
-- **The 22 on production**: first a SELECT of their pieces' dismissal reasons. Those whose pieces
-  were withdrawn get the cascade's own result (declined `withdrawn`, `set_aside_from` kept) by a
-  data migration; those set aside by the owner fall under the rule above with no write.
+- **The 22 on production are deleted** (owner, 2026-12-15): every outfit of "Earlier suggestions"
+  still `proposed`. They hold no reaction, so no feedback is lost. The PR reads how the sync
+  triggers treat an outfit's delete before choosing between a migration and a one-off maintenance
+  command under the owner's lock; either way the owner sees the rows before they go.
 - The Outfits tab's "From <agent>" section becomes one line per session ("Winter office layers: 15
   outfits to look at") linking to the session, so the owner's outfits lead their own tab.
 
@@ -162,7 +163,8 @@ together: the first day row's top stays under 844 px.
 - Integration: the next-undecided redirect, Love and choose, Change this, an answered question, the
   waiting rule, the statement counts (the session page reads its outfits: 2 becomes 3, or stays 2
   folded into `selectScalars`, decided when measured).
-- Playwright at 390 px and 1440 px: a session reviewed start to finish, and Today's budget.
+- Playwright at 390 px and 1440 px: a session reviewed start to finish, and Today's budget. The
+  same walk in the standalone display mode, where the app bar's back arrow is the only way back.
 - Each PR's screens are checked against the review checklist of
   `github.com/LeoStehlik/no-slop-ui` (MIT; used as a checklist, nothing copied): its product-fit,
   state and copy checks, not its visual defaults, which defer to an existing design system.
@@ -185,8 +187,18 @@ Outside the loop the app holds up. Filed as one batch once this plan is approved
 Robustness, bounded to what shipped since the 2026-11-13 audit: #1389 (23 critical or high
 advisories in production dependencies), #978 (the nightly Mobile Safari run fails, and the phone
 PWA is the primary interface), the open review findings #1309, #1313 and #1362 to #1364, and a
-review pass over sessions, requests and OAuth. Not judged by this audit: dark mode, the installed
-PWA, the error and signed-out pages, tap-target sizes.
+review pass over sessions, requests and OAuth. Not judged by this audit: the error and signed-out
+pages, tap-target sizes.
+
+**The installed PWA is a surface of its own** (owner, 2026-12-15): the captures behind this plan
+ran in a browser tab with the PWA off. A second pass (standalone display, phone and desktop window,
+offline, a deploy while installed) is running; its findings join this section before the plan is
+approved. From R2 on, every PR's check (section 9) includes the standalone window at both widths.
+
+**Dark mode is audited later** (owner, 2026-12-15), on the condition that colours stay easy to
+swap. They are: the two `daisyui/theme` blocks in `views/assets/main.css` hold every colour, ESLint
+refuses a hardcoded one in a view, and the only literals outside them are `theme-colors.ts` (the
+manifest's and the browser bar's) and `files/photos.ts`. Nothing in this plan adds a literal.
 
 ## 11. Decisions for the owner
 
@@ -207,7 +219,7 @@ PWA, the error and signed-out pages, tap-target sizes.
 
 A native client (these are view changes over the same domain functions and `/api/v1`; every new
 write gets its API twin, #191). Unlocks counted with the session's other options. A batch Undo.
-Dark-mode and installed-PWA review.
+A dark-mode review (section 10).
 
 ## 13. Implementation
 
@@ -218,7 +230,7 @@ Each lands and deploys before the next, checked at 390 px and 1440 px on the see
 | R1  | The demo persona's session and requests (9)                                                                                                  | none                       |
 | R2  | The review queue: session page as the list, the need page's reasoning, pick, size, next undecided, progress, the `index` layout (4.1 to 4.3) | none                       |
 | R3  | Feedback: Not for me, Undo in every toast (7)                                                                                                | none                       |
-| R4  | Outfits in the session, Love and choose, Change this, the waiting rule, the 22 (5)                                                           | a data migration           |
+| R4  | Outfits in the session, Love and choose, Change this, the waiting rule, the 22 (5)                                                           | deletes the 22             |
 | R5  | Questions answered in place (6)                                                                                                              | `agent_request`, 2 columns |
 | R6  | The inbox as a list of sessions, the Outfits tab's line, Today's block (4.4, 8)                                                              | none                       |
 | R7  | The rest of the audit (10), batched by area                                                                                                  | none                       |
