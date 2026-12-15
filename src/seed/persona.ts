@@ -81,6 +81,11 @@ import {
   plain,
   readTables,
 } from './bible';
+import {
+  OPTION_ONLY_COLUMNS,
+  readAgentWork,
+  type SeedAgentWork,
+} from './agent-bible';
 import { HISTORY_DAYS, REFERENCE_ANCHOR } from './simulate';
 import { BANDS, type Band } from './weather';
 
@@ -280,6 +285,8 @@ export interface Persona {
   historyDays: number;
   events: SeedEvent[];
   trips: SeedTrip[];
+  /** His agent's work and his decisions on it (#1392); null without the tables. */
+  agent: SeedAgentWork | null;
 }
 
 /** Where the bibles live, from src/ and dist/ alike (the image copies them). */
@@ -301,12 +308,16 @@ export function parsePersona(key: PersonaKey, markdown: string): Persona {
     account.rows.map((row) => [row.Field, plain(row.Value)]),
   );
   // The garment tables: the Wishlist one holds what is not owned yet, and
-  // its ids are nowhere else (not in outfits, capsules or the care tables).
+  // its ids are nowhere else (not in outfits, capsules or the care tables);
+  // the agent's Options (a Need column) are agent-bible.ts's.
+  const unowned = find('id', 'Colours').filter((table) =>
+    table.columns.includes('Need'),
+  );
   const garmentTables = find('id', 'Colours').filter(
-    (table) => table.heading !== WISHLIST_HEADING,
+    (table) => table.heading !== WISHLIST_HEADING && !unowned.includes(table),
   );
   const wishlistTables = find('id', 'Colours').filter(
-    (table) => table.heading === WISHLIST_HEADING,
+    (table) => table.heading === WISHLIST_HEADING && !unowned.includes(table),
   );
   const ids = new Set(
     garmentTables.flatMap((table) => table.rows.map((row) => row.id)),
@@ -332,6 +343,12 @@ export function parsePersona(key: PersonaKey, markdown: string): Persona {
   const names = new Set(outfits.flatMap((o) => o.name ?? []));
   const week = find('Day', 'Draws from')[0];
   const seedWeek = week ? readWeek(source, week, names) : null;
+  const avoid = readClashes(
+    source,
+    find('Garment', 'Never with'),
+    ids,
+    outfits,
+  );
   return {
     key,
     account: {
@@ -359,7 +376,7 @@ export function parsePersona(key: PersonaKey, markdown: string): Persona {
         (table) => table.heading === BRAND_SIZES_HEADING,
       )[0],
     }),
-    avoid: readClashes(source, find('Garment', 'Never with'), ids, outfits),
+    avoid,
     week: seedWeek,
     historyDays: HISTORY_DAYS,
     weekTemplate: seedWeek ? readWeekTemplate(source, seedWeek) : null,
@@ -374,6 +391,16 @@ export function parsePersona(key: PersonaKey, markdown: string): Persona {
       outfitsByName: new Map(
         outfits.flatMap((o) => (o.name ? [[o.name, o] as const] : [])),
       ),
+    }),
+    agent: readAgentWork(source, find, {
+      agentName: fields.Agent ?? '',
+      wearable: new Set(
+        garments.filter((g) => !g.archivedOn && !g.away).map((g) => g.id),
+      ),
+      takenIds: new Set([...ids, ...wishlist.map((item) => item.id)]),
+      savedOutfits: outfits.map((o) => o.garmentIds),
+      avoid,
+      readOption: (table, row) => readGarment(source, table, row, NO_CARE),
     }),
   };
 }
@@ -766,6 +793,7 @@ const OTHER_COLUMNS = new Set([
   'Archived',
   'Photo',
   'Replaces',
+  ...OPTION_ONLY_COLUMNS,
 ]);
 
 function readGarment(

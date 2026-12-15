@@ -1,10 +1,12 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  agentRequest,
+  agentRound,
   bodyMeasurements,
   brandSize,
   capsule,
@@ -13,11 +15,13 @@ import {
   garment,
   garmentWear,
   generatorAvoid,
+  optionGroup,
   outfit,
   outfitCalendar,
   outfitSlot,
   selfie,
   styleProfile,
+  stylingSession,
   trip,
   tripGarmentPacked,
   tripItem,
@@ -84,6 +88,11 @@ describe('seed personas', () => {
     return { status, stdout, stderr };
   };
 
+  // A whole demo seed takes about 17 s alone since its agent's work (#1392);
+  // the two tests that seed it fully get twice the global 30 s, which a
+  // parallel ci-db run under load reached once.
+  const SEED_TIMEOUT_MS = 60_000;
+
   const seedAll = (...extra: string[]) =>
     run(['--persona', 'all', '--anchor', ANCHOR, '--password-stdin', ...extra]);
 
@@ -104,7 +113,8 @@ describe('seed personas', () => {
       .digest('hex');
 
   // Differ between runs by design: ids, UUIDs, the photo row's id, when
-  // the sync triggers last stamped it.
+  // the sync triggers last stamped it; on the agent's options (#1392) the
+  // token's and need's ids and the instants its writers stamp (now()).
   const VARYING = [
     'id',
     'shareableId',
@@ -112,6 +122,10 @@ describe('seed personas', () => {
     'ownerId',
     'replacesGarmentId',
     'updatedAt',
+    'addedByTokenId',
+    'suggestionGroupId',
+    'suggestedAt',
+    'dismissedAt',
   ] as const;
 
   /**
@@ -190,6 +204,7 @@ describe('seed personas', () => {
       .from(wardrobeShare)
       .where(eq(wardrobeShare.grantorId, id));
     return {
+      agent: await agentSnapshot(id, ids),
       garments: await Promise.all(
         garments.map(async ({ garment: g, fileName, cutout }) => {
           const fields: Partial<typeof g> = { ...g };
@@ -274,6 +289,81 @@ describe('seed personas', () => {
     };
   };
 
+  /**
+   * His agent's work (#1392) by name, without ids or the writers' instants:
+   * each session with its request, rounds, needs (their options by rank)
+   * and proposed outfits.
+   */
+  const agentSnapshot = async (
+    id: number,
+    garments: Map<number, string | null>,
+  ) => {
+    const sessions = await t.db
+      .select()
+      .from(stylingSession)
+      .where(eq(stylingSession.ownerId, id))
+      .orderBy(asc(stylingSession.id));
+    const requests = await t.db
+      .select()
+      .from(agentRequest)
+      .where(eq(agentRequest.ownerId, id))
+      .orderBy(asc(agentRequest.id));
+    const rounds = await t.db
+      .select()
+      .from(agentRound)
+      .where(eq(agentRound.ownerId, id))
+      .orderBy(asc(agentRound.id));
+    const needs = await t.db
+      .select()
+      .from(optionGroup)
+      .where(eq(optionGroup.ownerId, id))
+      .orderBy(asc(optionGroup.id));
+    const options = await t.db
+      .select()
+      .from(garment)
+      .where(and(eq(garment.ownerId, id), isNotNull(garment.suggestedAt)))
+      .orderBy(asc(garment.suggestionGroupId), asc(garment.suggestionRank));
+    const looks = await t.db.query.outfit.findMany({
+      where: and(eq(outfit.ownerId, id), isNotNull(outfit.proposedAt)),
+      orderBy: asc(outfit.id),
+      with: { slots: { orderBy: asc(outfitSlot.position) } },
+    });
+    const body = new Map(requests.map((r) => [r.id, r.body]));
+    return {
+      requests: requests.map((r) => [r.body, r.status, r.answer]),
+      sessions: sessions.map((s) => ({
+        title: s.title,
+        state: s.state,
+        request: s.requestId === null ? null : body.get(s.requestId),
+        rounds: rounds
+          .filter((r) => r.sessionId === s.id)
+          .map((r) => [r.summary, r.questions]),
+        needs: needs
+          .filter((n) => n.sessionId === s.id)
+          .map((n) => ({
+            name: n.name,
+            budget: n.budget,
+            status: n.status,
+            options: options
+              .filter((o) => o.suggestionGroupId === n.id)
+              .map((o) => [
+                o.name,
+                o.suggestionRank,
+                o.size,
+                o.dismissedReason,
+              ]),
+          })),
+        looks: looks
+          .filter((l) => l.sessionId === s.id)
+          .map((l) => ({
+            name: l.name,
+            reaction: l.reaction,
+            pieces: l.slots.map((slot) => garments.get(slot.garmentId!)),
+          })),
+      })),
+    };
+  };
+
   beforeAll(async () => {
     t = await createTestApp();
   });
@@ -282,273 +372,330 @@ describe('seed personas', () => {
     await t.cleanup();
   });
 
-  it('seeds every persona through the app, prints the logins once, and a second run changes nothing', async () => {
-    const first = await seedAll();
-    expect(first).toMatchObject({ status: 0, stderr: '' });
-    expect(first.stdout).toContain(
-      'demo: seeded 83 garments, 3 wishlist items, 86 photos, 26 outfits, 4 capsules,',
-    );
-    expect(first.stdout).toContain(
-      `Sign in as demo@closet.invalid with ${PASSWORD}`,
-    );
-    expect(first.stdout).toContain(
-      'fresh: seeded 0 garments, 0 wishlist items, 0 photos, 0 outfits, 0 capsules',
-    );
-    expect(first.stdout).toContain(
-      'sparse: seeded 12 garments, 0 wishlist items, 8 photos, 1 outfits, 0 capsules',
-    );
+  it(
+    'seeds every persona through the app, prints the logins once, and a second run changes nothing',
+    async () => {
+      const first = await seedAll();
+      expect(first).toMatchObject({ status: 0, stderr: '' });
+      expect(first.stdout).toContain(
+        'demo: seeded 83 garments, 3 wishlist items, 120 photos, 26 outfits, 4 capsules,',
+      );
+      expect(first.stdout).toContain(
+        `Sign in as demo@closet.invalid with ${PASSWORD}`,
+      );
+      expect(first.stdout).toContain(
+        'fresh: seeded 0 garments, 0 wishlist items, 0 photos, 0 outfits, 0 capsules',
+      );
+      expect(first.stdout).toContain(
+        'sparse: seeded 12 garments, 0 wishlist items, 8 photos, 1 outfits, 0 capsules',
+      );
 
-    const demo = await snapshot(EMAILS[0]);
-    const withStatus = (status: string) =>
-      demo.garments.filter((g) => g.status === status).map((g) => g.name);
-    expect(withStatus('archived')).toHaveLength(3);
-    expect(withStatus('closet')).toHaveLength(80);
-    // Theo's Next buys (#18): on the wishlist, never worn, in no outfit or
-    // capsule; the new merino replaces the pilling one.
-    expect(withStatus('wishlist')).toEqual([
-      'New grey merino crewneck',
-      'Padded shirt jacket',
-      'White Couriers',
-    ]);
-    const merino = demo.garments.find(
-      (g) => g.name === 'New grey merino crewneck',
-    )!;
-    expect(merino).toMatchObject({
-      replaces: 'Grey merino crewneck',
-      price: '49.90',
-      acquiredOn: null,
-      sourceUrl: 'https://www.uniqlo.com/us/en/products/E450535-000/00',
-    });
-    const wishlisted = new Set(withStatus('wishlist'));
-    expect(demo.wears.some(([name]) => wishlisted.has(name as string))).toBe(
-      false,
-    );
-    expect(
-      demo.outfits.some((o) =>
-        o.slots.some(([, name]) => wishlisted.has(name as string)),
-      ),
-    ).toBe(false);
-    // His Clashes (#9): the gallery never pairs them.
-    expect(demo.avoided).toEqual([
-      ['Denim jacket', 'Western denim shirt'],
-      ['Olive chinos', 'Olive chore coat'],
-    ]);
-    // The art is its own cutout: nothing waits in the background-removal queue.
-    expect(new Set(demo.garments.map((g) => g.cutout))).toEqual(
-      new Set(['ready']),
-    );
-    const jeans = demo.garments.find((g) => g.name === 'Raw selvedge jeans')!;
-    expect(jeans).toMatchObject({
-      brand: 'The Unbranded Brand',
-      type: 'jeans',
-      warmth: 4,
-      fabricWeight: 492,
-      price: '112.00',
-      acquiredOn: '2026-05-02',
-      sourceUrl: expect.stringMatching(/^https:\/\/theunbrandedbrand\.com\//),
-    });
-    // His weather home (#14), rounded as the app stores every location;
-    // Riley and Dana have none.
-    expect(
-      await t.db
-        .select({
-          userId: userWeather.userId,
-          homeName: userWeather.homeName,
-          homeLatitude: userWeather.homeLatitude,
-          homeLongitude: userWeather.homeLongitude,
-          temperatureUnit: userWeather.temperatureUnit,
-        })
-        .from(userWeather),
-    ).toEqual([
-      {
-        userId: await userIdOf(t, EMAILS[0]),
-        homeName: 'Fort Greene, Brooklyn',
-        homeLatitude: 40.69,
-        homeLongitude: -73.98,
-        temperatureUnit: 'fahrenheit',
-      },
-    ]);
-    const worn = demo.calendar.filter((entry) => entry.wornAt);
-    expect(worn.length).toBeGreaterThan(60);
-    // Worn that evening in New York; the planned week after the anchor is not.
-    expect(worn.find((entry) => entry.day === '2026-08-29')).toEqual({
-      day: '2026-08-29',
-      occasion: 'all-day',
-      outfit: 'Wedding',
-      wornAt: '2026-08-30T01:00:00.000Z',
-      plannedBy: 'user',
-    });
-    // Occasions (#13): a Thursday of a morning run, the office and drinks
-    // after, stacked on the calendar in occasion order.
-    expect(
-      demo.calendar
-        .filter((entry) => entry.day === '2026-08-13')
-        .map((entry) => [entry.occasion, entry.outfit]),
-    ).toEqual([
-      ['workout', 'Run'],
-      ['work', 'Sweater-polo office'],
-      ['night-out', 'Rooftop drinks'],
-    ]);
-    expect(
-      demo.calendar.filter((entry) => entry.occasion === 'workout').length,
-    ).toBeGreaterThan(20);
-    expect(
-      demo.calendar
-        .filter((entry) => entry.day > ANCHOR)
-        .every((entry) => entry.wornAt === null),
-    ).toBe(true);
-    // Theo's capsules, from the bible's table; Weekend keeps the archived
-    // 511s it held before the archive.
-    expect(demo.capsules.map((c) => [c.name, c.garments.length])).toEqual([
-      ['Office', 29],
-      ['Weekend', 23],
-      ['Date night', 18],
-      ['Travel', 16],
-    ]);
-    expect(demo.capsules[1].garments).toContain('Old 511s');
-    // Fully tagged, the socks too (#685): typed, never drawn into an idea.
-    const demoId = await userIdOf(t, EMAILS[0]);
-    expect(await countToTag(t.db, demoId)).toBe(0);
-
-    // Wears and washes (#7): every worn entry's garments, the laundry
-    // Sundays, the bible's multiples, condition and away.
-    const byName = (name: string) =>
-      demo.garments.find((g) => g.name === name)!;
-    expect(demo.wears.length).toBeGreaterThan(250);
-    // Each wear is a worn entry's day.
-    const wornDays = new Set(worn.map((entry) => entry.day));
-    expect(demo.wears.every(([, day]) => wornDays.has(day as string))).toBe(
-      true,
-    );
-    expect(byName('White tee')).toMatchObject({
-      quantity: 3,
-      lastWashedOn: '2026-09-20',
-    });
-    expect(byName('Black socks')).toMatchObject({
-      type: 'socks',
-      quantity: 6,
-      washAfterWears: 1,
-    });
-    // The raw denim is never washed, shoes are never laundered.
-    expect(byName('Raw selvedge jeans')).toMatchObject({
-      washAfterWears: 0,
-      lastWashedOn: null,
-    });
-    expect(byName('White sneakers').lastWashedOn).toBeNull();
-    expect(byName('Duffel')).toMatchObject({
-      away: 'lent',
-      awayNote: expect.stringMatching(/Dana/),
-    });
-    expect(byName('Bean Boots').away).toBe('repair');
-    expect(byName('Grey merino crewneck')).toMatchObject({
-      condition: 'replace_soon',
-      conditionNote: expect.stringMatching(/Pilling/),
-    });
-    expect(byName('501s').condition).toBe('needs_repair');
-    // Seeded on a Saturday: the week's wears are in the hamper.
-    expect(await countNeedingWash(t.db, demoId)).toBeGreaterThan(0);
-    expect((await laundryList(t.db, demoId)).length).toBeGreaterThan(3);
-    // Dana logged nothing: nothing to wash.
-    expect(await laundryList(t.db, await userIdOf(t, EMAILS[2]))).toEqual([]);
-    // Dana's wardrobe is shared with Theo, MANAGE.
-    expect((await snapshot(EMAILS[2])).shares).toBe(1);
-
-    // The style profile (#34): Theo's, from the bible's table; Riley and
-    // Dana have none.
-    expect(demo.styleProfile).toMatchObject({
-      styles: ['elevated-basics', 'smart-casual', 'outdoor-technical'],
-      budget: 'mid',
-    });
-    // His week template (#16) is the bible's week table, and "Plan my week"
-    // planned the week after the anchor: the template's slots are auto,
-    // the evenings he plans himself are his.
-    expect(weeklyRhythm(demo.weekTemplate)).toEqual([
-      { occasion: 'all-day', perWeek: 4 },
-      { occasion: 'workout', perWeek: 3 },
-      { occasion: 'work', perWeek: 3 },
-    ]);
-    const plannedWeek = demo.calendar.filter((entry) => entry.day > ANCHOR);
-    const auto = plannedWeek.filter((entry) => entry.plannedBy === 'auto');
-    expect(auto.length).toBeGreaterThanOrEqual(8);
-    expect(
-      auto.every((entry) =>
-        demo.weekTemplate.some(
-          (slot) =>
-            slot.weekday === dayOfWeek(entry.day) &&
-            slot.occasion === entry.occasion,
-        ),
-      ),
-    ).toBe(true);
-    expect(
-      plannedWeek
-        .filter((entry) => entry.plannedBy === 'user')
-        .every((entry) => ['evening', 'night-out'].includes(entry.occasion)),
-    ).toBe(true);
-    // No outfit twice in the planned week.
-    expect(new Set(auto.map((entry) => entry.outfit)).size).toBe(auto.length);
-    expect(
-      demo.calendar
-        .filter((entry) => entry.day <= ANCHOR)
-        .every((entry) => entry.plannedBy === 'user'),
-    ).toBe(true);
-    // His sizes (#24): the His sizes tables, in inches.
-    expect(demo.sizes).toMatchObject({
-      unit: 'in',
-      lengths: { waist: 81.28, inseam: 81.28, height: 177.8 },
-    });
-    expect(demo.sizes.brands).toHaveLength(8);
-    expect(demo.sizes.brands).toContainEqual({
-      brand: 'Allbirds',
-      size: '10',
-      note: 'Whole sizes only; true to size.',
-    });
-    for (const email of [EMAILS[1], EMAILS[2]]) {
-      expect(await snapshot(email)).toMatchObject({
-        styleProfile: null,
-        trips: [],
-        sizes: { unit: 'in', lengths: { waist: null }, brands: [] },
+      const demo = await snapshot(EMAILS[0]);
+      // His own garments: the agent's options (#1392) are below.
+      const withStatus = (status: string) =>
+        demo.garments
+          .filter((g) => g.status === status && g.suggestionRank === null)
+          .map((g) => g.name);
+      expect(withStatus('archived')).toHaveLength(3);
+      expect(withStatus('closet')).toHaveLength(80);
+      // Theo's Next buys (#18): on the wishlist, never worn, in no outfit or
+      // capsule; the new merino replaces the pilling one.
+      expect(withStatus('wishlist')).toEqual([
+        'New grey merino crewneck',
+        'Padded shirt jacket',
+        'White Couriers',
+      ]);
+      const merino = demo.garments.find(
+        (g) => g.name === 'New grey merino crewneck',
+      )!;
+      expect(merino).toMatchObject({
+        replaces: 'Grey merino crewneck',
+        price: '49.90',
+        acquiredOn: null,
+        sourceUrl: 'https://www.uniqlo.com/us/en/products/E450535-000/00',
       });
-    }
-    // His Austin conference (#10), from the bible's Trips tables: partly
-    // packed, the destination located (the seed runs with weather on).
-    expect(demo.trips).toEqual([
-      {
-        name: 'Austin conference',
-        destination: 'Austin, Texas, United States',
-        located: true,
-        startsOn: '2026-08-19',
-        endsOn: '2026-08-21',
-        outfits: [
-          ['Conference travel', '2026-08-19', 'all-day'],
-          ['Run', '2026-08-20', 'workout'],
-          ['Sweater-polo office', '2026-08-20', 'work'],
-          ['Rooftop drinks', '2026-08-20', 'evening'],
-          ['Conference travel', '2026-08-21', 'all-day'],
-        ],
-        extras: [
-          ['Laptop and charger', true],
-          ['Phone charger', true],
-          ['Toiletry kit', true],
-          ['Conference badge', false],
-          ['Sunscreen', false],
-        ],
-        packed: expect.arrayContaining([
-          'Charcoal heavyweight tee',
-          'Olive chinos',
-          'Running tee',
+      const wishlisted = new Set(withStatus('wishlist'));
+      expect(demo.wears.some(([name]) => wishlisted.has(name as string))).toBe(
+        false,
+      );
+      expect(
+        demo.outfits.some((o) =>
+          o.slots.some(([, name]) => wishlisted.has(name as string)),
+        ),
+      ).toBe(false);
+      // His agent (#1392): three sessions of the bible's shape through the
+      // MCP tools' writers, his decisions on them, his two requests.
+      expect(demo.agent.requests.map(([, status]) => status)).toEqual([
+        'answered',
+        'open',
+      ]);
+      expect(
+        demo.agent.sessions.map((s) => [
+          s.title,
+          s.state,
+          s.needs.length,
+          s.needs.flatMap((n) => n.options).length,
+          s.looks.length,
+          s.rounds[0][1]?.length ?? 0,
         ]),
-      },
-    ]);
-    expect(demo.trips[0].packed).toHaveLength(9);
+      ).toEqual([
+        ['Winter office and date nights', 'open', 12, 27, 15, 3],
+        ['Cold-weather runs', 'open', 3, 5, 2, 1],
+        ['Summer linen', 'set_aside', 2, 2, 1, 0],
+      ]);
+      const [winter, , linen] = demo.agent.sessions;
+      expect(winter.request).toMatch(/^Winter is coming/);
+      expect(
+        winter.needs.find((n) => n.name === 'A solid flannel shirt'),
+      ).toEqual({
+        name: 'A solid flannel shirt',
+        budget: '90.00',
+        status: 'resolved',
+        options: [
+          ['Grey brushed flannel shirt', 1, 'Medium', null],
+          ['Navy flannel shirt', 2, 'Medium', 'chose_another'],
+        ],
+      });
+      expect(
+        winter.needs.flatMap((n) => n.options).filter(([, , , why]) => why),
+      ).toEqual([
+        ['Navy flannel shirt', 2, 'Medium', 'chose_another'],
+        ['Common Projects Achilles', 2, '10 (EU 43)', 'too_pricey'],
+      ]);
+      // The outfit still holding the set-aside Achilles waits on him.
+      expect(
+        winter.looks.find((l) => l.pieces.includes('Common Projects Achilles')),
+      ).toMatchObject({
+        name: 'Achilles and the blazer',
+        reaction: 'proposed',
+      });
+      expect(linen.needs.map((n) => n.status)).toEqual([
+        'dismissed',
+        'dismissed',
+      ]);
+      // His Clashes (#9): the gallery never pairs them.
+      expect(demo.avoided).toEqual([
+        ['Denim jacket', 'Western denim shirt'],
+        ['Olive chinos', 'Olive chore coat'],
+      ]);
+      // The art is its own cutout: nothing waits in the background-removal queue.
+      expect(new Set(demo.garments.map((g) => g.cutout))).toEqual(
+        new Set(['ready']),
+      );
+      const jeans = demo.garments.find((g) => g.name === 'Raw selvedge jeans')!;
+      expect(jeans).toMatchObject({
+        brand: 'The Unbranded Brand',
+        type: 'jeans',
+        warmth: 4,
+        fabricWeight: 492,
+        price: '112.00',
+        acquiredOn: '2026-05-02',
+        sourceUrl: expect.stringMatching(/^https:\/\/theunbrandedbrand\.com\//),
+      });
+      // His weather home (#14), rounded as the app stores every location;
+      // Riley and Dana have none.
+      expect(
+        await t.db
+          .select({
+            userId: userWeather.userId,
+            homeName: userWeather.homeName,
+            homeLatitude: userWeather.homeLatitude,
+            homeLongitude: userWeather.homeLongitude,
+            temperatureUnit: userWeather.temperatureUnit,
+          })
+          .from(userWeather),
+      ).toEqual([
+        {
+          userId: await userIdOf(t, EMAILS[0]),
+          homeName: 'Fort Greene, Brooklyn',
+          homeLatitude: 40.69,
+          homeLongitude: -73.98,
+          temperatureUnit: 'fahrenheit',
+        },
+      ]);
+      const worn = demo.calendar.filter((entry) => entry.wornAt);
+      expect(worn.length).toBeGreaterThan(60);
+      // Worn that evening in New York; the planned week after the anchor is not.
+      expect(worn.find((entry) => entry.day === '2026-08-29')).toEqual({
+        day: '2026-08-29',
+        occasion: 'all-day',
+        outfit: 'Wedding',
+        wornAt: '2026-08-30T01:00:00.000Z',
+        plannedBy: 'user',
+      });
+      // Occasions (#13): a Thursday of a morning run, the office and drinks
+      // after, stacked on the calendar in occasion order.
+      expect(
+        demo.calendar
+          .filter((entry) => entry.day === '2026-08-13')
+          .map((entry) => [entry.occasion, entry.outfit]),
+      ).toEqual([
+        ['workout', 'Run'],
+        ['work', 'Sweater-polo office'],
+        ['night-out', 'Rooftop drinks'],
+      ]);
+      expect(
+        demo.calendar.filter((entry) => entry.occasion === 'workout').length,
+      ).toBeGreaterThan(20);
+      expect(
+        demo.calendar
+          .filter((entry) => entry.day > ANCHOR)
+          .every((entry) => entry.wornAt === null),
+      ).toBe(true);
+      // Theo's capsules, from the bible's table; Weekend keeps the archived
+      // 511s it held before the archive.
+      expect(demo.capsules.map((c) => [c.name, c.garments.length])).toEqual([
+        ['Office', 29],
+        ['Weekend', 23],
+        ['Date night', 18],
+        ['Travel', 16],
+      ]);
+      expect(demo.capsules[1].garments).toContain('Old 511s');
+      // Fully tagged, the socks too (#685): typed, never drawn into an idea.
+      const demoId = await userIdOf(t, EMAILS[0]);
+      expect(await countToTag(t.db, demoId)).toBe(0);
 
-    const files = await storedFiles();
-    const again = await seedAll();
-    expect(again.status).toBe(0);
-    expect(again.stdout).toContain('demo: already seeded');
-    expect(again.stdout).not.toContain(PASSWORD);
-    expect(await storedFiles()).toEqual(files);
-    expect(await snapshot(EMAILS[0])).toEqual(demo);
-  });
+      // Wears and washes (#7): every worn entry's garments, the laundry
+      // Sundays, the bible's multiples, condition and away.
+      const byName = (name: string) =>
+        demo.garments.find((g) => g.name === name)!;
+      expect(demo.wears.length).toBeGreaterThan(250);
+      // Each wear is a worn entry's day.
+      const wornDays = new Set(worn.map((entry) => entry.day));
+      expect(demo.wears.every(([, day]) => wornDays.has(day as string))).toBe(
+        true,
+      );
+      expect(byName('White tee')).toMatchObject({
+        quantity: 3,
+        lastWashedOn: '2026-09-20',
+      });
+      expect(byName('Black socks')).toMatchObject({
+        type: 'socks',
+        quantity: 6,
+        washAfterWears: 1,
+      });
+      // The raw denim is never washed, shoes are never laundered.
+      expect(byName('Raw selvedge jeans')).toMatchObject({
+        washAfterWears: 0,
+        lastWashedOn: null,
+      });
+      expect(byName('White sneakers').lastWashedOn).toBeNull();
+      expect(byName('Duffel')).toMatchObject({
+        away: 'lent',
+        awayNote: expect.stringMatching(/Dana/),
+      });
+      expect(byName('Bean Boots').away).toBe('repair');
+      expect(byName('Grey merino crewneck')).toMatchObject({
+        condition: 'replace_soon',
+        conditionNote: expect.stringMatching(/Pilling/),
+      });
+      expect(byName('501s').condition).toBe('needs_repair');
+      // Seeded on a Saturday: the week's wears are in the hamper.
+      expect(await countNeedingWash(t.db, demoId)).toBeGreaterThan(0);
+      expect((await laundryList(t.db, demoId)).length).toBeGreaterThan(3);
+      // Dana logged nothing: nothing to wash.
+      expect(await laundryList(t.db, await userIdOf(t, EMAILS[2]))).toEqual([]);
+      // Dana's wardrobe is shared with Theo, MANAGE.
+      expect((await snapshot(EMAILS[2])).shares).toBe(1);
+
+      // The style profile (#34): Theo's, from the bible's table; Riley and
+      // Dana have none.
+      expect(demo.styleProfile).toMatchObject({
+        styles: ['elevated-basics', 'smart-casual', 'outdoor-technical'],
+        budget: 'mid',
+      });
+      // His week template (#16) is the bible's week table, and "Plan my week"
+      // planned the week after the anchor: the template's slots are auto,
+      // the evenings he plans himself are his.
+      expect(weeklyRhythm(demo.weekTemplate)).toEqual([
+        { occasion: 'all-day', perWeek: 4 },
+        { occasion: 'workout', perWeek: 3 },
+        { occasion: 'work', perWeek: 3 },
+      ]);
+      const plannedWeek = demo.calendar.filter((entry) => entry.day > ANCHOR);
+      const auto = plannedWeek.filter((entry) => entry.plannedBy === 'auto');
+      expect(auto.length).toBeGreaterThanOrEqual(8);
+      expect(
+        auto.every((entry) =>
+          demo.weekTemplate.some(
+            (slot) =>
+              slot.weekday === dayOfWeek(entry.day) &&
+              slot.occasion === entry.occasion,
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        plannedWeek
+          .filter((entry) => entry.plannedBy === 'user')
+          .every((entry) => ['evening', 'night-out'].includes(entry.occasion)),
+      ).toBe(true);
+      // No outfit twice in the planned week.
+      expect(new Set(auto.map((entry) => entry.outfit)).size).toBe(auto.length);
+      expect(
+        demo.calendar
+          .filter((entry) => entry.day <= ANCHOR)
+          .every((entry) => entry.plannedBy === 'user'),
+      ).toBe(true);
+      // His sizes (#24): the His sizes tables, in inches.
+      expect(demo.sizes).toMatchObject({
+        unit: 'in',
+        lengths: { waist: 81.28, inseam: 81.28, height: 177.8 },
+      });
+      expect(demo.sizes.brands).toHaveLength(8);
+      expect(demo.sizes.brands).toContainEqual({
+        brand: 'Allbirds',
+        size: '10',
+        note: 'Whole sizes only; true to size.',
+      });
+      for (const email of [EMAILS[1], EMAILS[2]]) {
+        expect(await snapshot(email)).toMatchObject({
+          styleProfile: null,
+          trips: [],
+          sizes: { unit: 'in', lengths: { waist: null }, brands: [] },
+        });
+      }
+      // His Austin conference (#10), from the bible's Trips tables: partly
+      // packed, the destination located (the seed runs with weather on).
+      expect(demo.trips).toEqual([
+        {
+          name: 'Austin conference',
+          destination: 'Austin, Texas, United States',
+          located: true,
+          startsOn: '2026-08-19',
+          endsOn: '2026-08-21',
+          outfits: [
+            ['Conference travel', '2026-08-19', 'all-day'],
+            ['Run', '2026-08-20', 'workout'],
+            ['Sweater-polo office', '2026-08-20', 'work'],
+            ['Rooftop drinks', '2026-08-20', 'evening'],
+            ['Conference travel', '2026-08-21', 'all-day'],
+          ],
+          extras: [
+            ['Laptop and charger', true],
+            ['Phone charger', true],
+            ['Toiletry kit', true],
+            ['Conference badge', false],
+            ['Sunscreen', false],
+          ],
+          packed: expect.arrayContaining([
+            'Charcoal heavyweight tee',
+            'Olive chinos',
+            'Running tee',
+          ]),
+        },
+      ]);
+      expect(demo.trips[0].packed).toHaveLength(9);
+
+      const files = await storedFiles();
+      const again = await seedAll();
+      expect(again.status).toBe(0);
+      expect(again.stdout).toContain('demo: already seeded');
+      expect(again.stdout).not.toContain(PASSWORD);
+      expect(await storedFiles()).toEqual(files);
+      expect(await snapshot(EMAILS[0])).toEqual(demo);
+    },
+    SEED_TIMEOUT_MS,
+  );
 
   it('shows the seeded wardrobe, outfits and calendar on the app pages', async () => {
     const cookie = await t.login(EMAILS[0], PASSWORD);
@@ -683,23 +830,27 @@ describe('seed personas', () => {
     }
   });
 
-  it('--reset rebuilds the same persona', async () => {
-    const before = await snapshot(EMAILS[0]);
-    const reset = await run([
-      '--persona',
-      'demo',
-      '--reset',
-      '--anchor',
-      ANCHOR,
-      '--password-stdin',
-    ]);
-    expect(reset.status).toBe(0);
-    expect(reset.stdout).toContain('demo: removed');
-    expect(reset.stdout).toContain('demo: seeded');
-    expect(await snapshot(EMAILS[0])).toEqual(before);
-    // The share from sparse came back with the new demo account.
-    expect((await snapshot(EMAILS[2])).shares).toBe(1);
-  });
+  it(
+    '--reset rebuilds the same persona',
+    async () => {
+      const before = await snapshot(EMAILS[0]);
+      const reset = await run([
+        '--persona',
+        'demo',
+        '--reset',
+        '--anchor',
+        ANCHOR,
+        '--password-stdin',
+      ]);
+      expect(reset.status).toBe(0);
+      expect(reset.stdout).toContain('demo: removed');
+      expect(reset.stdout).toContain('demo: seeded');
+      expect(await snapshot(EMAILS[0])).toEqual(before);
+      // The share from sparse came back with the new demo account.
+      expect((await snapshot(EMAILS[2])).shares).toBe(1);
+    },
+    SEED_TIMEOUT_MS,
+  );
 
   it('checks every input before --reset deletes anything (#119)', async () => {
     const ids = await personaIds();

@@ -20,6 +20,7 @@ tech-worker closet looks like, with real products to Clone and, later, buy (#18,
 | Weather home | Fort Greene, Brooklyn |
 | Weather location | 40.69, -73.98 |
 | Temperature unit | fahrenheit |
+| Agent | Claude |
 
 `.invalid` is reserved (RFC 2606): the address can never be a real person's or collide with a
 household account. The weather home (#14) is Fort Greene Park rounded to two decimals, about a
@@ -505,6 +506,159 @@ seed refuses one that is).
 | B06 | O11 | Olive chinos under the olive chore coat: one olive too many |
 | T15 | O01 | The western denim shirt under the denim jacket: a Canadian tuxedo |
 
+## His agent (#1392)
+
+Theo connected an agent over MCP in September (the Account table's `Agent` is its token's name) and
+uses it the way he shops: one big ask before a season, then decisions in a few sittings. What it left
+is written through the writers its tools call (`insertSession`, `createOptionGroup`, the pick's
+`markSuggestedPick`, `proposeOutfit`, `finishRound`; the requests through `transitionRequest`),
+attributed to an `mcp` token of that name minted in the persona's transaction (its secret is never
+printed: no one can act as it). His own decisions come last, through `decideMany` and
+`transitionSession`, as his taps would. Every agent write happens at the seed's own instant, as a
+real round's would within a minute.
+
+- **Winter office and date nights** answers his request of late September and is production's size:
+  12 needs across tops, bottoms, footwear, outerwear and accessories, 27 options, 15 outfits built on
+  his closet, a finished round with three questions. He has decided a little of it: the grey flannel
+  (This one), the Common Projects set aside as too pricey, still in the outfit that pairs them with
+  the blazer.
+- **Cold-weather runs** is the smaller open session the agent started on its own.
+- **Summer linen** came in at the end of August; he set the whole session aside (not this batch).
+- His second request, about the Bean Boots, is still open.
+
+Links are the agent's: each a search on the brand's own site for the product it names (the seed never
+fetches one). Prices are as listed, sizes what he should buy (his sizes above).
+
+### Agent requests
+
+| Request | Body | Answer |
+|---|---|---|
+| R1 | Winter is coming and my office clothes feel thin. Can you work out what I'm missing before December? Keep it to my colours and tell me where it's worth spending. | Started "Winter office and date nights": 12 needs with 27 options and 15 outfits built on what you own, plus three questions on the session page. |
+| R2 | Do I need another pair of snow boots, or will the Bean Boots do once they're back from L.L.Bean? | — |
+
+### Styling sessions
+
+`Request` is the request a session answers (`start_session`'s requestId); `Summary` its round's line.
+
+| Session | Title | Request | Brief | Summary |
+|---|---|---|---|---|
+| S1 | Winter office and date nights | R1 | Your fall is covered; winter is where the closet thins out. One wool coat, two merinos doing every cold office day, and no smart shoe for sleet. This round fills those gaps in navy, grey, stone and brown, mostly inside your $30-150 band, with the topcoat and the derbies flagged as the two pieces worth spending on. | 12 winter needs for the office and date nights: 27 options and 15 outfits built on your closet. |
+| S2 | Cold-weather runs | — | Your Monday and Thursday runs in Fort Greene Park go on all winter, and the running kit is all summer. Three pieces that keep the 7 am run going below 40°F, inside the budget. | Three pieces to keep the 7 am runs going through the winter. |
+| S3 | Summer linen | — | The white linen shirt carried every hot office day this summer, and the heat wave showed it. Two linen pieces so next July has two looks, not one. | Two linen pieces for next July's hot office days. |
+
+### Questions
+
+At most three a round (`finish_round`), 200 characters each.
+
+| Session | Question |
+|---|---|
+| S1 | The Common Projects Achilles at $455 or the Koio Capri at $268: is the Achilles worth the extra $187 to you, or are the Couriers on your list the answer to this need? |
+| S1 | Do the architecture reviews still call for a tie, or only the client meetings? |
+| S1 | Would you wear corduroy to the office, or keep it for weekends? |
+| S2 | How cold does it get before you skip a run: 35°F, or lower? |
+
+### Needs
+
+| Need | Session | Name | Budget | Note |
+|---|---|---|---|---|
+| N01 | S1 | A navy shawl-collar cardigan | $150 | A layer warmer than the charcoal cardigan and smarter than the hoodies: over the white oxford on office days, over the roll-neck on dates. |
+| N02 | S1 | A solid flannel shirt | $90 | The plaid flannel is your one pattern on cold weekends; a solid one goes under the chore coat and the denim jacket without breaking the one-pattern rule. |
+| N03 | S1 | A cream cable crewneck | $130 | A pale chunky knit for weekends: with the raw denim and the Iron Rangers it is the cold-weather version of your white tee and jeans. |
+| N04 | S1 | Charcoal wool trousers | $200 | The grey flannels carry every meeting day. A charcoal pair halves their wear and goes under the blazer and the topcoat. |
+| N05 | S1 | Stone corduroy trousers | $110 | Weekend and Thursday trousers with more texture than the chinos; stone sits between the khaki and the olive. |
+| N06 | S1 | Dark brown leather derbies | $250 | One of the two investments: the loafers are your only smart shoe, and they are no use in sleet. Derbies take wool trousers and thick socks. |
+| N07 | S1 | White leather sneakers for the office | $300 | The Vejas take the weekend scuffs. A leather pair kept for office days does the white tee and chinos at meeting level. |
+| N08 | S1 | A navy topcoat for over the blazer | $400 | The other investment: the brown wool coat reads casual over the navy blazer. A navy topcoat long enough to cover it makes a January meeting day one look. |
+| N09 | S1 | A grey wool overshirt | $150 | Thursday's layer when it is too cold for the chore coat alone and too warm for a coat: over a tee or the henley. |
+| N10 | S1 | A brown wool tie | $80 | The navy knit tie is your only one. A brown wool tie covers the winter reviews with charcoal trousers and brown shoes. |
+| N11 | S1 | Wool boot socks | $30 | The Bombas are a cotton blend for sneakers. Merino socks for the Iron Rangers and the Bean Boots, dry by laundry Sunday. |
+| N12 | S1 | A navy cashmere scarf | $120 | The grey scarf goes with the parka; a navy one goes with the blazer and the new topcoat. |
+| N13 | S2 | A long-sleeve running base layer | $70 | Under nothing at 45°F, under the zip hoodie at 35°F: the running tee's winter twin. |
+| N14 | S2 | Running tights | $100 | The running shorts stop working around 40°F; tights go under them or alone. |
+| N15 | S2 | Running gloves that work the phone | $40 | Cold hands end a run first. Thin enough to start the playlist without taking them off. |
+| N16 | S3 | A second linen shirt | $90 | The white linen shirt is worn every hot office day; a blue one halves that and goes with the navy chinos. |
+| N17 | S3 | Linen trousers | $70 | Chinos are hot past 90°F. Loose linen trousers with the loafers stay office-appropriate. |
+
+### Options
+
+The agent's options (`suggest_garment`), each a wishlist garment posted through the garment form like
+every row above, then marked as its pick for the need with its rank (1 is its pick) and note. `Size`
+is the size to buy.
+
+| id | Need | Rank | Name in the app | Brand | Category / type | Colours | Product | Price | Size | Warmth | Form. | Materials | Pattern | Fit | Sleeve | Agent's note |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| P01 | N01 | 1 | Navy shawl-collar cardigan | J.Crew | tops / cardigan | blue | [J.Crew Shawl-Collar Cardigan Sweater, Navy](https://www.jcrew.com/search?q=shawl-collar%20cardigan%20navy) | $148 | M | 4 | 3 | cotton, wool | solid | slim | long | Chunky cotton-wool rib that keeps its shape; slim body, so your M sits like the oxfords. $148, at the top of the $150 budget. Over the white oxford with khaki chinos, or the roll-neck with black jeans. |
+| P02 | N01 | 2 | Lambswool shawl cardigan | L.L.Bean | tops / cardigan | blue | [L.L.Bean Shawl-Collar Lambswool Cardigan, Navy](https://www.llbean.com/llb/search/?freeText=shawl%20collar%20cardigan%20navy) | $99 | M | 4 | 2 | wool | solid | regular | long | Softer and warmer than the J.Crew, a little less sharp at the collar; regular fit, so M has room over a shirt. $99 leaves $51 of the budget. Best with the roll-neck and black jeans on dates. |
+| P03 | N01 | 3 | Soft-knit shawl cardigan | Uniqlo | tops / cardigan | blue | [Uniqlo Soft Knit Shawl Collar Cardigan, Navy](https://www.uniqlo.com/us/en/search?q=shawl%20collar%20cardigan) | $49.90 | M | 3 | 2 | polyester, cotton | solid | regular | long | The budget answer at $49.90, a third of the budget, in a poly-cotton that will pill sooner than wool. Uniqlo runs big, so M, never L. Fine for WFH over the grey tee; less so at the office. |
+| P04 | N02 | 1 | Grey brushed flannel shirt | J.Crew | tops / shirt | grey | [J.Crew Brushed Flannel Shirt, Heather Grey](https://www.jcrew.com/search?q=brushed%20flannel%20shirt%20grey) | $79.50 | M | 3 | 2 | cotton | solid | slim | long | Heavier brushed cotton than your plaid one, in heather grey, so it works under the olive chore coat and the denim jacket alike. Slim M as your oxfords. $79.50, $10.50 under budget. |
+| P05 | N02 | 2 | Navy flannel shirt | Uniqlo | tops / shirt | blue | [Uniqlo Flannel Long-Sleeve Shirt, Navy](https://www.uniqlo.com/us/en/search?q=flannel%20shirt%20navy) | $39.90 | M | 3 | 2 | cotton | solid | regular | long | Lighter flannel at less than half the budget, $39.90; navy, so it pairs with khaki and stone. Uniqlo's M is roomy, good for layering a tee under it. Under the denim jacket with khaki chinos. |
+| P06 | N03 | 1 | Fisherman sweater | L.L.Bean | tops / sweater | white | [L.L.Bean Signature Cotton Fisherman Sweater, Natural](https://www.llbean.com/llb/search/?freeText=cotton%20fisherman%20sweater) | $89 | M | 4 | 2 | cotton | solid | regular | long | Heavy cotton cable in a natural ecru that will not itch over a tee. Regular fit; M, it is cut generous. $89, $41 under budget. With the raw denim, the Iron Rangers and the navy beanie on a cold Saturday. |
+| P07 | N03 | 2 | Cream cable crewneck | J.Crew | tops / sweater | white | [J.Crew Cotton Cable-Knit Crewneck Sweater, Ivory](https://www.jcrew.com/search?q=cable%20knit%20crewneck%20ivory) | $98 | M | 4 | 2 | cotton | solid | slim | long | Finer cable and a slimmer body than the Bean, so it also goes under the leather jacket. M slim as your J.Crew shirts. $98, inside the $130 budget. Best with stone cords and the suede Chelseas. |
+| P08 | N04 | 1 | Charcoal flannel trousers | Suitsupply | bottoms / trousers | grey | [Suitsupply Charcoal Wool Flannel Trousers](https://suitsupply.com/en-us/search?q=charcoal%20flannel%20trousers) | $199 | 32 (EU 48) | 3 | 3 | wool | solid | slim | — | The same cut and cloth weight as your grey flannels, so the tailor's no-break hem works again. EU 48 is your 32. $199, right at budget. Under the blazer and the topcoat with the brown tie. |
+| P09 | N04 | 2 | Charcoal wool trousers | J.Crew | bottoms / trousers | grey | [J.Crew Ludlow Slim-Fit Pant in Wool Flannel, Charcoal](https://www.jcrew.com/search?q=ludlow%20wool%20flannel%20pant%20charcoal) | $178 | 32x32 | 3 | 3 | wool | solid | slim | — | Italian wool flannel a shade lighter than the Suitsupply; 32x32 needs no hemming. $178, $22 under budget. With the white oxford, the navy merino over it and the brown wool tie on review days. |
+| P10 | N04 | 3 | Charcoal smart pants | Uniqlo | bottoms / trousers | grey | [Uniqlo Smart Ankle Pants, Charcoal](https://www.uniqlo.com/us/en/search?q=smart%20ankle%20pants) | $49.90 | 32 | 2 | 3 | polyester | solid | slim | — | Not wool: a stretch polyester that never wrinkles, like your black smart pants. $49.90, a quarter of the budget. Ankle length, so it shows the loafers and socks; good under the new coat. |
+| P11 | N05 | 1 | Stone corduroy trousers | J.Crew | bottoms / trousers | beige | [J.Crew 770 Straight-Fit Corduroy Pant, Stone](https://www.jcrew.com/search?q=770%20corduroy%20pant%20stone) | $98 | 32x32 | 3 | 2 | cotton | solid | regular | — | Mid-wale cord in stone, between the khaki and the olive in your closet; straight 32x32, like your chinos. $98, $12 under budget. With the cream cable knit and the suede Chelseas. |
+| P12 | N06 | 1 | Brown leather derbies | Beckett Simonon | footwear / dress-shoes | brown | [Beckett Simonon Dean Derby, Brown](https://www.beckettsimonon.com/search?q=dean%20derby) | $229 | 10 | — | 4 | leather | — | — | — | Full-grain calf on a Goodyear welt, resoleable like your Red Wings. True to size: 10. $229, inside the $250 budget. With charcoal trousers and the brown tie for a January review. |
+| P13 | N06 | 2 | Brown leather lace-ups | Clarks | footwear / dress-shoes | brown | [Clarks Un Hugh Lace, Brown Leather](https://www.clarks.com/en-us/search?q=un%20hugh%20lace) | $130 | 10 | — | 3 | leather | — | — | — | Softer and more casual than the Beckett, with a cushioned rubber sole that grips in slush. $130, $120 under budget. Clarks run true: 10. With the J.Crew wool trousers and the white oxford. |
+| P14 | N07 | 1 | White leather sneakers | Koio | footwear / sneakers | white | [Koio Capri, Triple White](https://www.koio.co/search?q=capri%20triple%20white) | $268 | 10 | — | 2 | leather | — | — | — | Italian leather, Margom sole, hand-made: the Achilles look for $187 less. Whole sizes, true to size: 10. $268, inside $300. With the charcoal cardigan, a white tee and khaki chinos at the office. |
+| P15 | N07 | 2 | Common Projects Achilles | Common Projects | footwear / sneakers | white | [Common Projects Original Achilles Low, White](https://www.commonprojects.com/search?q=original%20achilles%20low) | $455 | 10 (EU 43) | — | 2 | leather | — | — | — | The pair you keep talking yourself out of: the cleanest shape of the three and it lasts. $455 is $155 over budget. EU 43 is your 10. With the navy blazer and grey flannels, they make the tee look intended. |
+| P16 | N07 | 3 | Low-top leather sneakers | Oliver Cabell | footwear / sneakers | white | [Oliver Cabell Low 1, White](https://olivercabell.com/search?q=low%201%20white) | $229 | 10 | — | 2 | leather | — | — | — | A padded collar and a slightly chunkier sole than the Koio; Italian leather for $229, $71 under budget. True to size: 10. Weekend-leaning: with the heavyweight tee, the 501s and an overshirt. |
+| P17 | N08 | 1 | Navy wool topcoat | J.Crew | outerwear / coat | blue | [J.Crew Ludlow Topcoat in Italian Wool, Navy](https://www.jcrew.com/search?q=ludlow%20topcoat%20navy) | $398 | M | 4 | 4 | wool | solid | slim | — | Italian wool-cashmere, cut to sit over a blazer: the M takes your 40R jacket underneath. $398, at the $400 budget. Over the navy blazer, charcoal trousers and derbies with the navy scarf on review days. |
+| P18 | N08 | 2 | Navy wool overcoat | Suitsupply | outerwear / coat | blue | [Suitsupply Navy Wool Overcoat](https://suitsupply.com/en-us/search?q=navy%20wool%20overcoat) | $499 | 40R | 4 | 4 | wool | solid | regular | — | Heavier cloth and a longer cut than the J.Crew. 40R as your blazer, so the shoulders line up over it. $499 is $99 over budget: worth it only if this is the coat for ten years. With the oat cashmere on dates. |
+| P19 | N08 | 3 | Navy wool-blend coat | Uniqlo | outerwear / coat | blue | [Uniqlo Wool Blend Chester Coat, Navy](https://www.uniqlo.com/us/en/search?q=chester%20coat%20navy) | $149.90 | M | 4 | 3 | wool, polyester | solid | regular | — | The budget topcoat: a wool blend at $149.90, under half the budget, less warm than either wool coat. Uniqlo's M fits over a sweater but is tight over the blazer. With the blue oxford and smart pants. |
+| P20 | N09 | 1 | Grey wool overshirt | Buck Mason | outerwear / jacket | grey | [Buck Mason Wool Field Shirt Jacket, Heather Grey](https://www.buckmason.com/search?q=wool%20shirt%20jacket) | $148 | M | 3 | 2 | wool | solid | regular | — | Melton wool with two chest pockets, heavy enough to wear as the jacket on a 50°F Thursday. M as your Buck Mason tee. $148, at budget. Over the waffle henley with navy chinos and the Vejas. |
+| P21 | N09 | 2 | Grey overshirt | Uniqlo | outerwear / jacket | grey | [Uniqlo Brushed Overshirt Jacket, Gray](https://www.uniqlo.com/us/en/search?q=overshirt%20jacket%20gray) | $59.90 | M | 3 | 2 | polyester, wool | solid | relaxed | — | A brushed wool blend at $59.90, $90 under budget; lighter than the Buck Mason and boxier: Uniqlo runs big, so M. With the white heavyweight tee, the 501s and white leather sneakers at weekends. |
+| P22 | N10 | 1 | Brown wool tie | The Tie Bar | accessories / tie | brown | [The Tie Bar Solid Wool Tie, Brown](https://www.thetiebar.com/search?q=wool%20tie%20brown) | $35 | Regular | — | 3 | wool | solid | — | — | Matte wool in a chocolate brown, the same width as your navy knit tie so it suits the blazer's lapels. $35, well under the $80 budget. With the white oxford and charcoal trousers on a winter review. |
+| P23 | N10 | 2 | Brown English wool tie | J.Crew | accessories / tie | brown | [J.Crew English Wool Tie, Brown](https://www.jcrew.com/search?q=english%20wool%20tie) | $69.50 | Regular | — | 3 | wool | solid | — | — | A softer, heavier English wool with a little texture; $69.50, inside the $80 budget. Ties well under the navy merino over the white oxford, which the slimmer Tie Bar does too but looks flatter. |
+| P24 | N11 | 1 | Merino boot socks | Darn Tough | accessories / socks | grey | [Darn Tough Hiker Boot Midweight Cushion, Gravel](https://darntough.com/search?q=hiker%20boot%20midweight) | $27 | L | — | — | merino | solid | — | — | Midweight merino cushioning for the Iron Rangers, with a lifetime guarantee; L fits US 10 to 11.5. $27 a pair, under the $30 budget. Under the Iron Rangers with the 501s and the chore coat. |
+| P25 | N11 | 2 | Merino hiking socks | Smartwool | accessories / socks | grey | [Smartwool Classic Hike Light Cushion Crew](https://www.smartwool.com/en-us/search?q=classic%20hike%20light%20cushion) | $24 | L | — | — | merino | solid | — | — | Lighter cushioning than the Darn Tough, so they fit the Iron Rangers' snug toe; L for US 9.5 to 12. $24, $6 under budget. With the fisherman sweater, raw denim and the boots on a cold weekend. |
+| P26 | N11 | 3 | Heattech pile socks | Uniqlo | accessories / socks | grey | [Uniqlo Heattech Pile Socks](https://www.uniqlo.com/us/en/search?q=heattech%20pile%20socks) | $12.90 | One size | — | — | polyester | solid | — | — | Thick pile synthetic, warm but slower to dry than merino; $12.90, under half the budget. One size fits US 7 to 11. Best inside the loafers or derbies on a cold office day, where boot socks are too thick. |
+| P27 | N12 | 1 | Navy cashmere scarf | Naadam | accessories / scarf | blue | [Naadam Essential Cashmere Scarf, Navy](https://naadam.co/search?q=cashmere%20scarf%20navy) | $95 | One size | 4 | 3 | cashmere | solid | — | — | The same Mongolian cashmere as your oat Naadam crewneck, in navy, long enough to loop once. $95, $25 under budget. Over the navy topcoat and blazer on review days, with the brown tie showing. |
+| P28 | N13 | 1 | Long-sleeve running top | Patagonia | tops / sports-top | black | [Patagonia Capilene Cool Daily Long-Sleeve, Black](https://www.patagonia.com/search/?q=capilene%20cool%20daily%20long%20sleeve) | $55 | M | 2 | 1 | polyester | solid | slim | long | Quick-drying recycled polyester that does not hold the smell; slim M. $55, $15 under budget. Alone above 45°F, under the black zip hoodie below it, with tights and the Hokas. |
+| P29 | N13 | 2 | Dry long-sleeve tee | Uniqlo | tops / sports-top | grey | [Uniqlo Dry-EX Crew Neck Long-Sleeve T-Shirt, Gray](https://www.uniqlo.com/us/en/search?q=dry-ex%20long%20sleeve) | $29.90 | M | 2 | 1 | polyester | solid | regular | long | The same Dry-EX as your running tee, long-sleeved; $29.90, under half the budget. Uniqlo runs big: M. With the black running tights and the navy beanie on a 40°F Thursday. |
+| P30 | N14 | 1 | Running tights | lululemon | bottoms / leggings | black | [lululemon Surge Tight 28", Black](https://shop.lululemon.com/search?Ntt=surge%20tight) | $118 | M | 3 | 1 | nylon | solid | slim | — | Brushed inside, zip pocket for the phone; your lululemon shorts are M, so these are too. $118 is $18 over budget, worth it if you run through February. Under the running shorts or alone. |
+| P31 | N14 | 2 | Heattech running tights | Uniqlo | bottoms / leggings | black | [Uniqlo Heattech Ultra Stretch Leggings, Black](https://www.uniqlo.com/us/en/search?q=heattech%20leggings) | $39.90 | M | 3 | 1 | polyester | solid | slim | — | Warm, cheap and thin enough to wear under the running shorts: $39.90, $60 under budget. No pocket and less support than the lululemon. Uniqlo's M runs big; fine for tights. |
+| P32 | N15 | 1 | Touchscreen running gloves | Smartwool | accessories / gloves | black | [Smartwool Active Fleece Gloves, Black](https://www.smartwool.com/en-us/search?q=active%20fleece%20gloves) | $35 | M | 3 | 1 | fleece | solid | — | — | Merino-backed fleece with touchscreen fingertips, light enough to push into a pocket at mile two; M for your hands. $35, $5 under budget. With the long-sleeve top and the navy beanie. |
+| P33 | N16 | 1 | Blue linen shirt | J.Crew | tops / shirt | blue | [J.Crew Baird McNutt Irish Linen Shirt, Blue](https://www.jcrew.com/search?q=irish%20linen%20shirt%20blue) | $89.50 | M | 1 | 2 | linen | solid | slim | long | Irish linen, heavier than your Uniqlo white one so it wrinkles less on the Q train; slim M. $89.50, at budget. With the linen trousers and the loafers, or the navy chinos for the office. |
+| P34 | N17 | 1 | Linen trousers | Uniqlo | bottoms / trousers | beige | [Uniqlo Linen Blend Relaxed Pants, Beige](https://www.uniqlo.com/us/en/search?q=linen%20blend%20pants) | $49.90 | 32 | 1 | 2 | linen, cotton | solid | relaxed | — | Linen-cotton, relaxed and drawstring-free so they stay office-appropriate; 32 as your Uniqlo chinos. $49.90, $20 under budget. With the blue linen shirt and the loafers on a 90°F day. |
+
+### Proposed outfits
+
+The agent's outfits (`suggest_outfit`), pieces in the order it lists them: his closet garments by id
+and its options. Every option of a session is in at least one of that session's outfits.
+
+| Look | Session | Name | Pieces | Note |
+|---|---|---|---|---|
+| L01 | S1 | January review | P17, O03, T13, P08, P12, P22, P27 | The architecture review in January: the topcoat over the blazer, charcoal under it, and the brown tie and derbies keep it warm without a parka. |
+| L02 | S1 | Cardigan Tuesday | P01, T13, B04, F08, A05 | The office uniform for December: the shawl cardigan over the white oxford instead of a jacket, khaki chinos and the loafers. |
+| L03 | S1 | Shawl and roll-neck | P02, T24, B03, F05, A08 | Date night when it is too cold for the leather jacket alone: the shawl collar frames the black roll-neck. |
+| L04 | S1 | Cardigan at home | P03, T03, B09, F02 | A warmer WFH Monday: the budget cardigan over the grey tee with joggers and the wool runners. |
+| L05 | S1 | Thursday flannel | O11, P04, B02, F06, P24 | The chore coat over the grey flannel, the 501s and the Iron Rangers with boot socks: Thursday below 50°F. |
+| L06 | S1 | Denim and navy flannel | O01, P05, B04, F01 | A weekend in early December: the navy flannel under the denim jacket, khaki chinos and the Vejas. |
+| L07 | S1 | Fisherman Saturday | P06, B01, F06, P25, A02 | Greenmarket in the cold: the fisherman sweater over the raw denim, boots and wool socks, the navy beanie. |
+| L08 | S1 | Cable and cords | P07, P11, F05, A08 | A Saturday dinner nearby: cream cable, stone cords and the suede Chelseas. Light and dark brown together. |
+| L09 | S1 | Merino and wool tie | T13, T20, P09, P13, P23, A05 | A review day without the blazer: the navy merino over the white oxford and the brown wool tie, with charcoal trousers. |
+| L10 | S1 | Budget coat commute | P19, T14, P10, F08, P26 | The cheapest way to a smart winter commute: the wool-blend coat, the blue oxford, smart pants and loafers. |
+| L11 | S1 | White leather office | T23, T01, B04, P14 | The white-tee office look for winter: the charcoal cardigan over a white tee, khaki chinos and white leather sneakers. |
+| L12 | S1 | Achilles and the blazer | O03, T01, B07, P15, A08 | The meeting-day blazer with a white tee and grey flannels: the Achilles make it look intended, not casual. |
+| L13 | S1 | Overshirt weekend | P21, T06, B02, P16 | A mild Saturday: the overshirt open over the heavyweight tee, the 501s and white leather sneakers. |
+| L14 | S1 | Wool overshirt Thursday | P20, T12, B05, F01 | Thursday at 50°F: the wool overshirt as the jacket over the waffle henley, navy chinos and the Vejas. |
+| L15 | S1 | Overcoat date | P18, T22, B07, F05, A03 | Dinner out in January: the long navy coat over the oat cashmere, grey flannels and the suede Chelseas. |
+| L16 | S2 | Run at 40°F | P28, P30, F04, A02, P32 | The Monday run below 45°F: long-sleeve top, tights, the Hokas, the beanie and gloves. |
+| L17 | S2 | Run at 35°F | T26, P29, P31, B13, F04, A02 | The coldest runs: the zip hoodie over the long-sleeve, Heattech tights under the running shorts. |
+| L18 | S3 | Linen office | P33, P34, F08, A07 | A 90°F office day: the blue linen shirt with the linen trousers, the loafers and the Wayfarers. |
+
+### His decisions
+
+What he has decided so far, as his taps in the app: `choose` is This one, `dismiss-pick` is Not for
+me (a reason of the app's and his note), `set-aside` sets a whole session aside.
+
+| Decision | On | Reason | Note |
+|---|---|---|---|
+| choose | P04 | — | — |
+| dismiss-pick | P15 | too_pricey | Not at $455. If I spend that much this winter, it goes on the topcoat. |
+| set-aside | S3 | — | — |
+
 ## Simulation (how the history is generated)
 
 The seed does not store a hand-written calendar: it **simulates** Theo's days (`src/seed/simulate.ts`)
@@ -598,3 +752,5 @@ Sizes (#24, done): his measurements and brand notes are the His sizes tables, so
 Care labels and repairs (#23, done): every labelled garment carries its materials' care, the Care labels table
 where the label says otherwise (the blazer, coat and flannels dry clean only), and the Repairs table's log.
 The year in review (#26, done): the thirteen weeks and the year's acquisitions are his "2026 so far"; nothing is added for it.
+His agent (#1392, done): the His agent tables, so the review loop is judged on production's size (a session of 12 needs,
+27 options, 15 outfits and three questions), with a smaller open session, a past one, and his first decisions.
