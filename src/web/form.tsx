@@ -46,9 +46,15 @@ export function PostForm(props: {
   multipart?: boolean;
   /** Signs in or out (see above): the session caches go as it leaves. */
   endsSession?: boolean;
+  /**
+   * Why this write waits for a connection, said beside it while offline
+   * (`OfflineNote`, after the form, so the dimmed form never dims it):
+   * where the page's own offline line is not beside the control.
+   */
+  offlineNote?: string;
   children?: Child;
 }) {
-  return (
+  const form = (
     <form
       id={props.id}
       method="post"
@@ -68,5 +74,31 @@ export function PostForm(props: {
     >
       {props.children}
     </form>
+  );
+  if (props.offlineNote === undefined) return form;
+  return (
+    <>
+      {form}
+      <OfflineNote text={props.offlineNote} />
+    </>
+  );
+}
+
+/**
+ * A write's own word on why it is disabled offline ("Deciding needs a
+ * connection"), shown only while connectivity.ts says the app is not online
+ * (`data-offline-note`, main.css). Beside the control, never inside the
+ * `data-needs-network` zone, which main.css dims. Used by `PostForm`'s
+ * `offlineNote` and by a link to a write's form page (BoughtItLink).
+ */
+export function OfflineNote(props: { text: string; class?: string }) {
+  return (
+    <p
+      data-offline-note=""
+      role="note"
+      class={`text-xs text-muted${props.class ? ` ${props.class}` : ''}`}
+    >
+      {props.text}
+    </p>
   );
 }

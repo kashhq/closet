@@ -934,6 +934,19 @@ describe('the agent inbox', () => {
       expect(html).toContain('data-other-options');
       expect(html).toContain(`href="/wardrobe/${second}"`);
       expect(html).not.toContain('hx-delete=');
+      // Offline (#1398): This one, Not for me and Bought it are disabled
+      // with their reason beside them, shown only offline (main.css).
+      expect(
+        html.match(
+          /data-offline-note="" role="note"[^>]*>Deciding needs a connection\./g,
+        ),
+      ).toHaveLength(2);
+      expect(html).toMatch(
+        new RegExp(
+          `href="/wardrobe/${first}/bought" class="btn btn-ghost btn-sm" data-needs-network=""`,
+        ),
+      );
+      expect(html).toContain('Recording a purchase needs a connection.');
       // Back goes to the need's screen.
       expect(html).toContain(
         `href="/wardrobe/wishlist/needs/${id}" class="btn btn-ghost btn-sm btn-circle"`,

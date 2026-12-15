@@ -22,6 +22,7 @@ import {
   WISHLIST_PATH,
 } from './urls';
 import { needsNetwork, photoPick } from '../page-contract';
+import { PLUS_PATH } from '../layout/glyphs';
 import { Icon } from '../layout/icon';
 
 /**
@@ -473,5 +474,5 @@ function wardrobeTabs(
 }
 
 function PlusIcon() {
-  return <Icon paths="M12 4.5v15m7.5-7.5h-15" class="size-5" weight="2" />;
+  return <Icon paths={PLUS_PATH} class="size-5" weight="2" />;
 }

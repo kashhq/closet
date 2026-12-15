@@ -1,4 +1,12 @@
-import { APP_ICON_SIZES, appIconFile } from '../app-icon';
+import {
+  APP_ICON_SIZES,
+  appIconFile,
+  MASKABLE_ICON_SIZES,
+  maskableIconFile,
+  SHORTCUT_ICON_SIZE,
+  type ShortcutIcon,
+  shortcutIconFile,
+} from '../app-icon';
 import { THEME_BASE_100 } from '../theme-colors';
 import {
   INSPIRATION_SHARE_PATH,
@@ -36,6 +44,17 @@ function shareTarget(pwaEnabled: boolean): Record<string, unknown> {
   };
 }
 
+/** A shortcut's icon: the dock tab's drawing it opens (SHORTCUT_ICONS). */
+function shortcutIcons(name: ShortcutIcon) {
+  return [
+    {
+      src: `/assets/${shortcutIconFile(name)}`,
+      sizes: `${SHORTCUT_ICON_SIZE}x${SHORTCUT_ICON_SIZE}`,
+      type: 'image/png',
+    },
+  ];
+}
+
 /**
  * The web app manifest, served at GET /manifest.json (routes.tsx). Built
  * from config so the installed PWA's name and icon follow APP_NAME and
@@ -52,13 +71,25 @@ export function webManifest(config: {
     short_name: appName,
     name: appName,
     // Smallest first: <pwa-install> shows icons[0] (at 48 px) and fetches
-    // nothing else. The 1000 px ICON_NAME is left to link previews.
-    icons: APP_ICON_SIZES.map((size) => ({
-      src: `/assets/${appIconFile(iconName, size)}`,
-      sizes: `${size}x${size}`,
-      type: 'image/png',
-      purpose: 'maskable any',
-    })),
+    // nothing else. The 1000 px ICON_NAME is left to link previews. `any` is
+    // the drawn icon (rounded, transparent corners: a desktop window, the
+    // install dialog), `maskable` the same art full bleed for a launcher's
+    // own crop; never one file declared both (#1398), which showed the
+    // corners on Android or a shrunken icon elsewhere.
+    icons: [
+      ...APP_ICON_SIZES.map((size) => ({
+        src: `/assets/${appIconFile(iconName, size)}`,
+        sizes: `${size}x${size}`,
+        type: 'image/png',
+        purpose: 'any',
+      })),
+      ...MASKABLE_ICON_SIZES.map((size) => ({
+        src: `/assets/${maskableIconFile(iconName, size)}`,
+        sizes: `${size}x${size}`,
+        type: 'image/png',
+        purpose: 'maskable',
+      })),
+    ],
     // The app's identity since it was first installed: never changes, or
     // every installed app becomes another one (the Web Install API reads it
     // too). Where it opens can (#15).
@@ -68,6 +99,12 @@ export function webManifest(config: {
     // (the title bar blends into it) and the splash screen's.
     theme_color: THEME_BASE_100.light,
     background_color: THEME_BASE_100.light,
+    // No `display_override` (#1398, docs/decisions.md 2026-12-15): its one
+    // value that would change the desktop window, window-controls-overlay,
+    // puts the OS buttons over our app bar, which would need a drag region
+    // and the title bar's insets first; minimal-ui and tabbed add nothing
+    // the household uses. No `launch_handler` either: focus-existing would
+    // make a shortcut open nothing new without a launchQueue consumer.
     display: 'standalone',
     scope: '/',
     shortcuts: [
@@ -76,12 +113,14 @@ export function webManifest(config: {
         short_name: 'Today',
         description: "Today's outfit",
         url: '/',
+        icons: shortcutIcons('today'),
       },
       {
         name: 'My wardrobe',
         short_name: 'Wardrobe',
         description: 'Browse your clothing items',
         url: '/wardrobe',
+        icons: shortcutIcons('wardrobe'),
       },
       {
         // Styling (#42), the dock's Styling: composing an outfit is the
@@ -90,12 +129,14 @@ export function webManifest(config: {
         short_name: 'Styling',
         description: 'Compose an outfit from your wardrobe',
         url: '/styling',
+        icons: shortcutIcons('styling'),
       },
       {
         name: 'Add garment',
         short_name: 'Add garment',
         description: 'Catalog a new clothing item',
         url: '/wardrobe/new',
+        icons: shortcutIcons('add'),
       },
     ],
     // A shared link arrives in `url`, or inside `text` after the title,

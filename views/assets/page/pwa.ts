@@ -17,7 +17,7 @@
  * controls them): the old hard-navigate-on-next-boosted-GET hack existed only
  * because the worker used to seize control mid-session; with the user
  * choosing the moment there is nothing to work around. test/sw-update.spec.ts
- * walks both.
+ * walks both. An open app asks for a new worker itself (checkForUpdates).
  */
 import type { PWAInstallElement } from '@khmyznikov/pwa-install';
 import { watchFreshness } from 'freshness';
@@ -38,6 +38,10 @@ import {
   PAGE_MESSAGES,
   WORKER_MESSAGES,
 } from '../../../src/worker-messages';
+import {
+  UPDATE_CHECK_INTERVAL_MS,
+  updateChecker,
+} from '../../../src/web/shell/update-check';
 
 const text = (name: StatusText) =>
   document
@@ -144,11 +148,34 @@ function registerServiceWorker() {
   // A browser that refuses workers (a policy, some private modes, a test
   // that blocks them) rejects here: the app works on without one.
   wb.register()
-    .then(() => console.info('[pwa] service worker registered'))
+    .then(() => {
+      console.info('[pwa] service worker registered');
+      checkForUpdates(wb);
+    })
     .catch((error: unknown) =>
       console.warn('[pwa] service worker registration failed', error),
     );
   claimIfUncontrolled();
+}
+
+// A long-open app sees a deploy (#1398; the rule: src/web/shell/
+// update-check.ts). The browser checks sw.js only on a full load, and taps
+// are boosted swaps, so this asks again on coming back to the foreground and
+// every half hour while visible, only while the heartbeat says online. A
+// changed worker installs and waits: the `waiting` listener above offers it,
+// and nothing here reloads or activates it.
+function checkForUpdates(wb: Workbox) {
+  const check = updateChecker({
+    check: () => wb.update(),
+    canCheck: () => document.visibilityState === 'visible' && heartbeatOnline(),
+    now: () => Date.now(),
+    onError: (error) => console.warn('[pwa] update check failed', error),
+  });
+  const ask = (reason: 'visible' | 'interval') => {
+    if (check()) console.info(`[pwa] checking for an update (${reason})`);
+  };
+  document.addEventListener('visibilitychange', () => ask('visible'));
+  setInterval(() => ask('interval'), UPDATE_CHECK_INTERVAL_MS);
 }
 
 // The first worker's activation claims only the pages already running
