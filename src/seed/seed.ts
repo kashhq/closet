@@ -66,6 +66,7 @@ import {
   type WeekForecast,
 } from '../web/week-plan/plan';
 import { saveWeekTemplate } from '../web/week-plan/template';
+import { type AgentReport, writeAgentWork } from './agent';
 import { type ArtSubject, garmentSvg } from './art';
 import {
   isSeedKey,
@@ -76,7 +77,6 @@ import {
   type SeedGarment,
   type SeedKey,
   type SeedSizes,
-  type SeedWishlistItem,
   slotRank,
 } from './persona';
 import { mirrorSelfieSvg, SELFIE_ROOMS } from './selfie-art';
@@ -126,6 +126,8 @@ export interface SeedReport {
   washes: number;
   /** The planned week's outfits "Plan my week" wrote (#16). */
   autoPlanned: number;
+  /** His agent's work (#1392); null for a persona without an agent. */
+  agent: AgentReport | null;
   ms: number;
 }
 
@@ -169,8 +171,10 @@ export async function seedPersona(
       if (!account) throw new Error(`${email} was registered while seeding`);
       const userId = account.id;
       if (deps.weatherEnabled) await writeWeather(tx, userId, persona.weather);
+      const photoIdOf = (bibleId: string) =>
+        insertArtRow(tx, userId, photos.get(bibleId));
       const ids = await writeGarments(tx, userId, persona, {
-        photos,
+        photoIdOf,
         shiftDays: life.shiftDays,
       });
       const byId = new Map(persona.garments.map((g) => [g.id, g]));
@@ -244,6 +248,13 @@ export async function seedPersona(
         anchor: options.anchor,
         weatherEnabled: deps.weatherEnabled,
       });
+      // Last: the agent styles the closet as it stands at the anchor.
+      const agent = await writeAgentWork(tx, logger, persona.agent, {
+        userId,
+        passwordHash,
+        garmentIds: ids,
+        photoIdOf,
+      });
       return {
         userId,
         garments: persona.garments.length,
@@ -260,11 +271,12 @@ export async function seedPersona(
         selfies: selfies.size,
         washes: life.washes.length,
         autoPlanned,
+        agent,
         ms: Date.now() - startedAt,
       };
     });
     logger.info(
-      `Seeded ${persona.key} as user ${report.userId}: ${report.garments} garments, ${report.wishlist} wishlist items, ${report.photos} photos, ${report.outfits} outfits, ${report.capsules} capsules, ${report.brandSizes} brand sizes, ${report.avoided} clashes, ${report.trips} trips, ${report.entries} calendar entries (${report.worn} worn, ${report.wears} wears, ${report.selfies} selfies), ${report.autoPlanned} planned by Plan my week, ${report.washes} laundry days in ${report.ms}ms`,
+      `Seeded ${persona.key} as user ${report.userId}: ${report.garments} garments, ${report.wishlist} wishlist items, ${report.photos} photos, ${report.outfits} outfits, ${report.capsules} capsules, ${report.brandSizes} brand sizes, ${report.avoided} clashes, ${report.trips} trips, ${report.entries} calendar entries (${report.worn} worn, ${report.wears} wears, ${report.selfies} selfies), ${report.autoPlanned} planned by Plan my week, ${report.washes} laundry days${agentSummary(report.agent)} in ${report.ms}ms`,
     );
     return report;
   } catch (error) {
@@ -274,6 +286,27 @@ export async function seedPersona(
     await removeStored(deps, [...photos.values(), ...selfies.values()]);
     throw error;
   }
+}
+
+// The report's words for the agent's work (#1392), '' for none.
+function agentSummary(agent: AgentReport | null): string {
+  if (!agent) return '';
+  return `, and from the agent ${agent.requests} requests, ${agent.sessions} sessions, ${agent.needs} needs, ${agent.options} options, ${agent.looks} proposed outfits, ${agent.rounds} rounds, ${agent.decisions} of his decisions`;
+}
+
+/** A garment's art as its photo row (stored before the transaction): ready, its own cutout. */
+async function insertArtRow(
+  tx: Queryable,
+  userId: number,
+  photo: NewPhotoRow | undefined,
+): Promise<number | null> {
+  if (!photo) return null;
+  return insertPhotoRow(tx, {
+    ...photo,
+    createdById: userId,
+    // The art is its own cutout: nothing to queue.
+    ...initialCutoutState('ready'),
+  });
 }
 
 // Bytes stored ahead of a transaction that did not commit (the commit
@@ -355,19 +388,12 @@ async function writeGarments(
   tx: Queryable,
   userId: number,
   persona: Persona,
-  art: { photos: Map<string, NewPhotoRow>; shiftDays: number },
+  art: {
+    photoIdOf: (bibleId: string) => Promise<number | null>;
+    shiftDays: number;
+  },
 ): Promise<Map<string, number>> {
-  const photoIdOf = async (bibleId: string) => {
-    const photo = art.photos.get(bibleId);
-    return photo
-      ? insertPhotoRow(tx, {
-          ...photo,
-          createdById: userId,
-          // The art is its own cutout: nothing to queue.
-          ...initialCutoutState('ready'),
-        })
-      : null;
-  };
+  const { photoIdOf } = art;
   const ids = new Map<string, number>();
   for (const garment of persona.garments) {
     const acquiredOn = garment.fields.acquiredOn;
@@ -640,9 +666,11 @@ async function storeArt(
   persona: Persona,
 ): Promise<Map<string, NewPhotoRow>> {
   const stored = new Map<string, NewPhotoRow>();
-  const pending = [...persona.garments, ...persona.wishlist].filter(
-    (g) => g.photo,
-  );
+  const pending = [
+    ...persona.garments,
+    ...persona.wishlist,
+    ...(persona.agent?.options ?? []),
+  ].filter((g) => g.photo);
   const failures: unknown[] = [];
   for (
     let i = 0;
@@ -674,7 +702,7 @@ async function storeArt(
 async function storeGarmentArt(
   photos: Photos,
   persona: Persona,
-  garment: SeedGarment | SeedWishlistItem,
+  garment: ArtGarment,
 ): Promise<NewPhotoRow> {
   const png = await sharp(Buffer.from(svgOf(garment)))
     .png()
@@ -690,11 +718,14 @@ async function storeGarmentArt(
   );
 }
 
-export function svgOf(garment: SeedGarment | SeedWishlistItem): string {
+/** What the art draws from: a garment row of the bible (owned, wished for, or the agent's option). */
+type ArtGarment = Pick<SeedGarment, 'id' | 'fields'>;
+
+export function svgOf(garment: ArtGarment): string {
   return garmentSvg(artSubject(garment));
 }
 
-function artSubject(garment: SeedGarment | SeedWishlistItem): ArtSubject {
+function artSubject(garment: ArtGarment): ArtSubject {
   return {
     category: garment.fields.category,
     type: garment.fields.type ?? null,

@@ -1,10 +1,12 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  agentRequest,
+  agentRound,
   bodyMeasurements,
   brandSize,
   capsule,
@@ -13,11 +15,13 @@ import {
   garment,
   garmentWear,
   generatorAvoid,
+  optionGroup,
   outfit,
   outfitCalendar,
   outfitSlot,
   selfie,
   styleProfile,
+  stylingSession,
   trip,
   tripGarmentPacked,
   tripItem,
@@ -104,7 +108,8 @@ describe('seed personas', () => {
       .digest('hex');
 
   // Differ between runs by design: ids, UUIDs, the photo row's id, when
-  // the sync triggers last stamped it.
+  // the sync triggers last stamped it; on the agent's options (#1392) the
+  // token's and need's ids and the instants its writers stamp (now()).
   const VARYING = [
     'id',
     'shareableId',
@@ -112,6 +117,10 @@ describe('seed personas', () => {
     'ownerId',
     'replacesGarmentId',
     'updatedAt',
+    'addedByTokenId',
+    'suggestionGroupId',
+    'suggestedAt',
+    'dismissedAt',
   ] as const;
 
   /**
@@ -190,6 +199,7 @@ describe('seed personas', () => {
       .from(wardrobeShare)
       .where(eq(wardrobeShare.grantorId, id));
     return {
+      agent: await agentSnapshot(id, ids),
       garments: await Promise.all(
         garments.map(async ({ garment: g, fileName, cutout }) => {
           const fields: Partial<typeof g> = { ...g };
@@ -274,6 +284,81 @@ describe('seed personas', () => {
     };
   };
 
+  /**
+   * His agent's work (#1392) by name, without ids or the writers' instants:
+   * each session with its request, rounds, needs (their options by rank)
+   * and proposed outfits.
+   */
+  const agentSnapshot = async (
+    id: number,
+    garments: Map<number, string | null>,
+  ) => {
+    const sessions = await t.db
+      .select()
+      .from(stylingSession)
+      .where(eq(stylingSession.ownerId, id))
+      .orderBy(asc(stylingSession.id));
+    const requests = await t.db
+      .select()
+      .from(agentRequest)
+      .where(eq(agentRequest.ownerId, id))
+      .orderBy(asc(agentRequest.id));
+    const rounds = await t.db
+      .select()
+      .from(agentRound)
+      .where(eq(agentRound.ownerId, id))
+      .orderBy(asc(agentRound.id));
+    const needs = await t.db
+      .select()
+      .from(optionGroup)
+      .where(eq(optionGroup.ownerId, id))
+      .orderBy(asc(optionGroup.id));
+    const options = await t.db
+      .select()
+      .from(garment)
+      .where(and(eq(garment.ownerId, id), isNotNull(garment.suggestedAt)))
+      .orderBy(asc(garment.suggestionGroupId), asc(garment.suggestionRank));
+    const looks = await t.db.query.outfit.findMany({
+      where: and(eq(outfit.ownerId, id), isNotNull(outfit.proposedAt)),
+      orderBy: asc(outfit.id),
+      with: { slots: { orderBy: asc(outfitSlot.position) } },
+    });
+    const body = new Map(requests.map((r) => [r.id, r.body]));
+    return {
+      requests: requests.map((r) => [r.body, r.status, r.answer]),
+      sessions: sessions.map((s) => ({
+        title: s.title,
+        state: s.state,
+        request: s.requestId === null ? null : body.get(s.requestId),
+        rounds: rounds
+          .filter((r) => r.sessionId === s.id)
+          .map((r) => [r.summary, r.questions]),
+        needs: needs
+          .filter((n) => n.sessionId === s.id)
+          .map((n) => ({
+            name: n.name,
+            budget: n.budget,
+            status: n.status,
+            options: options
+              .filter((o) => o.suggestionGroupId === n.id)
+              .map((o) => [
+                o.name,
+                o.suggestionRank,
+                o.size,
+                o.dismissedReason,
+              ]),
+          })),
+        looks: looks
+          .filter((l) => l.sessionId === s.id)
+          .map((l) => ({
+            name: l.name,
+            reaction: l.reaction,
+            pieces: l.slots.map((slot) => garments.get(slot.garmentId!)),
+          })),
+      })),
+    };
+  };
+
   beforeAll(async () => {
     t = await createTestApp();
   });
@@ -286,7 +371,7 @@ describe('seed personas', () => {
     const first = await seedAll();
     expect(first).toMatchObject({ status: 0, stderr: '' });
     expect(first.stdout).toContain(
-      'demo: seeded 83 garments, 3 wishlist items, 86 photos, 26 outfits, 4 capsules,',
+      'demo: seeded 83 garments, 3 wishlist items, 120 photos, 26 outfits, 4 capsules,',
     );
     expect(first.stdout).toContain(
       `Sign in as demo@closet.invalid with ${PASSWORD}`,
@@ -299,8 +384,11 @@ describe('seed personas', () => {
     );
 
     const demo = await snapshot(EMAILS[0]);
+    // His own garments: the agent's options (#1392) are below.
     const withStatus = (status: string) =>
-      demo.garments.filter((g) => g.status === status).map((g) => g.name);
+      demo.garments
+        .filter((g) => g.status === status && g.suggestionRank === null)
+        .map((g) => g.name);
     expect(withStatus('archived')).toHaveLength(3);
     expect(withStatus('closet')).toHaveLength(80);
     // Theo's Next buys (#18): on the wishlist, never worn, in no outfit or
@@ -328,6 +416,53 @@ describe('seed personas', () => {
         o.slots.some(([, name]) => wishlisted.has(name as string)),
       ),
     ).toBe(false);
+    // His agent (#1392): three sessions of the bible's shape through the
+    // MCP tools' writers, his decisions on them, his two requests.
+    expect(demo.agent.requests.map(([, status]) => status)).toEqual([
+      'answered',
+      'open',
+    ]);
+    expect(
+      demo.agent.sessions.map((s) => [
+        s.title,
+        s.state,
+        s.needs.length,
+        s.needs.flatMap((n) => n.options).length,
+        s.looks.length,
+        s.rounds[0][1]?.length ?? 0,
+      ]),
+    ).toEqual([
+      ['Winter office and date nights', 'open', 12, 27, 15, 3],
+      ['Cold-weather runs', 'open', 3, 5, 2, 1],
+      ['Summer linen', 'set_aside', 2, 2, 1, 0],
+    ]);
+    const [winter, , linen] = demo.agent.sessions;
+    expect(winter.request).toMatch(/^Winter is coming/);
+    expect(
+      winter.needs.find((n) => n.name === 'A solid flannel shirt'),
+    ).toEqual({
+      name: 'A solid flannel shirt',
+      budget: '90.00',
+      status: 'resolved',
+      options: [
+        ['Grey brushed flannel shirt', 1, 'Medium', null],
+        ['Navy flannel shirt', 2, 'Medium', 'chose_another'],
+      ],
+    });
+    expect(
+      winter.needs.flatMap((n) => n.options).filter(([, , , why]) => why),
+    ).toEqual([
+      ['Navy flannel shirt', 2, 'Medium', 'chose_another'],
+      ['Common Projects Achilles', 2, '10 (EU 43)', 'too_pricey'],
+    ]);
+    // The outfit still holding the set-aside Achilles waits on him.
+    expect(
+      winter.looks.find((l) => l.pieces.includes('Common Projects Achilles')),
+    ).toMatchObject({ name: 'Achilles and the blazer', reaction: 'proposed' });
+    expect(linen.needs.map((n) => n.status)).toEqual([
+      'dismissed',
+      'dismissed',
+    ]);
     // His Clashes (#9): the gallery never pairs them.
     expect(demo.avoided).toEqual([
       ['Denim jacket', 'Western denim shirt'],

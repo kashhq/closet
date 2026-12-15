@@ -269,6 +269,79 @@ describe('persona bibles', () => {
     expect(loadPersona('fresh').wishlist).toEqual([]);
   });
 
+  it("reads Theo's agent (#1392): production's shape, the copy in the tools' bounds, his decisions", () => {
+    const agent = loadPersona('demo').agent!;
+    expect(agent.agentName).toBe('Claude');
+    const [winter, runs, linen] = agent.sessions;
+    const needsOf = (key: string) =>
+      agent.needs.filter((n) => n.session === key).map((n) => n.key);
+    const optionsOf = (key: string) =>
+      agent.options.filter((o) => needsOf(key).includes(o.need));
+    const looksOf = (key: string) =>
+      agent.looks.filter((l) => l.session === key);
+    expect(winter).toMatchObject({
+      request: 'R1',
+      title: 'Winter office and date nights',
+    });
+    expect(winter.questions).toHaveLength(3);
+    expect(needsOf('S1')).toHaveLength(12);
+    expect(optionsOf('S1')).toHaveLength(27);
+    expect(looksOf('S1')).toHaveLength(15);
+    // Every role of the closet asks for something.
+    expect(new Set(optionsOf('S1').map((o) => o.fields.category))).toEqual(
+      new Set(['tops', 'bottoms', 'footwear', 'outerwear', 'accessories']),
+    );
+    for (const need of needsOf('S1')) {
+      const ranks = agent.options
+        .filter((o) => o.need === need)
+        .map((o) => o.rank);
+      expect(ranks.length).toBeGreaterThanOrEqual(1);
+      expect(ranks.length).toBeLessThanOrEqual(3);
+      expect(ranks).toEqual(ranks.map((_, i) => i + 1));
+    }
+    // A real agent's note: material, fit, price against budget, partners.
+    for (const option of agent.options) {
+      expect(option.note.length).toBeGreaterThanOrEqual(150);
+      expect(option.fields.price).not.toBeNull();
+      expect(option.fields.size).not.toBeNull();
+    }
+    // Every option is styled in its session, in 3 to 7 pieces.
+    for (const session of agent.sessions) {
+      const styled = new Set(looksOf(session.key).flatMap((l) => l.pieces));
+      expect(optionsOf(session.key).filter((o) => !styled.has(o.id))).toEqual(
+        [],
+      );
+    }
+    for (const look of agent.looks) {
+      expect(look.pieces.length).toBeGreaterThanOrEqual(3);
+      expect(look.pieces.length).toBeLessThanOrEqual(7);
+    }
+    expect([runs.title, needsOf('S2').length, looksOf('S2').length]).toEqual([
+      'Cold-weather runs',
+      3,
+      2,
+    ]);
+    expect(linen.title).toBe('Summer linen');
+    expect(agent.requests.map((r) => [r.key, r.answer !== null])).toEqual([
+      ['R1', true],
+      ['R2', false],
+    ]);
+    expect(agent.decisions).toEqual([
+      { kind: 'choose', option: 'P04' },
+      {
+        kind: 'dismiss-pick',
+        option: 'P15',
+        reason: 'too_pricey',
+        note: 'Not at $455. If I spend that much this winter, it goes on the topcoat.',
+      },
+      { kind: 'set-aside', session: 'S3' },
+    ]);
+    // One outfit still holds the set-aside piece.
+    expect(looksOf('S1').some((l) => l.pieces.includes('P15'))).toBe(true);
+    expect(loadPersona('fresh').agent).toBeNull();
+    expect(loadPersona('sparse').agent).toBeNull();
+  });
+
   it('reads Dana: a custom category, four garments without a photo, a share with Theo', () => {
     const sparse = loadPersona('sparse');
     expect(sparse.garments.map((g) => g.fields.category)).toContain('scrubs');
@@ -292,6 +365,10 @@ describe('persona bibles', () => {
   ) =>
     `## Account\n\n| Field | Value |\n|---|---|\n| Email | x@closet.invalid |\n| First name | X |\n| Last name | Y |\n\n### Footwear\n\n${header}\n|---|---|---|---|---|\n${garmentRow}\n`;
 
+  // An Options row: the cells given, its own link and a note of `note` characters.
+  const option = (cells: string, note = 160) =>
+    `${cells} | [Shop](https://shop.test/${cells.slice(2, 5)}) | ${'x'.repeat(note)} |`;
+
   // A week whose Wednesday says `wednesday` in the given column.
   const week = (column: 'Calendar' | 'Workout', wednesday: string) =>
     `${bible('| F01 | Shoes | sneakers | white | — |')}\n## His week\n\n| Day | Draws from | ${column} |\n|---|---|---|\n${[
@@ -309,6 +386,108 @@ describe('persona bibles', () => {
   // A trip over a closet of two, its outfit "Look" holding F01 only.
   const trips = (outfitRow: string, packedRow: string, endsOn = '2026-08-21') =>
     `${bible('| F01 | Shoes | sneakers | white | — |\n| F02 | Boots | boots | brown | — |')}\n## Saved outfits\n\n| # | Name | Occasion | Bands | Garments |\n|---|---|---|---|---|\n| 1 | Look | travel | any | F01 |\n\n## Trips\n\n| Trip | From | To | Destination | Location | Notes |\n|---|---|---|---|---|---|\n| Trip | 2026-08-19 | ${endsOn} | Austin | 30.27, -97.74 | — |\n\n### Trip outfits\n\n| Trip | Day | Occasion | Outfit |\n|---|---|---|---|\n${outfitRow}\n\n### Trip packing\n\n| Trip | Garments packed |\n|---|---|\n${packedRow}\n`;
+
+  // An agent over a closet of two: two sessions with a need each, the
+  // given options and proposed outfits, and his decisions.
+  const agent = ({
+    name = 'Agent',
+    options = option(
+      '| P01 | N01 | 1 | White leather | footwear / sneakers | white',
+    ),
+    looks = '| L01 | S1 | Look | F01, P01 | Fine. |',
+    decisions = '',
+  } = {}) =>
+    `${bible('| F01 | Shoes | sneakers | white | — |\n| F02 | Boots | boots | brown | — |').replace('| Last name | Y |', `| Last name | Y |\n| Agent | ${name} |`)}\n### Styling sessions\n\n| Session | Title | Brief |\n|---|---|---|\n| S1 | Shoes | — |\n| S2 | Boots | — |\n\n### Needs\n\n| Need | Session | Name | Budget | Note |\n|---|---|---|---|---|\n| N01 | S1 | Sneakers | $300 | — |\n| N02 | S2 | Boots | $200 | — |\n\n### Options\n\n| id | Need | Rank | Name in the app | Category / type | Colours | Product | Agent's note |\n|---|---|---|---|---|---|---|---|\n${options}\n\n### Proposed outfits\n\n| Look | Session | Name | Pieces | Note |\n|---|---|---|---|---|\n${looks}\n\n### His decisions\n\n| Decision | On | Reason | Note |\n|---|---|---|---|\n${decisions}\n`;
+
+  it.each([
+    [
+      'agent tables without an agent to name',
+      agent({ name: '—' }),
+      /Account table's Agent must name the agent/,
+    ],
+    [
+      "an option's note over the tool's 240",
+      agent({
+        options: option(
+          '| P01 | N01 | 1 | White leather | footwear / sneakers | white',
+          241,
+        ),
+      }),
+      /P01: .* must be 1..240 characters \(is 241\)/,
+    ],
+    [
+      'an option without a product link',
+      agent({
+        options: `| P01 | N01 | 1 | White leather | footwear / sneakers | white | — | ${'x'.repeat(160)} |`,
+      }),
+      /an option has no product link/,
+    ],
+    [
+      'two options of one product',
+      agent({
+        options: [
+          option('| P01 | N01 | 1 | One | footwear / sneakers | white'),
+          option('| P02 | N01 | 2 | Two | footwear / sneakers | white').replace(
+            'shop.test/P02',
+            'shop.test/P01?utm_source=x',
+          ),
+        ].join('\n'),
+      }),
+      /Options \(links\): .* twice/,
+    ],
+    [
+      'two options of one rank',
+      agent({
+        options: [
+          option('| P01 | N01 | 1 | One | footwear / sneakers | white'),
+          option('| P02 | N01 | 1 | Two | footwear / sneakers | white'),
+        ].join('\n'),
+      }),
+      /need N01 \(ranks\): "1" twice/,
+    ],
+    [
+      'an option the garment form would not store',
+      agent({
+        options: option('| P01 | N01 | 1 | Tee | footwear / t-shirt | white'),
+      }),
+      /drops type/,
+    ],
+    [
+      'a proposed outfit of a garment not in the closet',
+      agent({ looks: '| L01 | S1 | Look | F09, P01 | Fine. |' }),
+      /F09 is neither an option nor a garment in the closet/,
+    ],
+    [
+      "a proposed outfit holding another session's option",
+      agent({ looks: '| L01 | S2 | Look | F02, P01 | Fine. |' }),
+      /P01 is an option of another session/,
+    ],
+    [
+      'a proposed outfit of one piece',
+      agent({ looks: '| L01 | S1 | Look | P01 | Fine. |' }),
+      /2..20 pieces/,
+    ],
+    [
+      'a reason the app does not have',
+      agent({ decisions: '| dismiss-pick | P01 | ugly | — |' }),
+      /reason "ugly" is not one of too_pricey/,
+    ],
+    [
+      'two decisions on one need',
+      agent({
+        options: [
+          option('| P01 | N01 | 1 | One | footwear / sneakers | white'),
+          option('| P02 | N01 | 2 | Two | footwear / sneakers | white'),
+        ].join('\n'),
+        decisions:
+          '| choose | P01 | — | — |\n| dismiss-pick | P02 | colour | — |',
+      }),
+      /His decisions: "N01" twice/,
+    ],
+  ])('refuses %s', (_, markdown, message) => {
+    expect(() => parsePersona('fresh', markdown)).toThrow(BibleError);
+    expect(() => parsePersona('fresh', markdown)).toThrow(message);
+  });
 
   it.each([
     [
