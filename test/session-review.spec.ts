@@ -303,17 +303,51 @@ test.describe('answering the agent’s questions', () => {
     await question(2).getByRole('button', { name: 'Send' }).click();
     await expect(question(2).getByText('Waiting to sync')).toBeVisible();
     await expect(question(3).getByText('Waiting to sync')).toBeHidden();
-    await expect(question(2).getByLabel('Your answer')).toHaveValue('');
+    // #1420: the queued answer takes the field's place, so no second one
+    // can be queued for the question, on a copy that never saw the tap too.
+    const queued = question(2).locator('[data-answer-queued]');
+    await expect(queued).toHaveText('Answered');
+    await expect(question(2).getByLabel('Your answer')).toHaveCount(0);
+    await expect(question(2).getByRole('button', { name: 'Send' })).toHaveCount(
+      0,
+    );
+    await expect(question(3).getByLabel('Your answer')).toBeVisible();
+    await page.reload();
+    await expect(queued).toHaveText('Answered');
+    await expect(question(2).getByText('Waiting to sync')).toBeVisible();
+    await expect(question(2).getByLabel('Your answer')).toHaveCount(0);
 
     await setWritesReachable(page, true);
     await expect(page.locator('#toast-host')).toContainText('1 change saved');
+    // Saved, the region keeps "Answered" until the server's page shows the
+    // answer (freshness.js swaps or offers it): the field never comes back.
+    await expect(question(2).getByText('Waiting to sync')).toBeHidden();
+    await expect(question(2).getByLabel('Your answer')).toHaveCount(0);
     await page.reload();
+    // Replayed once: one answer under the question.
+    await expect(question(2).locator('[data-answer]')).toHaveCount(1);
     await expect(
       question(2).locator('[data-answer-status="open"]'),
     ).toContainText('No heels, please');
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
+
+    // A replay refused for good puts the field back with what was typed.
+    await setWritesReachable(page, false);
+    await question(3).getByLabel('Your answer').fill('Flats only');
+    await question(3).getByRole('button', { name: 'Send' }).click();
+    await expect(question(3).locator('[data-answer-queued]')).toBeFocused();
+    await page.route('**/requests', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ status: 404 })
+        : route.fallback(),
+    );
+    await setWritesReachable(page, true);
+    await expect(question(3).getByLabel('Your answer')).toHaveValue(
+      'Flats only',
+    );
+    await expect(question(3).locator('[data-answer-queued]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 });

@@ -1189,6 +1189,7 @@
       "ANSWER_LABEL": "Your answer",
       "ANSWER_SEND": "Send",
       "ANSWER_SENT": "Sent, waiting for your agent",
+      "ANSWER_QUEUED": "Answered",
       "ANSWER_REPLIED": "Your agent replied",
       "ANSWER_VIEW": "View request"
     },
