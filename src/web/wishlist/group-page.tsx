@@ -127,7 +127,7 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
       }
       asideLabel={t('agent.review.LIST_LABEL', { title: need.sessionTitle })}
       body={{ gap: 5 }}
-      overlays={<DecisionToastView toast={model.toast} />}
+      overlays={<DecisionToastView toast={model.toast} returnTo={self} />}
     >
       <header class="flex flex-col gap-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -193,6 +193,7 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           <NotForMe
             action={needUrl(need.id, undefined, '/dismiss')}
             label={t('agent.NOT_THIS_NEED')}
+            subject={need.name}
           />
         </footer>
       )}
@@ -397,7 +398,10 @@ function OptionActions(props: {
           {t('agent.DETAILS')}
         </a>
         {model.isOwner && !chosen && (
-          <NotForMe action={garmentUrl(pick.id, undefined, '/dismiss')} />
+          <NotForMe
+            action={garmentUrl(pick.id, undefined, '/dismiss')}
+            subject={pickName(pick)}
+          />
         )}
         {model.isOwner && chosen && (
           <UndoForm

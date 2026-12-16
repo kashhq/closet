@@ -346,7 +346,10 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             justAddedCopy: request.query.copyAdded === '1',
             suggestion: context.suggestion,
             agent: context.agent,
-            decided: decisionToastOf(request.query.decided),
+            decided: decisionToastOf(
+              request.query.decided,
+              request.query.subject,
+            ),
           }}
         />,
       );

@@ -48,6 +48,19 @@ async function signInAsDemo(page: Page): Promise<void> {
   ]);
 }
 
+/**
+ * Every option card's box on a need's page (`[data-option]`), in the
+ * page's coordinates (a tap may scroll the page, never move a card).
+ */
+async function cardBoxes(page: Page): Promise<number[][]> {
+  return page.locator('[data-option]').evaluateAll((cards) =>
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      return [box.x, box.y + window.scrollY, box.width, box.height];
+    }),
+  );
+}
+
 /** The seeded session's page, reached from the inbox as the owner would. */
 async function openSession(page: Page): Promise<string> {
   await page.goto('/wardrobe/wishlist');
@@ -130,6 +143,19 @@ test('a desktop reviews it with the session’s list beside each need', async ({
   expect(outfits!.x).toBeGreaterThan(needs!.x + needs!.width);
   expect(outfits!.y).toBeLessThan(needs!.y + needs!.height);
   expect(outfits!.x + outfits!.width - needs!.x).toBeGreaterThan(1000);
+  // Not for me opens a sheet (#1394): the option cards share aligned rows,
+  // so nothing of theirs may move while it is open.
+  await page.locator('main [data-standing="to-decide"] a').first().click();
+  await expect(page).toHaveURL(/\/wardrobe\/wishlist\/needs\/\d+/);
+  const options = page.locator('[data-option]');
+  await expect(options.first()).toBeVisible();
+  const before = await cardBoxes(page);
+  await options.first().getByRole('button', { name: 'Not for me' }).click();
+  await expect(options.first().getByRole('dialog')).toBeInViewport();
+  expect(await cardBoxes(page)).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(options.first().getByRole('dialog')).toBeHidden();
+  await page.goto(sessionPath);
   await walk(page, sessionPath, true);
   expect(errors).toEqual([]);
 });
@@ -171,6 +197,75 @@ test('a phone loves an outfit and chooses its pieces from the session page', asy
   await expect(page.locator('[data-review-progress]')).not.toContainText(
     '1 of 12 needs decided',
   );
+  expect(errors).toEqual([]);
+});
+
+/**
+ * Not for me and the toast's Undo (#1394, plan section 7): the reasons
+ * first, a radio choice that sends nothing by itself, the note optional,
+ * one Send; the toast's Undo, an htmx post from the status region, brings
+ * the option back. A need set aside leads on to the next need.
+ */
+test('a phone declines options with and without a note, undoes from the toast, and sets a need aside', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = pageErrors(page);
+  seedDemo();
+  await signInAsDemo(page);
+  await openSession(page);
+  await page.locator('main [data-standing="to-decide"] a').first().click();
+  await expect(page).toHaveURL(/\/wardrobe\/wishlist\/needs\/\d+/);
+  const needPath = new URL(page.url()).pathname;
+  const toast = page.locator('#toast-host');
+
+  // With a note: a reason tapped sends nothing until Send.
+  const first = page.locator('[data-option]').first();
+  const optionId = await first.getAttribute('data-option');
+  const before = await cardBoxes(page);
+  await first.getByRole('button', { name: 'Not for me' }).click();
+  // A sheet (#1394): the cards keep their boxes, the sheet is on screen.
+  await expect(first.getByRole('dialog')).toBeInViewport();
+  expect(await cardBoxes(page)).toEqual(before);
+  await first.getByRole('radio', { name: 'The colour' }).check();
+  await expect(page).toHaveURL(needPath);
+  await first
+    .getByLabel('A note for your agent (optional)')
+    .fill('Too close to my navy one');
+  await first.getByRole('button', { name: 'Send' }).click();
+  await expect(toast).toContainText('Option set aside');
+  await expect(page.locator(`[data-option="${optionId}"]`)).toHaveCount(0);
+
+  // Undo from the toast: the option is back, on the same page.
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect(toast).toContainText('Back on your list');
+  await expect(page.locator(`[data-option="${optionId}"]`)).toHaveCount(1);
+  await expect(page).toHaveURL(needPath);
+
+  // Without a note: a reason and Send.
+  const again = page.locator(`[data-option="${optionId}"]`);
+  await again.getByRole('button', { name: 'Not for me' }).click();
+  await again.getByRole('radio', { name: 'Too pricey' }).check();
+  await again.getByRole('button', { name: 'Send' }).click();
+  await expect(toast).toContainText('Option set aside');
+  await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+
+  // The whole need set aside: on to the next need, with its Undo.
+  const footer = page
+    .locator('footer')
+    .filter({ hasText: 'Not this need right now' });
+  await footer.getByRole('button', { name: 'Not this need right now' }).click();
+  await footer.getByRole('radio', { name: 'Not now' }).check();
+  await footer.getByRole('button', { name: 'Send' }).click();
+  await expect(toast).toContainText('Need set aside');
+  await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await expect(page).toHaveURL(/\/wardrobe\/wishlist\/needs\/\d+/);
+  await expect(page).not.toHaveURL(needPath);
+  await expect(page.locator('[data-option]').first()).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
   expect(errors).toEqual([]);
 });
 

@@ -44,7 +44,11 @@ import {
 import type { SuggestionContext } from '../wishlist/inbox';
 import type { AgentLabel } from '../write-origin';
 import type { GarmentRef } from '../wishlist/queries';
-import type { DecisionToastState } from '../wishlist/suggestion-parts';
+import {
+  DecisionToastMessage,
+  type DecisionToastState,
+  SUBJECT_FLAG,
+} from '../wishlist/suggestion-parts';
 import { SuggestionSection } from '../wishlist/suggestion-section';
 import type { BrandSize } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
@@ -138,6 +142,7 @@ const GARMENT_PAGE_FLAGS = [
   'repairSaved',
   'copyAdded',
   'decided',
+  SUBJECT_FLAG,
 ] as const;
 
 /**
@@ -364,12 +369,10 @@ function Toasts({ model }: { model: GarmentPageModel }) {
       {model.justAddedCopy && (
         <SavedToast id="copy-added-toast" text={t('lookalikes.COPY_ADDED')} />
       )}
-      {model.decided && (
-        <SavedToast
-          id="decision-toast"
-          text={t(`agent.toast.${model.decided.toast}`)}
-        />
-      )}
+      <DecisionToastMessage
+        toast={model.decided}
+        returnTo={garmentUrl(model.garment.id, model.viewOwner)}
+      />
       <StripFlags names={GARMENT_PAGE_FLAGS} />
     </>
   );

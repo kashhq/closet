@@ -8,7 +8,13 @@ import type { WebOptions } from '../plugin';
 import { announce } from '../announce';
 import { t } from '../i18n';
 import { navigateTo, renderFragment, renderPage } from '../render';
-import { GarmentParams, lenientRowId, OwnerQuery, RowId } from '../schemas';
+import {
+  GarmentParams,
+  lenientRowId,
+  OwnerQuery,
+  RowId,
+  ToastFlag,
+} from '../schemas';
 import { safeReturnTo } from '../security/return-to';
 import {
   actorOf,
@@ -33,7 +39,8 @@ import {
   DECISION_FLAG,
   type DecisionToast,
   decisionToastOf,
-  SESSION_FLAG,
+  SUBJECT_FLAG,
+  undoKindOf,
 } from './suggestion-parts';
 import {
   makeDecision,
@@ -47,20 +54,11 @@ import {
   requireSession,
 } from './session-actions';
 
-/** `?decided=`: a decision's toast (decisionToastOf); long enough for SESSION_TOASTS'. */
-const DecidedFlag = Type.Optional(Type.String({ maxLength: 32 }));
-
-/**
- * `?session=`: the session a Set aside or Done took (its toast's Undo):
- * URL state read by lenientRowId, so anything else is no Undo, never a 400.
- */
-const SessionFlag = Type.Optional(Type.String({ maxLength: 12 }));
-
 /** A page a decision lands on: its toast's flags. */
 const LandingQuery = Type.Object({
   ...OwnerQuery.properties,
-  [DECISION_FLAG]: DecidedFlag,
-  [SESSION_FLAG]: SessionFlag,
+  [DECISION_FLAG]: ToastFlag,
+  [SUBJECT_FLAG]: ToastFlag,
 });
 
 /** The past sessions' `?before=`: a cursor, lenient (lenientRowId), as the requests list's. */
@@ -87,8 +85,8 @@ const NeedQuery = Type.Object({
   // The option centred first (a thumb tapped in the inbox): URL state, so
   // an id that is none of the options centres the first.
   option: Type.Optional(Type.Union([Type.Literal(''), RowId])),
-  [DECISION_FLAG]: DecidedFlag,
-  [SESSION_FLAG]: SessionFlag,
+  [DECISION_FLAG]: ToastFlag,
+  [SUBJECT_FLAG]: ToastFlag,
 });
 
 /** Where a decision comes back to: the page it was made on (checked by safeReturnTo). */
@@ -108,6 +106,26 @@ const DismissBody = Type.Object({
   ),
   note: Type.Optional(Type.String({ maxLength: NOTE_MAX })),
 });
+
+/**
+ * The id a decision's toast Undoes (`?subject=`, undoKindOf): the pick it
+ * named, or the need it settled (`groupId`, decide's: a choice's too); null
+ * for a toast without an Undo, or a lone suggestion's choice (no need).
+ */
+function undoSubject(
+  toast: DecisionToast,
+  decision: OwnerDecision,
+  groupId: number | null,
+): number | null {
+  switch (undoKindOf(toast)) {
+    case 'need':
+      return groupId;
+    case 'pick':
+      return 'garmentId' in decision ? decision.garmentId : null;
+    default:
+      return null;
+  }
+}
 
 /** A typed note, trimmed; null when blank. */
 function noteOf(note: string | undefined): string | null {
@@ -137,9 +155,9 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
 
   const authorize = wardrobeGuard(db, 'wardrobe');
 
-  /** A landing page's toast, from its `?decided=` and `?session=`. */
-  const toastOf = (query: { decided?: string; session?: string }) =>
-    decisionToastOf(query[DECISION_FLAG], lenientRowId(query[SESSION_FLAG]));
+  /** A landing page's toast, from its `?decided=` and `?subject=`. */
+  const toastOf = (query: { decided?: string; subject?: string }) =>
+    decisionToastOf(query[DECISION_FLAG], query[SUBJECT_FLAG]);
 
   app.get(
     WISHLIST_PATH,
@@ -276,7 +294,11 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
    * (This one, Not for me, Not this need; #1393, plan section 4.2), to its
    * session's next need still waiting (the session's page once none is),
    * else to `fallback`. The need page sends no `returnTo` for these, so a
-   * review walks the session one need after another.
+   * review walks the session one need after another. The 303 names what
+   * the decision took (`?subject=`, undoKindOf: the pick, or its need) for
+   * the toast's Undo. That Undo is an htmx post (public/js/toast.js),
+   * answered with the page's own navigation and the toast said through the
+   * status region, as a session's moves are.
    */
   async function decided(
     request: WardrobeRequest,
@@ -294,7 +316,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       leadOn?: boolean;
     },
   ): Promise<FastifyReply> {
-    const { next } = await makeDecision(
+    const { next, groupId } = await makeDecision(
       { db, logger },
       actorOf(request),
       request.query.ownerId,
@@ -306,9 +328,16 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       (next.needId === null
         ? sessionUrl(next.sessionId, undefined)
         : needUrl(next.needId, undefined));
+    const back = safeReturnTo(returnTo, lead ?? fallback);
+    if (request.headers['hx-request']) {
+      announce(reply, t(`agent.toast.${toast}`));
+      return navigateTo(reply, back);
+    }
+    const subject = undoSubject(toast, decision, groupId);
     return reply.redirect(
-      withParams(safeReturnTo(returnTo, lead ?? fallback), {
+      withParams(back, {
         [DECISION_FLAG]: toast,
+        ...(subject === null ? {} : { [SUBJECT_FLAG]: subject }),
       }),
       303,
     );
@@ -403,7 +432,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         {
           returnTo: request.body.returnTo,
           fallback: needUrl(request.params.id, undefined),
-          toast: 'dismiss',
+          toast: 'dismiss-need',
           leadOn: true,
         },
       ),
@@ -434,7 +463,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
 
   // A styling session's Set aside, Done and Undo (#1359, plan section 6.3):
   // the owner's alone, one transitionSession each, answering 303 to the
-  // page it was made on with `?decided=` and `session=` for the toast. One
+  // page it was made on with `?decided=` and `subject=` for the toast. One
   // tap, no confirm: the toast's Undo is the safety. That Undo is an htmx
   // post (public/js/toast.js), answered with the page's own navigation
   // and the toast said through the status region.
@@ -463,7 +492,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           return navigateTo(reply, back);
         }
         return reply.redirect(
-          withParams(back, { [DECISION_FLAG]: toast, [SESSION_FLAG]: id }),
+          withParams(back, { [DECISION_FLAG]: toast, [SUBJECT_FLAG]: id }),
           303,
         );
       },

@@ -2056,12 +2056,17 @@ Consequence: a custom `ICON_NAME` ships five siblings (README); the desktop wind
 Why: the review queue's 303 needs the session's next waiting need after a decision, and statements are pinned (a decision is 6); `index`'s 15rem nav and 40rem body cannot hold a row of thumbs beside three options compared side by side.
 Decision: `decide(..., { leadOn })` reads the subject group's session's needs (`subjectsReadSql`'s `queue`) in its one read under the owner lock and answers `next` (`nextWaitingNeed`: the need itself while it still waits, then later ones, then earlier, else the session page); only a page post without `returnTo` asks. A `review` layout (22rem list, the rest the detail, hidden below lg) joins `page-shell.tsx`. The session page drops its paging and its unlocks.
 Consequence: no pin moved; the API twins answer as before; a still-looking need is skipped (nothing to choose) and a need set aside with its session counts as undecided.
-
 ## 2026-12-15 — Waiting means the owner can act; stale proposals go by a one-off command (#1395)
 
 Why: `agentOutfitWaiting` looked at no piece, so outfits holding a set-aside or withdrawn piece counted as "to look at", blocked Done and kept Today's card; production's "Earlier suggestions" held 22 such outfits, their pieces withdrawn before #1387's cascade.
 Decision: a pending outfit holding a piece gone (`offeredToStyle`'s rule) "needs a replacement", the agent's, out of every count; `agentOutfitPending` keeps the old set for a session's Set aside. Outfits are reviewed on their session's page; the Outfits tab keeps a line per session and `?session=` 302s there. Love and choose its pieces is one owner transaction over the reaction writer and `decideMany` (five statements). The 22 go by `maintenance:delete-stale-proposals` (dry run by default), not a migration: a migration cannot show the owner the rows first, and the rule is per owner and reusable on any install; the rule takes only outfits whose every piece to buy the agent withdrew (what the cascade would have taken), never one the owner set a piece of aside; a plain delete (`staleProposal` asks `outfitIsHeld`), the trigger writing each tombstone.
 Consequence: `GET /api/v1/outfits?proposed=true` and `list_sessions`' `outfitsWaiting` leave those outfits out; a session's Done leaves them proposed on its page, the owner's Not for me their only way out (no agent tool writes into a past session), and the tab lists open sessions only.
+
+## 2026-12-15 — One `?subject=` flag carries every decision toast's Undo (#1394)
+
+Why: Not for me's toast had no Undo (`?decided=dismiss` named no pick), so the owner hunted for it in the collapsed set-aside list; only a session's moves carried one, through their own `?session=`.
+Decision: every decision's 303 carries what it took as `?subject=<id>`, and the toast says what that id is (`UNDO_OF`: This one's need, the option, the need, the outfit, the session); the toasts that differed only in their subject got their own words ("Need set aside", "Outfit set aside"). The Undo posts the existing `/undo` routes through htmx, which every decision route now answers with `navigateTo` and `announce`. Not for me's reasons became one required radio choice with one Send.
+Consequence: `?session=` is gone from the toasts (no client caches it); a new undoable decision adds a toast, an `UNDO_OF` row and an htmx answer on its `/undo`.
 
 ## 2026-12-15 — A missing ICON_NAME file stops the boot; maskable art sits in the safe circle (#1413, #1414)
 

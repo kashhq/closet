@@ -332,7 +332,7 @@ describe('styling sessions: the owner’s moves', () => {
     const undo = await move(agent, work, 'undo');
     expect(undo.statusCode).toBe(303);
     expect(undo.headers.location).toBe(
-      `/wardrobe/wishlist?decided=session-undo&session=${work}`,
+      `/wardrobe/wishlist?decided=session-undo&subject=${work}`,
     );
     expect(await sessionRow(work)).toEqual({ state: 'open', decidedAt: null });
     expect(
@@ -402,7 +402,7 @@ describe('styling sessions: the owner’s moves', () => {
     expect((await move(agent, work, 'set-aside')).statusCode).toBe(409);
     const done = await move(agent, work, 'done');
     expect(done.headers.location).toBe(
-      `/wardrobe/wishlist?decided=session-done&session=${work}`,
+      `/wardrobe/wishlist?decided=session-done&subject=${work}`,
     );
     expect((await sessionRow(work)).state).toBe('done');
     // Done writes nothing but the session: the choice stays to buy.

@@ -5,7 +5,10 @@ import {
   OWNER_DISMISS_REASONS,
   type OwnerDismissReason,
 } from '../../wardrobe/suggestions';
-import { PostForm } from '../form';
+import { OfflineNote, PostForm } from '../form';
+import { needsNetwork } from '../page-contract';
+import { FormField } from '../form-field';
+import { Sheet, SheetCancel, sheetOpener } from '../layout/sheet';
 import { imageUrl, type SignablePhotoRef } from '../files/image-url';
 import { unlocksText } from '../gallery/goes-with';
 import { t, type Translated } from '../i18n';
@@ -16,7 +19,9 @@ import {
 } from '../write-origin';
 import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
 import { priceLabel } from '../wardrobe/garment';
-import { sessionUrl } from '../wardrobe/urls';
+import { garmentUrl, needUrl, sessionUrl } from '../wardrobe/urls';
+import { outfitUrl } from '../outfits/urls';
+import { lenientRowId } from '../schemas';
 
 /**
  * What the agent inbox (inbox-page.tsx), a need's decision screen
@@ -30,8 +35,12 @@ import { sessionUrl } from '../wardrobe/urls';
 /** The flag a decision's 303 carries back, read once for its toast (StripFlags). */
 export const DECISION_FLAG = 'decided';
 
-/** `?session=`: the styling session a session move's toast names (its Undo's target, #1359). */
-export const SESSION_FLAG = 'session';
+/**
+ * `?subject=`: the id of what the decision took (a pick, a need, an outfit,
+ * a session), its toast's Undo target (#1394). Which of the four the toast
+ * says (UNDO_OF), so one flag serves every landing page.
+ */
+export const SUBJECT_FLAG = 'subject';
 
 const DECISION_TOASTS = [
   'choose',
@@ -40,6 +49,8 @@ const DECISION_TOASTS = [
   'change',
   'save',
   'dismiss',
+  'dismiss-need',
+  'dismiss-outfit',
   'undo',
   'returned',
   'boughtFor',
@@ -49,33 +60,67 @@ const DECISION_TOASTS = [
 ] as const;
 export type DecisionToast = (typeof DECISION_TOASTS)[number];
 
-/** A session move's toast whose Undo is the session's (plan section 6.3). */
-const SESSION_UNDOABLE: readonly DecisionToast[] = [
-  'session-set-aside',
-  'session-done',
-];
+/** What a decision's Undo posts to: each has an `/undo` route. */
+export type UndoKind = 'pick' | 'need' | 'outfit' | 'session';
 
 /**
- * The toast a page's `?decided=` and `?session=` ask for (URL state, so
- * anything else is no toast, never a 400): with the session's Undo after a
- * session's Set aside or Done (one tap, no confirm: the Undo is the
- * safety), its target the page it lands on, for the owner alone.
+ * The decisions whose toast carries their Undo (plan sections 6.3 and 7,
+ * "every decision's toast carries its Undo"), and what it undoes: This one
+ * is its need's (undo-group restores the options it set aside), Not for
+ * me on an option the pick's, Not this need the need's, an outfit's Not
+ * for me the outfit's (reconsider), a session's Set aside and Done the
+ * session's. Used by the routes, to say which id `?subject=` carries.
+ */
+const UNDO_OF: Partial<Record<DecisionToast, UndoKind>> = {
+  choose: 'need',
+  dismiss: 'pick',
+  'dismiss-need': 'need',
+  'dismiss-outfit': 'outfit',
+  'session-set-aside': 'session',
+  'session-done': 'session',
+};
+
+export function undoKindOf(toast: DecisionToast): UndoKind | undefined {
+  return UNDO_OF[toast];
+}
+
+/** The `/undo` route of what a decision took. */
+function undoAction({ kind, id }: { kind: UndoKind; id: number }): string {
+  switch (kind) {
+    case 'pick':
+      return garmentUrl(id, undefined, '/undo');
+    case 'need':
+      return needUrl(id, undefined, '/undo');
+    case 'outfit':
+      return `${outfitUrl(id)}/undo`;
+    case 'session':
+      return sessionUrl(id, undefined, '/undo');
+  }
+}
+
+/**
+ * The toast a page's `?decided=` and `?subject=` ask for (URL state, so
+ * anything else is no toast, and a malformed subject no Undo, never a
+ * 400), with its Undo when the decision has one (UNDO_OF): one tap, no
+ * confirm, the Undo is the safety. The owner alone decides, so only the
+ * owner lands here with one.
  */
 export interface DecisionToastState {
   toast: DecisionToast;
-  /** The session a Set aside or Done took: its Undo's target. */
-  sessionUndo: number | undefined;
+  undo: { kind: UndoKind; id: number } | undefined;
 }
 
 export function decisionToastOf(
   flag: string | undefined,
-  session?: number,
+  subject?: string,
 ): DecisionToastState | undefined {
   const toast = DECISION_TOASTS.find((known) => known === flag);
   if (!toast) return undefined;
+  const kind = UNDO_OF[toast];
+  const id = lenientRowId(subject);
   return {
     toast,
-    sessionUndo: SESSION_UNDOABLE.includes(toast) ? session : undefined,
+    undo: kind === undefined || id === undefined ? undefined : { kind, id },
   };
 }
 
@@ -121,53 +166,103 @@ export function ChooseForm(props: { action: string; returnTo?: string }) {
 }
 
 /**
- * "Not for me" (or "Not this need right now"), opened in place, never in a
- * sheet: an optional note, then a reason chip for each of the owner's
- * reasons, each a submit button of the one form, so a reason is one tap.
- * The note is a textarea so Enter never submits a reason by itself.
+ * "Not for me" (or "Not this need right now"): a button opening the
+ * decision in the app's `form` Sheet (a bottom sheet on a phone, the right
+ * panel from lg, as Ask your agent), never in place: an option card's
+ * rows are aligned with its neighbours' (a subgrid), so a form opened
+ * inside one would open the same height of blank space in each of them
+ * (#1394). The sheet: the reasons first, as one required choice (radio
+ * chips), the note under them, optional, then one Send (plan section 7).
+ * Two taps, so a stray tap on a reason sends nothing; the route still 400s
+ * a post without one. The note is a textarea so Enter never sends. The
+ * dialog sits in the card but shows in the top layer, so the carousel
+ * keeps it. Its id comes from `action`, one form per action on a page.
  */
 export function NotForMe(props: {
   action: string;
   returnTo?: string;
+  /** The opener's and the sheet's words: "Not for me" unless said. */
   label?: string;
+  /** The opener reads "× Not for me" (an outfit's: a way out, not a verdict). */
+  crossed?: boolean;
+  /** What is turned down (the option's, need's or outfit's name), under the sheet's title. */
+  subject?: string;
   /** The reasons offered: the owner's for a pick or a need; OUTFIT_DISMISS_REASONS for an outfit. */
   reasons?: readonly OwnerDismissReason[];
 }) {
+  const id = `not-for-me${props.action.replace(/[^a-z0-9]+/gi, '-')}`;
+  const titleId = `${id}-title`;
+  const noteId = `${id}-note`;
+  const subjectId = `${id}-subject`;
+  const title = props.label ?? t('agent.NOT_FOR_ME');
   return (
-    <details class="group/not-for-me" data-not-for-me="">
-      <summary class="btn btn-ghost btn-sm">
-        {props.label ?? t('agent.NOT_FOR_ME')}
-      </summary>
-      <PostForm
-        action={props.action}
-        class="flex flex-col gap-2 pt-2"
-        offlineNote={t('agent.DECIDE_OFFLINE')}
+    <div data-not-for-me="">
+      {/* Disabled offline with its reason beside it (R7a's rule), like
+          This one: no sheet is filled in only to find Send disabled. */}
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        {...sheetOpener(id)}
+        {...needsNetwork()}
       >
-        <ReturnTo path={props.returnTo} />
-        <label class="flex flex-col gap-1 text-xs text-muted">
-          {t('agent.NOTE_LABEL')}
-          <textarea
-            name="note"
-            rows={2}
-            maxlength={500}
-            class="textarea textarea-sm w-full"
-          ></textarea>
-        </label>
-        <p class="text-xs text-muted">{t('agent.NOT_FOR_ME_HINT')}</p>
-        <div class="flex flex-wrap gap-1">
-          {(props.reasons ?? OWNER_DISMISS_REASONS).map((reason) => (
-            <button
-              type="submit"
-              name="reason"
-              value={reason}
-              class="btn btn-outline btn-sm"
-            >
-              {reasonText(reason)}
+        {props.crossed ? `× ${title}` : title}
+      </button>
+      <OfflineNote text={t('agent.DECIDE_OFFLINE')} />
+      <Sheet
+        id={id}
+        kind="form"
+        labelledBy={titleId}
+        describedBy={props.subject ? subjectId : undefined}
+        gap={4}
+        dismiss="close"
+      >
+        <header class="flex flex-col gap-1">
+          <h2 id={titleId} class="font-semibold text-lg">
+            {title}
+          </h2>
+          {props.subject && (
+            <p id={subjectId} class="text-sm text-muted break-words">
+              {props.subject}
+            </p>
+          )}
+        </header>
+        <PostForm action={props.action} class="flex flex-col gap-4">
+          <ReturnTo path={props.returnTo} />
+          <fieldset class="flex flex-col gap-1">
+            <legend class="text-sm text-muted pb-1">
+              {t('agent.NOT_FOR_ME_REASON')}
+            </legend>
+            <div class="chip-row">
+              {(props.reasons ?? OWNER_DISMISS_REASONS).map((reason) => (
+                <input
+                  type="radio"
+                  name="reason"
+                  value={reason}
+                  required
+                  class="btn btn-sm rounded-full"
+                  aria-label={reasonText(reason)}
+                />
+              ))}
+            </div>
+          </fieldset>
+          <FormField id={noteId} label={t('agent.NOTE_LABEL')}>
+            <textarea
+              id={noteId}
+              name="note"
+              rows={2}
+              maxlength={500}
+              class="textarea textarea-bordered w-full"
+            ></textarea>
+          </FormField>
+          <div class="modal-action mt-0">
+            <SheetCancel />
+            <button type="submit" class="btn btn-primary">
+              {t('agent.NOT_FOR_ME_SEND')}
             </button>
-          ))}
-        </div>
-      </PostForm>
-    </details>
+          </div>
+        </PostForm>
+      </Sheet>
+    </div>
   );
 }
 
@@ -314,37 +409,45 @@ export function FromAgent({ agent }: { agent: AgentLabel | null }) {
 }
 
 /**
- * The toast a decision's 303 asks for, and the script that drops its flags.
- * A session's Set aside or Done carries the session's Undo (`returnTo`: the
- * page it lands on, without the flags), posted through htmx: the undo
- * route answers it with its own navigation and toast.
+ * The toast a decision's 303 asks for, with its Undo (UNDO_OF) posted
+ * through htmx (public/js/toast.js): the undo route answers it with its own
+ * navigation and toast. `returnTo`: the page it lands on, without the
+ * flags, where the Undo comes back to. The garment page says it among its
+ * own toasts, so it strips the flags with its own list.
  */
-export function DecisionToastView({
+export function DecisionToastMessage({
   toast,
   returnTo,
 }: {
   toast: DecisionToastState | undefined;
-  returnTo?: string;
+  returnTo: string;
 }) {
-  const undo = toast?.sessionUndo;
+  if (!toast) return null;
+  const { undo } = toast;
+  return (
+    <SavedToast
+      id="decision-toast"
+      text={t(`agent.toast.${toast.toast}`)}
+      undo={
+        undo && {
+          label: t('agent.UNDO'),
+          action: undoAction(undo),
+          fields: { returnTo },
+        }
+      }
+    />
+  );
+}
+
+/** A landing page's decision toast, and the script that drops its flags. */
+export function DecisionToastView(props: {
+  toast: DecisionToastState | undefined;
+  returnTo: string;
+}) {
   return (
     <>
-      {toast && (
-        <SavedToast
-          id="decision-toast"
-          text={t(`agent.toast.${toast.toast}`)}
-          undo={
-            undo === undefined
-              ? undefined
-              : {
-                  label: t('agent.UNDO'),
-                  action: sessionUrl(undo, undefined, '/undo'),
-                  fields: returnTo === undefined ? {} : { returnTo },
-                }
-          }
-        />
-      )}
-      <StripFlags names={[DECISION_FLAG, SESSION_FLAG]} />
+      <DecisionToastMessage {...props} />
+      <StripFlags names={[DECISION_FLAG, SUBJECT_FLAG]} />
     </>
   );
 }

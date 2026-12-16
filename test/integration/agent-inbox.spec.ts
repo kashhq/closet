@@ -24,6 +24,7 @@ import {
 } from './harness';
 import { createAccessToken } from './mcp';
 import { openSession } from './styling-session';
+import { undoFromToast } from './toast-undo';
 
 /**
  * The agent phase 1B (#333; docs/plans/2026-10-05-muse-suggestions.md, section
@@ -469,7 +470,7 @@ describe('the agent inbox', () => {
       const back = `/wardrobe/wishlist/needs/${id}?option=${brown}`;
       const res = await post(`/wardrobe/${brown}/choose`, { returnTo: back });
       expect(res.statusCode).toBe(303);
-      expect(res.headers.location).toBe(`${back}&decided=choose`);
+      expect(res.headers.location).toBe(`${back}&decided=choose&subject=${id}`);
       const resolved = await groupRow(id);
       expect(resolved.status).toBe('resolved');
       expect(resolved.resolvedGarmentId).toBe(brown);
@@ -492,6 +493,61 @@ describe('the agent inbox', () => {
       expect((await garmentRow(t, black))?.dismissedAt).toBeNull();
     });
 
+    it('carries the Undo in every decision’s toast, which restores what it took (#1394)', async () => {
+      // This one: its toast's Undo is the need's, and brings back the
+      // option the choice set aside.
+      const id = await need('A scarf for the toast');
+      const wool = await pick('Wool scarf', id, { category: 'accessories' });
+      const silk = await pick('Silk scarf', id, { category: 'accessories' });
+      const page = `/wardrobe/wishlist/needs/${id}`;
+      const chose = await post(`/wardrobe/${wool}/choose`, { returnTo: page });
+      const choice = await undoFromToast(t, chose.headers.location!);
+      expect(choice.action).toBe(`/wardrobe/wishlist/needs/${id}/undo`);
+      expect(choice.returnTo).toBe(page);
+      expect(choice.path).toBe(page);
+      expect(choice.said).toContain('Back on your list');
+      expect((await groupRow(id)).status).toBe('open');
+      expect((await garmentRow(t, silk))?.dismissedAt).toBeNull();
+
+      // Not for me on an option: the pick's Undo.
+      const aside = await post(`/wardrobe/${silk}/dismiss`, {
+        reason: 'colour',
+        returnTo: page,
+      });
+      const option = await undoFromToast(t, aside.headers.location!);
+      expect(option.action).toBe(`/wardrobe/${silk}/undo`);
+      expect((await garmentRow(t, silk))?.dismissedAt).toBeNull();
+
+      // Not this need: the need's Undo.
+      const needAside = await post(`${page}/dismiss`, {
+        reason: 'not_now',
+        returnTo: page,
+      });
+      expect(needAside.headers.location).toBe(
+        `${page}?decided=dismiss-need&subject=${id}`,
+      );
+      const landed = unescapeHtml(
+        (await get(needAside.headers.location!)).body,
+      );
+      expect(landed).toContain('Need set aside. Your agent learns from it.');
+      const needUndo = await undoFromToast(t, needAside.headers.location!);
+      expect(needUndo.action).toBe(`${page}/undo`);
+      expect((await groupRow(id)).status).toBe('open');
+
+      // Undo itself, and a malformed subject, carry none: never a 400.
+      for (const flags of [
+        'decided=undo&subject=1',
+        `decided=dismiss&subject=0${silk}`,
+        'decided=dismiss&subject=x',
+        `decided=dismiss&subject=${'9'.repeat(40)}`,
+      ]) {
+        const res = await get(`${page}?${flags}`);
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toContain('id="decision-toast"');
+        expect(res.body).not.toContain('data-undo-action');
+      }
+    });
+
     it('Not for me records the reason and the note, and Undo clears them', async () => {
       const id = await need('A cardigan');
       const cardigan = await pick('Shawl cardigan', id);
@@ -501,7 +557,9 @@ describe('the agent inbox', () => {
         returnTo: '/wardrobe/wishlist',
       });
       expect(res.statusCode).toBe(303);
-      expect(res.headers.location).toBe('/wardrobe/wishlist?decided=dismiss');
+      expect(res.headers.location).toBe(
+        `/wardrobe/wishlist?decided=dismiss&subject=${cardigan}`,
+      );
       const row = await garmentRow(t, cardigan);
       expect(row?.status).toBe('wishlist');
       expect(row?.dismissedReason).toBe('too_pricey');
@@ -537,7 +595,7 @@ describe('the agent inbox', () => {
       // Nothing else in its session waits: the session's page (#1393).
       const row = await groupRow(id);
       expect(res.headers.location).toBe(
-        `/wardrobe/wishlist/sessions/${row.sessionId}?decided=dismiss`,
+        `/wardrobe/wishlist/sessions/${row.sessionId}?decided=dismiss-need&subject=${id}`,
       );
       expect(row.status).toBe('dismissed');
       expect(row.dismissedReason).toBe('not_now');
@@ -554,7 +612,9 @@ describe('the agent inbox', () => {
       const res = await post(`/wardrobe/${gloves}/choose`, {
         returnTo: '//evil.example/x',
       });
-      expect(res.headers.location).toBe(`/wardrobe/${gloves}?decided=choose`);
+      expect(res.headers.location).toBe(
+        `/wardrobe/${gloves}?decided=choose&subject=${id}`,
+      );
     });
 
     it('is a 404 for another owner’s pick or need, writing nothing', async () => {
@@ -1216,6 +1276,19 @@ describe('the agent inbox', () => {
       expect(html).toMatch(
         new RegExp(`href="${needPath(coat)}"[^>]*aria-current="page"`),
       );
+      // Not for me (#1394): the reasons first, one required choice, then
+      // the optional note, then one Send; a reason alone submits nothing.
+      const notForMe = card.slice(
+        card.indexOf(`/wardrobe/${coatPick}/dismiss`),
+      );
+      const form = notForMe.slice(0, notForMe.indexOf('</form>'));
+      expect(
+        form.match(/type="radio" name="reason"[^>]*required/g),
+      ).toHaveLength(6);
+      expect(form.indexOf('name="reason"')).toBeLessThan(
+        form.indexOf('name="note"'),
+      );
+      expect(form.match(/type="submit"/g)).toHaveLength(1);
       // This one and Not for me send no returnTo: the route leads on.
       const choose = card.slice(card.indexOf(`/wardrobe/${coatPick}/choose`));
       expect(choose.slice(0, choose.indexOf('</form>'))).not.toContain(
@@ -1228,30 +1301,38 @@ describe('the agent inbox', () => {
       const other = await post(`/wardrobe/${coatOther}/dismiss`, {
         reason: 'style',
       });
-      expect(other.headers.location).toBe(`${needPath(coat)}?decided=dismiss`);
+      expect(other.headers.location).toBe(
+        `${needPath(coat)}?decided=dismiss&subject=${coatOther}`,
+      );
       // Chosen: on to the next.
       const chose = await post(`/wardrobe/${coatPick}/choose`);
       expect(chose.statusCode).toBe(303);
-      expect(chose.headers.location).toBe(`${needPath(knit)}?decided=choose`);
+      expect(chose.headers.location).toBe(
+        `${needPath(knit)}?decided=choose&subject=${coat}`,
+      );
       // Its only option set aside: past the one still looking, to the last.
       const knitAside = await post(`/wardrobe/${knitPick}/dismiss`, {
         reason: 'too_pricey',
       });
       expect(knitAside.headers.location).toBe(
-        `${needPath(scarf)}?decided=dismiss`,
+        `${needPath(scarf)}?decided=dismiss&subject=${knitPick}`,
       );
       // A page that sends returnTo still gets it back.
       const sent = await post(`/wardrobe/${scarfPick}/dismiss`, {
         reason: 'colour',
         returnTo: sessionPath(),
       });
-      expect(sent.headers.location).toBe(`${sessionPath()}?decided=dismiss`);
+      expect(sent.headers.location).toBe(
+        `${sessionPath()}?decided=dismiss&subject=${scarfPick}`,
+      );
       await post(`/wardrobe/${scarfPick}/undo`);
       // The last need set aside: nothing waits, the session's page.
       const last = await post(`${needPath(scarf)}/dismiss`, {
         reason: 'not_now',
       });
-      expect(last.headers.location).toBe(`${sessionPath()}?decided=dismiss`);
+      expect(last.headers.location).toBe(
+        `${sessionPath()}?decided=dismiss-need&subject=${scarf}`,
+      );
 
       const html = unescapeHtml((await get(sessionPath())).body);
       // Chosen and set aside are decided; the knit (its option gone) and
@@ -1359,7 +1440,7 @@ describe('the agent inbox', () => {
       });
       expect(res.statusCode).toBe(303);
       expect(res.headers.location).toBe(
-        `/wardrobe/wishlist?decided=session-set-aside&session=${fresh}`,
+        `/wardrobe/wishlist?decided=session-set-aside&subject=${fresh}`,
       );
       const landed = unescapeHtml((await get(res.headers.location!)).body);
       expect(landed).toContain('Session set aside');
@@ -1372,9 +1453,9 @@ describe('the agent inbox', () => {
       // Set aside: gone from the inbox, counted among the past.
       expect(landed).not.toContain(`data-session="${fresh}"`);
       expect(landed).toMatch(/data-past-sessions="\d+"/);
-      // A malformed ?session= is no Undo, never a 400.
+      // A malformed ?subject= is no Undo, never a 400.
       const odd = await get(
-        '/wardrobe/wishlist?decided=session-set-aside&session=x',
+        '/wardrobe/wishlist?decided=session-set-aside&subject=x',
       );
       expect(odd.statusCode).toBe(200);
       expect(odd.body).not.toContain('data-undo-action');
