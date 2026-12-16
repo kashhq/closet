@@ -6,6 +6,13 @@ import { OCCASIONS } from '../wardrobe/occasions';
  * AGENTS.md, Web layer: Validation).
  */
 
+/**
+ * A decision toast's URL state (`?decided=`, `?subject=`; decisionToastOf
+ * reads both leniently): any string is at worst no toast or no Undo, never
+ * a 400 (#1394), so no cap but the URL's own.
+ */
+export const ToastFlag = Type.Optional(Type.String({ maxLength: 2048 }));
+
 /** The largest row id: Postgres serials are 32-bit. Every id check's bound. */
 export const ROW_ID_MAX = 2_147_483_647;
 
@@ -31,7 +38,7 @@ export const RowId = Type.Integer({
 
 /**
  * A row id read leniently from URL state (a list's `?before=` cursor, a
- * toast's `?session=`): anything but one is undefined, never a 400. The
+ * toast's `?subject=`): anything but one is undefined, never a 400. The
  * querystring schema takes such a parameter as a plain string.
  */
 export function lenientRowId(value: string | undefined): number | undefined {

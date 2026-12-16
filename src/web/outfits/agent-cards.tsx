@@ -302,7 +302,8 @@ function SecondaryActions(props: {
         action={`${outfitUrl(item.id)}/dismiss`}
         returnTo={returnTo}
         reasons={OUTFIT_DISMISS_REASONS}
-        label={`× ${t('agent.NOT_FOR_ME')}`}
+        crossed
+        subject={item.name || t('UNTITLED_OUTFIT')}
       />
     </div>
   );

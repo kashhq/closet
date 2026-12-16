@@ -106,7 +106,10 @@ export function OutfitPage(props: {
         <>
           {mayBePlanned && <PlanSheet outfitId={outfit.id} />}
           <AlreadySavedToast kind={props.alreadySaved} />
-          <DecisionToastView toast={props.toast} />
+          <DecisionToastView
+            toast={props.toast}
+            returnTo={outfitUrl(outfit.id)}
+          />
         </>
       }
     >
@@ -283,7 +286,7 @@ function ProposalBlock(props: {
             action={action('dismiss')}
             returnTo={returnTo}
             reasons={OUTFIT_DISMISS_REASONS}
-            label={`× ${t('agent.NOT_FOR_ME')}`}
+            crossed
           />
         </div>
       )}

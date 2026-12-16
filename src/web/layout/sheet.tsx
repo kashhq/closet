@@ -72,6 +72,8 @@ export interface SheetProps {
   kind: SheetKind;
   /** The id of the sheet's heading (or, for the confirmation, its question): its accessible name. */
   labelledBy: string;
+  /** The id of a line saying what the sheet is about, beside its heading (Not for me's subject). */
+  describedBy?: string;
   gap?: SheetGap;
   /** A `dialog`'s own width and padding (a viewer sizes to what it shows); the other kinds are sized by their kind. */
   boxClass?: string;
@@ -114,6 +116,7 @@ export function Sheet(props: SheetProps) {
       class={DIALOG_CLASS[props.kind]}
       data-sheet={props.kind}
       aria-labelledby={props.labelledBy}
+      aria-describedby={props.describedBy}
       {...resetsOnClose(props.kind === 'filters')}
       {...(props.opensOnLoad ? pageModule('open-sheet') : {})}
     >

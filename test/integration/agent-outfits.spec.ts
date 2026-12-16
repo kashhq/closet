@@ -16,6 +16,7 @@ import {
   asFixture,
 } from './harness';
 import { createAccessToken, tool } from './mcp';
+import { undoFromToast } from './toast-undo';
 
 /**
  * The agent's outfits on the Outfits tab (#335, docs/plans/2026-10-05-agent-
@@ -297,7 +298,9 @@ describe('the agent’s outfits (#335)', () => {
         reason: 'style',
         note: ' Not me ',
       });
-      expect(res.headers.location).toBe('/outfits?decided=dismiss');
+      expect(res.headers.location).toBe(
+        `/outfits?decided=dismiss-outfit&subject=${id}`,
+      );
       expect(await rowOf(id)).toMatchObject({
         reaction: 'declined',
         dismissedReason: 'style',
@@ -310,8 +313,11 @@ describe('the agent’s outfits (#335)', () => {
           `data-agent-set-aside-outfit="${id}"[\\s\\S]*?Too loud[\\s\\S]*?The style`,
         ),
       );
-      const undo = await post(`/outfits/${id}/undo`, {});
-      expect(undo.headers.location).toBe('/outfits?decided=undo');
+      // The toast's Undo (#1394): the outfit's, back to the page.
+      const undo = await undoFromToast(t, res.headers.location!);
+      expect(undo.action).toBe(`/outfits/${id}/undo`);
+      expect(undo.path).toBe('/outfits');
+      expect(undo.said).toContain('Back on your list');
       expect(await rowOf(id)).toMatchObject({
         reaction: 'proposed',
         dismissedReason: null,
