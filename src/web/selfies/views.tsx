@@ -95,7 +95,7 @@ function SelfieUpload(props: {
  * empty outside the menu, which `input.form` still finds (actions.ts's
  * photo pick submits it). Dimmed offline as SelfieUpload's form is.
  */
-export function SelfieMenuItems(props: { entryId: number; returnTo: string }) {
+export function SelfieMenuItems(props: { entryId: number }) {
   const { entryId } = props;
   const formId = selfieFormId(entryId);
   return (

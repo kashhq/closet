@@ -348,7 +348,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     const fit = bar.locator('#styling-fit-line');
     // Opens empty (#665): the bar says so and judges nothing; choosing the
     // parka over a thin tee fills the slots and the fit line follows.
-    await expect(bar).toContainText('Nothing chosen yet');
+    await expect(bar).toContainText('Choose a garment to save, or Shuffle.');
     await expect(fit).toBeEmpty();
     await tap(page, row(page, 'layer'), String(parka));
     await tap(page, row(page, 'top'), String(thin));

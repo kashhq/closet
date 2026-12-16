@@ -64,11 +64,7 @@ export function OccasionRow(props: {
           </span>
         )}
         <AgentBadge agent={entry.agent} />
-        <EntryMenu
-          entry={entry}
-          name={name}
-          selfieFrom={takesSelfie ? back : undefined}
-        />
+        <EntryMenu entry={entry} name={name} takesSelfie={takesSelfie} />
       </div>
       <div class={`flex items-center gap-2 ${WEEK_CARD.body}`}>
         <a
@@ -157,8 +153,8 @@ function OccasionLabel({ occasion }: { occasion: Occasion }) {
 function EntryMenu(props: {
   entry: CalendarEntry;
   name: string;
-  /** Where a selfie taken from the menu lands; none when it offers none. */
-  selfieFrom?: string;
+  /** The menu offers a selfie (posted by the row's SelfieMenuForm). */
+  takesSelfie: boolean;
 }) {
   const { entry } = props;
   const remove = `/calendar/${entry.id}/delete`;
@@ -190,9 +186,7 @@ function EntryMenu(props: {
             </a>
           </li>
         )}
-        {props.selfieFrom !== undefined && (
-          <SelfieMenuItems entryId={entry.id} returnTo={props.selfieFrom} />
-        )}
+        {props.takesSelfie && <SelfieMenuItems entryId={entry.id} />}
         <li>
           <button
             type="button"

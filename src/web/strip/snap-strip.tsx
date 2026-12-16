@@ -289,8 +289,8 @@ export function SnapStrip(
       {props.name !== undefined && (
         <input type="hidden" name={props.name} value={props.value ?? ''} />
       )}
-      <StepButton step={-1} label={props.label} />
-      <StepButton step={1} label={props.label} />
+      <StepButton step={-1} label={props.label} start={start} />
+      <StepButton step={1} label={props.label} start={start} />
     </div>
   );
 }
@@ -315,12 +315,16 @@ export function SnapStripsInit() {
  * `aria-disabled` (daisyUI's `btn-disabled` look), never the attribute,
  * which would drop a focused button's focus at an end (#469).
  */
-function StepButton(props: { step: -1 | 1; label: string }) {
+function StepButton(props: { step: -1 | 1; label: string; start: boolean }) {
   const previous = props.step < 0;
+  // A start strip's choice sits at its left edge, so Previous there would
+  // cover it (#1400): both buttons sit at the end, Previous before Next.
+  const previousPlace = props.start ? 'right-10' : 'left-1';
+  const place = previous ? previousPlace : 'right-1';
   return (
     <button
       type="button"
-      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute top-1/2 z-10 hidden -translate-y-1/2 fine:inline-flex ${previous ? 'left-1' : 'right-1'}`}
+      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute top-1/2 z-10 hidden -translate-y-1/2 fine:inline-flex ${place}`}
       data-snap-step={props.step}
       aria-disabled="true"
       aria-label={t(previous ? 'strip.PREVIOUS' : 'strip.NEXT', {

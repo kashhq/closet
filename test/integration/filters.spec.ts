@@ -26,7 +26,8 @@ describe('wardrobe filters', () => {
     const modal = /<dialog id="filter-modal"[\s\S]*?<\/dialog>/.exec(html)![0];
     return [
       ...modal.matchAll(
-        new RegExp(`type="radio" name="${name}" value="([^"]+)"`, 'g'),
+        // Each chip has an id between (#1400: refocused after a docked tap).
+        new RegExp(`type="radio"[^>]* name="${name}" value="([^"]+)"`, 'g'),
       ),
     ].map((m) => m[1]);
   };
