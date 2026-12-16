@@ -9,8 +9,7 @@ import { needsNetwork } from '../page-contract';
  * "This page wasn't saved on this device" (#1398). It is `data-needs-network`
  * like a form (connectivity.ts disables the link while offline) and says why
  * beside it. Used by the garment page, a suggestion's page, the inbox and
- * Styling's refusal; the need's decision screen (group-page.tsx) adopts it
- * next.
+ * Styling's refusal and the need's decision screen.
  */
 export function BoughtItLink(props: {
   href: string;

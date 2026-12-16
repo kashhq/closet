@@ -727,6 +727,10 @@ describe('the agent inbox', () => {
           `/wardrobe/${chosen}/bought"[\\s\\S]*?/wardrobe/new\\?forNeed=${id}"`,
         ),
       );
+      // Offline (#1398): Bought it is a guarded link with its reason.
+      expect(card).toContain(
+        `href="/wardrobe/${chosen}/bought" class="btn btn-primary btn-block" data-needs-network="">Bought it</a><p data-offline-note="" role="note" class="text-xs text-muted">Recording a purchase needs a connection.</p>`,
+      );
       // Prefilled from the chosen pick.
       const form = await get(`/wardrobe/new?forNeed=${id}`);
       expect(form.statusCode).toBe(200);
