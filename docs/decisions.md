@@ -2085,3 +2085,9 @@ Consequence: an answer is an ask, so the outbox, `clientId` replay and every req
 Why: the inbox repeated each session's need cards two to a row (the owner's own wishlist ~2,260 px down a phone), Today's session card and requests card pushed the day below the first screen, and Today stacked its own offline line under the app's banner.
 Decision: a card per open session (progress by `reviewList`'s rule in `inboxSessionsSql`, the latest summary, unanswered questions, Review; Done when nothing waits, since the inbox is the only place an open session is listed); the inbox counts no Unlocks; a jump link to Your wishlist; Today's sessions and requests are rows in one block, Review to the session page (the push too); `PageShell`'s `offlineNote` replaces the banner's generic line.
 Consequence: Set aside a whole session is the session page's alone; Got it and the answer leave Today for the request's page; `PAIR_GRID`, `OPTION_ROW` and the inbox's need cards are gone; Today's first day row is at ~570 px with three of each.
+
+## 2026-12-16 — The page always keeps its scrollbar's room (#1427)
+
+Why: main went red at ce2865c: opening the Not for me sheet moved every option card 7.5 px left on the publisher's Linux Chromium (half a 15 px scrollbar), failing session-review.spec.ts's "cards never move" check; macOS's overlay scrollbars hid it. daisyUI keeps the gutter only while a modal is open, through CSS `if()` and a scroll-driven animation that browser did not run.
+Decision: `html { scrollbar-gutter: stable }` in views/assets/main.css, unlayered so it outranks daisyUI's layered rule: no page shifts when any sheet locks the scroll.
+Consequence: where scrollbars take room, a short page keeps an empty gutter on the right; the layout no longer depends on the browser running daisyUI's scroll lock. A layout spec that compares boxes across a sheet opening is only proven on Linux (the publisher).
