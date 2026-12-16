@@ -29,6 +29,16 @@ import { pageModule } from '../page-contract';
  * from `lg`, which only a `strip` keeps whole (`DESKTOP`: a `row` drops the
  * spacers, a `grid` both).
  */
+/** Step buttons beside a tile: the strip's middle, the tile's photo. */
+const TILE_STEPS = 'top-1/2 -translate-y-1/2';
+/**
+ * Beside a card (an idea, a need's option, a best outfit), whose middle is
+ * its text (#1399: ‹ sat over "Size to buy"): high on the card, over its
+ * photo or collage, which every card leads with and which is taller than
+ * this at every width a card has.
+ */
+const CARD_STEPS = 'top-24';
+
 const SIZES = {
   regular: {
     item: 'w-28',
@@ -56,6 +66,7 @@ const SIZES = {
     ends: 'before:w-0 after:w-0 before:-mr-4 after:-ml-4 before:shrink-0 after:shrink-0',
     lgEnds:
       'lg:before:mr-0 lg:after:ml-0 lg:before:w-[calc(50%-10rem)] lg:after:w-[calc(50%-10rem)]',
+    steps: CARD_STEPS,
   },
   // The same card with the next one peeking in on a phone (Today's rows, a
   // An agent need's options), flush left: the first card cannot be centred there.
@@ -66,6 +77,7 @@ const SIZES = {
     ends: 'before:w-0 after:w-0 before:-mr-3 after:-ml-3 before:shrink-0 after:shrink-0',
     lgEnds:
       'lg:before:mr-0 lg:after:ml-0 lg:before:w-[calc(50%-9.75rem)] lg:after:w-[calc(50%-9.75rem)]',
+    steps: CARD_STEPS,
   },
   // Goes-with's best outfits: the next card peeks in on a phone (a single
   // one uses `page`, full width, with the same gap).
@@ -76,6 +88,7 @@ const SIZES = {
     ends: 'before:w-0 after:w-0 before:-mr-3 after:-ml-3 before:shrink-0 after:shrink-0',
     lgEnds:
       'lg:before:mr-0 lg:after:ml-0 lg:before:w-[calc(50%-9.75rem)] lg:after:w-[calc(50%-9.75rem)]',
+    steps: CARD_STEPS,
   },
 } as const satisfies Record<string, SizeClasses>;
 
@@ -86,6 +99,8 @@ interface SizeClasses {
   gap: string;
   ends: string;
   lgEnds?: string;
+  /** Where the step buttons sit down the strip (default: its middle). */
+  steps?: string;
 }
 
 export type SnapSize = keyof typeof SIZES;
@@ -206,6 +221,7 @@ export function SnapStrip(
   },
 ) {
   const size: SizeClasses = SIZES[props.size];
+  const steps = size.steps ?? TILE_STEPS;
   const mode = modeOf(props);
   const desktop: ModeClasses = DESKTOP[mode];
   const classes = classList(
@@ -240,8 +256,8 @@ export function SnapStrip(
       {props.name !== undefined && (
         <input type="hidden" name={props.name} value={props.value ?? ''} />
       )}
-      <StepButton step={-1} label={props.label} />
-      <StepButton step={1} label={props.label} />
+      <StepButton step={-1} label={props.label} place={steps} />
+      <StepButton step={1} label={props.label} place={steps} />
     </div>
   );
 }
@@ -266,12 +282,12 @@ export function SnapStripsInit() {
  * `aria-disabled` (daisyUI's `btn-disabled` look), never the attribute,
  * which would drop a focused button's focus at an end (#469).
  */
-function StepButton(props: { step: -1 | 1; label: string }) {
+function StepButton(props: { step: -1 | 1; label: string; place: string }) {
   const previous = props.step < 0;
   return (
     <button
       type="button"
-      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute top-1/2 z-10 hidden -translate-y-1/2 fine:inline-flex ${previous ? 'left-1' : 'right-1'}`}
+      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute z-10 hidden fine:inline-flex ${props.place} ${previous ? 'left-1' : 'right-1'}`}
       data-snap-step={props.step}
       aria-disabled="true"
       aria-label={t(previous ? 'strip.PREVIOUS' : 'strip.NEXT', {

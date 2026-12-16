@@ -22,6 +22,6 @@ Part of the Wardrobe (`AGENTS.md` in this directory); #161, epic #156. Productio
 ## Not changed, and why
 
 - `GET /wardrobe/new?to=wishlist&replaces=` reads the replaced garment (`resolveDestination`) before the form: it can 404 the page, and it is the wishlist's read (#167).
-- `GET /wardrobe/new?forNeed=<id>` ("Bought a different one", #333) is the closet form prefilled from an agent need's best pick (`destinationValues`, as a replacement's) with a banner and a hidden `forNeed`; the post settles the need with the new garment in its own transaction (`postedDestination`'s `withGarment`, `decide`). Only the owner's open need: else a 404 before anything is stored. See `src/web/wishlist/suggestions.md`.
+- `GET /wardrobe/new?forNeed=<id>` ("Bought a different one", #333) is the closet form prefilled from an agent need's best pick (`destinationValues`, as a replacement's) titled "Bought for “<need>”" with its banner first, above Add from a link (`DestinationBanner`, as the order item's; #1399), and a hidden `forNeed`; the post settles the need with the new garment in its own transaction (`postedDestination`'s `withGarment`, `decide`). Only the owner's open need: else a 404 before anything is stored. See `src/web/wishlist/suggestions.md`.
 - The batch upload's count before the body is read: it sets the parser's `files` limit, so a pick past the room left stops at the first photo past it and stores nothing more.
 - The claim's transaction keeps `lockOwnersAndPhotoName` as its own statement: the take's `file` check needs a snapshot taken after it.

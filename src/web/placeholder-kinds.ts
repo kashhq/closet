@@ -179,7 +179,7 @@ export const PLACEHOLDER_KINDS = {
   'agent.SET_ASIDE_REASON': { reason: 'copy' },
   'agent.NEED_SET_ASIDE': { reason: 'copy' },
   'agent.OPTIONS_LABEL': { need: 'data' },
-  'agent.BOUGHT_FOR': { need: 'data' },
+  'agent.BOUGHT_FOR_TITLE': { need: 'data' },
   'agent.TODAY_CARD': { agent: 'data', count: 'data' },
   'agent.TODAY_CARD_ONE': { agent: 'data' },
   'agent.TODAY_CARD_UNNAMED': { count: 'data' },

@@ -1112,7 +1112,8 @@
     "BEST_LABEL": "Its best outfits with your closet",
     "RETURNED_IT": "Returned it",
     "CONFIRM_RETURNED": "Returned it? It moves to the archive, and the need is open again.",
-    "BOUGHT_FOR": "Bought for “{need}”: your agent sees what you chose instead of its picks.",
+    "BOUGHT_FOR": "Saving it settles this need: your agent sees what you bought instead of its picks.",
+    "BOUGHT_FOR_TITLE": "Bought for “{need}”",
     "TODAY_CARD": "{agent} has {count} needs for you to decide on",
     "TODAY_CARD_ONE": "{agent} has 1 need for you to decide on",
     "TODAY_CARD_UNNAMED": "Your agent has {count} needs for you to decide on",
@@ -1634,7 +1635,7 @@
       "TITLE": "{agent} answered your request",
       "TITLE_UNNAMED": "Your agent answered your request"
     },
-    "EMPTY": "Nothing asked yet. Ask your agent from Today, a garment, a trip or a need.",
+    "EMPTY": "Nothing asked yet. Ask here, or from a garment, a trip or a need.",
     "MORE": "{count} more",
     "OLDER": "Older requests",
     "ASKED": "Asked {day}",

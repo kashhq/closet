@@ -150,7 +150,9 @@ const TITLES = {
   clone: 'CLONE_GARMENT',
 } as const;
 
-function formTitle(mode: GarmentFormMode): string {
+/** The bar's title; bought for a need, it names the need (#1399). */
+function formTitle({ mode, boughtFor }: GarmentFormModel): string {
+  if (boughtFor) return t('agent.BOUGHT_FOR_TITLE', { need: boughtFor.name });
   return mode.kind === 'new' && mode.destination.to === 'wishlist'
     ? t('wishlist.ADD_TITLE')
     : t(TITLES[mode.kind]);
@@ -193,7 +195,7 @@ export function GarmentFormPage(props: {
   const { mode, values, viewOwner, link, draft, errors = {} } = model;
   const back = backUrl(model);
   const wishlist = isWishlistForm(mode);
-  const title = formTitle(mode);
+  const title = formTitle(model);
   const category = normalizeCategory(values.category);
   return (
     <FormPage
@@ -214,6 +216,7 @@ export function GarmentFormPage(props: {
       intro={
         <>
           {draft && <DraftQueueSection queue={draft} viewOwner={viewOwner} />}
+          <DestinationBanner model={model} />
           {mode.kind === 'new' && !link && (
             <a
               href={wardrobeUrl(
@@ -345,6 +348,30 @@ function BrandAndSize({ model }: { model: GarmentFormModel }) {
 }
 
 /**
+ * Why this form exists, said first, above every field (#1399: under nine
+ * fields a phone never saw it): bought for an agent need, or added from an
+ * order. Outside the form; its hidden fields are OwnershipFields'.
+ */
+function DestinationBanner({ model }: { model: GarmentFormModel }) {
+  const { mode } = model;
+  if (model.boughtFor) {
+    return (
+      <p class="alert alert-info text-sm mb-4" id="garment-bought-for">
+        {t('agent.BOUGHT_FOR')}
+      </p>
+    );
+  }
+  if (mode.kind === 'new' && mode.destination.orderItem !== undefined) {
+    return (
+      <p class="alert alert-info text-sm mb-4" id="garment-order-item">
+        {t('orders.FROM_ORDER')}
+      </p>
+    );
+  }
+  return null;
+}
+
+/**
  * What depends on whether the garment is owned: copies for the closet's
  * form, what it replaces for a wishlist form.
  */
@@ -370,26 +397,16 @@ function OwnershipFields(props: {
       {model.boughtFor && (
         // "Bought a different one" (#333): the save settles the need with
         // the garment, in its transaction (destination.ts, decide).
-        <>
-          <input
-            type="hidden"
-            name="forNeed"
-            value={String(model.boughtFor.id)}
-          />
-          <p class="alert alert-info text-sm" id="garment-bought-for">
-            {t('agent.BOUGHT_FOR', { need: model.boughtFor.name })}
-          </p>
-        </>
+        <input
+          type="hidden"
+          name="forNeed"
+          value={String(model.boughtFor.id)}
+        />
       )}
       {orderItem !== undefined && (
         // "Add to closet" from the order mail's review list (#25): the save
         // marks the order item added with the garment.
-        <>
-          <input type="hidden" name="orderItem" value={String(orderItem)} />
-          <p class="alert alert-info text-sm" id="garment-order-item">
-            {t('orders.FROM_ORDER')}
-          </p>
-        </>
+        <input type="hidden" name="orderItem" value={String(orderItem)} />
       )}
       {/* The save writes the care fields only when this is posted (see GarmentBody.care). */}
       <input type="hidden" name="care" value="1" />
