@@ -3,10 +3,17 @@
 # target (install, the hooks' ci-* steps, check_tree) runs with devkit/ at the pin. SHELL is /bin/sh
 # for this one rule because the repo's SHELL lives under devkit/bin. Not `-include`: that would hide
 # a failed bootstrap. macOS's make 3.81 prints "No such file or directory" once before remaking it.
+# The seven lines are devkit-check's, exactly. DEVKIT is 0 only on GitHub Actions, where private
+# devkit cannot be fetched (devkit decisions 2026-12-16; closet's too): every devkit step below
+# sits in an `ifeq ($(DEVKIT),1)` whose else prints a ::notice:: skip. Off Actions it is 1 and an
+# unreachable devkit fails the make. Never read DEVKIT above the stanza (devkit-check refuses it).
+devkit_default_goal := $(.DEFAULT_GOAL)
 include devkit/.devkit-materialized.mk
 devkit/.devkit-materialized.mk: SHELL := /bin/sh
-devkit/.devkit-materialized.mk: .devkit-rev .devkit-bootstrap.sh devkit/.devkit-materialized ; @./.devkit-bootstrap.sh && touch $@
+devkit/.devkit-materialized.mk: .devkit-rev .devkit-bootstrap.sh devkit/.devkit-materialized ; @./.devkit-bootstrap.sh --optional-on-actions && touch $@
 devkit/.devkit-materialized: ;
+DEVKIT := $(if $(devkit_skipped),0,1)
+.DEFAULT_GOAL := $(devkit_default_goal)
 
 .PHONY: help lg-check-staged ci-deps ci-quick ci-guards ci-guards-staged devkit-check-staged ci-lint ci-typecheck secrets-staged ci-unit ci-db ci-e2e ci-image ci-smoke perf-compare screenshots publish release devkit-sync devkit-check toolchain-check release-check workflows-check docs-check hooks-check layer-check guard-check plain-js-check lg-check migration-check secrets-check actionlint-check upstream-check install
 
@@ -17,8 +24,15 @@ devkit/.devkit-materialized: ;
 # Run `make ci-deps` once first; the other ci-* targets assume node_modules.
 
 # Every recipe line runs on .nvmrc's Node, not PATH's (devkit #166): a hand-run target and the
-# check_tree read the same toolchain.
+# check_tree read the same toolchain. With DEVKIT=0 the plain shell: the workflow's setup-node
+# provisions .nvmrc's Node.
+ifeq ($(DEVKIT),1)
 SHELL := devkit/bin/toolchain_shell.sh
+endif
+
+# devkit_skip: the recipe line a devkit step becomes with DEVKIT=0; $(1) says what skipped and why
+# (no comma in it: call would split there).
+devkit_skip = @echo "$(if $(GITHUB_ACTIONS),::notice::)$@: $(1)"
 
 PG := devkit/bin/throwaway_pg.sh
 # One container name per caller; check_tree passes closet-gate-pg-<run> and removes it on exit.
@@ -83,21 +97,40 @@ ci-quick: ci-guards secrets-check ci-lint ci-typecheck
 # Sub-second each and stdlib only, except lg-check (Node, needs npm ci). ci-guards-staged is the pre-commit
 # hook's copy: devkit-check judges the staged gate_plan.sh (devkit #124 reads the working tree
 # by default, which let a bad staged plan through when only the disk copy was fixed).
+# With DEVKIT=0 ci-guards is closet's own guards (actionlint, plain-js, lg) and a skip line for
+# devkit's.
 GUARDS_AFTER_DEVKIT := toolchain-check release-check workflows-check actionlint-check docs-check layer-check guard-check plain-js-check migration-check
+ifeq ($(DEVKIT),1)
 ci-guards: devkit-check $(GUARDS_AFTER_DEVKIT) lg-check
+else
+ci-guards: actionlint-check plain-js-check lg-check
+	$(call devkit_skip,devkit's guards skipped: they need devkit)
+endif
 ci-guards-staged: devkit-check-staged $(GUARDS_AFTER_DEVKIT) lg-check-staged
 
 # Formatting is prettier's alone (format:check); eslint does not run prettier as a rule, which
 # read every file a second time (a third of a cold lint). Caches live in node_modules/.cache, so a
 # fresh worktree's first lint is cold. changed_lint holds the rules with debt on main (sonarjs
 # expression-complexity: 2 on 2026-10-19) to the files this branch touches (devkit #161).
+# eslint.config.mjs imports devkit/lint's base, so with DEVKIT=0 only prettier runs.
 ci-lint:
 	npm run format:check
+ifeq ($(DEVKIT),1)
 	npm run lint:check
 	python3 -I devkit/bin/changed_lint.py eslint --root . --src src test scripts
+else
+	$(call devkit_skip,eslint skipped: its config imports devkit/lint)
+endif
 
+# tsconfig.json includes vitest.config.mts, which imports devkit/lint's vitest base: with
+# DEVKIT=0 only views/assets' projects compile (typecheck:views, typecheck's second half).
 ci-typecheck:
+ifeq ($(DEVKIT),1)
 	npm run typecheck
+else
+	$(call devkit_skip,the server's tsc skipped: its tsconfig includes vitest.config.mts which imports devkit/lint)
+	npm run typecheck:views
+endif
 
 ci-unit:
 	$(TIER) unit --floor vitest -- npm test
@@ -106,20 +139,27 @@ ci-unit:
 # Each spec file clones the migrated template inside this container (migrations once per run;
 # test/support/scratch-database.ts reads TEST_DATABASE_URL). STATEMENTS_OUT: the statement
 # counts the specs pin (recordQueries; test/support/statement-budgets.ts), a report for a person;
-# the specs' own assertions are the check.
+# the specs' own assertions are the check. With DEVKIT=0 skipped: the Postgres is devkit's
+# throwaway_pg.sh and vitest.config.mts imports devkit/lint.
 ci-db:
+ifeq ($(DEVKIT),1)
 	@$(PG) up $(PG_CONTAINER) >/dev/null
 	@trap '$(PG) down $(PG_CONTAINER)' EXIT INT TERM; \
 	  TEST_DATABASE_URL=$$($(PG) url $(PG_CONTAINER)) || exit 1; \
 	  export TEST_DATABASE_URL STATEMENTS_OUT=build/statements.json; \
 	  $(TIER) db --floor vitest -- npm run test:cov
+else
+	$(call devkit_skip,skipped: its Postgres and vitest config are devkit's)
+endif
 
 # As production: the PWA on, so the service-worker specs run instead of skipping. Web Push
 # needs an https: SITE_URL as its VAPID subject (nothing is fetched from it) and a key pair,
 # generated per run unless the caller passes one. A random PORT keeps parallel worktrees off
 # :3000, where Playwright would otherwise reuse whatever server listens. Only the Playwright run
 # is the tier (the build is outside it). $(1) is the
-# Playwright command, $(2) the target's name for the log line; `screenshots` reuses it.
+# Playwright command, $(2) the target's name for the log line; `screenshots` reuses it. With
+# DEVKIT=0 both skip: the Postgres is devkit's throwaway_pg.sh.
+ifeq ($(DEVKIT),1)
 define e2e_server
 	devkit/bin/playwright_browsers.sh $(PLAYWRIGHT_FLAGS) chromium
 	npm run build
@@ -138,6 +178,9 @@ define e2e_server
 	  echo "$(2): app on :$$PORT, Postgres $(PG_CONTAINER) on :$$port"; \
 	  $(1)
 endef
+else
+e2e_server = $(call devkit_skip,skipped: its Postgres is devkit's throwaway_pg.sh)
+endif
 
 ci-e2e:
 	$(call e2e_server,$(TIER) e2e --floor playwright --floor vitest -- npm run test:e2e:ci,ci-e2e)
@@ -261,7 +304,11 @@ upstream-check:
 # Committed credentials: devkit's pattern scan over the tracked tree. Shell only,
 # so it runs before npm ci.
 secrets-check:
+ifeq ($(DEVKIT),1)
 	devkit/bin/secrets_check.sh .
+else
+	$(call devkit_skip,skipped: it needs devkit)
+endif
 
 # pre-commit's half: only the staged paths. check_tree's ci-quick still scans the whole tree.
 secrets-staged:
