@@ -866,6 +866,7 @@ describe('choosePieces (#1395: Love and choose its pieces)', () => {
   ): OutfitPieceToChoose => ({
     garmentId,
     name: `Piece ${garmentId}`,
+    category: 'top',
     needId,
     needStatus: needId === null ? null : 'open',
     resolvedGarmentId: null,
@@ -873,18 +874,28 @@ describe('choosePieces (#1395: Love and choose its pieces)', () => {
     ...extra,
   });
 
-  it('chooses each open need’s piece, keeps one chosen, skips one decided otherwise, and passes over an own item', () => {
+  it('chooses each open need’s piece, keeps one chosen, skips one whose need another resolves, and passes over an own item', () => {
     const answer = choosePieces([
       piece(1, 10),
       piece(2, 11, { needStatus: 'resolved', resolvedGarmentId: 2 }),
       piece(3, 12, { needStatus: 'resolved', resolvedGarmentId: 9 }),
-      piece(4, 13, { needStatus: 'dismissed' }),
-      piece(5, 14, { wanted: false }),
       piece(6, null),
     ]);
     expect(answer.choose.map((p) => p.garmentId)).toEqual([1]);
     expect(answer.chosen.map((p) => p.garmentId)).toEqual([2]);
-    expect(answer.skipped.map((p) => p.garmentId)).toEqual([3, 4, 5]);
+    expect(answer.skipped.map((p) => p.garmentId)).toEqual([3]);
+    expect(answer.gone).toEqual([]);
+  });
+
+  it('names a piece set aside, withdrawn or under a need set aside as gone (#1411)', () => {
+    const answer = choosePieces([
+      piece(1, 10),
+      piece(4, 13, { needStatus: 'dismissed' }),
+      piece(5, 14, { wanted: false }),
+      piece(6, null, { wanted: false }),
+    ]);
+    expect(answer.gone.map((p) => p.garmentId)).toEqual([4, 5, 6]);
+    expect(answer.skipped).toEqual([]);
   });
 
   it('chooses one piece per need: a second of the same need is skipped', () => {

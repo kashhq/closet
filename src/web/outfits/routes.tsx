@@ -534,7 +534,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   /**
    * Love and choose its pieces (#1395): the outfit loved, each piece to
    * buy's option chosen while its need is open; the toast says when a
-   * piece was skipped (its need decided otherwise; the card names it).
+   * piece was skipped (a second piece of a need; the card names it).
    */
   app.post(
     '/outfits/:id/love-and-choose',

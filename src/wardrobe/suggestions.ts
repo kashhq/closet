@@ -861,6 +861,7 @@ function undoGroup(
 export interface OutfitPieceToChoose {
   garmentId: number;
   name: string | null;
+  category: string;
   /** Null for a wishlist item in no need (the owner's own): nothing to choose. */
   needId: number | null;
   needStatus: OptionGroupStatus | null;
@@ -875,28 +876,47 @@ export interface PiecesChoice {
   /** Pieces chosen already: their need is resolved by them. */
   chosen: OutfitPieceToChoose[];
   /**
-   * Pieces whose need is decided otherwise (another option chosen or bought,
-   * the need set aside or withdrawn), set aside themselves, or a second
-   * piece of a need another piece of the outfit is chosen for: named, and
-   * left as they are.
+   * Pieces still wanted whose need another piece resolves: in practice a
+   * second piece of a need another piece of the outfit is chosen for (a
+   * choice sets the need's other options aside, so they are `gone`): named,
+   * and left as they are.
    */
   skipped: OutfitPieceToChoose[];
+  /**
+   * Pieces gone: set aside (by the owner, or chose_another), withdrawn, or
+   * under a need set aside (`offeredToStyle`'s rule, the card's
+   * holdsPieceGone). Any one means the outfit needs a replacement: Love
+   * and choose refuses it whole (#1411), so the other lists are moot then.
+   */
+  gone: OutfitPieceToChoose[];
 }
 
 /**
  * Love and choose its pieces (#1395, docs/plans/2026-12-15-session-review.md
  * section 5): for each piece to buy in slot order, its option chosen while
- * its need is still open and the piece wanted; one chosen already, kept;
- * else skipped and named. Pure: the writer (loveAndChoose, src/web/outfits/
+ * its need is still open; one chosen already, kept; else skipped and
+ * named. A piece gone (set aside, withdrawn, or its need set aside) is
+ * `gone`: the outfit needs a replacement, and the writer refuses it
+ * (#1411). Pure: the writer (loveAndChoose, src/web/outfits/
  * love-and-choose.ts) reads the pieces under the owner lock and decides
  * `choose` through decideMany.
  */
 export function choosePieces(
   pieces: readonly OutfitPieceToChoose[],
 ): PiecesChoice {
-  const answer: PiecesChoice = { choose: [], chosen: [], skipped: [] };
+  const answer: PiecesChoice = {
+    choose: [],
+    chosen: [],
+    skipped: [],
+    gone: [],
+  };
   const needsTaken = new Set<number>();
   for (const piece of pieces) {
+    // Before the needId check: holdsPieceGone counts a gone item in no need too.
+    if (!piece.wanted || piece.needStatus === 'dismissed') {
+      answer.gone.push(piece);
+      continue;
+    }
     if (piece.needId === null) continue;
     if (
       piece.needStatus === 'resolved' &&
@@ -904,11 +924,7 @@ export function choosePieces(
     ) {
       answer.chosen.push(piece);
       needsTaken.add(piece.needId);
-    } else if (
-      piece.needStatus === 'open' &&
-      piece.wanted &&
-      !needsTaken.has(piece.needId)
-    ) {
+    } else if (piece.needStatus === 'open' && !needsTaken.has(piece.needId)) {
       answer.choose.push(piece);
       needsTaken.add(piece.needId);
     } else {

@@ -393,7 +393,8 @@
     "outfit": {
       "noReason": "no reason",
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
-      "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again"
+      "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
+      "needsReplacement": "This outfit needs a replacement: {names} was set aside. Edit it in Styling, or say Not for me."
     },
     "need": {
       "withANote": "with a note",
@@ -1138,7 +1139,7 @@
       "choose": "Chosen: it’s in Ready to buy",
       "love": "Loved. Your agent learns from it.",
       "love-chose": "Loved, and its pieces chosen: they’re in Ready to buy",
-      "love-skipped": "Loved. A piece whose need you decided otherwise was left as it was.",
+      "love-skipped": "Loved. A second piece of one need was left as it was.",
       "change": "Sent back to your agent with your note",
       "save": "Saved to your outfits",
       "dismiss": "Set aside. Your agent learns from it.",

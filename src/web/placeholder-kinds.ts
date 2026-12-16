@@ -52,6 +52,7 @@ export const PLACEHOLDER_KINDS = {
   'errorPage.OPEN_SECTION': { section: 'copy' },
   'refusal.outfit.ownersAlready': { id: 'data' },
   'refusal.outfit.declined': { id: 'data', reason: 'data' },
+  'refusal.outfit.needsReplacement': { names: 'data' },
   'refusal.need.chosen': { id: 'data' },
   'refusal.need.open': { id: 'data' },
   'refusal.need.setAside': { id: 'data', reason: 'data' },

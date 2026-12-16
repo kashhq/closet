@@ -7,6 +7,7 @@ import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
 import { type ShareableIdAfter, setPublicShare } from '../share/queries';
 import type { Actor } from '../sharing/access';
+import { categoryLabel } from '../wardrobe/garment';
 import { namedSessionRefusal } from '../wishlist/session-actions';
 import { newOutfitSlots } from './gone-garments';
 import { type OutfitContext, outfitContext } from './page-context';
@@ -23,7 +24,11 @@ import {
   type ToolOutfit,
   updateOutfit,
 } from './queries';
-import { type LoveAndChooseOutcome, loveAndChoose } from './love-and-choose';
+import {
+  type LoveAndChooseOutcome,
+  loveAndChoose,
+  type NeedsReplacement,
+} from './love-and-choose';
 import {
   type OutfitReaction,
   type ReactOutcome,
@@ -210,6 +215,25 @@ function reactionRefused(
   );
 }
 
+/** Love and choose on an outfit with a piece gone: a 409 naming each (the card's own words for a name). */
+function needsReplacementRefused(
+  id: number,
+  refusal: NeedsReplacement,
+): HttpError {
+  const ids = refusal.pieces.map((piece) => piece.garmentId).join(',');
+  return new HttpError(
+    409,
+    t('refusal.outfit.needsReplacement', {
+      names: refusal.pieces
+        .map((piece) => piece.name ?? categoryLabel(piece.category))
+        .join(', '),
+    }),
+    {
+      logDetail: `reaction love-and-choose on outfit ${id}: needs-replacement (garments ${ids})`,
+    },
+  );
+}
+
 export type LovedAndChosen = Extract<LoveAndChooseOutcome, { ok: true }>;
 
 /**
@@ -217,7 +241,9 @@ export type LovedAndChosen = Extract<LoveAndChooseOutcome, { ok: true }>;
  * proposal loved, and the option of each piece to buy whose need is still
  * open chosen, in one owner transaction; a piece whose need is decided
  * otherwise is named in `skipped`. Refused as reactToProposal refuses
- * Love. One `outfit.reacted` line, its event `love-and-choose`.
+ * Love, and with a 409 naming the pieces when one is gone (the outfit needs
+ * a replacement, #1411). One `outfit.reacted` line, its event
+ * `love-and-choose`.
  */
 export async function loveAndChooseProposal(
   { db, logger }: ActionDeps,
@@ -225,7 +251,11 @@ export async function loveAndChooseProposal(
   id: number,
 ): Promise<LovedAndChosen> {
   const outcome = await loveAndChoose(db, actor.userId, id);
-  if (!outcome.ok) throw reactionRefused('love-and-choose', id, outcome);
+  if (!outcome.ok) {
+    throw outcome.reason === 'needs-replacement'
+      ? needsReplacementRefused(id, outcome)
+      : reactionRefused('love-and-choose', id, outcome);
+  }
   logOp(logger, actor, 'outfit.reacted', {
     outfitId: id,
     event: 'love-and-choose',

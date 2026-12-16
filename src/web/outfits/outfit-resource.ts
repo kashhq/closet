@@ -433,7 +433,7 @@ export const OutfitReactionInput = Type.Union(
   },
 );
 
-/** A piece Love and choose chose, or skipped (its need decided otherwise). */
+/** A piece Love and choose chose, or skipped (its need resolved by another piece). */
 const NamedPieceSchema = Type.Object({
   garmentId: Type.Integer(),
   name: Type.Union([Type.String(), Type.Null()]),
@@ -455,7 +455,7 @@ export const OutfitLovedAndChosen = Type.Object(
     }),
     skipped: Type.Array(NamedPieceSchema, {
       description:
-        'The pieces left as they were: their need is decided otherwise (another option chosen or bought, or the need set aside), or they are set aside',
+        'The pieces left as they were: their need is resolved by another piece (a second piece of a need this outfit chose for, or one bought otherwise). An outfit holding a piece set aside, withdrawn or under a need set aside is refused instead (409)',
     }),
   },
   { title: 'OutfitLovedAndChosen' },
