@@ -474,6 +474,19 @@
 html {
   scroll-padding-top: calc(var(--page-top) + 0.5rem);
 }
+/* A sheet never changes the page's scroll (#1427). daisyUI's modal sets the
+   root's overflow to hidden and, where CSS `if()` does not run, its
+   scrollbar-gutter to stable, so the page gains or loses a scrollbar's width
+   as a sheet opens and every centred column moves (on the publisher's
+   headless Linux Chromium a 15 px gutter appeared over hidden scrollbars).
+   Sheets are modal dialogs, so the page behind is inert to taps; it may still
+   scroll by wheel, which is harmless, and a sheet's own content does not
+   chain (the modal's overscroll-behavior). Unlayered, this outranks
+   daisyUI's layered rules. */
+html {
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
 :root:has(.dock) {
   scroll-padding-bottom: calc(var(--spacing-dock) + 0.5rem);
 }

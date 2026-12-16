@@ -2056,6 +2056,7 @@ Consequence: a custom `ICON_NAME` ships five siblings (README); the desktop wind
 Why: the review queue's 303 needs the session's next waiting need after a decision, and statements are pinned (a decision is 6); `index`'s 15rem nav and 40rem body cannot hold a row of thumbs beside three options compared side by side.
 Decision: `decide(..., { leadOn })` reads the subject group's session's needs (`subjectsReadSql`'s `queue`) in its one read under the owner lock and answers `next` (`nextWaitingNeed`: the need itself while it still waits, then later ones, then earlier, else the session page); only a page post without `returnTo` asks. A `review` layout (22rem list, the rest the detail, hidden below lg) joins `page-shell.tsx`. The session page drops its paging and its unlocks.
 Consequence: no pin moved; the API twins answer as before; a still-looking need is skipped (nothing to choose) and a need set aside with its session counts as undecided.
+
 ## 2026-12-15 — Waiting means the owner can act; stale proposals go by a one-off command (#1395)
 
 Why: `agentOutfitWaiting` looked at no piece, so outfits holding a set-aside or withdrawn piece counted as "to look at", blocked Done and kept Today's card; production's "Earlier suggestions" held 22 such outfits, their pieces withdrawn before #1387's cascade.
@@ -2073,7 +2074,6 @@ Consequence: `?session=` is gone from the toasts (no client caches it); a new un
 Why: the manifest names `<stem>-96.png` and the `-maskable-` pair by ICON_NAME, so a custom icon shipped without them booted and 404'd in the install dialog and on the home screen; and the maskable copies' hanger reached 42% of the side from the centre, past the W3C safe circle (40%), so a round mask could clip the bar's ends.
 Decision: `createApp` throws a `ConfigError` per file of `appIconFiles(ICON_NAME)` missing from `public/assets/`, naming it and the README row; no fallback (no other install is known; no back-compat before a client ships). `generate-icons.ts` draws the maskable art at 0.9 of the side on a full-bleed ground (farthest glyph pixel 38%, measured).
 Consequence: an install with a custom icon must ship all six files or it does not boot; a new icon size goes in `app-icon.ts`, which the check and the manifest share.
-
 ## 2026-12-15 — A session's question is answered by a request naming it (#1396)
 
 Why: a round's questions had no answer but a free-form request about the session, which nothing tied to a question, so the agent had to guess what a reply replied to.
@@ -2091,3 +2091,15 @@ Consequence: Set aside a whole session is the session page's alone; Got it and t
 Why: the R7 audit (epic #1390) found every Styling row opening centred on "No garment" (half a phone row empty, ~400 px of nothing before each desktop strip), and on Insights three lists ("Not worn lately", "Least worn", "Paid for, not worn yet") showing the same garments under three words.
 Decision: `SnapStrip` takes `anchor="start"` (Styling's rows only, `regular` and `small`): items snap to a 1rem inset, a start spacer and an end one of the strip less an item, the observer's line 5% in. This narrows owner decision 2 of the desktop design ("the strips stay centred choices") to "the strips stay choices"; Recreate keeps centre. On Insights "Least worn" leaves the page (API and MCP keep it): owning 90 days or more, it is "Not worn lately"'s first five whenever five garments were never worn; "Paid for, never worn" stays, a different question (every priced garment never worn, any age, dearest first), with its note. Sizes in the filters group by the set of categories holding each, so a size stays one radio.
 Consequence: Styling's Playwright checks read "at the start", not "centred"; a size used by several categories shows under their joint label, never twice.
+
+## 2026-12-16 — A round that only asks questions is kept, and holds its session (#1424)
+
+Why: `finishRound` stored a round only when it counted outfits or options, and questions live on that row, so questions asked before any suggestion or as a follow-up were dropped with `round: null`; the answer fields (#1396) need a stored round.
+Decision: a round is stored when something still waits or it asks questions (`roundWaitsSql`, the insert's and Today's one rule); `sessionHolds` counts a round with questions, so the session is listed, has a page, an inbox card and escapes the prune; questions alone are kept only on an open session with room under the cap (a past session's or the cap's 409), carry the previous round's `since` on, and a retry with the same questions answers the stored round (`repeated`). "N questions for you" (inbox, Today, push) is `openQuestionsSql`: open until an answer stands. Questions never block Done.
+Consequence: a follow-up of questions keeps its session's Today row counting the older round's items; the quiet close is unchanged (it asks nothing); `finish_round` answers `questions` and `repeated` beside `outfits` and `pieces`.
+
+## 2026-12-16 — A sheet never changes the page's scroll (#1427)
+
+Why: main went red at ce2865c: opening the Not for me sheet moved or narrowed every option card on the publisher's headless Linux Chromium (7.5 px at 1440, 13 px narrower at 390), failing session-review.spec.ts's "cards never move" checks; macOS's overlay scrollbars hid it. daisyUI's modal locks the root (`overflow: hidden`) and, where CSS `if()` does not run, sets its `scrollbar-gutter: stable`, so a gutter appears or a bar vanishes as a sheet opens. A gutter kept always (tried first) took 15 px from every narrow layout there instead.
+Decision: views/assets/main.css overrides the lock, unlayered: `html { overflow: visible; scrollbar-gutter: auto }`. A sheet changes nothing about the page's scroll in any browser.
+Consequence: the page behind an open sheet can scroll by wheel or touch on the backdrop (it stays inert to taps: sheets are modal dialogs; a sheet's own content does not chain). Layout specs comparing boxes across a sheet are proven only on Linux (the publisher).

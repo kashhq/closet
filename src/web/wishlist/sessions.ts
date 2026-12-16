@@ -37,15 +37,45 @@ import { ownersWord } from './owners-word';
  */
 
 /**
- * Whether the session holds something: a need or an outfit. An empty one is
- * not counted by the cap and not listed, so a retried or abandoned start
- * costs nothing. `sessionId` renders qualified (a column of the caller's).
+ * Whether the session holds something: a need, an outfit, or a round that
+ * asked the owner questions (#1424: a round may carry questions alone, and
+ * they are worth a page to answer them on). The one emptiness rule: an
+ * empty session is not counted by the cap, not listed, has no page and is
+ * pruned (insertSession), so a retried or abandoned start costs nothing.
+ * A round without questions only ever counted rows, so it adds nothing
+ * here. `sessionId` renders qualified (a column of the caller's).
  */
 function sessionHolds(sessionId: SQL): SQL<boolean> {
   return sql<boolean>`(exists (
     select 1 from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId}
   ) or exists (
     select 1 from ${outfit} where ${outfit.sessionId} = ${sessionId}
+  ) or exists (
+    select 1 from ${agentRound}
+    where ${agentRound.sessionId} = ${sessionId} and cardinality(${agentRound.questions}) > 0
+  ))`;
+}
+
+/**
+ * How many of a round's questions have no answer standing from the owner:
+ * its questions less those a request of `ownerId` answers and that is not
+ * withdrawn (a withdrawn answer gives the question back; two answers to
+ * one question count once). `questions` and `roundId` are the round's
+ * columns as the caller's FROM names them. The one rule of "N questions
+ * for you": the inbox's card (inboxSessionsSql), Today's row
+ * (sessionRoundsSql); the session page reads the answers themselves by
+ * the same rule (sessionAnswersSql). Questions never block Done.
+ */
+export function openQuestionsSql(
+  ownerId: number,
+  questions: SQL,
+  roundId: SQL,
+): SQL<number> {
+  return sql<number>`(coalesce(cardinality(${questions}), 0) - (
+    select count(distinct ${agentRequest.answersQuestion})::int from ${agentRequest}
+    where ${agentRequest.ownerId} = ${ownerId}::int
+      and ${agentRequest.answersRoundId} = ${roundId}
+      and ${agentRequest.status} <> 'withdrawn'
   ))`;
 }
 
@@ -291,11 +321,12 @@ export type StartOutcome =
  * answers, which is taken up again: an empty twin's `created_at` restarts
  * (`revived`), so the agent's next start does not delete what it was just
  * handed (nothing shows an empty session's `created_at`). An empty session
- * is never listed or counted, and nothing references it (a round is stored
- * only for rows it counts; the round check guards a session whose only
- * outfit was deleted, and the request check one a request to the agent is
- * about, #1359's PR C: its key has no ON DELETE action), so the delete
- * loses nothing; behind the lock no writer is putting a first row in. Not in one statement with the lock
+ * is never listed or counted (sessionHolds: a round with questions holds
+ * something, #1424), and nothing references it (the round check guards a
+ * session whose only outfit was deleted, and the request check one a
+ * request to the agent is about, #1359's PR C: neither key has an ON
+ * DELETE action), so the delete loses nothing; behind the lock no writer
+ * is putting a first row in. Not in one statement with the lock
  * folded: that statement's snapshot predates its lock wait, so a first row
  * committed meanwhile would be unseen and the delete would fail its
  * foreign key.
@@ -663,16 +694,9 @@ export function inboxSessionsSql(
   const sessionId = sql`${stylingSession.id}`;
   const needs = (where: SQL) =>
     sql`(select count(*)::int from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId} and ${where})`;
-  // A question stands answered while a request answering it is not withdrawn
-  // (sessionAnswersSql's rule, the session page's).
   const openQuestions = ownerReads
     ? sql`coalesce((
-        select cardinality(${agentRound.questions}) - (
-          select count(distinct ${agentRequest.answersQuestion})::int from ${agentRequest}
-          where ${agentRequest.ownerId} = ${ownerId}::int
-            and ${agentRequest.answersRoundId} = ${agentRound.id}
-            and ${agentRequest.status} <> 'withdrawn'
-        )
+        select ${openQuestionsSql(ownerId, sql`${agentRound.questions}`, sql`${agentRound.id}`)}
         from ${agentRound}
         where ${agentRound.sessionId} = ${sessionId}
         order by ${agentRound.finishedAt} desc, ${agentRound.id} desc

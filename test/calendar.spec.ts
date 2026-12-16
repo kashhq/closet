@@ -249,7 +249,9 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
   const row = page.locator('[data-occasion]:has([data-agent])');
   const overflow = await row.evaluate((el) => ({
     row: el.scrollWidth - el.clientWidth,
-    page: document.documentElement.scrollWidth - window.innerWidth,
+    page:
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
   }));
   expect(overflow).toEqual({ row: 0, page: 0 });
 

@@ -18,12 +18,23 @@ describe('roundWhat', () => {
 });
 
 describe('a session’s round', () => {
-  const counts = { outfits: 3, pieces: 7 };
-
   it('says what waits on Today’s row and names the session in the push body', () => {
+    // Questions beside items wait on the page: the line says the items.
+    const counts = { outfits: 3, pieces: 7, questions: 2 };
     expect(roundWaiting(counts)).toBe('3 outfits, 7 pieces to consider');
     expect(roundPushBody('Office layers', counts)).toBe(
       'Office layers: 3 outfits, 7 pieces',
+    );
+  });
+
+  it.each([
+    [2, '2 questions for you'],
+    [1, '1 question for you'],
+  ])('says a round of %i question(s) alone as "%s" (#1424)', (count, text) => {
+    const counts = { outfits: 0, pieces: 0, questions: count };
+    expect(roundWaiting(counts)).toBe(text);
+    expect(roundPushBody('Office layers', counts)).toBe(
+      `Office layers: ${text}`,
     );
   });
 });

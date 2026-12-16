@@ -574,8 +574,9 @@ export interface QuestionAnswer {
  * withdrawn one left out (its question takes an answer again), as a scalar
  * subquery for the session page's one statement (readInbox). Every
  * round's: the page keeps its latest round's. The asker's alone, as every
- * request: a grantee's read never asks for it. The inbox's "N questions
- * for you" counts by the same rule (inboxSessionsSql): change both.
+ * request: a grantee's read never asks for it. "N questions for you" (the
+ * inbox's card, Today's row) counts by the same rule (openQuestionsSql,
+ * src/web/wishlist/sessions.ts): change both.
  */
 export function sessionAnswersSql(
   ownerId: number,
