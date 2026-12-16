@@ -192,6 +192,16 @@ export function sessionUrl(
   });
 }
 
+/** A session question's element id on its page (#1396): `position` is 1-based. */
+export function sessionQuestionId(position: number): string {
+  return `question-${position}`;
+}
+
+/** Where an answer to a session's question lands: the owner's session page, at the question. */
+export function sessionQuestionUrl(id: number, position: number): string {
+  return `${sessionUrl(id, undefined)}#${sessionQuestionId(position)}`;
+}
+
 /** `path` (a same-site path, possibly with a query) with `params` set on it. */
 export function withParams(
   path: string,

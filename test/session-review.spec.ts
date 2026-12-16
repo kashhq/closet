@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
+import { setWritesReachable } from './support/connectivity';
 import { expect, test } from './support/fixtures';
 import { pageErrors } from './support/page-errors';
 
@@ -171,4 +172,53 @@ test('a phone loves an outfit and chooses its pieces from the session page', asy
     '1 of 12 needs decided',
   );
   expect(errors).toEqual([]);
+});
+
+// Questions answered in place (#1396, plan section 6): the seeded round's
+// three questions each take an answer. What only a real browser shows is
+// the native post landing back at its question, and offline the outbox
+// queueing the answer under its own question and replaying it. The rows,
+// refusals and replay's idempotence are test/integration/agent-requests.spec.ts's.
+test.describe('answering the agent’s questions', () => {
+  // As ask-agent.spec.ts: connectivity.js runs the same without a worker.
+  test.use({ serviceWorkers: 'block' });
+
+  test('a phone answers one question, then another offline that syncs on reconnect', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const errors = pageErrors(page);
+    seedDemo();
+    await signInAsDemo(page);
+    const sessionPath = await openSession(page);
+    const question = (n: number) => page.locator(`[data-question="${n}"]`);
+    await expect(page.locator('[data-question]')).toHaveCount(3);
+
+    await question(1).getByLabel('Your answer').fill('Merino, never scratchy');
+    await question(1).getByRole('button', { name: 'Send' }).click();
+    await expect(page).toHaveURL(`${sessionPath}#question-1`);
+    await expect(
+      question(1).locator('[data-answer-status="open"]'),
+    ).toContainText('Sent, waiting for your agent');
+    await expect(question(1).getByLabel('Your answer')).toHaveCount(0);
+
+    await setWritesReachable(page, false);
+    await question(2).getByLabel('Your answer').fill('No heels, please');
+    await question(2).getByRole('button', { name: 'Send' }).click();
+    await expect(question(2).getByText('Waiting to sync')).toBeVisible();
+    await expect(question(3).getByText('Waiting to sync')).toBeHidden();
+    await expect(question(2).getByLabel('Your answer')).toHaveValue('');
+
+    await setWritesReachable(page, true);
+    await expect(page.locator('#toast-host')).toContainText('1 change saved');
+    await page.reload();
+    await expect(
+      question(2).locator('[data-answer-status="open"]'),
+    ).toContainText('No heels, please');
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    expect(errors).toEqual([]);
+  });
 });

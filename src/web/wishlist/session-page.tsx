@@ -12,7 +12,8 @@ import { Collapsed } from './inbox-page';
 import { reviewList } from './review';
 import { ReviewNeeds, ReviewProgress } from './review-list';
 import type { SessionView } from './session-actions';
-import { SessionAction, SessionAsk, verdictText } from './session-parts';
+import { SessionAction, verdictText } from './session-parts';
+import { SessionQuestionList } from './session-questions';
 import type { SessionDetail } from './sessions';
 import {
   type DecisionToastState,
@@ -37,7 +38,8 @@ export interface SessionPageModel {
  * review.md, section 4.1). Top to bottom: the agent, the brief, the
  * request it answers (the owner's link back), how far the review has come
  * ("3 of 12 needs decided, 15 outfits to look at"), the agent's open
- * questions with Ask your agent (the owner's), then every need in the
+ * questions, each answered in place, with Ask your agent (the owner's,
+ * #1396: SessionQuestionList), then every need in the
  * agent's order, each row where it stands, its options and the agent's
  * pick with its reason, leading to the need's page; its outfits (#1395:
  * waiting, needing a replacement, set aside; the owner's alone, beside the
@@ -57,7 +59,6 @@ export function SessionPage(props: {
   const self = sessionUrl(session.id, viewOwner);
   const dayOf = dayLabeller(model.timeZone, model.now);
   const list = reviewList(inbox.needs);
-  const questions = session.latestRound?.questions ?? [];
   return (
     <PageShell
       ctx={ctx}
@@ -107,29 +108,11 @@ export function SessionPage(props: {
           needs at the page's width rather than beside an empty one. */}
       <div class={outfits.length > 0 ? SESSION_REVIEW : 'flex flex-col gap-6'}>
         <div class="flex flex-col gap-6">
-          {(questions.length > 0 || isOwner) && (
-            <section
-              class="flex flex-col gap-2"
-              aria-labelledby={
-                questions.length > 0 ? 'session-questions' : undefined
-              }
-              data-session-questions=""
-            >
-              {questions.length > 0 && (
-                <>
-                  <h2 id="session-questions" class="font-semibold">
-                    {t('agent.session.QUESTIONS_HEADING')}
-                  </h2>
-                  <ul class="list-disc pl-5 flex flex-col gap-1 text-sm">
-                    {questions.map((question) => (
-                      <li class="break-words">{question}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {isOwner && <SessionAsk session={session} />}
-            </section>
-          )}
+          <SessionQuestionList
+            session={session}
+            answers={model.view.answers}
+            isOwner={isOwner}
+          />
           {list.needs.length > 0 && (
             <section aria-labelledby="session-needs">
               <h2 id="session-needs" class="font-semibold">

@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addDays } from '../../src/calendar-date';
 import {
+  agentRound,
   garment,
   garmentWear,
   outfit,
@@ -731,13 +732,30 @@ describe("the owner's own resources (#196b-2)", () => {
       subject: { kind: 'session', id: session.id },
     });
     expect(about.statusCode, about.body).toBe(201);
+    // An answer to one of its round's questions (#1396): the pair, as stored.
+    const [round] = await t.db
+      .insert(agentRound)
+      .values({ ownerId: a.id, sessionId: session.id, questions: ['Wool?'] })
+      .returning({ id: agentRound.id });
+    const answered = await api(a.other, 'POST', '/agent-requests', {
+      body: 'Yes, merino',
+      subject: { kind: 'session', id: session.id },
+      answers: { roundId: round.id, question: 1 },
+    });
+    expect(answered.statusCode, answered.body).toBe(201);
     const next = await syncAll(a.device, { cursor: delta.cursor, limit: 100 });
-    expect(dataOf(next.pages, 'agentRequest')).toMatchObject([
-      {
+    expect(dataOf(next.pages, 'agentRequest')).toEqual([
+      expect.objectContaining({
         body: 'Wool, not cotton',
         subject: { kind: 'session', id: session.id },
-      },
+      }),
+      expect.objectContaining({
+        body: 'Yes, merino',
+        subject: { kind: 'session', id: session.id },
+        answers: { roundId: round.id, question: 1 },
+      }),
     ]);
+    expect(dataOf(next.pages, 'agentRequest')[0]).not.toHaveProperty('answers');
   });
 
   it('the week template and outfit rules (#716): a write on one device is the other device’s delta, the rules in the profile', async () => {

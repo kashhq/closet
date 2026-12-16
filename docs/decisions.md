@@ -2063,3 +2063,9 @@ Consequence: `GET /api/v1/outfits?proposed=true` and `list_sessions`' `outfitsWa
 Why: the manifest names `<stem>-96.png` and the `-maskable-` pair by ICON_NAME, so a custom icon shipped without them booted and 404'd in the install dialog and on the home screen; and the maskable copies' hanger reached 42% of the side from the centre, past the W3C safe circle (40%), so a round mask could clip the bar's ends.
 Decision: `createApp` throws a `ConfigError` per file of `appIconFiles(ICON_NAME)` missing from `public/assets/`, naming it and the README row; no fallback (no other install is known; no back-compat before a client ships). `generate-icons.ts` draws the maskable art at 0.9 of the side on a full-bleed ground (farthest glyph pixel 38%, measured).
 Consequence: an install with a custom icon must ship all six files or it does not boot; a new icon size goes in `app-icon.ts`, which the check and the manifest share.
+
+## 2026-12-15 — A session's question is answered by a request naming it (#1396)
+
+Why: a round's questions had no answer but a free-form request about the session, which nothing tied to a question, so the agent had to guess what a reply replied to.
+Decision: `agent_request` gains `answers_round_id` and `answers_question` (1-based), both or neither beside `session_id` by a check, the round the request's session's by a composite key onto `agent_round (id, session_id)`, no ON DELETE action; the position within the round's questions is the insert's statement's. A second answer to one question is allowed (the page offers none while one stands). The feed carries the pair; `FEED_COVERAGE` does not move: every stored row answers nothing, which a cached row already says.
+Consequence: an answer is an ask, so the outbox, `clientId` replay and every request surface take it unchanged; `list_agent_requests` names the question's text; the inbox cards lose their per-need Ask for the need page's one.

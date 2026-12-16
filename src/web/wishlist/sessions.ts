@@ -386,8 +386,9 @@ export interface SessionSummary {
   createdAt: string;
   decidedAt: string | null;
   requestId: number | null;
-  /** Its latest round, null before its first. */
+  /** Its latest round, null before its first; its id is what an answer to a question names (#1396). */
   latestRound: {
+    id: number;
     finishedAt: string;
     summary: string | null;
     questions: string[] | null;
@@ -462,6 +463,7 @@ function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
     'requestId', ${stylingSession.requestId},
     'latestRound', (
       select json_build_object(
+        'id', ${agentRound.id},
         'finishedAt', ${agentRound.finishedAt},
         'summary', ${agentRound.summary},
         'questions', ${agentRound.questions}
@@ -722,6 +724,7 @@ export function pastSessionCountSql(ownerId: number): SQL<number> {
 
 /** A round of a session, as its history lists it. */
 export interface SessionRound {
+  id: number;
   finishedAt: string;
   summary: string | null;
   questions: string[] | null;
@@ -744,6 +747,7 @@ export function sessionDetailSql(
   return sql<SessionDetail | null>`(
     select (${sessionJsonSql(reader)})::jsonb || jsonb_build_object('rounds', (
       select coalesce(json_agg(json_build_object(
+        'id', ${agentRound.id},
         'finishedAt', ${agentRound.finishedAt},
         'summary', ${agentRound.summary},
         'questions', ${agentRound.questions}

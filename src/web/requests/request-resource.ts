@@ -4,8 +4,10 @@ import {
   REQUEST_BODY_SENT_MAX,
   REQUEST_STATUSES,
   REQUEST_SUBJECT_KINDS,
+  type RequestAnswers,
   type RequestSubject,
 } from '../../wardrobe/agent-requests';
+import { SESSION_QUESTIONS_MAX } from '../../wardrobe/styling-sessions';
 import { asResource, ListOf, literals } from '../api/resource';
 import { RowId } from '../schemas';
 import { AgentResource, toAgentResource } from '../write-origin';
@@ -29,6 +31,29 @@ export const AgentRequestSubject = Type.Object(
   { title: 'AgentRequestSubject', description: SUBJECT_DESCRIPTION },
 );
 
+/**
+ * The question it answers (#1396): a round of its session subject and the
+ * question's position there. The feed's and the resource's, as stored.
+ */
+export const AgentRequestAnswers = Type.Object(
+  {
+    roundId: Type.Integer({
+      description:
+        "The round (its session's `latestRound.id`, or an earlier round's)",
+    }),
+    question: Type.Integer({
+      minimum: 1,
+      maximum: SESSION_QUESTIONS_MAX,
+      description: "The question's position in the round's `questions`, from 1",
+    }),
+  },
+  {
+    title: 'AgentRequestAnswers',
+    description:
+      'The styling session question this request answers; only with the session as its subject',
+  },
+);
+
 const RequestStatusSchema = literals(REQUEST_STATUSES, {
   description:
     '`open` until one of your agent tokens claims it (`claimed`, held 30 minutes, then free for another agent), then `answered`; `withdrawn` once you take it back',
@@ -43,6 +68,7 @@ export const AgentRequestResource = Type.Object(
     body: Type.String({ description: 'What you asked, trimmed' }),
     status: RequestStatusSchema,
     subject: Type.Optional(AgentRequestSubject),
+    answers: Type.Optional(AgentRequestAnswers),
     claimedBy: Type.Optional(AgentResource),
     claimedAt: Type.Optional(Type.String({ format: 'date-time' })),
     answer: Type.Optional(
@@ -76,6 +102,10 @@ export function agentRequestRecord(row: AgentRequestRow) {
     body: row.body,
     status: row.status,
     subject: row.subject,
+    answers: row.answers && {
+      roundId: row.answers.roundId,
+      question: row.answers.question,
+    },
     claimedBy:
       row.status === 'claimed'
         ? (toAgentResource(row.claimedBy) ?? null)
@@ -114,6 +144,21 @@ export const NewAgentRequest = Type.Object(
         { kind: literals(REQUEST_SUBJECT_KINDS), id: RowId },
         {
           description: `${SUBJECT_DESCRIPTION}. One you cannot see is the 404 of its kind`,
+        },
+      ),
+    ),
+    answers: Type.Optional(
+      Type.Object(
+        {
+          roundId: RowId,
+          question: Type.Integer({
+            minimum: 1,
+            maximum: SESSION_QUESTIONS_MAX,
+          }),
+        },
+        {
+          description:
+            "Answers one of a styling session's questions: the round (GET /styling-sessions/{id}'s `latestRound.id`) and the question's position from 1. Only with that session as the `subject` (else a 400); a round not that session's, or a position past its questions, is a 404",
         },
       ),
     ),
@@ -159,6 +204,7 @@ export const SyncedAgentRequest = Type.Object(
     body: Type.String(),
     status: RequestStatusSchema,
     subject: Type.Optional(AgentRequestSubject),
+    answers: Type.Optional(AgentRequestAnswers),
     claimedAt: Type.Optional(Type.String({ format: 'date-time' })),
     answer: Type.Optional(Type.String()),
     answeredAt: Type.Optional(Type.String({ format: 'date-time' })),
@@ -182,6 +228,12 @@ function storedSubject(row: SyncedAgentRequestRow): RequestSubject | null {
   return null;
 }
 
+function storedAnswers(row: SyncedAgentRequestRow): RequestAnswers | null {
+  return row.answersRoundId !== null && row.answersQuestion !== null
+    ? { roundId: row.answersRoundId, question: row.answersQuestion }
+    : null;
+}
+
 export function toSyncedAgentRequest(
   row: SyncedAgentRequestRow,
 ): Static<typeof SyncedAgentRequest> {
@@ -190,6 +242,7 @@ export function toSyncedAgentRequest(
     body: row.body,
     status: row.status,
     subject: storedSubject(row),
+    answers: storedAnswers(row),
     claimedAt: iso(row.claimedAt),
     answer: row.answer,
     answeredAt: iso(row.answeredAt),

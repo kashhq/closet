@@ -184,6 +184,10 @@ describe('migrations', () => {
         'outfit_session_id_index',
         'agent_round_session_id_finished_at_index',
         'agent_request_session_id_index',
+        // A request answering a round's question (#1396): the composite
+        // key's target and its own index (also a question's answers).
+        'agent_round_id_session_id_unique',
+        'agent_request_answers_round_id_answers_question_index',
         // The sync (#196a): the feed's keyset per root and of the
         // tombstones (#196b), a replayed create's tombstone lookup, and a
         // retried create's client id.

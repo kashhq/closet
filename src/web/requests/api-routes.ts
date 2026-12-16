@@ -85,7 +85,7 @@ export const requestApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: TAGS,
         summary: 'Asks your agent for something',
         description:
-          'Waits `open` until one of your agent tokens connects over MCP, claims it and answers it; it is asked whether or not an agent is connected now. A `subject` you cannot see is the 404 of its kind. 201 with its `Location`. With a `clientId`, a retry answers the first request of that id (200, its `Location`) and creates nothing.',
+          'Waits `open` until one of your agent tokens connects over MCP, claims it and answers it; it is asked whether or not an agent is connected now. A `subject` you cannot see is the 404 of its kind. `answers` names the styling session question it answers. 201 with its `Location`. With a `clientId`, a retry answers the first request of that id (200, its `Location`) and creates nothing.',
         body: NewAgentRequest,
         response: apiResponses({
           200: AgentRequestCreated,
@@ -94,11 +94,12 @@ export const requestApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       },
     },
     async (request, reply) => {
-      const { body, subject, clientId } = request.body;
+      const { body, subject, answers, clientId } = request.body;
       const asked = await transitionRequest({ db, logger }, actorOf(request), {
         kind: 'ask',
         body,
         subject: subject ?? null,
+        answers: answers ?? null,
         clientId: clientId ?? null,
       });
       return reply

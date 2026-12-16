@@ -70,6 +70,7 @@ export function sessionOut(session: SessionSummary) {
     decidedAt: session.decidedAt === null ? null : iso(session.decidedAt),
     requestId: session.requestId,
     latestRound: session.latestRound && {
+      id: session.latestRound.id,
       finishedAt: iso(session.latestRound.finishedAt),
       summary: session.latestRound.summary,
       questions: session.latestRound.questions,
@@ -122,7 +123,7 @@ export const sessionTools = [
   defineTool({
     name: 'list_sessions',
     title: 'List your styling sessions',
-    description: `The owner's styling sessions that hold something, open first (newest first), then past ones by when the owner decided them, at most ${SESSIONS_PAGE_SIZE}; \`next\` back as \`before\` for more, \`state\` to filter. Each: id, title, brief, state, agent, createdAt, decidedAt, requestId (the request it answers), latestRound (finishedAt, summary, questions) and counts: needsOpen (with options to decide), stillLooking (open needs with no option), readyToBuy (chosen, not bought yet), outfitsWaiting, decided. States: \`open\`, you may add to it; \`done\`, the owner decided all of it (get_suggestion_feedback says how); \`set_aside\`, the owner turned this batch down, not its items: they are set aside \`session_set_aside\` and may be suggested again in another session (only a per-item reason means never again); \`withdrawn\`, you withdrew it (withdraw_session): no signal, its items may be suggested again, and the owner may Undo it. Continue an open one rather than starting another for the same work.`,
+    description: `The owner's styling sessions that hold something, open first (newest first), then past ones by when the owner decided them, at most ${SESSIONS_PAGE_SIZE}; \`next\` back as \`before\` for more, \`state\` to filter. Each: id, title, brief, state, agent, createdAt, decidedAt, requestId (the request it answers), latestRound (id, finishedAt, summary, questions: an answer to one of them comes as a request about the session, its answers naming the round and the question) and counts: needsOpen (with options to decide), stillLooking (open needs with no option), readyToBuy (chosen, not bought yet), outfitsWaiting, decided. States: \`open\`, you may add to it; \`done\`, the owner decided all of it (get_suggestion_feedback says how); \`set_aside\`, the owner turned this batch down, not its items: they are set aside \`session_set_aside\` and may be suggested again in another session (only a per-item reason means never again); \`withdrawn\`, you withdrew it (withdraw_session): no signal, its items may be suggested again, and the owner may Undo it. Continue an open one rather than starting another for the same work.`,
     input: z.object({
       state: z
         .enum(SESSION_STATES)

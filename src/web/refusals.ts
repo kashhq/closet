@@ -31,6 +31,7 @@ const NOT_FOUND_MESSAGE = {
   orderItem: 'refusal.notFound.orderItem',
   outfit: 'refusal.notFound.outfit',
   outfitRule: 'refusal.notFound.outfitRule',
+  question: 'refusal.notFound.question',
   repair: 'refusal.notFound.repair',
   selfie: 'refusal.notFound.selfie',
   session: 'refusal.notFound.session',
