@@ -6,6 +6,7 @@ import {
   outfitSlot,
   personalAccessToken,
 } from '../../src/db/schema';
+import { sessionUrl } from '../../src/web/wardrobe/urls';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import {
@@ -552,11 +553,13 @@ describe('suggestions', () => {
     let chosen: number;
     let setAside: number;
     let lone: number;
+    let knit: number;
+    let cardigan: number;
 
     beforeAll(async () => {
-      const knit = await group('Merino knit');
+      knit = await group('Merino knit');
       open = await pick('Suggested knit open', knit, 1);
-      const cardigan = await group('Cardigan');
+      cardigan = await group('Cardigan');
       chosen = await pick('Suggested cardigan chosen', cardigan, 1);
       setAside = await pick('Suggested cardigan aside', cardigan, 2);
       await decide(t.db, ownerId, { kind: 'choose', garmentId: chosen });
@@ -692,16 +695,33 @@ describe('suggestions', () => {
       }
     });
 
-    it('lists of things to buy leave out what was set aside: the Wishlist tab and list_wishlist', async () => {
+    it('lists of things to buy leave out what was set aside: the inbox, each session and list_wishlist', async () => {
       const page = unescapeHtml((await get('/wardrobe/wishlist')).body);
       // What is set aside is only under "N set aside", to be undone (#333).
       const cut = page.indexOf('data-inbox-section="set-aside"');
-      const live = cut === -1 ? page : page.slice(0, cut);
-      expect(live).toContain('Suggested knit open');
+      expect(cut).toBeGreaterThan(-1);
+      const live = page.slice(0, cut);
+      // A chosen option is on the inbox, ready to buy.
       expect(live).toContain('Suggested cardigan chosen');
       expect(live).not.toContain('Suggested cardigan aside');
       expect(live).not.toContain('Suggested lone pick');
       expect(page.slice(cut)).toContain('Suggested lone pick');
+      // A need's options are listed on its session's page, not the inbox
+      // (R6, #1397): the open one is there, the one set aside is not.
+      const sessionPage = async (need: number) => {
+        const [row] = await t.db
+          .select({ sessionId: optionGroup.sessionId })
+          .from(optionGroup)
+          .where(eq(optionGroup.id, need));
+        const res = await get(sessionUrl(row.sessionId, undefined));
+        expect(res.statusCode).toBe(200);
+        return unescapeHtml(res.body);
+      };
+      const knitSession = await sessionPage(knit);
+      expect(knitSession).toContain('Suggested knit open');
+      const cardiganSession = await sessionPage(cardigan);
+      expect(cardiganSession).toContain('Suggested cardigan chosen');
+      expect(cardiganSession).not.toContain('Suggested cardigan aside');
       const listed = await tool<{ items: { name: string | null }[] }>(
         t,
         mcpToken,
