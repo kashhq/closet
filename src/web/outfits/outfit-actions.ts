@@ -23,9 +23,11 @@ import {
   type ToolOutfit,
   updateOutfit,
 } from './queries';
+import { type LoveAndChooseOutcome, loveAndChoose } from './love-and-choose';
 import {
   type OutfitReaction,
   type ReactOutcome,
+  type ReactRefusal,
   reactToOutfit,
 } from './reactions';
 
@@ -184,19 +186,55 @@ export async function reactToProposal(
     });
     return outcome;
   }
-  const logDetail = `reaction ${change.event} on outfit ${id}: ${outcome.reason}`;
-  if (outcome.reason === 'not-found') {
-    throw new NotFound('outfit', { logDetail });
+  throw reactionRefused(change.event, id, outcome);
+}
+
+/** A refused reaction as every surface answers it: another's or none, NotFound; else a 409 saying why. */
+function reactionRefused(
+  event: string,
+  id: number,
+  refusal: ReactRefusal,
+): NotFound | HttpError {
+  const logDetail = `reaction ${event} on outfit ${id}: ${refusal.reason}`;
+  if (refusal.reason === 'not-found') {
+    return new NotFound('outfit', { logDetail });
   }
-  throw new HttpError(
+  return new HttpError(
     409,
     t(
-      outcome.reason === 'owners'
+      refusal.reason === 'owners'
         ? 'outfits.agent.ALREADY_YOURS'
         : 'agent.STALE',
     ),
     { logDetail },
   );
+}
+
+export type LovedAndChosen = Extract<LoveAndChooseOutcome, { ok: true }>;
+
+/**
+ * Love and choose its pieces (loveAndChoose, #1395): the actor's own
+ * proposal loved, and the option of each piece to buy whose need is still
+ * open chosen, in one owner transaction; a piece whose need is decided
+ * otherwise is named in `skipped`. Refused as reactToProposal refuses
+ * Love. One `outfit.reacted` line, its event `love-and-choose`.
+ */
+export async function loveAndChooseProposal(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  id: number,
+): Promise<LovedAndChosen> {
+  const outcome = await loveAndChoose(db, actor.userId, id);
+  if (!outcome.ok) throw reactionRefused('love-and-choose', id, outcome);
+  logOp(logger, actor, 'outfit.reacted', {
+    outfitId: id,
+    event: 'love-and-choose',
+    from: outcome.reaction.from,
+    to: outcome.reaction.to,
+    chosen: outcome.chosen.map((piece) => piece.garmentId),
+    skipped: outcome.skipped.map((piece) => piece.garmentId),
+  });
+  return outcome;
 }
 
 export type Proposed =

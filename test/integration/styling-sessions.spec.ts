@@ -310,8 +310,8 @@ describe('styling sessions: the owner’s moves', () => {
       listed.sessionSetAside.map((need) => need.id).sort((a, b) => a - b),
     ).toEqual([looking, picked].sort((a, b) => a - b));
     expect(listed.setAside.needs.map((need) => need.id)).toEqual([ownAside]);
-    // A need's or an outfit's own Undo refuses one, and the Outfits tab
-    // offers none: it comes back with its session.
+    // A need's or an outfit's own Undo refuses one, and the session's page
+    // (where its outfits are, #1395) offers none: it comes back with its session.
     expect(
       (await agent.post(`/wardrobe/wishlist/needs/${picked}/undo`)).statusCode,
     ).toBe(409);
@@ -320,7 +320,7 @@ describe('styling sessions: the owner’s moves', () => {
     ).toBe(409);
     const tab = await t.inject({
       method: 'GET',
-      url: '/outfits',
+      url: `/wardrobe/wishlist/sessions/${work}`,
       headers: { cookie: agent.cookie },
     });
     expect(tab.body).toContain(

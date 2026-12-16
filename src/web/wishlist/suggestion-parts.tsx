@@ -36,6 +36,9 @@ export const SESSION_FLAG = 'session';
 const DECISION_TOASTS = [
   'choose',
   'love',
+  'love-chose',
+  'love-skipped',
+  'change',
   'save',
   'dismiss',
   'undo',

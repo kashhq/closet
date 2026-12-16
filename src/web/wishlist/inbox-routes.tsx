@@ -210,11 +210,11 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         db,
         actorOf(request),
         { id: request.params.id, ownerId: request.query.ownerId },
-        { unlocks: false },
+        { unlocks: false, outfits: true },
       );
       const { access, viewOwner } = view;
       logger.debug(
-        `Session ${view.session.id} of wardrobe ${access.ownerId}: ${view.inbox.needs.length} needs, ${view.inbox.groups.length} to decide`,
+        `Session ${view.session.id} of wardrobe ${access.ownerId}: ${view.inbox.needs.length} needs, ${view.inbox.groups.length} to decide, ${view.outfits.length} agent outfits`,
       );
       return renderPage(
         reply,

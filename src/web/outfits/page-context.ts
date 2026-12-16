@@ -3,14 +3,8 @@ import { selectScalars } from '../../db/select-scalars';
 import type { IsoDate } from '../../calendar-date';
 import { type DayChoice, readDayChoice } from '../calendar/day-choice';
 import { entriesOfDaySql } from '../calendar/queries';
-import type { OutfitCount } from '../../wardrobe/goes-with';
 import type { DayDestination } from './destination';
-import {
-  type AgentOutfit,
-  agentOutfitsSql,
-  agentUnlocksInputsSql,
-  readAgentUnlocks,
-} from './proposals';
+import { type AgentSessionLine, agentSessionLinesSql } from './proposals';
 import {
   type OutfitActivity,
   outfitActivitySql,
@@ -38,11 +32,11 @@ export interface SavedContext {
   /** A page of the owner's own outfits of the list asked, newest first: the tiles (ownersOutfit, keptOutfit). */
   page: OutfitPage<SavedOutfit>;
   /**
-   * The agent's outfits not the owner's yet (awaiting them, or set aside), and
-   * what each piece to buy unlocks; none while picking for a day, nor on a
-   * later page (the section is above the first).
+   * The styling sessions with the agent's outfits pending, a line each
+   * (#1395: the outfits are reviewed on their session's page); none while
+   * picking for a day, nor on a later page (the lines are above the first).
    */
-  agent: { outfits: AgentOutfit[]; unlocks: Map<number, OutfitCount> };
+  agentSessions: AgentSessionLine[];
   /** Each tile's line (worn count, next plan), by outfit id; absent: never planned. */
   activity: Map<number, OutfitActivity>;
   /** With `?for=day:`: what is on that day (the picking grid's disabled tiles). */
@@ -51,8 +45,8 @@ export interface SavedContext {
 
 /**
  * A page of the Saved tab's tiles of `list` (#659, #660) and their
- * activity, on the first page the agent's outfits with what their pieces to buy
- * unlock (#335), and with a day to pick for, that day's entries
+ * activity, on the first page the sessions with the agent's outfits pending
+ * (#1395), and with a day to pick for, that day's entries
  * (readDayChoice: the plan page's rule): one statement, GET /outfits' and
  * its sentinel's GET /outfits/tiles.
  */
@@ -65,24 +59,18 @@ export async function savedContext(
   page: OutfitPageAsk,
 ): Promise<SavedContext> {
   // Picking for a day is its own task, and the one-offs are not where
-  // The agent's proposals wait: her section shows only above the kept grid's
+  // the agent's proposals wait: its lines show only above the kept grid's
   // first page.
   const withAgent = !day && list === 'kept' && page.before === undefined;
   const row = await selectScalars(db, {
     page: savedOutfitsSql(ownerId, list, page),
     activity: outfitActivitySql(ownerId, today),
     entries: day && entriesOfDaySql(ownerId, day.day),
-    agent: withAgent ? agentOutfitsSql(ownerId) : undefined,
-    unlocks: withAgent ? agentUnlocksInputsSql(ownerId) : undefined,
+    agentSessions: withAgent ? agentSessionLinesSql(ownerId) : undefined,
   });
   return {
     page: row.page,
-    agent: {
-      outfits: row.agent ?? [],
-      unlocks: row.unlocks
-        ? readAgentUnlocks(row.unlocks)
-        : new Map<number, OutfitCount>(),
-    },
+    agentSessions: row.agentSessions ?? [],
     activity: new Map(
       row.activity.map(({ outfitId, ...activity }) => [outfitId, activity]),
     ),

@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
 import { PageShell } from '../layout/page-shell';
 import { OutfitCollage } from '../outfits/collage';
+import { type AgentOutfit, standingOf } from '../outfits/proposals';
 import { BrandSizeNote } from '../sizes/views';
 import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
@@ -329,6 +330,13 @@ function OptionCard(props: {
       {/* At the card's foot, so This one lines up across the columns. */}
       <div class="mt-auto flex flex-col gap-2">
         <OptionActions model={model} pick={pick} chosen={chosen} self={self} />
+        {model.detail.sessionOutfits && (
+          <InSessionOutfits
+            outfits={model.detail.sessionOutfits}
+            pickId={pick.id}
+            sessionId={need.sessionId}
+          />
+        )}
         {best && <BestOutfitRows best={best} pickId={pick.id} />}
       </div>
     </Card>
@@ -390,6 +398,56 @@ function OptionActions(props: {
           />
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * "In 2 of this session's outfits" (#1395, plan section 4.2): the agent's
+ * outfits of the need's session holding this option, set-aside ones left
+ * out, joined in memory on `pieces[].id`; each thumb links to its card on
+ * the session's page. The owner's alone.
+ */
+function InSessionOutfits(props: {
+  outfits: readonly AgentOutfit[];
+  pickId: number;
+  /** The need's session: whose page the thumbs open (the owner's own). */
+  sessionId: number;
+}) {
+  const holding = props.outfits.filter(
+    (item) =>
+      standingOf(item) !== 'set-aside' &&
+      item.pieces.some((piece) => piece.id === props.pickId),
+  );
+  if (holding.length === 0) return null;
+  return (
+    <div class="flex flex-col gap-1 pt-1" data-in-session-outfits="">
+      <p class="text-xs text-muted">
+        {holding.length === 1
+          ? t('outfits.agent.IN_OUTFITS_ONE')
+          : t('outfits.agent.IN_OUTFITS', { count: holding.length })}
+      </p>
+      <ul class={THUMB_ROW}>
+        {holding.map((item) => (
+          <li>
+            <a
+              href={`${sessionUrl(props.sessionId, undefined)}#agent-outfit-${item.id}`}
+              aria-label={item.name || t('UNTITLED_OUTFIT')}
+              data-in-session-outfit={String(item.id)}
+            >
+              <OutfitCollage
+                size="cell"
+                decorative
+                garments={item.pieces.map((piece) =>
+                  piece.id === props.pickId
+                    ? { ...piece, marks: ['to-buy' as const] }
+                    : { ...piece, marks: [] },
+                )}
+              />
+            </a>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

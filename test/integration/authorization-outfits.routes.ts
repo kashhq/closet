@@ -460,6 +460,12 @@ export const ROUTES: Route[] = [
     [
       ['love', (f: Fixture) => f.agentOutfitId, {}, { event: 'love' }],
       [
+        'change',
+        (f: Fixture) => f.agentOutfitId,
+        { note: 'Warmer shoes' },
+        { event: 'change', note: 'Warmer shoes' },
+      ],
+      [
         'dismiss',
         (f: Fixture) => f.agentOutfitId,
         { reason: 'style', note: '' },
@@ -495,6 +501,32 @@ export const ROUTES: Route[] = [
       },
     }),
   ),
+  // Love and choose its pieces (#1395): the owner's alone, as every reaction.
+  {
+    name: 'POST /outfits/:id/love-and-choose',
+    kind: 'write',
+    ok: 303,
+    secret: outfitName,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'POST',
+      url: `/outfits/${f.agentOutfitId}/love-and-choose${q}`,
+      payload: {},
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f, q) => ({
+        method: 'POST',
+        url: `/api/v1/outfits/${f.agentOutfitId}/love-and-choose${q}`,
+      }),
+    },
+  },
   // The public link (#669): outfits are the owner's alone; its API twin PUT
   // or DELETE .../share (#959).
   ...(['share', 'share/stop'] as const).map(

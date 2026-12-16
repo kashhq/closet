@@ -29,7 +29,7 @@ import {
   type ToolOutfit,
 } from './queries';
 import { piecesToBuy } from './references';
-import { DECLINE_NOTE_MAX, SlotCategory } from './schemas';
+import { ChangeNote, DECLINE_NOTE_MAX, SlotCategory } from './schemas';
 import { AgentResource, agentNameOf, toAgentResource } from '../write-origin';
 
 /**
@@ -416,6 +416,10 @@ export const OutfitReactionInput = Type.Union(
   [
     Type.Object({ event: Type.Literal('love') }),
     Type.Object({
+      event: Type.Literal('change'),
+      note: ChangeNote,
+    }),
+    Type.Object({
       event: Type.Literal('decline'),
       reason: literals(OUTFIT_DISMISS_REASONS),
       note: Type.Optional(Type.String({ maxLength: DECLINE_NOTE_MAX })),
@@ -425,8 +429,36 @@ export const OutfitReactionInput = Type.Union(
   {
     title: 'OutfitReactionInput',
     description:
-      '`love` (keep it; once every piece is bought it is yours), `decline` (Not for me, with a reason) or `reconsider` (undo that)',
+      '`love` (keep it; once every piece is bought it is yours), `change` (Change this: your note says what; your agent hears it as `revise`), `decline` (Not for me, with a reason) or `reconsider` (undo that)',
   },
+);
+
+/** A piece Love and choose chose, or skipped (its need decided otherwise). */
+const NamedPieceSchema = Type.Object({
+  garmentId: Type.Integer(),
+  name: Type.Union([Type.String(), Type.Null()]),
+  needId: Type.Integer({ description: 'The need it is an option of' }),
+});
+
+/**
+ * POST /outfits/{id}/love-and-choose (#1395): the session page's Love and
+ * choose its pieces (loveAndChooseProposal).
+ */
+export const OutfitLovedAndChosen = Type.Object(
+  {
+    from: literals(LOOK_REACTIONS),
+    to: literals(LOOK_REACTIONS),
+    complete: Type.Boolean(),
+    chosen: Type.Array(NamedPieceSchema, {
+      description:
+        'The pieces whose option this chose: their needs are in Ready to buy',
+    }),
+    skipped: Type.Array(NamedPieceSchema, {
+      description:
+        'The pieces left as they were: their need is decided otherwise (another option chosen or bought, or the need set aside), or they are set aside',
+    }),
+  },
+  { title: 'OutfitLovedAndChosen' },
 );
 
 export const OutfitReacted = Type.Object(

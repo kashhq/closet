@@ -15,6 +15,7 @@ import {
   authorizeWardrobe,
 } from '../sharing/access';
 import { OWNER_READS } from '../write-origin';
+import type { AgentOutfit } from '../outfits/proposals';
 import { type Inbox, type Need, readInbox } from './inbox';
 import { transitionSession } from './session-transitions';
 import {
@@ -168,6 +169,11 @@ export interface SessionView {
   session: SessionDetail;
   /** `needs`: every need of the session, the agent's order (its page's review list). */
   inbox: Inbox & { needs: Need[]; searchMs: number; counted: number };
+  /**
+   * Its agent outfits, the owner's alone (#1395): read only when asked
+   * (`outfits`, its page); empty for a grantee and the API.
+   */
+  outfits: AgentOutfit[];
 }
 
 /**
@@ -177,12 +183,16 @@ export interface SessionView {
  * one statement after the share's. Not the wardrobe's, or holding nothing,
  * is the session's 404. `unlocks: false`: no option's "Unlocks N" (the
  * session page's list, in the agent's order; the API's read keeps them).
+ * `outfits`: its agent outfits too, for the owner (the page's, #1395).
  */
 export async function requireSession(
   db: Db,
   actor: Actor,
   address: { id: number; ownerId: number | '' | undefined },
-  { unlocks = true }: { unlocks?: boolean } = {},
+  {
+    unlocks = true,
+    outfits: withOutfits = false,
+  }: { unlocks?: boolean; outfits?: boolean } = {},
 ): Promise<AuthorizedWardrobe & SessionView> {
   const wardrobe = await authorizeWardrobe(
     db,
@@ -191,16 +201,17 @@ export async function requireSession(
     'view',
     'session',
   );
-  const { session, ...inbox } = await readInbox(db, {
+  const { session, outfits, ...inbox } = await readInbox(db, {
     ownerId: wardrobe.access.ownerId,
     viewerId: actor.userId,
     role: wardrobe.access.role,
     sessionId: address.id,
     sessionDetail: true,
+    sessionOutfits: withOutfits,
     unlocks,
   });
   if (!session) throw new NotFound('session');
-  return { ...wardrobe, session, inbox };
+  return { ...wardrobe, session, inbox, outfits: outfits ?? [] };
 }
 
 /** The op line of each session move (plan section 2.5). */

@@ -852,3 +852,68 @@ function undoGroup(
     restore: setAsideWith(group, picks, 'chose_another'),
   };
 }
+
+/**
+ * A piece to buy of an agent outfit, as Love and choose its pieces judges it
+ * (#1395): its need, where the need stands, and whether the piece is still
+ * wanted (on the wishlist, not set aside).
+ */
+export interface OutfitPieceToChoose {
+  garmentId: number;
+  name: string | null;
+  /** Null for a wishlist item in no need (the owner's own): nothing to choose. */
+  needId: number | null;
+  needStatus: OptionGroupStatus | null;
+  resolvedGarmentId: number | null;
+  wanted: boolean;
+}
+
+/** What Love and choose does with each piece to buy. */
+export interface PiecesChoice {
+  /** Pieces whose need is open: each chosen (`choose`), one per need. */
+  choose: OutfitPieceToChoose[];
+  /** Pieces chosen already: their need is resolved by them. */
+  chosen: OutfitPieceToChoose[];
+  /**
+   * Pieces whose need is decided otherwise (another option chosen or bought,
+   * the need set aside or withdrawn), set aside themselves, or a second
+   * piece of a need another piece of the outfit is chosen for: named, and
+   * left as they are.
+   */
+  skipped: OutfitPieceToChoose[];
+}
+
+/**
+ * Love and choose its pieces (#1395, docs/plans/2026-12-15-session-review.md
+ * section 5): for each piece to buy in slot order, its option chosen while
+ * its need is still open and the piece wanted; one chosen already, kept;
+ * else skipped and named. Pure: the writer (loveAndChoose, src/web/outfits/
+ * love-and-choose.ts) reads the pieces under the owner lock and decides
+ * `choose` through decideMany.
+ */
+export function choosePieces(
+  pieces: readonly OutfitPieceToChoose[],
+): PiecesChoice {
+  const answer: PiecesChoice = { choose: [], chosen: [], skipped: [] };
+  const needsTaken = new Set<number>();
+  for (const piece of pieces) {
+    if (piece.needId === null) continue;
+    if (
+      piece.needStatus === 'resolved' &&
+      piece.resolvedGarmentId === piece.garmentId
+    ) {
+      answer.chosen.push(piece);
+      needsTaken.add(piece.needId);
+    } else if (
+      piece.needStatus === 'open' &&
+      piece.wanted &&
+      !needsTaken.has(piece.needId)
+    ) {
+      answer.choose.push(piece);
+      needsTaken.add(piece.needId);
+    } else {
+      answer.skipped.push(piece);
+    }
+  }
+  return answer;
+}
