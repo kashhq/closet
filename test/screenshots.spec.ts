@@ -346,8 +346,8 @@ test.describe('desktop', () => {
     await page.goto('/wardrobe');
     const facets = page.locator('#filter-modal');
     await expect(facets).toBeVisible();
+    // Docked, a tap applies (#1400).
     await facets.getByRole('radio', { name: 'Tops', exact: true }).click();
-    await facets.getByRole('button', { name: 'Apply filters' }).click();
     await expect(page).toHaveURL(/category=tops/);
     await shot(page, '83b-demo-wardrobe-facets-desktop');
     await page.keyboard.press('/');

@@ -4,7 +4,7 @@ import { dayLabel } from '../date-labels';
 import { selfieUrl } from '../files/image-url';
 import { t } from '../i18n';
 import { CameraIcon, PhotoLibraryIcon } from '../layout/parts';
-import { photoPick } from '../page-contract';
+import { needsNetwork, photoPick } from '../page-contract';
 import { Sheet, sheetOpener } from '../layout/sheet';
 import type { SelfieRef } from './queries';
 
@@ -27,6 +27,15 @@ const THUMB_SIZES = {
 } as const;
 export type SelfieThumbSize = keyof typeof THUMB_SIZES;
 
+/** Where an entry's selfie is posted, landing back on `returnTo`. */
+function selfieAction(entryId: number, returnTo: string): string {
+  return `/calendar/${entryId}/selfie?returnTo=${encodeURIComponent(returnTo)}`;
+}
+
+function selfieFormId(entryId: number): string {
+  return `selfie-form-${entryId}`;
+}
+
 /**
  * A button that takes a selfie for the entry (the camera, `capture`) or
  * picks one already taken (the library), posting it natively: the answer is
@@ -42,10 +51,13 @@ function SelfieUpload(props: {
 }) {
   const { entryId, source } = props;
   const label = t(source === 'camera' ? 'selfie.TAKE' : 'selfie.CHOOSE');
-  const action = `/calendar/${entryId}/selfie?returnTo=${encodeURIComponent(props.returnTo)}`;
   const Icon = source === 'camera' ? CameraIcon : PhotoLibraryIcon;
   return (
-    <PostForm action={action} multipart class="inline-flex">
+    <PostForm
+      action={selfieAction(entryId, props.returnTo)}
+      multipart
+      class="inline-flex"
+    >
       {/* `relative`: the sr-only input is absolutely positioned, and
           without a positioned ancestor it escapes a scroll container (the
           Worn strip) and widens the whole page. */}
@@ -71,6 +83,57 @@ function SelfieUpload(props: {
         />
       </label>
     </PostForm>
+  );
+}
+
+/**
+ * Taking a selfie from a menu (the calendar row's, #1400): the camera and
+ * the library as worded rows, where a phone row has no room for two more
+ * icons beside the worn pill. Each row is the file input's label, so it
+ * must be the menu item itself (a form inside a daisyUI menu item loses its
+ * look); the input posts its own form through `form=`, a PostForm left
+ * empty outside the menu, which `input.form` still finds (actions.ts's
+ * photo pick submits it). Dimmed offline as SelfieUpload's form is.
+ */
+export function SelfieMenuItems(props: { entryId: number }) {
+  const { entryId } = props;
+  const formId = selfieFormId(entryId);
+  return (
+    <>
+      {(['camera', 'library'] as const).map((source) => {
+        const Icon = source === 'camera' ? CameraIcon : PhotoLibraryIcon;
+        return (
+          <li {...needsNetwork()}>
+            {/* `relative`: the sr-only input must not escape the menu. */}
+            <label class="relative" data-selfie-upload={source}>
+              <Icon class="size-4" />
+              {t(source === 'camera' ? 'selfie.TAKE' : 'selfie.CHOOSE')}
+              <input
+                type="file"
+                name="photo"
+                form={formId}
+                accept="image/*"
+                capture={source === 'camera' ? 'environment' : undefined}
+                class="sr-only"
+                {...photoPick()}
+              />
+            </label>
+          </li>
+        );
+      })}
+    </>
+  );
+}
+
+/** The form SelfieMenuItems' inputs post, rendered outside their menu. */
+export function SelfieMenuForm(props: { entryId: number; returnTo: string }) {
+  return (
+    <PostForm
+      id={selfieFormId(props.entryId)}
+      action={selfieAction(props.entryId, props.returnTo)}
+      multipart
+      class="hidden"
+    />
   );
 }
 

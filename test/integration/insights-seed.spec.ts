@@ -85,7 +85,6 @@ describe('insights over the seed personas', () => {
       'insights-attention',
       'insights-unworn',
       'insights-most-worn',
-      'insights-least-worn',
       'insights-best-value',
       'insights-most-per-wear',
       'insights-pairs',
@@ -98,6 +97,18 @@ describe('insights over the seed personas', () => {
     expect(html).not.toContain('id="insights-no-wears"');
     expect(html).toMatch(/data-unworn-count="[1-9]/);
     expect(html).toContain('data-pair=');
+    // The long phone page's jump links (#1400): one per card drawn.
+    const jump = /id="insights-jump"[^]*?<\/nav>/.exec(html)?.[0] ?? '';
+    expect([...jump.matchAll(/href="#([\w-]+)"/g)].map((m) => m[1])).toEqual([
+      'insights-worn',
+      'insights-unworn',
+      'insights-most-worn',
+      'insights-cost',
+      'insights-pairs',
+      'insights-colours',
+      'insights-categories',
+      'insights-brands',
+    ]);
   });
 
   // #728: Theo's 20-odd unworn garments made the page 7,200 px at 390 px.
@@ -109,11 +120,7 @@ describe('insights over the seed personas', () => {
           new RegExp(`id="${id}"[^]*?</section>`).exec(source)?.[0] ?? ''
         ).matchAll(/data-garment-id="/g),
       ].length;
-    for (const id of [
-      'insights-unworn',
-      'insights-most-worn',
-      'insights-least-worn',
-    ]) {
+    for (const id of ['insights-unworn', 'insights-most-worn']) {
       expect(rowsIn(html, id), id).toBeGreaterThan(0);
       expect(rowsIn(html, id), id).toBeLessThanOrEqual(5);
     }

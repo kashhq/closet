@@ -3,7 +3,7 @@ import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
 import { WEEK_CARD } from '../layout/calendar-grid';
 import { OutfitCollage, outfitLabel } from '../outfits/collage';
-import { EntrySelfie } from '../selfies/views';
+import { EntrySelfie, SelfieMenuForm, SelfieMenuItems } from '../selfies/views';
 import { WornControl } from '../wears/worn-control';
 import { stylingUrl } from '../styling/urls';
 import type { IsoDate } from '../../calendar-date';
@@ -19,9 +19,9 @@ import { needsNetwork } from '../page-contract';
  * (Auto while "Plan my week"'s pick stands untouched, #16) and the Change
  * menu (another outfit in its place, #69, not once worn; and unscheduling
  * it, #636); then the
- * outfit as a small OutfitCollage with its name, a kept outfit's only
- * (#659: a one-off's name is its garments' list; tap to edit it in
- * Styling), its selfie (or the buttons that take one, #19) and the worn
+ * outfit as an OutfitCollage (w-24 on a phone, #1400) with its name, a
+ * kept outfit's only (#659: a one-off's name is its garments' list; tap to
+ * edit it in Styling), its selfie (taken from the menu, #19) and the worn
  * pill. The one way a day's entries are drawn: the week agenda stacks them
  * in occasion order, and Today (#15) draws the same entries larger through
  * the same worn route (docs/plans/2026-09-26-redesign.md, section 5).
@@ -44,6 +44,9 @@ export function OccasionRow(props: {
   // (`#day-D`), not the top of its week: a later day is a long scroll down.
   const back = dayUrl(entry.day);
   const editUrl = stylingUrl({ outfitId: entry.outfit.id, returnTo: back });
+  // Taking a selfie is in the row's menu (#1400): the row keeps its photo,
+  // once there is one, and the worn pill beside the collage.
+  const takesSelfie = !future && entry.selfie === null;
   return (
     <div
       class={`flex flex-col gap-1 py-2 ${WEEK_CARD.entry}`}
@@ -61,7 +64,7 @@ export function OccasionRow(props: {
           </span>
         )}
         <AgentBadge agent={entry.agent} />
-        <EntryMenu entry={entry} name={name} />
+        <EntryMenu entry={entry} name={name} takesSelfie={takesSelfie} />
       </div>
       <div class={`flex items-center gap-2 ${WEEK_CARD.body}`}>
         <a
@@ -69,7 +72,7 @@ export function OccasionRow(props: {
           class={`flex items-center gap-3 min-w-0 flex-1 ${WEEK_CARD.link}`}
           aria-label={outfitLabel(name, entry.pieces)}
         >
-          <span class={`w-16 shrink-0 ${WEEK_CARD.thumb}`}>
+          <span class={`w-24 shrink-0 ${WEEK_CARD.thumb}`}>
             <OutfitCollage garments={entry.pieces} size="cell" decorative />
           </span>
           {entry.outfit.kept && (
@@ -80,10 +83,11 @@ export function OccasionRow(props: {
           entryId={entry.id}
           day={entry.day}
           selfie={entry.selfie}
-          canTake={!future}
+          canTake={false}
           returnTo={back}
           size="row"
         />
+        {takesSelfie && <SelfieMenuForm entryId={entry.id} returnTo={back} />}
         {/* A planned day has no pill (it cannot be worn yet), unless an
             entry there was marked before that rule, which can still be
             unmarked. */}
@@ -118,7 +122,7 @@ export function OpenSlotRow(props: { day: IsoDate; occasion: Occasion }) {
       data-open-slot={occasion}
     >
       <span
-        class={`w-16 h-12 shrink-0 rounded-field border border-dashed border-base-300 ${WEEK_CARD.slotThumb}`}
+        class={`w-24 h-16 shrink-0 rounded-field border border-dashed border-base-300 ${WEEK_CARD.slotThumb}`}
       ></span>
       <OccasionLabel occasion={occasion} />
       <span class={`ms-auto text-sm text-muted ${WEEK_CARD.slotAction}`}>
@@ -140,12 +144,18 @@ function OccasionLabel({ occasion }: { occasion: Occasion }) {
  * The row's one menu, at its end (#636): a phone row carries two direct
  * actions (this and the worn pill), not a 24 px × above the pill's Undo.
  * "Change outfit" (not once worn: a worn entry is the record of that day
- * and keeps its outfit), then Remove: at once with Undo in the toast
+ * and keeps its outfit), taking a selfie (today or before, none yet; it
+ * was two bare icons in the row until #1400), then Remove: at once with Undo in the toast
  * when that restores it exactly, else asked first by the confirm sheet
  * (removalAsksFirst, #686); htmx swaps in the week it was on. Buttons only: a form inside a daisyUI menu item loses
  * its styling (the outfit page's ⋯ menu).
  */
-function EntryMenu(props: { entry: CalendarEntry; name: string }) {
+function EntryMenu(props: {
+  entry: CalendarEntry;
+  name: string;
+  /** The menu offers a selfie (posted by the row's SelfieMenuForm). */
+  takesSelfie: boolean;
+}) {
   const { entry } = props;
   const remove = `/calendar/${entry.id}/delete`;
   const asks = removalAsksFirst({
@@ -176,6 +186,7 @@ function EntryMenu(props: { entry: CalendarEntry; name: string }) {
             </a>
           </li>
         )}
+        {props.takesSelfie && <SelfieMenuItems entryId={entry.id} />}
         <li>
           <button
             type="button"

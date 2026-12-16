@@ -251,6 +251,14 @@ export const checksOnTap = (inputId: string) => ({ [CHECKS_ON_TAP]: inputId });
  * page, submits that form instead; else it posts as it is (the Wardrobe's
  * search sends the filter form's request, #1144).
  */
+/**
+ * A form submitted by each change to one of its controls while it is shown
+ * in place, not in an open dialog: the wardrobe's filters docked as the
+ * facet column from lg apply on tap (#1400); the phone's sheet still waits
+ * for Apply.
+ */
+export const APPLIES_DOCKED = 'data-applies-docked';
+export const appliesDocked = () => ({ [APPLIES_DOCKED]: '' });
 export const SUBMITS_VIA = 'data-submits-via';
 export const submitsVia = (formId: string) => ({ [SUBMITS_VIA]: formId });
 /**

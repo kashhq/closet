@@ -2086,6 +2086,12 @@ Why: the inbox repeated each session's need cards two to a row (the owner's own 
 Decision: a card per open session (progress by `reviewList`'s rule in `inboxSessionsSql`, the latest summary, unanswered questions, Review; Done when nothing waits, since the inbox is the only place an open session is listed); the inbox counts no Unlocks; a jump link to Your wishlist; Today's sessions and requests are rows in one block, Review to the session page (the push too); `PageShell`'s `offlineNote` replaces the banner's generic line.
 Consequence: Set aside a whole session is the session page's alone; Got it and the answer leave Today for the request's page; `PAIR_GRID`, `OPTION_ROW` and the inbox's need cards are gone; Today's first day row is at ~570 px with three of each.
 
+## 2026-12-16 — Styling's strips choose at their start; the audit's page fixes (#1400)
+
+Why: the R7 audit (epic #1390) found every Styling row opening centred on "No garment" (half a phone row empty, ~400 px of nothing before each desktop strip), and on Insights three lists ("Not worn lately", "Least worn", "Paid for, not worn yet") showing the same garments under three words.
+Decision: `SnapStrip` takes `anchor="start"` (Styling's rows only, `regular` and `small`): items snap to a 1rem inset, a start spacer and an end one of the strip less an item, the observer's line 5% in. This narrows owner decision 2 of the desktop design ("the strips stay centred choices") to "the strips stay choices"; Recreate keeps centre. On Insights "Least worn" leaves the page (API and MCP keep it): owning 90 days or more, it is "Not worn lately"'s first five whenever five garments were never worn; "Paid for, never worn" stays, a different question (every priced garment never worn, any age, dearest first), with its note. Sizes in the filters group by the set of categories holding each, so a size stays one radio.
+Consequence: Styling's Playwright checks read "at the start", not "centred"; a size used by several categories shows under their joint label, never twice.
+
 ## 2026-12-16 — A round that only asks questions is kept, and holds its session (#1424)
 
 Why: `finishRound` stored a round only when it counted outfits or options, and questions live on that row, so questions asked before any suggestion or as a follow-up were dropped with `round: null`; the answer fields (#1396) need a stored round.

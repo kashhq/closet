@@ -191,6 +191,17 @@
   }
 }
 
+/* A text field's focus ring hugs its border (#1400). daisyUI draws it 2 px
+   out, 4 px in all, which reached the label above wherever the two sit a
+   gap-1 apart (the agent's "Not for me" note, a decline's reason): the ring
+   ran through the label's descenders. In utilities, as daisyUI's layers
+   rank above components. FormField's label keeps its own margin too. */
+@layer utilities {
+  :is(.input, .textarea, .select):is(:focus, :focus-within) {
+    outline-offset: 0;
+  }
+}
+
 /* A section tab (LinkTabs: an `a.tab` in a `.tabs-border` bar) that is not
    the current page reads in the muted token, not daisyUI's 50% of the ink
    (3.4 to 4:1 on both themes, #726). In utilities: daisyUI's layers
@@ -1187,50 +1198,72 @@ html[data-connectivity='reconnecting'] [data-offline-note] {
 }
 
 /* A garment colour as a dot or a bar's segment (insights and the year in
-   review: `swatch--<colour>`, GARMENT_COLORS' names). A named colour is
-   its CSS keyword; `pattern` is a fine grey stripe and `other` a tint of
-   the text. A modifier class, so the page audit reads it as data. */
+   review: `swatch--<colour>`, GARMENT_COLORS' names). A modifier class, so
+   the page audit reads it as data. Each colour is a token (#1400), not its
+   CSS keyword: `blue` and `green` were pure #00f and #008000 against the
+   warm paper, the loudest thing on the page. The tokens keep each hue
+   recognisable at the palette's chroma (oklch, like the theme's own), one
+   set for both themes since a garment's colour does not change with the
+   scheme. `pattern` is a fine grey stripe and `other` a tint of the text.
+   The recap's image (public/js/recap-export.js) reads the computed colour,
+   so it follows. */
+:root {
+  --garment-red: oklch(55% 0.17 27);
+  --garment-pink: oklch(80% 0.08 355);
+  --garment-orange: oklch(70% 0.14 55);
+  --garment-yellow: oklch(87% 0.13 95);
+  --garment-green: oklch(55% 0.1 140);
+  --garment-blue: oklch(50% 0.11 255);
+  --garment-purple: oklch(45% 0.12 310);
+  --garment-black: oklch(22% 0.01 60);
+  --garment-white: oklch(98% 0.006 85);
+  --garment-grey: oklch(62% 0.01 60);
+  --garment-beige: oklch(88% 0.04 85);
+  --garment-brown: oklch(45% 0.08 50);
+  --garment-gold: oklch(76% 0.12 85);
+  --garment-silver: oklch(80% 0.005 250);
+}
 .swatch--red {
-  background-color: red;
+  background-color: var(--garment-red);
 }
 .swatch--pink {
-  background-color: pink;
+  background-color: var(--garment-pink);
 }
 .swatch--orange {
-  background-color: orange;
+  background-color: var(--garment-orange);
 }
 .swatch--yellow {
-  background-color: yellow;
+  background-color: var(--garment-yellow);
 }
 .swatch--green {
-  background-color: green;
+  background-color: var(--garment-green);
 }
 .swatch--blue {
-  background-color: blue;
+  background-color: var(--garment-blue);
 }
 .swatch--purple {
-  background-color: purple;
+  background-color: var(--garment-purple);
 }
 .swatch--black {
-  background-color: black;
+  background-color: var(--garment-black);
 }
 .swatch--white {
-  background-color: white;
+  background-color: var(--garment-white);
 }
 .swatch--grey {
-  background-color: grey;
+  background-color: var(--garment-grey);
 }
 .swatch--beige {
-  background-color: beige;
+  background-color: var(--garment-beige);
 }
 .swatch--brown {
-  background-color: brown;
+  background-color: var(--garment-brown);
 }
 .swatch--gold {
-  background-color: gold;
+  background-color: var(--garment-gold);
 }
 .swatch--silver {
-  background-color: silver;
+  background-color: var(--garment-silver);
 }
 .swatch--pattern {
   background-image: repeating-linear-gradient(45deg, #ccc 0 2px, #fff 2px 6px);

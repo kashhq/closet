@@ -546,10 +546,10 @@ async function checkFilterSheet(page: Page) {
 /**
  * The same filter sheet at a desktop's width (#1067): docked as the facet
  * column left of the grid, shown without opening anything (no opener), a
- * change applied with focus kept on Apply (htmx refocuses it by id in the
- * facets the answer brings), Back landing on facets that show its URL's
- * filters, `/` focusing the search, and a facet ticked but not applied
- * kept by a search (#1144).
+ * tap applied at once with focus kept on the chip (#1400: htmx refocuses
+ * it by id in the facets the answer brings), Back landing on facets that
+ * show its URL's filters, `/` focusing the search, and a search keeping
+ * the facets (#1144).
  */
 async function checkDockedFilters(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -566,14 +566,14 @@ async function checkDockedFilters(page: Page) {
   const gridBox = (await page.locator('#wardrobe-grid').boundingBox())!;
   expect(facetsBox.x + facetsBox.width).toBeLessThanOrEqual(gridBox.x);
 
-  await facets.getByRole('radio', { name: 'Red', exact: true }).click();
-  const apply = facets.getByRole('button', { name: 'Apply filters' });
-  await apply.click();
+  // Docked, a tap applies (#1400): no Apply between.
+  const red = facets.getByRole('radio', { name: 'Red', exact: true });
+  await red.click();
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toContainText('Red shirt');
-  await expect(apply).toBeFocused();
-  const red = facets.getByRole('radio', { name: 'Red', exact: true });
+  await expect(page).toHaveURL(/[?&]color=red\b/);
   await expect(red).toBeChecked();
+  await expect(red).toBeFocused();
 
   // A second filter, then Back: the facets are the snapshot's markup, so
   // they must hold the first URL's filters in their attributes, not
@@ -582,7 +582,6 @@ async function checkDockedFilters(page: Page) {
   const categories = facets.getByRole('group', { name: 'Category' });
   const tops = categories.getByRole('radio', { name: 'Tops', exact: true });
   await tops.click();
-  await apply.click();
   await expect(page).toHaveURL(/[?&]category=tops\b/);
   await expect(categories.getByRole('radio', { name: '× Clear' })).toHaveCount(
     1,
@@ -605,10 +604,14 @@ async function checkDockedFilters(page: Page) {
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
 
-  // A facet ticked and not applied survives a search: Enter sends the
-  // filter form's fields, so the answer's facets come back with it checked
-  // and the grid filtered by it (#1144).
+  // A search keeps the facets: Enter sends the filter form's fields, so
+  // the answer's facets come back checked and the grid filtered (#1144).
   await colors.getByRole('radio', { name: 'Blue', exact: true }).click();
+  // Type once the tap's answer has landed; the tap kept focus on the chip,
+  // so the search is its icon again: `/` opens it.
+  await expect(page).toHaveURL(/[?&]color=blue\b/);
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
   await search.fill('shirt');
   await search.press('Enter');
   await expect(page).toHaveURL(/[?&]keyword=shirt\b/);

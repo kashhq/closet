@@ -58,7 +58,9 @@ export function FormField(props: {
   const { id } = props;
   return (
     <div class={props.class ? `flex flex-col ${props.class}` : 'flex flex-col'}>
-      <label class="label" for={id}>
+      {/* mb-1.5: clear of the control's focus ring, which daisyUI draws
+          outside its border (#1400: a sheet's label sat on the ring). */}
+      <label class="label mb-1.5" for={id}>
         <span class="label-text">
           {props.required ? `${props.label} *` : props.label}
         </span>
@@ -129,12 +131,27 @@ export function Chips(props: {
   options: readonly (string | number)[];
   selected: string;
   label: (option: string | number) => string;
+  /**
+   * False for all but one of several Chips sharing a name (the filter
+   * sheet's size groups): the clear chip is one radio of the name too.
+   */
+  clearable?: boolean;
+  /**
+   * Gives each chip an id, `<idPrefix>-<name>-<value>`: a form swapped in
+   * place (the docked filters) gets its focus back by id from htmx.
+   */
+  idPrefix?: string;
 }) {
+  const idOf = (value: string) =>
+    props.idPrefix === undefined
+      ? undefined
+      : `${props.idPrefix}-${props.name}-${encodeURIComponent(value)}`;
   return (
     <>
-      {props.selected && (
+      {props.selected && props.clearable !== false && (
         <input
           type="radio"
+          id={idOf('')}
           name={props.name}
           value=""
           class="btn btn-sm btn-ghost rounded-full"
@@ -144,6 +161,7 @@ export function Chips(props: {
       {props.options.map((option) => (
         <input
           type="radio"
+          id={idOf(String(option))}
           name={props.name}
           value={String(option)}
           class="btn btn-sm rounded-full"
