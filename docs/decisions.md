@@ -2086,6 +2086,12 @@ Why: the inbox repeated each session's need cards two to a row (the owner's own 
 Decision: a card per open session (progress by `reviewList`'s rule in `inboxSessionsSql`, the latest summary, unanswered questions, Review; Done when nothing waits, since the inbox is the only place an open session is listed); the inbox counts no Unlocks; a jump link to Your wishlist; Today's sessions and requests are rows in one block, Review to the session page (the push too); `PageShell`'s `offlineNote` replaces the banner's generic line.
 Consequence: Set aside a whole session is the session page's alone; Got it and the answer leave Today for the request's page; `PAIR_GRID`, `OPTION_ROW` and the inbox's need cards are gone; Today's first day row is at ~570 px with three of each.
 
+## 2026-12-16 — A round that only asks questions is kept, and holds its session (#1424)
+
+Why: `finishRound` stored a round only when it counted outfits or options, and questions live on that row, so questions asked before any suggestion or as a follow-up were dropped with `round: null`; the answer fields (#1396) need a stored round.
+Decision: a round is stored when something still waits or it asks questions (`roundWaitsSql`, the insert's and Today's one rule); `sessionHolds` counts a round with questions, so the session is listed, has a page, an inbox card and escapes the prune; questions alone are kept only on an open session with room under the cap (a past session's or the cap's 409), carry the previous round's `since` on, and a retry with the same questions answers the stored round (`repeated`). "N questions for you" (inbox, Today, push) is `openQuestionsSql`: open until an answer stands. Questions never block Done.
+Consequence: a follow-up of questions keeps its session's Today row counting the older round's items; the quiet close is unchanged (it asks nothing); `finish_round` answers `questions` and `repeated` beside `outfits` and `pieces`.
+
 ## 2026-12-16 — A sheet never changes the page's scroll (#1427)
 
 Why: main went red at ce2865c: opening the Not for me sheet moved or narrowed every option card on the publisher's headless Linux Chromium (7.5 px at 1440, 13 px narrower at 390), failing session-review.spec.ts's "cards never move" checks; macOS's overlay scrollbars hid it. daisyUI's modal locks the root (`overflow: hidden`) and, where CSS `if()` does not run, sets its `scrollbar-gutter: stable`, so a gutter appears or a bar vanishes as a sheet opens. A gutter kept always (tried first) took 15 px from every narrow layout there instead.

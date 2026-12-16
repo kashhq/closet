@@ -34,6 +34,7 @@ import {
   type SetAsideRow,
 } from './inbox';
 import { ReviewProgress } from './review-list';
+import { questionsForYou } from './round-text';
 import { SessionAction } from './session-parts';
 import { type InboxSession, sessionWaits } from './sessions';
 import {
@@ -433,9 +434,7 @@ function SessionCard(props: {
             class="badge badge-soft badge-primary badge-sm shrink-0"
             data-open-questions={String(questions)}
           >
-            {questions === 1
-              ? t('agent.session.QUESTIONS_ONE')
-              : t('agent.session.QUESTIONS', { count: questions })}
+            {questionsForYou(questions)}
           </span>
         )}
       </div>
