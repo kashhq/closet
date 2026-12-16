@@ -12,10 +12,12 @@ import {
  * uses its PNG siblings: `<stem>-96.png`, `-192.png` and `-512.png` as drawn
  * (the manifest's `any` icons, so the install dialog's 48 px icons[0] and a
  * desktop window's; the apple-touch-icon), and `<stem>-maskable-192.png` and
- * `-512.png`, the same art full bleed (the manifest's `maskable`, which an
- * Android launcher crops to its own shape: the drawn icon's rounded corners
- * are transparent and would show). `npm run generate:icons` writes them for
- * the default icon; a custom ICON_NAME must ship them alongside (README).
+ * `-512.png`, the same art inside the safe circle on a full-bleed ground
+ * (the manifest's `maskable`, which an Android launcher crops to its own
+ * shape: the drawn icon's rounded corners are transparent and would show).
+ * `npm run generate:icons` writes them for the default icon; a custom
+ * ICON_NAME must ship them alongside (README), or the boot stops
+ * (appIconFiles).
  *
  * Used by src/web/shell/manifest.ts, src/web/layout/layout.tsx and
  * scripts/generate-icons.ts.
@@ -39,6 +41,20 @@ export function maskableIconFile(
   size: MaskableIconSize,
 ): string {
   return `${stemOf(iconName)}-maskable-${size}.png`;
+}
+
+/**
+ * Every file under public/assets/ that ICON_NAME stands for: itself and its
+ * PNG siblings. createApp refuses to boot when one is missing (#1413), so a
+ * custom ICON_NAME without its siblings fails at the boot, not as 404s in
+ * the install dialog and on the home screen.
+ */
+export function appIconFiles(iconName: string): string[] {
+  return [
+    iconName,
+    ...APP_ICON_SIZES.map((size) => appIconFile(iconName, size)),
+    ...MASKABLE_ICON_SIZES.map((size) => maskableIconFile(iconName, size)),
+  ];
 }
 
 /**

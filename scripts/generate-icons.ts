@@ -22,7 +22,8 @@ import {
 //                               one the install dialog shows) and the
 //                               apple-touch-icon (192)
 //   public/assets/icon-maskable-{192,512}.png
-//                               the same art full bleed: the manifest's
+//                               the same art, shrunk into the safe zone on
+//                               a full-bleed ground: the manifest's
 //                               `maskable` icons
 //   public/assets/shortcut-<name>-96.png
 //                               the manifest's shortcuts' icons: each the
@@ -37,6 +38,12 @@ const ICO_SIZES = [16, 32, 48];
 // corners of the maskable copies, and the shortcuts' ground.
 const ICON_GROUND = '#222428';
 const ICON_INK = '#ffffff';
+// The maskable copies' art, as a share of the icon's side. A launcher may
+// crop to any shape that keeps the centred circle of radius 40% (the W3C
+// manifest's safe zone); icon.svg's hanger reaches 42% of the side from the
+// centre (its bar's ends, which its square 80% box did not keep inside the
+// circle, #1414), so 0.9 brings its farthest pixel to about 38%.
+const MASKABLE_ART_SCALE = 0.9;
 
 /**
  * A shortcut's drawing (24-unit outlines, as `Icon` draws them) centred on
@@ -70,9 +77,21 @@ async function main() {
   }
   for (const size of MASKABLE_ICON_SIZES) {
     const target = path.join(ASSETS_DIR, maskableIconFile(ICON_NAME, size));
-    await sharp(svg)
-      .resize(size, size)
+    const art = Math.round(size * MASKABLE_ART_SCALE);
+    const scaled = await sharp(svg)
+      .resize(art, art)
       .flatten({ background: ICON_GROUND })
+      .png()
+      .toBuffer();
+    await sharp({
+      create: {
+        width: size,
+        height: size,
+        channels: 3,
+        background: ICON_GROUND,
+      },
+    })
+      .composite([{ input: scaled, gravity: 'centre' }])
       .png()
       .toFile(target);
     console.log(`Wrote ${path.relative(process.cwd(), target)} (${size} px)`);

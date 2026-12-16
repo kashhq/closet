@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ConfigError } from '../../src/config';
 import { createTestApp, TestApp } from './harness';
 
 describe('GET /manifest.json', () => {
@@ -87,5 +88,22 @@ describe('GET /manifest.json', () => {
     expect(res.body).toContain(
       '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191512"/>',
     );
+  });
+});
+
+describe('a custom ICON_NAME without its siblings (#1413)', () => {
+  it('refuses the boot, naming each missing file', async () => {
+    const boot = createTestApp({ ICON_NAME: 'custom.png' });
+    await expect(boot).rejects.toBeInstanceOf(ConfigError);
+    await expect(boot).rejects.toMatchObject({
+      problems: [
+        'custom.png',
+        'custom-96.png',
+        'custom-192.png',
+        'custom-512.png',
+        'custom-maskable-192.png',
+        'custom-maskable-512.png',
+      ].map((file) => expect.stringContaining(`public/assets/${file} is`)),
+    });
   });
 });

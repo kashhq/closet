@@ -2,6 +2,8 @@ import compressPlugin from '@fastify/compress';
 import cookiePlugin from '@fastify/cookie';
 import formbodyPlugin from '@fastify/formbody';
 import multipartPlugin from '@fastify/multipart';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import Fastify, {
   type FastifyBaseLogger,
   type FastifyInstance,
@@ -13,6 +15,7 @@ import { type BuildInfo, loadBuildInfo } from './build-info';
 import {
   allowedHosts,
   type Config,
+  ConfigError,
   orderMailSenders,
   trustedProxies,
 } from './config';
@@ -28,8 +31,9 @@ import { createErrorTracker, type ErrorTracker } from './metrics/error-tracker';
 import { registerHttpMetrics } from './metrics/http';
 import { Metrics } from './metrics/metrics';
 import { newRequestId, registerRequestContext } from './request-context';
-import { registerStaticAssets } from './static-assets';
+import { PUBLIC_DIR, registerStaticAssets } from './static-assets';
 import { isStaticPath } from './static-prefixes';
+import { appIconFiles } from './web/app-icon';
 import { normalizeEmail } from './web/auth/queries';
 import {
   createCacheClearRelay,
@@ -194,6 +198,21 @@ function buildInfoFor(config: Config): BuildInfo {
   });
 }
 
+/**
+ * ICON_NAME's files missing from public/assets/ (#1413): the manifest and
+ * the layout link its PNG siblings by name, so a custom icon shipped
+ * without them would boot and 404 in the install dialog and on the home
+ * screen. A ConfigError, so the boot stops naming the key and the fix.
+ */
+function iconProblems(iconName: string): string[] {
+  return appIconFiles(iconName)
+    .filter((file) => !existsSync(join(PUBLIC_DIR, 'assets', file)))
+    .map(
+      (file) =>
+        `ICON_NAME: public/assets/${file} is missing; ship the icon's -96, -192, -512, -maskable-192 and -maskable-512 PNGs beside it (README, ICON_NAME)`,
+    );
+}
+
 /** The tracker as createApp would make it; main.ts calls it before serve(). */
 export function createAppErrorTracker(
   config: Config,
@@ -244,6 +263,8 @@ export async function createApp(
   }
   const build = buildInfoFor(config);
   boot.info(`Release ${build.release}, static cache key ${build.assetVersion}`);
+  const missingIcons = iconProblems(config.ICON_NAME);
+  if (missingIcons.length > 0) throw new ConfigError(missingIcons);
 
   boot.info(
     `Metrics: ${config.METRICS_ENABLED ? 'on (GET /metrics, POST /metrics/vitals)' : 'off (METRICS_ENABLED=false)'}`,
