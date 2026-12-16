@@ -47,11 +47,11 @@ import {
   deleteEmptyWeekPlan,
   recordAutoEntry,
   removeBatchAutoEntries,
-  removeUnheldOutfits,
   readWindowEntries,
   weekPlanOf,
   windowEntriesSql,
 } from './queries';
+import { removeUnheldOutfits } from '../outfits/references';
 import { type AwayTrip, awayTripsSql, splitAwayDays } from '../trips/away';
 import { BY_PERSON } from '../write-origin';
 import { inTemplateOrder, weekTemplateSql } from './template';
