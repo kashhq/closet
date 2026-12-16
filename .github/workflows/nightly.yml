@@ -41,16 +41,6 @@ jobs:
       ACCESS_TOKEN_SECRET: ci-only-access-token-secret-not-for-deployment
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Materialize devkit (private repo, read token)
-        env:
-          DEVKIT_READ_TOKEN: ${{ secrets.DEVKIT_READ_TOKEN }}
-        run: |
-          if [ -z "$DEVKIT_READ_TOKEN" ]; then
-            echo "DEVKIT_READ_TOKEN is not set: devkit is private (owner decision pending, devkit plan Q1)" >&2
-            exit 1
-          fi
-          git config --global url."https://x-access-token:${DEVKIT_READ_TOKEN}@github.com/kashhq/devkit".insteadOf "https://github.com/kashhq/devkit"
-          ./.devkit-bootstrap.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
@@ -98,9 +88,7 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       CI: true
-      # The spec's scratch databases are made from here; the image's smoke
-      # test boots on postgres-test itself, which nothing else migrates.
-      TEST_DATABASE_URL: postgres://test:Password123@localhost:5432/postgres-test
+      # The image's smoke test boots on postgres-test, which nothing else migrates.
       DATABASE_HOST: localhost
       DATABASE_USER: test
       DATABASE_PASS: Password123
@@ -108,20 +96,8 @@ jobs:
       # Required, 32+ characters (src/config.ts): the fetch CLI checks the
       # whole configuration, though it opens no database.
       ACCESS_TOKEN_SECRET: ci-only-access-token-secret-not-for-deployment
-      # cutout-model.spec fails instead of skipping when the model is missing.
-      CUTOUT_MODEL_REQUIRED: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Materialize devkit (private repo, read token)
-        env:
-          DEVKIT_READ_TOKEN: ${{ secrets.DEVKIT_READ_TOKEN }}
-        run: |
-          if [ -z "$DEVKIT_READ_TOKEN" ]; then
-            echo "DEVKIT_READ_TOKEN is not set: devkit is private (owner decision pending, devkit plan Q1)" >&2
-            exit 1
-          fi
-          git config --global url."https://x-access-token:${DEVKIT_READ_TOKEN}@github.com/kashhq/devkit".insteadOf "https://github.com/kashhq/devkit"
-          ./.devkit-bootstrap.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
@@ -175,7 +151,14 @@ jobs:
           BOOT_EXPECT_VERSION: nightly
           MODELS_DIR: models
         run: scripts/smoke-image.sh "$IMAGE_ID"
-      - run: npx vitest run --project integration test/integration/cutout-model.spec.ts
+      # cutout-model.spec cannot run here: vitest.config.mts imports devkit/lint, and devkit is
+      # private, so Actions has none (devkit's and closet's decisions 2026-12-16). The step says so
+      # in the run's summary; it returns as `npx vitest run --project integration
+      # test/integration/cutout-model.spec.ts` once Actions can read devkit, with the job env's
+      # TEST_DATABASE_URL (the spec's scratch databases) and CUTOUT_MODEL_REQUIRED=1 (a missing
+      # model fails it, not skips).
+      - name: cutout-model.spec (skipped, needs devkit)
+        run: echo "::notice::cutout-model.spec skipped, vitest.config.mts imports devkit/lint (private)"
 
   # The whole Playwright suite in WebKit (#179): the owner uses the installed
   # app on an iPhone, where every browser is WebKit, and the PR gate runs
@@ -221,16 +204,6 @@ jobs:
       ACCESS_TOKEN_SECRET: ci-only-access-token-secret-not-for-deployment
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Materialize devkit (private repo, read token)
-        env:
-          DEVKIT_READ_TOKEN: ${{ secrets.DEVKIT_READ_TOKEN }}
-        run: |
-          if [ -z "$DEVKIT_READ_TOKEN" ]; then
-            echo "DEVKIT_READ_TOKEN is not set: devkit is private (owner decision pending, devkit plan Q1)" >&2
-            exit 1
-          fi
-          git config --global url."https://x-access-token:${DEVKIT_READ_TOKEN}@github.com/kashhq/devkit".insteadOf "https://github.com/kashhq/devkit"
-          ./.devkit-bootstrap.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc

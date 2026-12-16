@@ -190,15 +190,22 @@ log "ok: /app/LICENSE is MIT; labels licenses=MIT, source and revision=$(label r
 # JSON access line carries, with ts, level, logger, msg and the build's version; /metrics
 # serves app_info{version=BOOT_EXPECT_VERSION} 1 and the request histogram, every job outcome
 # is in the allowed set, and a proxied scrape is a 404.
-log "contract probe"
-"$(dirname "$0")/../devkit/bin/contract_probe.sh" "$BASE" \
-  --live /health/live \
-  --health /health/ready \
-  --request-id /auth/login \
-  --metrics /metrics --require-metric app_info --require-metric http_request_duration_seconds \
-  --require-metric http_request_db_statements \
-  --json-log "$NAME" || fail "the observability contract probe failed (lines above)"
-log "ok: observability contract"
+# devkit is private, so on GitHub Actions (the nightly) there is no probe: say so and go on to the
+# cutout; anywhere else a missing probe fails below (devkit decisions 2026-12-16).
+PROBE="$(dirname "$0")/../devkit/bin/contract_probe.sh"
+if [ ! -e "$PROBE" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+  echo "::notice::smoke-image: contract probe skipped, it needs devkit"
+else
+  log "contract probe"
+  "$PROBE" "$BASE" \
+    --live /health/live \
+    --health /health/ready \
+    --request-id /auth/login \
+    --metrics /metrics --require-metric app_info --require-metric http_request_duration_seconds \
+    --require-metric http_request_db_statements \
+    --json-log "$NAME" || fail "the observability contract probe failed (lines above)"
+  log "ok: observability contract"
+fi
 
 if [ -n "${MODELS_DIR:-}" ]; then
   # A red shirt on a pale backdrop, drawn by the image's own sharp.
