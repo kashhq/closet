@@ -44,10 +44,8 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       // text: per file in the log, so a coverage drop names the file that
       // fell. html: coverage/index.html. json-summary:
-      // coverage/coverage-summary.json, which the metrics ratchet's `cov`
-      // collector reads after `make ci-db` (scripts/ci/metrics.conf). The
-      // ratchet gates lines and branches against docs/metrics/ratchet.json,
-      // so no thresholds here (docs/decisions.md 2026-10-16).
+      // coverage/coverage-summary.json. Coverage is a report: no thresholds
+      // (docs/decisions.md 2026-10-16).
       reporter: ['text', 'html', 'json-summary'],
     },
     projects: [
@@ -136,8 +134,8 @@ export default defineConfig({
             'test/support/sweep-scratch-databases.ts',
             'test/support/migrated-template-setup.ts',
             'test/support/static-assets-setup.ts',
-            // With STATEMENTS_OUT (make ci-db): the statement counts the
-            // specs pin, for the metrics ratchet (statement-budgets.ts).
+            // With STATEMENTS_OUT (make ci-db): a report of the statement
+            // counts the specs pin (statement-budgets.ts).
             'test/support/statement-budgets-global.ts',
           ],
           setupFiles: [

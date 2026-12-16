@@ -28,7 +28,7 @@ import type { DayForecast } from '../../src/weather/forecast';
  * (`vi.useFakeTimers({ toFake: ['Date'], now: STUB_WEATHER_NOW })`, before
  * its app boots): the weather is the date's, so unpinned, which days rain or
  * need a layer, and so the branches the run covers, move with the real date
- * (the ratchet's backend branch coverage drifted by one every few days). The
+ * (backend branch coverage drifted by one every few days). The
  * seed's reference anchor at noon in New York, the day the bibles are
  * written for.
  */

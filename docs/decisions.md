@@ -2039,6 +2039,12 @@ Why: every row an agent leaves (needs, options, proposed outfits, rounds, a requ
 Decision: the persona's transaction mints an `mcp` token named by the bible's Account `Agent` row (`mintToken`, Agent access's own writer) and drops its secret; every agent row goes through the writers the MCP tools call, nested as savepoints. `--token`'s printed token stays separate: the seeded data never depends on a flag.
 Consequence: the demo shows an agent connected; no one can present its token; agent rows carry the seed's `now()`, so the identical-twice proof compares them by name, not instant.
 
+## 2026-12-15 — devkit holds the rules, not the enforcement: the merge path and metrics go
+
+Why: devkit 7b66fbb (#576, #577) removed the metrics ratchet, scorecard, tier budgets and floors, and its merge, review, PR and gate scripts with the commit-msg trailer check; closet's targets and plan variables for them ran or set nothing.
+Decision: drop `make ci-metrics`/`metrics-*`/`gate`/`pr`/`merge`/`review`, `docs/metrics/` and its merge driver, `GATE_MERGE_REQUIRES`/`GATE_CODEX_REVIEW` and `.githooks/commit-msg`; the tiers pass only `--floor <runner>` (the clock shift's reach check); `scripts/ci/metrics.conf` keeps only the vuln watch's line. A PR merges after one review round with a plain `gh pr merge --squash --delete-branch --match-head-commit`.
+Consequence: the publisher's check_tree is the only proof of main; the test-time aims in AGENTS.md are advice. knip, dependency-cruiser, `knip.jsonc`, `.jscpd.json` and the statements report now have no reader (a lockfile follow-up).
+
 ## 2026-12-15 — The installed app: banners take room, a long-open app checks for updates, no `display_override` (#1398)
 
 Why: the PWA audit (epic #1390, R7a) found the fixed status banners covering 100 to 170 px of the page, "Bought it" opening the offline page, decisions disabled offline with no reason, and an app left open never seeing a deploy (boosted taps never reload, so the browser never refetches `sw.js`).
@@ -2056,7 +2062,6 @@ Consequence: no pin moved; the API twins answer as before; a still-looking need 
 Why: `agentOutfitWaiting` looked at no piece, so outfits holding a set-aside or withdrawn piece counted as "to look at", blocked Done and kept Today's card; production's "Earlier suggestions" held 22 such outfits, their pieces withdrawn before #1387's cascade.
 Decision: a pending outfit holding a piece gone (`offeredToStyle`'s rule) "needs a replacement", the agent's, out of every count; `agentOutfitPending` keeps the old set for a session's Set aside. Outfits are reviewed on their session's page; the Outfits tab keeps a line per session and `?session=` 302s there. Love and choose its pieces is one owner transaction over the reaction writer and `decideMany` (five statements). The 22 go by `maintenance:delete-stale-proposals` (dry run by default), not a migration: a migration cannot show the owner the rows first, and the rule is per owner and reusable on any install; the rule takes only outfits whose every piece to buy the agent withdrew (what the cascade would have taken), never one the owner set a piece of aside; a plain delete (`staleProposal` asks `outfitIsHeld`), the trigger writing each tombstone.
 Consequence: `GET /api/v1/outfits?proposed=true` and `list_sessions`' `outfitsWaiting` leave those outfits out; a session's Done leaves them proposed on its page, the owner's Not for me their only way out (no agent tool writes into a past session), and the tab lists open sessions only.
-
 
 ## 2026-12-15 — A missing ICON_NAME file stops the boot; maskable art sits in the safe circle (#1413, #1414)
 

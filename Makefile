@@ -8,11 +8,11 @@ devkit/.devkit-materialized.mk: SHELL := /bin/sh
 devkit/.devkit-materialized.mk: .devkit-rev .devkit-bootstrap.sh devkit/.devkit-materialized ; @./.devkit-bootstrap.sh && touch $@
 devkit/.devkit-materialized: ;
 
-.PHONY: help lg-check-staged ci-deps ci-quick ci-guards ci-guards-staged devkit-check-staged ci-lint ci-typecheck secrets-staged ci-unit ci-db ci-e2e ci-image ci-smoke ci-metrics perf-compare metrics-snapshot metrics-tighten metrics-rebaseline screenshots gate pr merge review publish release devkit-sync devkit-check toolchain-check release-check workflows-check docs-check hooks-check layer-check guard-check plain-js-check lg-check migration-check secrets-check actionlint-check upstream-check install
+.PHONY: help lg-check-staged ci-deps ci-quick ci-guards ci-guards-staged devkit-check-staged ci-lint ci-typecheck secrets-staged ci-unit ci-db ci-e2e ci-image ci-smoke perf-compare screenshots publish release devkit-sync devkit-check toolchain-check release-check workflows-check docs-check hooks-check layer-check guard-check plain-js-check lg-check migration-check secrets-check actionlint-check upstream-check install
 
 # Thin callers: the npm scripts in package.json stay the definitions of each check. These
 # targets add only what a clean machine needs around them (a throwaway Postgres, browsers,
-# e2e env), so the PR gate (scripts/ci/gate_plan.sh), the publisher host (`make publish`) and
+# e2e env), so the publisher host (`make publish`: check_tree over scripts/ci/gate_plan.sh) and
 # ci.yml's manual jobs run the same thing.
 # Run `make ci-deps` once first; the other ci-* targets assume node_modules.
 
@@ -34,26 +34,10 @@ CI_IMAGE ?= closet:ci
 CI_BUILD_VERSION ?= dev
 SMOKE_PG_CONTAINER ?= $(shell $(PG) name closet-smoke-pg)
 
-# Test-tier budgets and floors (owner directive 2026-10-13, docs/decisions.md "Lean test suite"):
-# devkit's tier guard reports a tier over its wall-clock budget (OVERBUDGET) and one that ran fewer tests than
-# the floor (FLOOR); neither fails the run, so read the warnings (a lost glob shows only as FLOOR),
-# counting the runner's own summary line: tests that ran, never skipped ones. It prints one
-# `TIER <tier>` line and writes build/metrics/tier-<tier>.json. The floors are the counts at the
-# last change to the suite: raise them with new tests; lower them only in the PR that removes
-# tests, saying why.
+# devkit's tier guard admits each test tier to the machine's test pool and runs it under the
+# publisher's clock shift. `--floor <runner>` names the runners a shifted run must reach (one left
+# on the real clock fails it); tier budgets and test-count floors left devkit on 2026-12-15.
 TIER := devkit/bin/tier_guard.sh
-UNIT_BUDGET_SECONDS := 60
-# db: 110 s, about twice its worst gate-like run (56 s beside e2e and an uncached image build;
-# 51 s in PR #387's gate). docs/decisions.md 2026-10-14.
-DB_BUDGET_SECONDS := 110
-E2E_BUDGET_SECONDS := 180
-# smoke: the container boot and probes took 5 s in PR #415's gate; smoke-image.sh's own bounds
-# (boot 60 s, cutout 240 s) catch a hang, this catches a boot that slowly grew.
-SMOKE_BUDGET_SECONDS := 120
-UNIT_FLOOR := 1773
-DB_FLOOR := 7869
-E2E_FLOOR := 10
-E2E_VITEST_FLOOR := 9
 
 help:
 	@echo "make ci-deps          — npm ci (patches applied by postinstall)"
@@ -63,20 +47,12 @@ help:
 	@echo "make ci-guards        — devkit-check, toolchain-check, release-check, workflows-check, actionlint-check, docs-check, layer-check, guard-check, plain-js-check, migration-check"
 	@echo "make ci-lint          — prettier format:check, eslint lint:check (both cached), then the changed-file rules"
 	@echo "make ci-typecheck     — tsc over the server (incremental) and views/assets"
-	@echo "make ci-unit          — the Vitest unit projects; no database. Budget $(UNIT_BUDGET_SECONDS) s, floor $(UNIT_FLOOR) tests"
-	@echo "make ci-db            — every Vitest project with v8 coverage (the ratchet's cov input), on a throwaway Postgres 18. Budget $(DB_BUDGET_SECONDS) s, floor $(DB_FLOOR)"
-	@echo "make ci-e2e           — build, then Playwright chromium against a throwaway Postgres 18 (PWA on, PORT random). Budget $(E2E_BUDGET_SECONDS) s, floor $(E2E_FLOOR)"
+	@echo "make ci-unit          — the Vitest unit projects; no database"
+	@echo "make ci-db            — every Vitest project with v8 coverage, on a throwaway Postgres 18"
+	@echo "make ci-e2e           — build, then Playwright chromium against a throwaway Postgres 18 (PWA on, PORT random)"
 	@echo "make screenshots      — the 390 px (and 1440 px) persona screenshots (test/screenshots.spec.ts) into screenshots/, same server as ci-e2e"
 	@echo "make ci-image         — docker build of the production image (CI_IMAGE=$(CI_IMAGE), CI_BUILD_VERSION=$(CI_BUILD_VERSION))"
 	@echo "make ci-smoke         — boot CI_IMAGE on a throwaway Postgres 18 (scripts/smoke-image.sh); /health/ready must report CI_BUILD_VERSION"
-	@echo "make ci-metrics       — the metrics report (never fails): scripts/ci/metrics.conf's collectors against docs/metrics/ratchet.json; run it in a cleanup round"
-	@echo "make metrics-snapshot — run the collectors; build/metrics.json is the report"
-	@echo "make metrics-tighten  — keep a cleanup round's gains in docs/metrics/ratchet.json"
-	@echo "make metrics-rebaseline KEYS=<key>[,<key>] — loosen only those bounds (no label; optional)"
-	@echo "make gate             — retired (devkit 2026-11-02): prints the review/merge path below"
-	@echo "make pr BODY_FILE=<f> — push the branch and open its PR on origin [TITLE=…] [DRAFT=1]"
-	@echo "make review PR=<n>    — one local review round: claude -p over PR <n>'s diff, its record posted"
-	@echo "make merge PR=<n>     — squash-merge PR <n> once its review rounds allow it"
 	@echo "make publish          — the publisher host's timer only: move ghcr.io/kashhq/closet:latest to the newest green main"
 	@echo "make release          — name a shipped commit: VERSION=x.y.z [SHA=<commit>] [DRY_RUN=1]; git tag vX.Y.Z, GHCR X.Y.Z and X.Y, a GitHub Release (a person, at the checkout)"
 	@echo "make devkit-sync      — pin the latest kashhq/devkit in .devkit-rev (a one-line commit) and materialize it"
@@ -123,30 +99,26 @@ ci-lint:
 ci-typecheck:
 	npm run typecheck
 
-# The floors read the default and list reporters' summary lines: keep those reporters.
 ci-unit:
-	$(TIER) unit --budget $(UNIT_BUDGET_SECONDS) --floor vitest=$(UNIT_FLOOR) -- npm test
+	$(TIER) unit --floor vitest -- npm test
 
-# The whole suite, not only the integration project: coverage is measured over both tiers, and
-# coverage/coverage-summary.json is what the metrics ratchet's `cov` collector reads
-# (scripts/ci/metrics.conf, job:db), so splitting the run would change the ratcheted number.
+# The whole suite, not only the integration project: coverage is measured over both tiers.
 # Each spec file clones the migrated template inside this container (migrations once per run;
 # test/support/scratch-database.ts reads TEST_DATABASE_URL). STATEMENTS_OUT: the statement
-# counts the specs pin (recordQueries; test/support/statement-budgets.ts), which the `statements`
-# collector (scripts/ci/metrics.conf) turns into ratchet keys. Outside build/metrics/: metrics_collect.sh
-# clears its collectors' files there before a run.
+# counts the specs pin (recordQueries; test/support/statement-budgets.ts), a report for a person;
+# the specs' own assertions are the check.
 ci-db:
 	@$(PG) up $(PG_CONTAINER) >/dev/null
 	@trap '$(PG) down $(PG_CONTAINER)' EXIT INT TERM; \
 	  TEST_DATABASE_URL=$$($(PG) url $(PG_CONTAINER)) || exit 1; \
 	  export TEST_DATABASE_URL STATEMENTS_OUT=build/statements.json; \
-	  $(TIER) db --budget $(DB_BUDGET_SECONDS) --floor vitest=$(DB_FLOOR) -- npm run test:cov
+	  $(TIER) db --floor vitest -- npm run test:cov
 
 # As production: the PWA on, so the service-worker specs run instead of skipping. Web Push
 # needs an https: SITE_URL as its VAPID subject (nothing is fetched from it) and a key pair,
 # generated per run unless the caller passes one. A random PORT keeps parallel worktrees off
-# :3000, where Playwright would otherwise reuse whatever server listens. The Playwright run
-# alone is budgeted (the build is outside the budget). $(1) is the
+# :3000, where Playwright would otherwise reuse whatever server listens. Only the Playwright run
+# is the tier (the build is outside it). $(1) is the
 # Playwright command, $(2) the target's name for the log line; `screenshots` reuses it.
 define e2e_server
 	devkit/bin/playwright_browsers.sh $(PLAYWRIGHT_FLAGS) chromium
@@ -168,7 +140,7 @@ define e2e_server
 endef
 
 ci-e2e:
-	$(call e2e_server,$(TIER) e2e --budget $(E2E_BUDGET_SECONDS) --floor playwright=$(E2E_FLOOR) --floor vitest=$(E2E_VITEST_FLOOR) -- npm run test:e2e:ci,ci-e2e)
+	$(call e2e_server,$(TIER) e2e --floor playwright --floor vitest -- npm run test:e2e:ci,ci-e2e)
 
 # Not a gate: 390 px (and a 1440 px block of) screenshots of the seed personas into screenshots/ (ci.yml's e2e job uploads
 # them). test/screenshots.spec.ts runs only with SEED_SCREENSHOTS, which playwright.config.ts
@@ -191,13 +163,7 @@ ci-smoke:
 	  [ -n "$$port" ] || exit 1; \
 	  DATABASE_HOST=127.0.0.1 DATABASE_PORT=$$port DATABASE_USER=ci DATABASE_PASS=ci DATABASE_NAME=ci \
 	    SMOKE_PORT=$${SMOKE_PORT:-$$(awk 'BEGIN { srand(); print 3800 + int(rand() * 600) }')} \
-	    BOOT_EXPECT_VERSION=$(CI_BUILD_VERSION) $(TIER) smoke --budget $(SMOKE_BUDGET_SECONDS) -- scripts/smoke-image.sh $(CI_IMAGE)
-
-# Metrics ratchet (devkit README "Metrics ratchet"): devkit/bin/metrics_collect.sh owns which
-# collectors run, the merge and the comparison with main's bounds. Needs node_modules (ci-deps)
-# and origin/main fetched.
-ci-metrics:
-	devkit/bin/metrics_collect.sh check
+	    BOOT_EXPECT_VERSION=$(CI_BUILD_VERSION) $(TIER) smoke -- scripts/smoke-image.sh $(CI_IMAGE)
 
 # The page audit over both personas against their committed baselines (docs/perf/README.md): prints
 # every step whose statements, rows or bytes changed and every time past the noise, and exits 0.
@@ -211,31 +177,6 @@ perf-compare:
 	  export TEST_DATABASE_URL; \
 	  npm run audit:pages -- --persona demo --compare docs/perf/baseline.json --out scripts/results/audit-demo \
 	    && npm run audit:pages -- --persona scale --compare docs/perf/baseline-scale.json --out scripts/results/audit-scale
-
-metrics-snapshot:
-	devkit/bin/metrics_collect.sh snapshot
-
-metrics-tighten:
-	devkit/bin/metrics_collect.sh tighten
-
-# The ratchet's fix lines name this target with the WORSE keys filled in. KEYS=<key>[,<key>]
-# (make's command line; devkit #116) loosens only those bounds; without KEYS nothing changes.
-metrics-rebaseline:
-	devkit/bin/metrics_collect.sh rebaseline
-
-# Retired (devkit 2026-11-02: no pre-merge gate). devkit/bin/gate.sh only prints the merge path
-# (make review, then make merge); the target stays so an old runbook's `make gate` cannot fail.
-gate:
-	@devkit/bin/gate.sh
-
-pr: ; devkit/bin/pr_create.sh
-
-# The only merge path: squash-merges once the PR's review rounds allow it (Codex's, or
-# `make review`'s; DEVKIT_REVIEW_ROUNDS, devkit/bin/merge_rules.sh), posting the codex-review
-# status GATE_MERGE_REQUIRES names (scripts/ci/gate_plan.sh) itself; never `gh pr merge` by hand.
-merge: ; devkit/bin/pr_merge.sh "$(PR)"
-
-review: ; devkit/bin/pr_review.sh "$(PR)"
 
 # Run by homelab's devkit-publish@closet.timer on the publisher host (check_tree at most once per 3 h window), never by hand on a Mac
 # (it refuses anything but native amd64). devkit README "Publish".
@@ -317,7 +258,7 @@ migration-check:
 upstream-check:
 	scripts/ci/upstream_lines.sh
 
-# Committed credentials (scorecard T11): devkit's pattern scan over the tracked tree. Shell only,
+# Committed credentials: devkit's pattern scan over the tracked tree. Shell only,
 # so it runs before npm ci.
 secrets-check:
 	devkit/bin/secrets_check.sh .
