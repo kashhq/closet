@@ -538,7 +538,7 @@ describe('an answer to a session question', () => {
       );
     const questionOf = (html: string, position: number) =>
       new RegExp(
-        `<li id="question-${position}"[\\s\\S]*?(?=<li id="question-|</ol>)`,
+        `<li id="question-${roundId}-${position}"[\\s\\S]*?(?=<li id="question-|</ol>)`,
       ).exec(html)![0];
     const before = await page();
     expect(questionOf(before, 1)).toContain('Do you wear wool?');
@@ -562,7 +562,7 @@ describe('an answer to a session question', () => {
     });
     expect([sent.statusCode, sent.headers.location]).toEqual([
       303,
-      `${sessionHref}#question-1`,
+      `${sessionHref}#question-${roundId}-1`,
     ]);
     const [row] = await t.db
       .select()
@@ -623,7 +623,7 @@ describe('an answer to a session question', () => {
       ).body,
     );
     expect(detail).toContain(
-      `Your agent asked: <a href="${sessionHref}#question-1" class="link">Do you wear wool?</a>`,
+      `Your agent asked: <a href="${sessionHref}#question-${roundId}-1" class="link">Do you wear wool?</a>`,
     );
     const resource = await t.api(a.device, {
       method: 'GET',

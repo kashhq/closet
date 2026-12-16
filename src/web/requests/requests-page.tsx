@@ -154,10 +154,7 @@ function AnsweredQuestion({ row }: { row: AgentRequestRow }) {
   return (
     <p class="text-sm text-muted break-words" data-request-answers="">
       {t('requests.ANSWERS')}{' '}
-      <a
-        href={sessionQuestionUrl(row.subject.id, row.answers.question)}
-        class="link"
-      >
+      <a href={sessionQuestionUrl(row.subject.id, row.answers)} class="link">
         {row.answers.text}
       </a>
     </p>

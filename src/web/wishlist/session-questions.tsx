@@ -54,12 +54,15 @@ export function SessionQuestionList(props: {
               );
               return (
                 <li
-                  id={sessionQuestionId(position)}
+                  id={sessionQuestionId({
+                    roundId: round.id,
+                    question: position,
+                  })}
                   class="flex flex-col gap-2 scroll-mt-20"
                   data-question={String(position)}
                 >
                   <p
-                    id={`${sessionQuestionId(position)}-text`}
+                    id={`${sessionQuestionId({ roundId: round.id, question: position })}-text`}
                     class="text-sm break-words"
                   >
                     {question}
@@ -99,7 +102,8 @@ function AnswerForm(props: {
   label: string;
 }) {
   const { sessionId, roundId, position } = props;
-  const fieldId = `${sessionQuestionId(position)}-answer`;
+  const anchor = sessionQuestionId({ roundId, question: position });
+  const fieldId = `${anchor}-answer`;
   const subject = { kind: 'session', id: sessionId } as const;
   return (
     <div
@@ -130,7 +134,7 @@ function AnswerForm(props: {
               maxlength={REQUEST_BODY_MAX}
               required
               {...inputAttributes(fieldId, 'join-item flex-1 min-w-0')}
-              aria-describedby={`${sessionQuestionId(position)}-text`}
+              aria-describedby={`${anchor}-text`}
             />
             <button type="submit" class="btn btn-primary join-item">
               {t('agent.session.ANSWER_SEND')}

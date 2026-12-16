@@ -144,10 +144,7 @@ export const requestRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       if (isReplay(request)) return answerReplay(reply, asked.changed);
       // An answer is about its session (transitionRequest refused any other).
       if (answers && subjectId !== undefined) {
-        return reply.redirect(
-          sessionQuestionUrl(subjectId, answers.question),
-          303,
-        );
+        return reply.redirect(sessionQuestionUrl(subjectId, answers), 303);
       }
       return reply.redirect(requestUrl(asked.id), 303);
     },

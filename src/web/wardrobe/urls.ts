@@ -192,14 +192,24 @@ export function sessionUrl(
   });
 }
 
-/** A session question's element id on its page (#1396): `position` is 1-based. */
-export function sessionQuestionId(position: number): string {
-  return `question-${position}`;
+/**
+ * A session question's element id on its page (#1396): its round's, so an
+ * answer to an earlier round never links to the latest round's question
+ * of the same position. `position` is 1-based.
+ */
+export function sessionQuestionId(answers: {
+  roundId: number;
+  question: number;
+}): string {
+  return `question-${answers.roundId}-${answers.question}`;
 }
 
 /** Where an answer to a session's question lands: the owner's session page, at the question. */
-export function sessionQuestionUrl(id: number, position: number): string {
-  return `${sessionUrl(id, undefined)}#${sessionQuestionId(position)}`;
+export function sessionQuestionUrl(
+  id: number,
+  answers: { roundId: number; question: number },
+): string {
+  return `${sessionUrl(id, undefined)}#${sessionQuestionId(answers)}`;
 }
 
 /** `path` (a same-site path, possibly with a query) with `params` set on it. */

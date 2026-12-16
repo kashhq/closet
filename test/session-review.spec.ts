@@ -197,7 +197,7 @@ test.describe('answering the agent’s questions', () => {
 
     await question(1).getByLabel('Your answer').fill('Merino, never scratchy');
     await question(1).getByRole('button', { name: 'Send' }).click();
-    await expect(page).toHaveURL(`${sessionPath}#question-1`);
+    await expect(page).toHaveURL(new RegExp(`${sessionPath}#question-\\d+-1$`));
     await expect(
       question(1).locator('[data-answer-status="open"]'),
     ).toContainText('Sent, waiting for your agent');
