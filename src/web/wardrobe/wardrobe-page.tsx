@@ -48,7 +48,12 @@ import type { ViewContext } from '../view-context';
 import { categoryLabel } from './garment';
 import { type LabelledProperty, valueLabel } from './labels';
 import { type GridCursor, gridCursorText } from './grid-cursor';
-import type { FilterOptions, GarmentTile, GridPage } from './queries';
+import type {
+  FilterOptions,
+  GarmentTile,
+  GridPage,
+  SizeGroup,
+} from './queries';
 import {
   capsuleUrl,
   draftUrl,
@@ -66,6 +71,7 @@ import {
   WardrobeMenu,
 } from './wardrobe-header';
 import {
+  appliesDocked,
   nativeWithout,
   needsNetwork,
   pageModule,
@@ -1211,6 +1217,12 @@ function FilterSheet(props: {
         hx-get="/wardrobe"
         hx-include={INCLUDE_KEYWORD}
         {...SWAP_BODY}
+        // Docked from lg each tap applies (#1400: Apply sat at the column's
+        // foot), the last tap's answer winning; the phone's sheet waits for
+        // Apply. Each chip and toggle keeps an id, so htmx gives the focus
+        // back to it in the facets the answer brings.
+        hx-sync="this:replace"
+        {...appliesDocked()}
         id={FILTER_FORM_ID}
         class="group/filter"
       >
@@ -1227,6 +1239,7 @@ function FilterSheet(props: {
         <FilterGroup id="filter-category" title={t('CATEGORY')}>
           <Chips
             name="category"
+            idPrefix="facet"
             options={options.categories}
             selected={search.category}
             label={(category) => sentenceCase(categoryLabel(String(category)))}
@@ -1235,6 +1248,7 @@ function FilterSheet(props: {
         <FilterGroup id="filter-color" title={t('COLOR')}>
           <Chips
             name="color"
+            idPrefix="facet"
             options={GARMENT_COLORS}
             selected={search.color}
             label={(color) => sentenceCase(String(color))}
@@ -1242,12 +1256,7 @@ function FilterSheet(props: {
         </FilterGroup>
         {options.sizes.length > 0 && (
           <FilterGroup id="filter-size" title={t('SIZE')}>
-            <Chips
-              name="size"
-              options={options.sizes}
-              selected={search.size}
-              label={String}
-            />
+            <SizeChips groups={options.sizes} selected={search.size} />
           </FilterGroup>
         )}
         <PropertyFilterGroups search={search} options={options} />
@@ -1382,6 +1391,7 @@ function PropertyFilterGroups(props: {
           >
             <Chips
               name="type"
+              idPrefix={`facet-${category}`}
               options={types}
               selected={
                 search.category === String(category) &&
@@ -1400,12 +1410,52 @@ function PropertyFilterGroups(props: {
           <FilterGroup id={`filter-${group.name}`} title={group.title}>
             <Chips
               name={group.name}
+              idPrefix="facet"
               options={group.values}
               selected={search[group.name]}
               label={(value) => valueLabel(group.property, value)}
             />
           </FilterGroup>
         ))}
+    </>
+  );
+}
+
+/**
+ * The size chips by the categories that use them (#1400: one list mixed
+ * 10, 20", 32×32, 34 mm and 40R): a labelled row per `SizeGroup`, every
+ * row one radio group by name, so one size filters as before. The clear
+ * chip leads the first row.
+ */
+function SizeChips(props: { groups: SizeGroup[]; selected: string }) {
+  return (
+    <>
+      {props.groups.map((group, index) => {
+        const label = group.categories
+          .map((category) => sentenceCase(categoryLabel(category)))
+          .join(', ');
+        return (
+          <div
+            class="flex basis-full flex-col gap-1"
+            role="group"
+            aria-label={label}
+          >
+            <p class="text-xs text-muted" aria-hidden="true">
+              {label}
+            </p>
+            <div class="chip-row">
+              <Chips
+                name="size"
+                idPrefix="facet"
+                options={group.sizes}
+                selected={props.selected}
+                label={String}
+                clearable={index === 0}
+              />
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -1443,6 +1493,7 @@ function Toggle(props: {
     <label class="flex gap-2 items-center cursor-pointer">
       <input
         type="checkbox"
+        id={`facet-${props.name}`}
         name={props.name}
         value="true"
         class="checkbox checkbox-sm"

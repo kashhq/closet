@@ -4,10 +4,11 @@ import { IDEA_GRID } from '../layout/columns';
 import { pageModule } from '../page-contract';
 
 /**
- * The snap strip: a horizontal scroll-snap carousel whose centred item, with
- * its neighbours peeking, is the choice. The browser does the scrolling (no
- * touch handlers); public/js/snap-strip.js watches which item crosses the
- * strip's centre line and writes that item's `data-snap-value` into the
+ * The snap strip: a horizontal scroll-snap carousel whose centred item (or,
+ * `anchor="start"`, the one at its start), with its neighbours peeking, is
+ * the choice. The browser does the scrolling (no touch handlers);
+ * public/js/snap-strip.js watches which item crosses the strip's choice
+ * line and writes that item's `data-snap-value` into the
  * strip's hidden input. A page needs no script of its own. See ./AGENTS.md.
  *
  * Used by Styling's rows (src/web/styling/styling-row.tsx), Recreate's
@@ -106,6 +107,50 @@ interface SizeClasses {
 export type SnapSize = keyof typeof SIZES;
 
 /**
+ * Where a choice sits in its strip (#1400). `centre` (the default): the
+ * chosen item in the middle, its neighbours peeking either side, so the
+ * first item needs a half-strip spacer before it. `start`: the chosen item
+ * at the strip's start (a 1rem inset, the page's gutter), the rest of the
+ * row after it, so a strip opened on its first item ("No garment") has no
+ * empty half on a phone nor ~400 px of nothing on a desktop. Styling's rows.
+ * The spacers are the size's own (`START_ENDS`): a 0.25rem one before (the
+ * gap makes it the 1rem inset) and one after the last item as wide as the
+ * strip less an item, its gap and the inset, so the last item can reach
+ * the start too (spacers, not padding: the #179 gotcha). snap-strip.js
+ * reads `data-snap-anchor` for where its observer's line is and where a
+ * chosen item is scrolled to.
+ */
+export type SnapAnchor = 'centre' | 'start';
+
+/** The sizes a `start` strip comes in, and their spacers (see `SnapAnchor`). */
+const START_ENDS = {
+  regular: {
+    ends: 'before:w-1 after:w-[calc(100%-8.75rem)] before:shrink-0 after:shrink-0',
+  },
+  small: {
+    ends: 'before:w-1 after:w-[calc(100%-6.75rem)] before:shrink-0 after:shrink-0',
+    lgEnds: 'lg:after:w-[calc(100%-8.75rem)]',
+  },
+} as const satisfies Partial<
+  Record<SnapSize, Pick<SizeClasses, 'ends' | 'lgEnds'>>
+>;
+
+export type StartSize = keyof typeof START_ENDS;
+
+/** A size and anchor together: only `regular` and `small` come start-anchored. */
+type SnapPlacement =
+  | { size: SnapSize; anchor?: 'centre' }
+  | { size: StartSize; anchor: 'start' };
+
+/** The size's classes, with a `start` strip's spacers in place of its own. */
+function placed(placement: SnapPlacement): SizeClasses {
+  const size: SizeClasses = SIZES[placement.size];
+  if (placement.anchor !== 'start') return size;
+  const ends: { ends: string; lgEnds?: string } = START_ENDS[placement.size];
+  return { ...size, ends: ends.ends, lgEnds: ends.lgEnds };
+}
+
+/**
  * What a strip is from `lg` (docs/plans/2026-11-16-desktop-layout.md §3.5).
  * The strip is a phone gesture, right on a desktop only where the centred
  * item is the choice; below `lg` every mode is the same strip.
@@ -199,33 +244,36 @@ function classList(...classes: (string | false | undefined)[]): string {
  * `relative`, a flex row and `overscroll-x-contain`.
  */
 export function SnapStrip(
-  props: SnapStripRole & {
-    /** The hidden input's name; none when nothing reads the choice. */
-    name?: string;
-    value?: string;
-    size: SnapSize;
-    label: string;
-    /**
-     * True when no tile holds a focusable control (Goes-with's display-only
-     * outfit cards): the strip itself takes focus, so the
-     * arrow keys can reach it. Off where tiles are buttons or links, which
-     * would only add a second tab stop.
-     */
-    focusable?: boolean;
-    class?: string;
-    /** Extra attributes on the strip itself (an `id` a page's test or script finds it by). */
-    attributes?: Readonly<Record<string, string>>;
-    /** Classes on the frame around the strip and its step buttons (a page hides the buttons while it freezes the strip). */
-    frameClass?: string;
-    children?: Child;
-  },
+  props: SnapStripRole &
+    SnapPlacement & {
+      /** The hidden input's name; none when nothing reads the choice. */
+      name?: string;
+      value?: string;
+      label: string;
+      /**
+       * True when no tile holds a focusable control (Goes-with's display-only
+       * outfit cards): the strip itself takes focus, so the
+       * arrow keys can reach it. Off where tiles are buttons or links, which
+       * would only add a second tab stop.
+       */
+      focusable?: boolean;
+      class?: string;
+      /** Extra attributes on the strip itself (an `id` a page's test or script finds it by). */
+      attributes?: Readonly<Record<string, string>>;
+      /** Classes on the frame around the strip and its step buttons (a page hides the buttons while it freezes the strip). */
+      frameClass?: string;
+      children?: Child;
+    },
 ) {
-  const size: SizeClasses = SIZES[props.size];
+  const size = placed(props);
+  const start = props.anchor === 'start';
   const steps = size.steps ?? TILE_STEPS;
   const mode = modeOf(props);
   const desktop: ModeClasses = DESKTOP[mode];
   const classes = classList(
     'snap-strip relative flex rounded-box focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary overflow-x-auto snap-x snap-mandatory overscroll-x-contain',
+    // A start-snapped item stops at the inset, not flush with the edge.
+    start && 'scroll-pl-4',
     size.gap,
     size.ends,
     desktop.sizeEnds && size.lgEnds,
@@ -248,6 +296,7 @@ export function SnapStrip(
         tabindex={props.focusable ? 0 : undefined}
         data-snap-strip=""
         data-snap-desktop={mode === 'strip' ? undefined : mode}
+        data-snap-anchor={start ? 'start' : undefined}
         data-snap-tap-through={props.tapThrough ? '' : undefined}
         {...props.attributes}
       >
@@ -256,8 +305,8 @@ export function SnapStrip(
       {props.name !== undefined && (
         <input type="hidden" name={props.name} value={props.value ?? ''} />
       )}
-      <StepButton step={-1} label={props.label} place={steps} />
-      <StepButton step={1} label={props.label} place={steps} />
+      <StepButton step={-1} label={props.label} start={start} place={steps} />
+      <StepButton step={1} label={props.label} start={start} place={steps} />
     </div>
   );
 }
@@ -280,14 +329,25 @@ export function SnapStripsInit() {
  * `nextElementSibling`. Rendered disabled: nothing steps until the script
  * runs, and its `syncSteps` enables each where a step can go. Disabled is
  * `aria-disabled` (daisyUI's `btn-disabled` look), never the attribute,
- * which would drop a focused button's focus at an end (#469).
+ * which would drop a focused button's focus at an end (#469). `start`
+ * decides the edge they sit at, `place` how far down the strip (the size's
+ * `steps`: high over a card's photo, #1399).
  */
-function StepButton(props: { step: -1 | 1; label: string; place: string }) {
+function StepButton(props: {
+  step: -1 | 1;
+  label: string;
+  start: boolean;
+  place: string;
+}) {
   const previous = props.step < 0;
+  // A start strip's choice sits at its left edge, so Previous there would
+  // cover it (#1400): both buttons sit at the end, Previous before Next.
+  const previousPlace = props.start ? 'right-10' : 'left-1';
+  const edge = previous ? previousPlace : 'right-1';
   return (
     <button
       type="button"
-      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute z-10 hidden fine:inline-flex ${props.place} ${previous ? 'left-1' : 'right-1'}`}
+      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute z-10 hidden fine:inline-flex ${props.place} ${edge}`}
       data-snap-step={props.step}
       aria-disabled="true"
       aria-label={t(previous ? 'strip.PREVIOUS' : 'strip.NEXT', {
@@ -300,27 +360,28 @@ function StepButton(props: { step: -1 | 1; label: string; place: string }) {
 }
 
 /**
- * The attributes of one item (spread onto its element): snap-centred, one
- * at a time (`snap-always`), the size's fixed width, an option of the
+ * The attributes of one item (spread onto its element): snapped to its
+ * strip's anchor (centred, or to the start), one at a time (`snap-always`), the size's fixed width, an option of the
  * strip's listbox carrying the value it chooses. `group/item` lets the
  * item's children style off `data-selected`. The page adds the element, its
  * look and its own classes. Its `listbox` and `desktop` are its strip's.
  */
 export function snapItem(
-  props: StripDesktop & {
-    value: string;
-    selected: boolean;
-    size: SnapSize;
-    class?: string;
-  },
+  props: StripDesktop &
+    SnapPlacement & {
+      value: string;
+      selected: boolean;
+      class?: string;
+    },
 ) {
   const option = props.listbox !== false;
   const selected = props.selected ? 'true' : 'false';
-  const size: SizeClasses = SIZES[props.size];
+  const size = placed(props);
   const desktop: ModeClasses = DESKTOP[modeOf(props)];
   return {
     class: classList(
-      'snap-item group/item snap-center snap-always shrink-0',
+      'snap-item group/item snap-always shrink-0',
+      props.anchor === 'start' ? 'snap-start' : 'snap-center',
       size.item,
       desktop.sizeItem && size.lgItem,
       desktop.item,

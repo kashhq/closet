@@ -464,13 +464,30 @@ export function gridCount(
  */
 export interface FilterOptions {
   categories: string[];
-  sizes: string[];
+  /** Sizes by the categories that use them (#1400): see `sizeGroups`. */
+  sizes: SizeGroup[];
   types: string[];
   warmths: Warmth[];
   formalities: Formality[];
   materials: Material[];
   washes: CareWash[];
 }
+
+/**
+ * Sizes that share their categories: "Tops, Outerwear: Medium, Large",
+ * "Bottoms: 32, 32×32". A size is in one group only, so its chip is one
+ * radio (two of one name and value would unset each other), and a group
+ * names every category it serves, so no label overclaims.
+ */
+export interface SizeGroup {
+  categories: string[];
+  sizes: string[];
+}
+
+/** filterOptionsSql's row: each distinct size with a category holding it. */
+type FilterOptionsRow = Omit<FilterOptions, 'sizes'> & {
+  sizes: { size: string; category: string }[];
+};
 
 /** No values: the filter modal's options where the page renders no modal. */
 export const NO_FILTER_OPTIONS: FilterOptions = {
@@ -496,14 +513,14 @@ function distinctValues(column: Column): SQL {
  * modal's order by readFilterOptions. There is no brand filter in the UI,
  * so no brand list.
  */
-export function filterOptionsSql(ownerId: number): SQL<FilterOptions> {
+export function filterOptionsSql(ownerId: number): SQL<FilterOptionsRow> {
   // The materials are their own scan of the wardrobe, deliberately
   // uncorrelated: unnesting in the outer query would multiply its rows
   // (harmless to the distinct aggregates, but a trap for anything added).
-  return sql<FilterOptions>`(
+  return sql<FilterOptionsRow>`(
     select json_build_object(
       'categories', ${distinctValues(garment.category)},
-      'sizes', ${distinctValues(garment.size)},
+      'sizes', coalesce(jsonb_agg(distinct jsonb_build_object('size', ${garment.size}, 'category', ${garment.category})) filter (where ${garment.size} is not null), '[]'),
       'types', ${distinctValues(garment.type)},
       'warmths', ${distinctValues(garment.warmth)},
       'formalities', ${distinctValues(garment.formality)},
@@ -519,15 +536,51 @@ export function filterOptionsSql(ownerId: number): SQL<FilterOptions> {
   )`;
 }
 
-/** filterOptionsSql's values in the modal's order: sizes in wearing order. */
-export function readFilterOptions(values: FilterOptions): FilterOptions {
+/** filterOptionsSql's values in the modal's order: sizes grouped, each group in wearing order. */
+export function readFilterOptions(values: FilterOptionsRow): FilterOptions {
   return {
     ...values,
     categories: [...values.categories].sort(),
-    sizes: [...values.sizes].sort(compareSizes),
+    sizes: sizeGroups(values.sizes),
     warmths: [...values.warmths].sort(),
     formalities: [...values.formalities].sort(),
   };
+}
+
+/**
+ * Each size under the set of categories holding it (`SizeGroup`), groups
+ * in category order (the first category of each, then the next), each
+ * group's sizes in wearing order (`compareSizes`).
+ */
+export function sizeGroups(
+  pairs: readonly { size: string; category: string }[],
+): SizeGroup[] {
+  const categoriesOf = new Map<string, Set<string>>();
+  for (const { size, category } of pairs) {
+    const held = categoriesOf.get(size) ?? new Set<string>();
+    held.add(category);
+    categoriesOf.set(size, held);
+  }
+  const groups = new Map<string, SizeGroup>();
+  for (const [size, held] of categoriesOf) {
+    const categories = [...held].sort();
+    const key = categories.join('\u001f');
+    const group = groups.get(key) ?? { categories, sizes: [] };
+    group.sizes.push(size);
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, sizes: group.sizes.sort(compareSizes) }))
+    .sort((a, b) => compareCategoryLists(a.categories, b.categories));
+}
+
+/** Category lists in order: by their first category, then their next. */
+function compareCategoryLists(a: string[], b: string[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    // Code-unit order, as the category chips' own `.sort()`.
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return a.length - b.length;
 }
 
 /**

@@ -19,7 +19,7 @@ function field(messages?: string[]) {
 describe('FormField', () => {
   it('marks a refused field red, invalid, and described by its announced messages', async () => {
     const html = await field(['Required.', 'Too long.']);
-    expect(html).toContain('<label class="label" for="trip-name">');
+    expect(html).toContain('<label class="label mb-1.5" for="trip-name">');
     expect(html).toContain('Name *');
     expect(html).toContain(
       'id="trip-name" class="input input-bordered w-full input-error" aria-invalid="true" aria-describedby="trip-name-messages"',

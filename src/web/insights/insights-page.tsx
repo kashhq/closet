@@ -2,7 +2,6 @@ import {
   type Breakdown,
   type CostPerWear,
   type InsightGarment,
-  LEAST_WORN_MIN_OWNED_DAYS,
   RANKED_LIMIT,
   UNWORN_CHOICES,
   type UnwornDays,
@@ -11,12 +10,17 @@ import {
 import type { IsoDate } from '../../calendar-date';
 import { relativeDay } from '../date-labels';
 import type { SignablePhotoRef } from '../files/image-url';
-import { type StringKey, t } from '../i18n';
+import { type StringKey, t, type Translated } from '../i18n';
 import { CARD_COLUMNS, STAT_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
 import { EmptyState, GarmentThumb } from '../layout/parts';
 import type { ViewContext } from '../view-context';
-import { categoryLabel, priceLabel } from '../wardrobe/garment';
+import {
+  categoryLabel,
+  garmentCountLabel,
+  pieceCountLabel,
+  priceLabel,
+} from '../wardrobe/garment';
 import { garmentUrl } from '../wardrobe/urls';
 import { styleThisUrl } from '../styling/urls';
 import {
@@ -94,8 +98,12 @@ function Figures({ model }: { model: InsightsPageModel }) {
   return (
     <>
       <p class="text-sm" id="insights-closet">
-        {t('insights.CLOSET_SIZE', insights.closet)}
+        {t('insights.CLOSET_SIZE', {
+          garmentCount: garmentCountLabel(insights.closet.garments),
+          pieceCount: pieceCountLabel(insights.closet.pieces),
+        })}
       </p>
+      <JumpLinks insights={insights} />
       {insights.recentWearDays === 0 && (
         <p class="alert text-sm" id="insights-no-wears">
           {t('insights.NO_WEARS')}
@@ -132,20 +140,6 @@ function Figures({ model }: { model: InsightsPageModel }) {
             <GarmentList rows={wornRows(insights.mostWorn, today)} />
           </InsightCard>
         )}
-        {/* Empty while every garment is newer than the threshold. */}
-        {insights.leastWorn.length > 0 && (
-          <InsightCard
-            id="insights-least-worn"
-            title={t('insights.LEAST_WORN')}
-          >
-            <p class="text-xs text-muted">
-              {t('insights.LEAST_WORN_NOTE', {
-                days: LEAST_WORN_MIN_OWNED_DAYS,
-              })}
-            </p>
-            <GarmentList rows={wornRows(insights.leastWorn, today)} />
-          </InsightCard>
-        )}
         <Cost cost={insights.cost} />
         <Pairs insights={insights} />
         <Colours insights={insights} />
@@ -170,6 +164,47 @@ function Figures({ model }: { model: InsightsPageModel }) {
         )}
       </div>
     </>
+  );
+}
+
+/**
+ * The page's cards by name, as links to each (#1400): on a phone the cards
+ * are one column some 5,000 px tall. The ones the page draws only, in its
+ * order; a wrapping chip row, so a finger reaches each.
+ */
+function JumpLinks({
+  insights,
+}: {
+  insights: WardrobeInsights<SignablePhotoRef>;
+}) {
+  const cards: [string, string, boolean][] = [
+    ['insights-worn', t('insights.WORN_LATELY'), true],
+    ['insights-unworn', t(UNWORN_KEY), true],
+    [
+      'insights-most-worn',
+      t('insights.MOST_WORN'),
+      insights.mostWorn.length > 0,
+    ],
+    ['insights-cost', t('insights.COST_PER_WEAR'), true],
+    ['insights-pairs', t('insights.PAIRS'), true],
+    ['insights-colours', t('insights.COLOURS'), insights.colours.length > 0],
+    ['insights-categories', t('insights.CATEGORIES'), true],
+    ['insights-brands', t('insights.BRANDS'), insights.brands.length > 0],
+  ];
+  return (
+    <nav aria-label={t('insights.JUMP')} id="insights-jump">
+      <ul class="chip-row">
+        {cards
+          .filter(([, , shown]) => shown)
+          .map(([id, label]) => (
+            <li>
+              <a href={`#${id}`} class="btn btn-sm rounded-full">
+                {label}
+              </a>
+            </li>
+          ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -260,6 +295,7 @@ function Unworn(props: {
           </a>
         ))}
       </nav>
+      <p class="text-xs text-muted">{t('insights.UNWORN_NOTE', { days })}</p>
       <p class="text-sm" data-unworn-count={garments.length}>
         {garments.length === 0
           ? t('insights.UNWORN_NONE', { days })
@@ -322,12 +358,14 @@ function wornRows(
 function CostList(props: {
   id: string;
   title: string;
+  note?: string;
   entries: CostPerWear<SignablePhotoRef>[];
 }) {
   if (props.entries.length === 0) return null;
   return (
     <div id={props.id}>
       <h3 class="text-sm text-muted mb-1">{props.title}</h3>
+      {props.note && <p class="text-xs text-muted mb-1">{props.note}</p>}
       <GarmentList
         rows={props.entries.map((entry) => ({
           garment: entry.garment,
@@ -363,11 +401,15 @@ function Cost({ cost }: { cost: WardrobeInsights<SignablePhotoRef>['cost'] }) {
             title={t('insights.MOST_PER_WEAR')}
             entries={cost.worst}
           />
+          {/* Not the unworn list again (#1400): every priced garment never
+              worn, whenever it was bought, by what it cost, which answers
+              where the money sits idle; its note says so. */}
           <CostList
             id="insights-not-worn-yet"
             title={t('insights.NOT_WORN_YET', {
               count: cost.notWornYetCount,
             })}
+            note={t('insights.NOT_WORN_YET_NOTE')}
             entries={cost.notWornYet}
           />
         </>
@@ -474,24 +516,40 @@ function Colours({
   );
 }
 
+/**
+ * A category or brand: its garments and pieces, then two labelled bars
+ * (#1400: one bar beside one figure read as the same share, and they were
+ * not), its share of the closet's garments and of the year's wear days, so
+ * what is worn more or less than it is owned shows at a glance.
+ */
 function BreakdownList(props: {
   rows: Breakdown[];
   label: (key: string | null) => string;
 }) {
   return (
-    <ul class="flex flex-col gap-2">
+    <ul class="flex flex-col gap-3">
       {props.rows.map((row) => (
         <li data-key={row.key ?? ''}>
           <div class="flex items-baseline justify-between gap-2 text-sm">
             <span class="font-medium truncate">{props.label(row.key)}</span>
-            <span class="text-xs text-muted shrink-0">{row.closet}%</span>
+            <span class="text-xs text-muted shrink-0">
+              {t('insights.BREAKDOWN_COUNTS', {
+                garmentCount: garmentCountLabel(row.garments),
+                pieceCount: pieceCountLabel(row.pieces),
+              })}
+            </span>
           </div>
-          <p class="text-xs text-muted">{breakdownLine(row)}</p>
-          <progress
-            class="progress progress-primary w-full"
-            value={String(row.worn)}
-            max="100"
-            aria-label={breakdownLine(row)}
+          <ShareBar
+            label={t('insights.SHARE_CLOSET')}
+            percent={row.closet}
+            class="progress-neutral"
+            data="closet"
+          />
+          <ShareBar
+            label={t('insights.SHARE_WEARS')}
+            percent={row.worn}
+            class="progress-accent"
+            data="worn"
           />
         </li>
       ))}
@@ -499,11 +557,26 @@ function BreakdownList(props: {
   );
 }
 
-/** "12 garments · 14 pieces · 30% of wears". */
-function breakdownLine(row: Breakdown): string {
-  return t('insights.BREAKDOWN_LINE', {
-    garments: row.garments,
-    pieces: row.pieces,
-    worn: row.worn,
-  });
+/** One labelled share: "Closet [bar] 34%". */
+function ShareBar(props: {
+  label: Translated;
+  percent: number;
+  class: string;
+  data: string;
+}) {
+  return (
+    <div class="flex items-center gap-2 text-xs" data-share={props.data}>
+      <span class="w-14 shrink-0 text-muted">{props.label}</span>
+      <progress
+        class={`progress ${props.class} flex-1`}
+        value={String(props.percent)}
+        max="100"
+        aria-label={t('insights.SHARE_OF', {
+          share: props.label,
+          percent: props.percent,
+        })}
+      />
+      <span class="w-9 shrink-0 text-end tabular-nums">{props.percent}%</span>
+    </div>
+  );
 }

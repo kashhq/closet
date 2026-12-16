@@ -2086,6 +2086,24 @@ Why: the inbox repeated each session's need cards two to a row (the owner's own 
 Decision: a card per open session (progress by `reviewList`'s rule in `inboxSessionsSql`, the latest summary, unanswered questions, Review; Done when nothing waits, since the inbox is the only place an open session is listed); the inbox counts no Unlocks; a jump link to Your wishlist; Today's sessions and requests are rows in one block, Review to the session page (the push too); `PageShell`'s `offlineNote` replaces the banner's generic line.
 Consequence: Set aside a whole session is the session page's alone; Got it and the answer leave Today for the request's page; `PAIR_GRID`, `OPTION_ROW` and the inbox's need cards are gone; Today's first day row is at ~570 px with three of each.
 
+## 2026-12-16 — Styling's strips choose at their start; the audit's page fixes (#1400)
+
+Why: the R7 audit (epic #1390) found every Styling row opening centred on "No garment" (half a phone row empty, ~400 px of nothing before each desktop strip), and on Insights three lists ("Not worn lately", "Least worn", "Paid for, not worn yet") showing the same garments under three words.
+Decision: `SnapStrip` takes `anchor="start"` (Styling's rows only, `regular` and `small`): items snap to a 1rem inset, a start spacer and an end one of the strip less an item, the observer's line 5% in. This narrows owner decision 2 of the desktop design ("the strips stay centred choices") to "the strips stay choices"; Recreate keeps centre. On Insights "Least worn" leaves the page (API and MCP keep it): owning 90 days or more, it is "Not worn lately"'s first five whenever five garments were never worn; "Paid for, never worn" stays, a different question (every priced garment never worn, any age, dearest first), with its note. Sizes in the filters group by the set of categories holding each, so a size stays one radio.
+Consequence: Styling's Playwright checks read "at the start", not "centred"; a size used by several categories shows under their joint label, never twice.
+
+## 2026-12-16 — A round that only asks questions is kept, and holds its session (#1424)
+
+Why: `finishRound` stored a round only when it counted outfits or options, and questions live on that row, so questions asked before any suggestion or as a follow-up were dropped with `round: null`; the answer fields (#1396) need a stored round.
+Decision: a round is stored when something still waits or it asks questions (`roundWaitsSql`, the insert's and Today's one rule); `sessionHolds` counts a round with questions, so the session is listed, has a page, an inbox card and escapes the prune; questions alone are kept only on an open session with room under the cap (a past session's or the cap's 409), carry the previous round's `since` on, and a retry with the same questions answers the stored round (`repeated`). "N questions for you" (inbox, Today, push) is `openQuestionsSql`: open until an answer stands. Questions never block Done.
+Consequence: a follow-up of questions keeps its session's Today row counting the older round's items; the quiet close is unchanged (it asks nothing); `finish_round` answers `questions` and `repeated` beside `outfits` and `pieces`.
+
+## 2026-12-16 — A sheet never changes the page's scroll (#1427)
+
+Why: main went red at ce2865c: opening the Not for me sheet moved or narrowed every option card on the publisher's headless Linux Chromium (7.5 px at 1440, 13 px narrower at 390), failing session-review.spec.ts's "cards never move" checks; macOS's overlay scrollbars hid it. daisyUI's modal locks the root (`overflow: hidden`) and, where CSS `if()` does not run, sets its `scrollbar-gutter: stable`, so a gutter appears or a bar vanishes as a sheet opens. A gutter kept always (tried first) took 15 px from every narrow layout there instead.
+Decision: views/assets/main.css overrides the lock, unlayered: `html { overflow: visible; scrollbar-gutter: auto }`. A sheet changes nothing about the page's scroll in any browser.
+Consequence: the page behind an open sheet can scroll by wheel or touch on the backdrop (it stays inert to taps: sheets are modal dialogs; a sheet's own content does not chain). Layout specs comparing boxes across a sheet are proven only on Linux (the publisher).
+
 ## 2026-12-16 — An option leads with its decision; a split subject can be compact (#1399)
 
 Why: at 390 px an agent's option showed photo, chips and Ask on the first screen and its price and This one on the second; the requests list read every state in one muted grey with no answer; Bought a different one named its need under nine fields; a card strip's ‹ sat over "Size to buy".

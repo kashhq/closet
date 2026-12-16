@@ -1,6 +1,8 @@
 /**
  * The snap strip's observer (src/web/strip/snap-strip.tsx): which item a
- * strip holds is the one scrolled to its centre. Swiping is the browser's
+ * strip holds is the one scrolled to its centre (or, a start-anchored
+ * strip's, to its start: `data-snap-anchor="start"`, #1400; "centre" below
+ * means that place). Swiping is the browser's
  * own scroll-snap, so there are no touch handlers here at all; an
  * IntersectionObserver per strip, rooted on the strip with its margins
  * pulled in to a line down the middle, says which item crosses that line,
@@ -123,16 +125,23 @@ function watch(strip) {
   strip.dispatchEvent(new CustomEvent('snap-strip:watch', { bubbles: true }));
 }
 
-/** Centres the strip's chosen item and watches its centre line. */
+/** Brings the strip's chosen item to its place and watches its choice line. */
 function observe(strip) {
   centre(strip, strip.querySelector('[data-selected]'), 'instant');
   return new IntersectionObserver((entries) => chooseFrom(strip, entries), {
     root: strip,
-    // A zero-width band down the middle: an item intersects it only while
-    // it covers the centre, which is where scroll-snap parks the choice.
-    rootMargin: '0px -50% 0px -50%',
+    // A zero-width band where scroll-snap parks the choice: down the
+    // middle, or for a start-anchored strip (`data-snap-anchor`, #1400) 5%
+    // in from its start, inside the item snapped to the 1rem inset (a tile
+    // is at least 5rem, so the line stays in it on any strip under ~1,600 px).
+    rootMargin: startAnchored(strip) ? '0px -95% 0px -5%' : '0px -50% 0px -50%',
     threshold: 0,
   });
+}
+
+/** Whether the strip's choice sits at its start rather than its middle. */
+function startAnchored(strip) {
+  return strip.dataset.snapAnchor === 'start';
 }
 
 function chooseFrom(strip, entries) {
@@ -178,10 +187,15 @@ function choose(strip, item) {
   );
 }
 
-/** Scrolls `item` to the middle of its strip. */
+/**
+ * Scrolls `item` to where its strip's choice sits: the middle, or for a
+ * start-anchored strip where its first item sits unscrolled (the inset).
+ */
 export function centre(strip, item, behavior) {
   if (!item) return;
-  const left = item.offsetLeft - (strip.clientWidth - item.offsetWidth) / 2;
+  const left = startAnchored(strip)
+    ? item.offsetLeft - strip.querySelector('[data-snap-item]').offsetLeft
+    : item.offsetLeft - (strip.clientWidth - item.offsetWidth) / 2;
   strip.scrollTo({ left, behavior });
 }
 

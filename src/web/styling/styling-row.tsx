@@ -6,7 +6,7 @@ import { GarmentMark } from '../layout/garment-mark';
 import { GarmentPicture } from '../layout/parts';
 import { categoryLabel } from '../wardrobe/garment';
 import { roleLabel } from '../wardrobe/labels';
-import { SnapStrip, snapItem, type SnapSize } from '../strip/snap-strip';
+import { SnapStrip, snapItem, type StartSize } from '../strip/snap-strip';
 import { garmentUrl } from '../wardrobe/urls';
 import type { StripKeyset } from './queries';
 import type { RowGarment, StylingRow } from './rows';
@@ -41,10 +41,10 @@ export function ridesAlong(role: GarmentRole): boolean {
 }
 
 /**
- * The strip's item size; see `SnapSize` for how it and the end spacers go
+ * The strip's item size; see `SnapSize` and `SnapAnchor` for how it and the end spacers go
  * together. From `lg` both are the `regular` tile (`small`'s step).
  */
-function sizing(role: GarmentRole): SnapSize {
+function sizing(role: GarmentRole): StartSize {
   return ridesAlong(role) ? 'small' : 'regular';
 }
 
@@ -106,6 +106,7 @@ export function StylingRowView(props: {
         name="garmentId"
         value={row.garmentId?.toString() ?? ''}
         size={size}
+        anchor="start"
         label={t('styling.STRIP_LABEL', { role: label })}
         frameClass="group-has-[.styling-lock:checked]/row:[&_[data-snap-step]]:hidden"
         class="styling-strip group-has-[.styling-lock:checked]/row:overflow-x-hidden group-has-[.styling-lock:checked]/row:touch-pan-y group-has-[.styling-lock:checked]/row:touch-pinch-zoom"
@@ -160,7 +161,10 @@ function LockToggle(props: { locked: boolean; label: Translated }) {
   return (
     // daisyUI's swap: the label is the control (its input has no box), so
     // it shows the keyboard focus its checkbox has.
-    <label class="swap btn btn-ghost btn-xs btn-circle has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2">
+    // Worded, not an icon alone (#1400): "Lock" while open, "Locked" once
+    // frozen, each beside its padlock; both aria-hidden, as the swap only
+    // fades the other and the checkbox is named "Lock <role>".
+    <label class="swap btn btn-ghost btn-xs font-normal has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2">
       <input
         type="checkbox"
         class="styling-lock"
@@ -168,16 +172,28 @@ function LockToggle(props: { locked: boolean; label: Translated }) {
         aria-label={t('styling.LOCK', { role: props.label })}
       />
       {/* Heroicons' lock-closed and lock-open, outline. */}
-      <Icon
-        paths="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
-        class="swap-on size-4 text-accent"
-        weight="1.5"
-      />
-      <Icon
-        paths="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
-        class="swap-off size-4 text-muted"
-        weight="1.5"
-      />
+      <span
+        class="swap-on flex items-center gap-1 text-accent"
+        aria-hidden="true"
+      >
+        <Icon
+          paths="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
+          class="size-4"
+          weight="1.5"
+        />
+        {t('styling.LOCKED')}
+      </span>
+      <span
+        class="swap-off flex items-center gap-1 text-muted"
+        aria-hidden="true"
+      >
+        <Icon
+          paths="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
+          class="size-4"
+          weight="1.5"
+        />
+        {t('styling.LOCK_SHORT')}
+      </span>
     </label>
   );
 }
@@ -195,6 +211,7 @@ function NoGarment(props: {
         value: '',
         selected: props.selected,
         size: sizing(props.role),
+        anchor: 'start',
         class: 'styling-item flex flex-col gap-1',
       })}
       {...itemInert(props)}
@@ -229,6 +246,7 @@ function GarmentItem(props: {
         value: String(garment.id),
         selected: props.selected,
         size: sizing(props.role),
+        anchor: 'start',
         class: 'styling-item flex flex-col gap-1 no-underline',
       })}
       {...itemInert(props)}

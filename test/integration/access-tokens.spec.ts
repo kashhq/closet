@@ -87,6 +87,8 @@ describe('agent access tokens', () => {
     expect(listed.body).toContain('Laptop');
     expect(listed.body).toContain(`${token.slice(0, 11)}…`);
     expect(listed.body).not.toContain(token);
+    // Its days as every page says them, never ISO (#1400).
+    expect(listed.body).toContain('created today · never used');
   });
 
   describe('asks for the current password (a token outlives signing out)', () => {

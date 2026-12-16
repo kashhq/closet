@@ -17,6 +17,7 @@
  */
 
 import {
+  APPLIES_DOCKED,
   CHECKS_ON_TAP,
   CLOSES_MENU,
   CLOSES_SHEET,
@@ -118,6 +119,20 @@ document.addEventListener(
   },
   true,
 );
+
+// A docked filter form applies each tap (#1400). Not in an open dialog (the
+// phone's sheet, which waits for Apply), nor while hidden (a closed sheet
+// below lg is display: none, so it has no box).
+document.addEventListener('change', (event) => {
+  const control = event.target;
+  if (!(control instanceof HTMLInputElement)) return;
+  const form = control.form;
+  if (!form?.hasAttribute(APPLIES_DOCKED)) return;
+  if (form.closest('dialog')?.open || form.getClientRects().length === 0) {
+    return;
+  }
+  form.requestSubmit();
+});
 
 document.addEventListener('change', (event) => {
   const input = event.target;

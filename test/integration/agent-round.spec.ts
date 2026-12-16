@@ -50,7 +50,13 @@ interface Sent {
 }
 
 interface Finished {
-  round: { id: number; outfits: number; pieces: number } | null;
+  round: {
+    id: number;
+    outfits: number;
+    pieces: number;
+    questions: number;
+    repeated: boolean;
+  } | null;
   notified?: number;
   feedbackRead: boolean;
 }
@@ -194,7 +200,13 @@ describe('a round of the agent’s', () => {
       questions: [' Wool or cotton? ', 'Any colour to avoid?'],
     });
     expect(finished).toEqual({
-      round: { id: expect.any(Number), outfits: 1, pieces: 2 },
+      round: {
+        id: expect.any(Number),
+        outfits: 1,
+        pieces: 2,
+        questions: 2,
+        repeated: false,
+      },
       notified: 1,
       feedbackRead: false,
     });
@@ -443,6 +455,169 @@ describe('a round of the agent’s', () => {
         headers: { cookie },
       });
       expect(res.body).not.toContain('data-agent-round');
+    });
+  });
+
+  describe('a round of questions alone (#1424)', () => {
+    it('stores nothing with neither questions nor anything new', async () => {
+      const quiet = await startSession(t, token, 'Nothing yet');
+      expect(await finish({ sessionId: quiet })).toEqual({
+        round: null,
+        feedbackRead: false,
+      });
+      expect(
+        await t.db
+          .select()
+          .from(agentRound)
+          .where(eq(agentRound.sessionId, quiet)),
+      ).toEqual([]);
+      expect(sent).toEqual([]);
+      const listed = await tool<{ sessions: { id: number }[] }>(
+        t,
+        token,
+        'list_sessions',
+        {},
+      );
+      expect(listed.sessions.map((s) => s.id)).not.toContain(quiet);
+      expect(
+        (await get(`/wardrobe/wishlist/sessions/${quiet}`)).statusCode,
+      ).toBe(404);
+    });
+
+    it('is stored, listed, answered on its page, said on Today, the inbox and the push, until each question is answered', async () => {
+      const asking = await startSession(t, token, 'Asking first');
+      const finished = await finish({
+        sessionId: asking,
+        summary: 'Before I look',
+        questions: ['Wool or cotton?', 'Any colour to avoid?'],
+      });
+      expect(finished).toEqual({
+        round: {
+          id: expect.any(Number),
+          outfits: 0,
+          pieces: 0,
+          questions: 2,
+          repeated: false,
+        },
+        notified: 1,
+        feedbackRead: false,
+      });
+      const roundId = finished.round!.id;
+      expect(sent.map((s) => s.payload)).toEqual([
+        {
+          title: 'Stylist finished a round',
+          body: 'Asking first: 2 questions for you',
+          url: `/wardrobe/wishlist/sessions/${asking}`,
+          tag: `agent-round-${asking}`,
+        },
+      ]);
+      expect(t.logs.ops('round.finished')).toContainEqual(
+        expect.objectContaining({
+          roundId,
+          sessionId: asking,
+          changed: true,
+          questions: 2,
+        }),
+      );
+
+      // Holding only the round, the session is listed with its questions.
+      const listed = await tool<{
+        sessions: { id: number; latestRound: { id: number } | null }[];
+      }>(t, token, 'list_sessions', {});
+      expect(listed.sessions).toContainEqual(
+        expect.objectContaining({
+          id: asking,
+          latestRound: expect.objectContaining({
+            id: roundId,
+            questions: ['Wool or cotton?', 'Any colour to avoid?'],
+          }),
+        }),
+      );
+      // Its page renders, each question with its answer field.
+      const page = await get(`/wardrobe/wishlist/sessions/${asking}`);
+      expect(page.statusCode).toBe(200);
+      expect(unescapeHtml(page.body)).toMatch(
+        new RegExp(
+          `name="answersRound" value="${roundId}"[\\s\\S]*name="answersQuestion" value="2"`,
+        ),
+      );
+      // The inbox's card counts them.
+      expect(unescapeHtml((await get('/wardrobe/wishlist')).body)).toMatch(
+        new RegExp(`data-session="${asking}"[\\s\\S]*?data-open-questions="2"`),
+      );
+      // Today's row of the session: its line says the questions.
+      const row = async () =>
+        new RegExp(
+          `<li[^>]*data-today-session="${asking}"[\\s\\S]*?</li>`,
+        ).exec(await todayHtml())?.[0];
+      expect(await row()).toContain(
+        'Asking first</p><p class="truncate text-xs text-muted">2 questions for you',
+      );
+
+      // An answer stands for its question; the last answered, the row goes.
+      const answer = async (question: number) =>
+        expect(
+          (
+            await post('/requests', {
+              body: 'Merino, please',
+              subjectKind: 'session',
+              subjectId: String(asking),
+              answersRound: String(roundId),
+              answersQuestion: String(question),
+            })
+          ).statusCode,
+        ).toBe(303);
+      await answer(1);
+      expect(await row()).toContain('1 question for you');
+      await answer(2);
+      expect(await row()).toBeUndefined();
+
+      // A follow-up of questions alone keeps the items its session's
+      // last round brought on Today's row, and a retry stores nothing.
+      const polo = await createGarment(t, { name: 'Polo', category: 'tops' });
+      const chinos = await createGarment(t, {
+        name: 'Chinos',
+        category: 'bottoms',
+      });
+      await tool(t, token, 'suggest_outfit', {
+        sessionId: asking,
+        garmentIds: [polo, chinos],
+      });
+      expect((await finish({ sessionId: asking })).round).toMatchObject({
+        outfits: 1,
+      });
+      sent = [];
+      const followUp = await finish({
+        sessionId: asking,
+        questions: ['Short or long sleeves?'],
+      });
+      expect(followUp.round).toMatchObject({
+        outfits: 0,
+        questions: 1,
+        repeated: false,
+      });
+      expect(sent.map((s) => s.payload.body)).toEqual([
+        'Asking first: 1 question for you',
+      ]);
+      expect(await row()).toContain('1 outfit to consider');
+      sent = [];
+      expect(
+        await finish({
+          sessionId: asking,
+          questions: ['Short or long sleeves?'],
+        }),
+      ).toEqual({
+        round: { ...followUp.round, repeated: true },
+        notified: 0,
+        feedbackRead: false,
+      });
+      expect(sent).toEqual([]);
+      expect(
+        await t.db
+          .select({ id: agentRound.id })
+          .from(agentRound)
+          .where(eq(agentRound.sessionId, asking)),
+      ).toHaveLength(3);
     });
   });
 

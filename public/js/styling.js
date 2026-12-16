@@ -87,13 +87,33 @@ function mirror(row, item) {
     `#styling-preview [data-preview-slot="${rows.indexOf(row)}"]`,
   );
   const value = item.dataset.snapValue;
+  // Also when the slot already shows it: a rows answer (Shuffle) redraws
+  // the preview out of band, and Save must follow it.
+  syncSave();
   if (!slot || slot.dataset.previewGarment === value) return;
   slot.dataset.previewGarment = value;
   const plinth = value ? item.querySelector('[data-styling-plinth]') : null;
   slot.replaceChildren(
     ...(plinth ? [...plinth.children].map((look) => look.cloneNode(true)) : []),
   );
+  syncSave();
   askFit();
+}
+
+/**
+ * Save is disabled while no row holds a garment (#1400), described by its
+ * reason; the server draws the same from the rows (`chosenAny`), and this
+ * keeps it as the preview's slots change. Absent over a shared wardrobe.
+ */
+function syncSave() {
+  const save = document.querySelector('[data-styling-save-open]');
+  if (!save) return;
+  const none = !document.querySelector(
+    "#styling-preview [data-preview-garment]:not([data-preview-garment=''])",
+  );
+  save.disabled = none;
+  if (none) save.setAttribute('aria-describedby', 'styling-save-why');
+  else save.removeAttribute('aria-describedby');
 }
 
 /**

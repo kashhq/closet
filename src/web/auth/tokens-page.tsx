@@ -1,5 +1,6 @@
 import { Card } from '../card';
 import { todayIn } from '../../calendar-date';
+import { relativeDay } from '../date-labels';
 import { t } from '../i18n';
 import { SettingsPage } from '../layout/settings-page';
 import { CopyableText } from '../share/share-button';
@@ -146,7 +147,10 @@ function TokenAlert({ notice }: { notice: TokenNotice }) {
 
 export function TokensPage(props: TokensPageProps) {
   const { ctx, tokens, created, timeZone } = props;
-  const day = (instant: Date) => todayIn(timeZone, instant);
+  // The household's days, said as every page says a past day (#1400: these
+  // were ISO dates): "today", "3 days ago", "Tue, Sep 29".
+  const today = todayIn(timeZone, props.now);
+  const day = (instant: Date) => relativeDay(todayIn(timeZone, instant), today);
   // An OAuth grant idle past its days is refused everywhere and never
   // counts against the cap (mintToken), but stays listed until revoked.
   const tokenUse = (token: TokenListing) => {
