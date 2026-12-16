@@ -18,12 +18,16 @@ import { toWishlistResource, Wishlist } from './wishlist-resource';
 
 const RoundResource = Type.Object(
   {
+    id: Type.Integer({
+      description:
+        'What a request answering one of its questions names (NewAgentRequest `answers.roundId`)',
+    }),
     finishedAt: Type.String({ format: 'date-time' }),
     summary: Type.Optional(Type.String({ description: 'The agent’s line' })),
     questions: Type.Optional(
       Type.Array(Type.String(), {
         description:
-          'What the agent needs you to tell it before its next round (answered through Ask your agent)',
+          "What the agent needs you to tell it before its next round: answered by a request about the session whose `answers` names the round and the question's position from 1",
       }),
     ),
   },

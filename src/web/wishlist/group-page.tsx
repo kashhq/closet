@@ -7,6 +7,7 @@ import { ideaName } from '../gallery/ideas';
 import { t } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
 import { PageShell } from '../layout/page-shell';
+import { AskAgent } from '../requests/ask-sheet';
 import { OutfitCollage } from '../outfits/collage';
 import { type AgentOutfit, standingOf } from '../outfits/proposals';
 import { BrandSizeNote } from '../sizes/views';
@@ -140,6 +141,15 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           </p>
         )}
         {place && <ReviewSteps place={place} viewOwner={model.viewOwner} />}
+        {/* The need's one Ask (#1396: the inbox's per-card ones went); a
+            request is its asker's, about their own need. */}
+        {model.isOwner && (
+          <AskAgent
+            subject={{ kind: 'need', id: need.id }}
+            label={need.name}
+            class="self-start"
+          />
+        )}
       </header>
       {shown.length > 0 && (
         <>

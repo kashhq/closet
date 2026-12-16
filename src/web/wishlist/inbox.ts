@@ -36,6 +36,7 @@ import {
 } from '../sizes/queries';
 import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
 import { priceJsonPair } from '../wardrobe/private-fields';
+import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
 import {
@@ -529,7 +530,9 @@ function sortGroups(
  * `sessionDetail`, the session itself in the same statement
  * (sessionDetailSql: null when it is not the owner's or holds nothing),
  * and with `sessionOutfits` its agent outfits for the owner (its page's,
- * #1395: agentOutfitsSql, folded into the same statement).
+ * #1395: agentOutfitsSql, folded into the same statement), with
+ * `sessionAnswers` the owner's answers to its questions (#1396,
+ * sessionAnswersSql, the same statement).
  * `bySession`: the open needs in a section per session, and how many past
  * sessions there are (the inbox page's; plan section 6.1), still in the
  * one statement.
@@ -545,6 +548,7 @@ export async function readInbox(
     sessionId,
     sessionDetail = false,
     sessionOutfits = false,
+    sessionAnswers = false,
     bySession = false,
   }: {
     ownerId: number;
@@ -555,6 +559,7 @@ export async function readInbox(
     sessionId?: number;
     sessionDetail?: boolean;
     sessionOutfits?: boolean;
+    sessionAnswers?: boolean;
     bySession?: boolean;
   },
 ): Promise<
@@ -566,6 +571,8 @@ export async function readInbox(
     session: SessionDetail | null | undefined;
     /** With `sessionOutfits`, for the owner: the session's agent outfits (its page's). */
     outfits: AgentOutfit[] | undefined;
+    /** With `sessionAnswers`, for the owner: the answers to its questions. */
+    answers: QuestionAnswer[] | undefined;
   }
 > {
   const isOwner = role === 'OWN';
@@ -592,6 +599,11 @@ export async function readInbox(
       isOwner && sessionOutfits && sessionId !== undefined
         ? agentOutfitsSql(ownerId, sessionId)
         : undefined,
+    // A request is its asker's alone (src/web/requests/AGENTS.md).
+    answers:
+      isOwner && sessionAnswers && sessionId !== undefined
+        ? sessionAnswersSql(ownerId, sessionId)
+        : undefined,
   });
   const started = performance.now();
   const inputs = row.unlocks && readManyGoesWithInputs(row.unlocks);
@@ -611,6 +623,7 @@ export async function readInbox(
     counted: inputs?.items.length ?? 0,
     session: row.session,
     outfits: row.outfits,
+    answers: row.answers,
   };
 }
 

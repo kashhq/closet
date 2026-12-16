@@ -345,6 +345,7 @@
       "orderItem": "Order item not found",
       "outfit": "Outfit not found",
       "outfitRule": "Outfit rule not found",
+      "question": "Question not found",
       "repair": "Repair not found",
       "selfie": "Selfie not found",
       "share": "Share not found",
@@ -369,7 +370,8 @@
       "bodyBlank": "The request is empty",
       "bodyTooLong": "The request is longer than {max} characters",
       "answerBlank": "The answer is empty",
-      "answerTooLong": "The answer is longer than {max} characters"
+      "answerTooLong": "The answer is longer than {max} characters",
+      "answersSession": "An answer to a question is about its styling session"
     },
     "replay": {
       "tooOld": "Too long ago to save: add it from the calendar",
@@ -1180,7 +1182,12 @@
       "SET_ASIDE_COUNT": "{count} set aside",
       "NOTHING_DECIDED": "Nothing decided",
       "SET_ASIDE_WHOLE": "Set aside the whole session",
-      "QUESTIONS_HEADING": "Questions for you"
+      "QUESTIONS_HEADING": "Questions for you",
+      "ANSWER_LABEL": "Your answer",
+      "ANSWER_SEND": "Send",
+      "ANSWER_SENT": "Sent, waiting for your agent",
+      "ANSWER_REPLIED": "Your agent replied",
+      "ANSWER_VIEW": "View request"
     },
     "review": {
       "NEEDS_HEADING": "Needs",
@@ -1637,6 +1644,7 @@
     "OLDER": "Older requests",
     "ASKED": "Asked {day}",
     "ABOUT": "About:",
+    "ANSWERS": "Your agent asked:",
     "OPENED": "Your agent opened",
     "NO_AGENT": "No agent is connected yet. It will wait until one connects.",
     "CONNECT_AGENT": "Connect an agent",

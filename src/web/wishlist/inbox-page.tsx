@@ -7,7 +7,6 @@ import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
 import { CANDIDATE_GRID, OPTION_ROW, PAIR_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
-import { AskAgent } from '../requests/ask-sheet';
 import { EmptyState } from '../layout/parts';
 import { PostForm } from '../form';
 import { BoughtItLink } from './bought-it';
@@ -511,15 +510,6 @@ function GroupCard(props: {
       >
         {t('agent.DECIDE')}
       </a>
-      {/* A need is its owner's to ask about (#1286): above the stretched
-            link, like the thumbs. */}
-      {viewOwner === undefined && (
-        <AskAgent
-          subject={{ kind: 'need', id: need.id }}
-          label={need.name}
-          class="relative z-10"
-        />
-      )}
     </Card>
   );
 }

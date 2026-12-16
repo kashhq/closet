@@ -210,7 +210,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         db,
         actorOf(request),
         { id: request.params.id, ownerId: request.query.ownerId },
-        { unlocks: false, outfits: true },
+        { unlocks: false, outfits: true, answers: true },
       );
       const { access, viewOwner } = view;
       logger.debug(

@@ -16,6 +16,7 @@ import {
 } from '../sharing/access';
 import { OWNER_READS } from '../write-origin';
 import type { AgentOutfit } from '../outfits/proposals';
+import type { QuestionAnswer } from '../requests/queries';
 import { type Inbox, type Need, readInbox } from './inbox';
 import { transitionSession } from './session-transitions';
 import {
@@ -174,6 +175,11 @@ export interface SessionView {
    * (`outfits`, its page); empty for a grantee and the API.
    */
   outfits: AgentOutfit[];
+  /**
+   * The owner's answers to its questions (#1396), each a request: read only
+   * when asked (`answers`, its page); empty for a grantee and the API.
+   */
+  answers: QuestionAnswer[];
 }
 
 /**
@@ -183,7 +189,8 @@ export interface SessionView {
  * one statement after the share's. Not the wardrobe's, or holding nothing,
  * is the session's 404. `unlocks: false`: no option's "Unlocks N" (the
  * session page's list, in the agent's order; the API's read keeps them).
- * `outfits`: its agent outfits too, for the owner (the page's, #1395).
+ * `outfits`: its agent outfits too, for the owner (the page's, #1395);
+ * `answers`: the owner's answers to its questions (the page's, #1396).
  */
 export async function requireSession(
   db: Db,
@@ -192,7 +199,8 @@ export async function requireSession(
   {
     unlocks = true,
     outfits: withOutfits = false,
-  }: { unlocks?: boolean; outfits?: boolean } = {},
+    answers: withAnswers = false,
+  }: { unlocks?: boolean; outfits?: boolean; answers?: boolean } = {},
 ): Promise<AuthorizedWardrobe & SessionView> {
   const wardrobe = await authorizeWardrobe(
     db,
@@ -201,17 +209,24 @@ export async function requireSession(
     'view',
     'session',
   );
-  const { session, outfits, ...inbox } = await readInbox(db, {
+  const { session, outfits, answers, ...inbox } = await readInbox(db, {
     ownerId: wardrobe.access.ownerId,
     viewerId: actor.userId,
     role: wardrobe.access.role,
     sessionId: address.id,
     sessionDetail: true,
     sessionOutfits: withOutfits,
+    sessionAnswers: withAnswers,
     unlocks,
   });
   if (!session) throw new NotFound('session');
-  return { ...wardrobe, session, inbox, outfits: outfits ?? [] };
+  return {
+    ...wardrobe,
+    session,
+    inbox,
+    outfits: outfits ?? [],
+    answers: answers ?? [],
+  };
 }
 
 /** The op line of each session move (plan section 2.5). */

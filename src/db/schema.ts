@@ -1204,6 +1204,9 @@ export const agentRound = pgTable(
       table.finishedAt,
     ),
     sessionForeignKey('agent_round', table.sessionId),
+    // The target of agent_request's answer key (answers_round_id,
+    // session_id): a request answers a question of its own session's round.
+    unique('agent_round_id_session_id_unique').on(table.id, table.sessionId),
     // 1..SESSION_QUESTIONS_MAX questions, each trimmed and 1..
     // SESSION_QUESTION_MAX characters. A check cannot hold a subquery, so
     // each position is named (a 1-based array: array_lower).
@@ -2724,6 +2727,14 @@ export const tripGarmentPacked = pgTable(
 // styling session (#1359's PR C) is the asker's own too, with no ON DELETE
 // action, as every session_id: a session goes only with its owner, and
 // start_session's prune of empty sessions skips one a request names.
+// A request about a session may answer one of its round's questions
+// (#1396): `answers_round_id` and `answers_question` (the question's
+// 1-based position in agent_round.questions), both or neither, only with
+// the session as the subject, and the round that session's (the composite
+// key onto agent_round (id, session_id)). No ON DELETE action, as
+// session_id: a round goes only with its owner. That the position names
+// one of the round's questions is the ask's statement's (insertRequest): a
+// check cannot read the round.
 export const agentRequest = pgTable(
   'agent_request',
   {
@@ -2734,6 +2745,8 @@ export const agentRequest = pgTable(
     tripId: integer('trip_id'),
     optionGroupId: integer('option_group_id'),
     sessionId: integer('session_id'),
+    answersRoundId: integer('answers_round_id'),
+    answersQuestion: smallint('answers_question'),
     status: text('status').$type<RequestStatus>().default('open').notNull(),
     // The lease's holder and clock (CLAIM_LEASE_MINUTES): a claim free once
     // its lease ran out or its token is gone.
@@ -2794,6 +2807,22 @@ export const agentRequest = pgTable(
       .onDelete('set null'),
     index('agent_request_session_id_index').on(table.sessionId),
     sessionForeignKey('agent_request', table.sessionId),
+    // The answers' foreign key's index, and a round's answers by question.
+    index('agent_request_answers_round_id_answers_question_index').on(
+      table.answersRoundId,
+      table.answersQuestion,
+    ),
+    foreignKey({
+      name: 'agent_request_answers_round_foreign',
+      columns: [table.answersRoundId, table.sessionId],
+      foreignColumns: [agentRound.id, agentRound.sessionId],
+    }).onUpdate('cascade'),
+    // MATCH SIMPLE skips the key when session_id is null, so the check
+    // requires it beside a round.
+    check(
+      'agent_request_answers_check',
+      sql`(${table.answersRoundId} is null) = (${table.answersQuestion} is null) and (${table.answersRoundId} is null or (${table.sessionId} is not null and ${table.answersQuestion} between 1 and ${sql.raw(String(SESSION_QUESTIONS_MAX))}))`,
+    ),
     index('agent_request_claimed_by_token_id_index').on(table.claimedByTokenId),
     foreignKey({
       name: 'agent_request_claimed_by_token_id_foreign',

@@ -4,6 +4,7 @@ import {
   REQUEST_BODY_SENT_MAX,
   REQUEST_SUBJECT_KINDS,
 } from '../../wardrobe/agent-requests';
+import { SESSION_QUESTIONS_MAX } from '../../wardrobe/styling-sessions';
 import { selectScalars } from '../../db/select-scalars';
 import { literals } from '../api/resource';
 import { agentConnectedSql } from '../auth/personal-tokens';
@@ -21,6 +22,7 @@ import {
 } from './request-actions';
 import { RequestPage, RequestsPage } from './requests-page';
 import { REQUESTS_PATH, requestUrl } from './urls';
+import { sessionQuestionUrl } from '../wardrobe/urls';
 import { requestSessionsSql } from '../wishlist/sessions';
 
 /**
@@ -32,7 +34,10 @@ import { requestSessionsSql } from '../wishlist/sessions';
  * - POST /requests is the ask (a native post from AskAgent, 303 to the
  *   request) and the outbox's `request` kind: a replay answers 204 with
  *   its outcome, idempotent on its `clientId`. Stored data, so a malformed
- *   ask is a 400 (a subject's kind without its id included).
+ *   ask is a 400 (a subject's kind without its id included). An answer to
+ *   a session's question (#1396: `answersRound` + `answersQuestion`, both
+ *   or neither, only with a subject) lands back under its question on the
+ *   session's page instead.
  * - Withdraw and Got it are native posts, never queued (they act on a row
  *   the page may hold stale); Got it returns to `returnTo` (Today's card).
  * - The list's `?before=` is URL state: malformed is the first page.
@@ -49,12 +54,23 @@ const AskBody = Type.Object(
     }),
     subjectKind: Type.Optional(literals(REQUEST_SUBJECT_KINDS)),
     subjectId: Type.Optional(RowId),
+    answersRound: Type.Optional(RowId),
+    answersQuestion: Type.Optional(
+      Type.Integer({ minimum: 1, maximum: SESSION_QUESTIONS_MAX }),
+    ),
     // Empty without script: the outbox mints it at the tap.
     clientId: Type.Optional(
       Type.Union([Type.Literal(''), Type.String({ format: 'uuid' })]),
     ),
   },
-  { dependencies: { subjectKind: ['subjectId'], subjectId: ['subjectKind'] } },
+  {
+    dependencies: {
+      subjectKind: ['subjectId'],
+      subjectId: ['subjectKind'],
+      answersRound: ['answersQuestion', 'subjectKind'],
+      answersQuestion: ['answersRound'],
+    },
+  },
 );
 
 const SeenBody = Type.Union([
@@ -110,6 +126,11 @@ export const requestRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     { config: { queueable: 'request' }, schema: { body: AskBody } },
     async (request, reply) => {
       const { body, subjectKind, subjectId, clientId } = request.body;
+      const { answersRound, answersQuestion } = request.body;
+      const answers =
+        answersRound !== undefined && answersQuestion !== undefined
+          ? { roundId: answersRound, question: answersQuestion }
+          : null;
       const asked = await transitionRequest(deps, actorOf(request), {
         kind: 'ask',
         body,
@@ -117,9 +138,14 @@ export const requestRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           subjectKind !== undefined && subjectId !== undefined
             ? { kind: subjectKind, id: subjectId }
             : null,
+        answers,
         clientId: clientId || null,
       });
       if (isReplay(request)) return answerReplay(reply, asked.changed);
+      // An answer is about its session (transitionRequest refused any other).
+      if (answers && subjectId !== undefined) {
+        return reply.redirect(sessionQuestionUrl(subjectId, answers), 303);
+      }
       return reply.redirect(requestUrl(asked.id), 303);
     },
   );
