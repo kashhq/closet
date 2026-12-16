@@ -4,8 +4,9 @@
 # for this one rule because the repo's SHELL lives under devkit/bin. Not `-include`: that would hide
 # a failed bootstrap. macOS's make 3.81 prints "No such file or directory" once before remaking it.
 # The seven lines are devkit-check's, exactly. DEVKIT is 0 only on GitHub Actions, where private
-# devkit cannot be fetched (devkit decisions 2026-12-16; closet's too): every devkit step below
-# sits in an `ifeq ($(DEVKIT),1)` whose else prints a ::notice:: skip. Off Actions it is 1 and an
+# devkit cannot be fetched (devkit decisions 2026-12-16; closet's too): every devkit step an
+# Actions job reaches (ci.yml's ci-quick, ci-db, ci-e2e, screenshots) sits in an
+# `ifeq ($(DEVKIT),1)` whose else prints a ::notice:: skip; the rest never run there. Off Actions it is 1 and an
 # unreachable devkit fails the make. Never read DEVKIT above the stanza (devkit-check refuses it).
 devkit_default_goal := $(.DEFAULT_GOAL)
 include devkit/.devkit-materialized.mk
