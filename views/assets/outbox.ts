@@ -598,10 +598,22 @@ function asksFor(region: HTMLElement, record: OutboxRecord): boolean {
   const form = region.querySelector<HTMLFormElement>(':scope > form');
   if (!form) return false;
   for (const [name, value] of new FormData(form)) {
-    if (name !== 'returnTo' && record.fields[name] !== value) return false;
+    if (!tapsOwn(record.kind, name) && record.fields[name] !== value) {
+      return false;
+    }
   }
   return true;
 }
+
+/**
+ * A field the tap fills, not what the form asks for: `returnTo`, and an
+ * ask's text and minted id. An ask's form with an other state (a session
+ * question's answer, #1420) asks for any answer to its question, so a
+ * queued one shows "Answered" instead of a second field, on a reload too.
+ */
+const tapsOwn = (kind: QueueableKind, name: string): boolean =>
+  name === 'returnTo' ||
+  (kind === 'request' && (name === 'clientId' || name === 'body'));
 
 /** Swaps the region's shown state with the one in its template. */
 function flip(region: HTMLElement): void {

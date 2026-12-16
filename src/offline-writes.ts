@@ -668,6 +668,9 @@ export function syncedWritePaths(paths: unknown): string[] {
 // weeks and a trip's page (each draws WornControl, and the entry's wears
 // feed the laundry); a trip's page for its ticks.
 const ENTRY_PAGES = new Set(['/', '/calendar']);
+// A styling session's page (web/wardrobe/urls.ts sessionUrl): warmed while
+// the session is open (warm-list.ts), and it answers the agent's questions.
+const SESSION_PAGE = /^\/wardrobe\/wishlist\/sessions\/[1-9]\d{0,9}$/;
 
 /**
  * The pages that render a `data-offline-queue` control and are no tab root
@@ -706,8 +709,12 @@ export function showsQueuedWrite(writePath: string, pagePath: string): boolean {
     case 'item':
       return pagePath === `/trips/${id}`;
     case 'request':
-      // Today's card lists it; /requests reads fresh on every open.
-      return pagePath === '/';
+      // Today's card lists it; a styling session's page shows an answer to
+      // its question under it (#1420: until then the region shows the
+      // queued one, so a stale copy would offer the field again); the path
+      // names no session, so every session page. /requests reads fresh on
+      // every open.
+      return pagePath === '/' || SESSION_PAGE.test(pagePath);
     case undefined:
       return false;
   }

@@ -3,12 +3,12 @@ import { requestTarget } from '../../offline-writes';
 import { PostForm } from '../form';
 import { FormField, inputAttributes } from '../form-field';
 import { t } from '../i18n';
-import { OutboxPending, outboxRegion } from '../outbox';
+import { OutboxAlternate, OutboxPending, outboxRegion } from '../outbox';
 import type { QuestionAnswer } from '../requests/queries';
 import { REQUESTS_PATH, requestUrl } from '../requests/urls';
 import { sessionQuestionId } from '../wardrobe/urls';
 import { SessionAsk } from './session-parts';
-import type { SessionDetail } from './sessions';
+import type { SessionDetail, SessionRound } from './sessions';
 
 /**
  * A session page's questions (#1396; docs/plans/2026-12-15-session-
@@ -48,10 +48,7 @@ export function SessionQuestionList(props: {
           <ol class="flex flex-col gap-4">
             {questions.map((question, index) => {
               const position = index + 1;
-              const answers = props.answers.filter(
-                (answer) =>
-                  answer.roundId === round.id && answer.question === position,
-              );
+              const answers = answersTo(props.answers, round.id, position);
               return (
                 <li
                   id={sessionQuestionId({
@@ -93,7 +90,72 @@ export function SessionQuestionList(props: {
   );
 }
 
-/** A question's answer field: an ask about the session naming the question. */
+/**
+ * An earlier round's questions under its summary in the session's history
+ * (#1419): each keeps its anchor, so an answer's "Your agent asked:" link
+ * (the request's page) still lands on it once a newer round took the top,
+ * with the owner's answers read-only: only the latest round takes one here
+ * (a follow-up to an older question is a new ask). The latest round is
+ * SessionQuestionList's, never repeated (its ids would be there twice).
+ */
+export function PastRoundQuestions(props: {
+  round: SessionRound;
+  answers: readonly QuestionAnswer[];
+  isOwner: boolean;
+}) {
+  const { round } = props;
+  const questions = round.questions ?? [];
+  if (questions.length === 0) return null;
+  return (
+    <ol
+      class="flex flex-col gap-2 pl-3"
+      data-round-questions={String(round.id)}
+    >
+      {questions.map((question, index) => {
+        const position = index + 1;
+        // A request is its asker's: a grantee reads the questions alone.
+        const answers = props.isOwner
+          ? answersTo(props.answers, round.id, position)
+          : [];
+        return (
+          <li
+            id={sessionQuestionId({ roundId: round.id, question: position })}
+            class="flex flex-col gap-1 scroll-mt-20"
+            data-past-question={String(position)}
+          >
+            <p class="text-muted break-words">{question}</p>
+            {answers.length > 0 && (
+              <ul class="flex flex-col gap-2">
+                {answers.map((answer) => (
+                  <SentAnswer answer={answer} />
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const answersTo = (
+  answers: readonly QuestionAnswer[],
+  roundId: number,
+  position: number,
+) =>
+  answers.filter(
+    (answer) => answer.roundId === roundId && answer.question === position,
+  );
+
+/**
+ * A question's answer field: an ask about the session naming the question.
+ * Queued offline, the outbox flips the region to its template's "Answered"
+ * (showIntent: an ask's form asks for any answer to its question), so no
+ * second answer is queued beside the first; the flip stays once the replay
+ * lands, until the server's page shows the answer (a session page is
+ * refetched after an ask's sync, showsQueuedWrite), and is put back if the
+ * record fails or is discarded (#1420).
+ */
 function AnswerForm(props: {
   sessionId: number;
   roundId: number;
@@ -141,8 +203,14 @@ function AnswerForm(props: {
             </button>
           </div>
         </FormField>
-        <OutboxPending class="self-start" />
       </PostForm>
+      {/* Outside the form: a flip moves every child of the region but its chip. */}
+      <OutboxPending class="self-start" />
+      <OutboxAlternate>
+        <p class="text-sm text-muted" data-answer-queued="">
+          {t('agent.session.ANSWER_QUEUED')}
+        </p>
+      </OutboxAlternate>
     </div>
   );
 }
