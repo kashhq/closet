@@ -369,15 +369,16 @@ async function besideTheReview(page: Page): Promise<void> {
     .locator('.snap-strip-frame', { has: page.locator('[data-option]') })
     .locator('[data-snap-step="1"]');
   await expect(next).toBeVisible();
-  const step = (await next.boundingBox())!;
-  const photo = (await page
-    .locator('[data-option]')
-    .first()
-    .locator('> *')
-    .first()
-    .boundingBox())!;
-  expect(step.y).toBeGreaterThanOrEqual(photo.y);
-  expect(step.y + step.height).toBeLessThanOrEqual(photo.y + photo.height);
+  // Both boxes in one task: the page may still scroll between two reads.
+  const [step, photo] = await next.evaluate((button) => {
+    const card = button.parentElement!.querySelector('[data-option]')!;
+    return [button, card.firstElementChild!].map((el) => {
+      const box = el.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom };
+    });
+  });
+  expect(step.top).toBeGreaterThanOrEqual(photo.top);
+  expect(step.bottom).toBeLessThanOrEqual(photo.bottom);
   const option = await page
     .locator('[data-option]')
     .first()
