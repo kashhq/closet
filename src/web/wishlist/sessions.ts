@@ -641,7 +641,7 @@ export interface InboxSession {
   /** Its needs but those the agent withdrew: the session page's list. */
   needs: number;
   /** Of them, settled by the owner's word: chosen, bought or set aside one by one. */
-  decided: number;
+  needsDecided: number;
   /** Its latest round's questions with no answer standing; 0 for a grantee (an answer is its asker's). */
   openQuestions: number;
 }
@@ -683,13 +683,13 @@ export function inboxSessionsSql(
     select coalesce(json_agg(json_build_object(
       'session', shown.session,
       'needs', shown.needs,
-      'decided', shown.decided,
+      'needsDecided', shown.needs_decided,
       'openQuestions', shown.open_questions
     ) order by shown.active desc nulls last, shown.id desc), '[]')
     from (
       select ${sessionJsonSql(reader)} as session, ${stylingSession.id} as id,
         ${needs(sql`${optionGroup.dismissedReason} is distinct from 'withdrawn'`)} as needs,
-        ${needs(sql`${optionGroup.status} <> 'open' and ${ownersWord(optionGroup.dismissedReason)}`)} as decided,
+        ${needs(sql`${optionGroup.status} <> 'open' and ${ownersWord(optionGroup.dismissedReason)}`)} as needs_decided,
         ${openQuestions} as open_questions,
         greatest(
           (select max(${agentRound.finishedAt}) from ${agentRound} where ${agentRound.sessionId} = ${sessionId}),

@@ -337,7 +337,7 @@ function SessionLink(props: { need: Need; viewOwner: number | undefined }) {
 }
 
 /**
- * A card per session with something open (plan section 4.4), newest
+ * A card per open session that holds something (plan section 4.4), newest
  * activity first: the session is reviewed on its own page, so the inbox
  * says only where each stands. The "New from the agent" slot sits above
  * them. CARD_GRID: a column on a phone, as many as fit from lg, each card
@@ -441,7 +441,7 @@ function SessionCard(props: {
       </div>
       <FromAgent agent={session.agent} />
       <ReviewProgress
-        decided={entry.decided}
+        decided={entry.needsDecided}
         total={entry.needs}
         outfitsWaiting={session.counts.outfitsWaiting}
         outfitsHref={undefined}
