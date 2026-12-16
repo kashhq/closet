@@ -996,6 +996,11 @@ describe('after a sync, the worker’s refetch', () => {
     ],
     ['/trips/7/packed', ['/trips/7'], ['/trips/70', '/trips', '/', '/laundry']],
     ['/trips/7/items/packed', ['/trips/7'], ['/trips/8']],
+    [
+      '/requests',
+      ['/', '/wardrobe/wishlist/sessions/5'],
+      ['/requests', '/wardrobe/wishlist', '/wardrobe/wishlist/sessions/5/x'],
+    ],
     ['/wardrobe/41', [], ['/wardrobe/41', '/laundry']],
   ])(
     'refetches for %s exactly the pages that draw it',
