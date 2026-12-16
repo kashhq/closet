@@ -2056,7 +2056,6 @@ Consequence: a custom `ICON_NAME` ships five siblings (README); the desktop wind
 Why: the review queue's 303 needs the session's next waiting need after a decision, and statements are pinned (a decision is 6); `index`'s 15rem nav and 40rem body cannot hold a row of thumbs beside three options compared side by side.
 Decision: `decide(..., { leadOn })` reads the subject group's session's needs (`subjectsReadSql`'s `queue`) in its one read under the owner lock and answers `next` (`nextWaitingNeed`: the need itself while it still waits, then later ones, then earlier, else the session page); only a page post without `returnTo` asks. A `review` layout (22rem list, the rest the detail, hidden below lg) joins `page-shell.tsx`. The session page drops its paging and its unlocks.
 Consequence: no pin moved; the API twins answer as before; a still-looking need is skipped (nothing to choose) and a need set aside with its session counts as undecided.
-
 ## 2026-12-15 — Waiting means the owner can act; stale proposals go by a one-off command (#1395)
 
 Why: `agentOutfitWaiting` looked at no piece, so outfits holding a set-aside or withdrawn piece counted as "to look at", blocked Done and kept Today's card; production's "Earlier suggestions" held 22 such outfits, their pieces withdrawn before #1387's cascade.
@@ -2074,6 +2073,7 @@ Consequence: `?session=` is gone from the toasts (no client caches it); a new un
 Why: the manifest names `<stem>-96.png` and the `-maskable-` pair by ICON_NAME, so a custom icon shipped without them booted and 404'd in the install dialog and on the home screen; and the maskable copies' hanger reached 42% of the side from the centre, past the W3C safe circle (40%), so a round mask could clip the bar's ends.
 Decision: `createApp` throws a `ConfigError` per file of `appIconFiles(ICON_NAME)` missing from `public/assets/`, naming it and the README row; no fallback (no other install is known; no back-compat before a client ships). `generate-icons.ts` draws the maskable art at 0.9 of the side on a full-bleed ground (farthest glyph pixel 38%, measured).
 Consequence: an install with a custom icon must ship all six files or it does not boot; a new icon size goes in `app-icon.ts`, which the check and the manifest share.
+
 ## 2026-12-15 — A session's question is answered by a request naming it (#1396)
 
 Why: a round's questions had no answer but a free-form request about the session, which nothing tied to a question, so the agent had to guess what a reply replied to.
@@ -2085,3 +2085,9 @@ Consequence: an answer is an ask, so the outbox, `clientId` replay and every req
 Why: the inbox repeated each session's need cards two to a row (the owner's own wishlist ~2,260 px down a phone), Today's session card and requests card pushed the day below the first screen, and Today stacked its own offline line under the app's banner.
 Decision: a card per open session (progress by `reviewList`'s rule in `inboxSessionsSql`, the latest summary, unanswered questions, Review; Done when nothing waits, since the inbox is the only place an open session is listed); the inbox counts no Unlocks; a jump link to Your wishlist; Today's sessions and requests are rows in one block, Review to the session page (the push too); `PageShell`'s `offlineNote` replaces the banner's generic line.
 Consequence: Set aside a whole session is the session page's alone; Got it and the answer leave Today for the request's page; `PAIR_GRID`, `OPTION_ROW` and the inbox's need cards are gone; Today's first day row is at ~570 px with three of each.
+
+## 2026-12-16 — Styling's strips choose at their start; the audit's page fixes (#1400)
+
+Why: the R7 audit (epic #1390) found every Styling row opening centred on "No garment" (half a phone row empty, ~400 px of nothing before each desktop strip), and on Insights three lists ("Not worn lately", "Least worn", "Paid for, not worn yet") showing the same garments under three words.
+Decision: `SnapStrip` takes `anchor="start"` (Styling's rows only, `regular` and `small`): items snap to a 1rem inset, a start spacer and an end one of the strip less an item, the observer's line 5% in. This narrows owner decision 2 of the desktop design ("the strips stay centred choices") to "the strips stay choices"; Recreate keeps centre. On Insights "Least worn" leaves the page (API and MCP keep it): owning 90 days or more, it is "Not worn lately"'s first five whenever five garments were never worn; "Paid for, never worn" stays, a different question (every priced garment never worn, any age, dearest first), with its note. Sizes in the filters group by the set of categories holding each, so a size stays one radio.
+Consequence: Styling's Playwright checks read "at the start", not "centred"; a size used by several categories shows under their joint label, never twice.

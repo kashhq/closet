@@ -12,7 +12,7 @@ import {
   GarmentTiles,
   // eslint-disable-next-line closet/no-foreign-page-import -- a capsule shows the wardrobe grid; GarmentGrid and GarmentTiles move to a shared view piece (#718)
 } from '../wardrobe/wardrobe-page';
-import { garmentCount } from './list-page';
+import { garmentCountLabel } from '../wardrobe/garment';
 import type { CapsuleDetail } from './queries';
 
 export interface CapsulePageModel {
@@ -88,7 +88,9 @@ export function CapsulePage(props: {
           {capsule.notes}
         </p>
       )}
-      <p class="text-sm text-muted mb-4 px-2">{garmentCount(model.count)}</p>
+      <p class="text-sm text-muted mb-4 px-2">
+        {garmentCountLabel(model.count)}
+      </p>
       <CapsuleActions model={model} />
       {model.page.tiles.length === 0 ? (
         <EmptyState message={t('CAPSULE_EMPTY')}>

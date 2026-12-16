@@ -43,6 +43,7 @@ describe('wardrobe filters', () => {
       size: '32',
     });
     await create({ name: 'Coat', category: 'jacket', size: 'XX-Large' });
+    await create({ name: 'Blazer', category: 'jacket', size: 'L' });
     await create({ name: 'No brand or size' });
     const archived = await create({
       name: 'Old hat',
@@ -70,15 +71,24 @@ describe('wardrobe filters', () => {
     ]);
   });
 
-  it('lists each normalized size once in canonical order, custom sizes last', async () => {
+  // #1400: one list mixed every category's units.
+  it('lists each normalized size once, under the categories that hold it, each group in canonical order', async () => {
     const res = await t.inject({ method: 'GET', url: '/wardrobe' });
     expect(optionValues(res.body, 'size')).toEqual([
-      'X-Small',
-      'Large',
-      'XX-Large',
       '5X-Large',
+      'XX-Large',
+      'Large',
       '32',
+      'X-Small',
     ]);
+    const sizes = /id="filter-size-title"[^]*?<\/h4>([^]*?)<h4/.exec(
+      res.body,
+    )![1];
+    expect(
+      [...sizes.matchAll(/role="group" aria-label="([^"]+)"/g)].map(
+        (m) => m[1],
+      ),
+    ).toEqual(['Hat', 'Jacket', 'Jacket, Shirt', 'Pants', 'Shirt']);
   });
 
   it('offers the same distinct values on the garment form', async () => {

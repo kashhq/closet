@@ -29,10 +29,11 @@ const chosen = (rowLocator: Locator) =>
 
 /**
  * Until `strip` has stopped on its chosen item: at once when the item sits
- * centred, else at the strip's `scrollend`. Event-driven, never counting
- * frames (#486): call it once the choice has moved (the observer marks the
- * item as it crosses the centre, mid-scroll), so the chosen item is where
- * the strip is going.
+ * at its place (centred, or a start strip's at its inset, where the first
+ * item sits unscrolled: Styling's rows, #1400), else at the strip's
+ * `scrollend`. Event-driven, never counting frames (#486): call it once the
+ * choice has moved (the observer marks the item as it crosses the line,
+ * mid-scroll), so the chosen item is where the strip is going.
  */
 async function settled(strip: Locator) {
   await strip.evaluate(
@@ -42,6 +43,10 @@ async function settled(strip: Locator) {
           const item = el.querySelector('[data-selected]')!;
           const box = el.getBoundingClientRect();
           const at = item.getBoundingClientRect();
+          if ((el as HTMLElement).dataset.snapAnchor === 'start') {
+            const first = el.querySelector<HTMLElement>('[data-snap-item]')!;
+            return Math.abs(at.left - (box.left + first.offsetLeft)) < 1;
+          }
           return (
             Math.abs(at.left + at.width / 2 - (box.left + box.width / 2)) < 1
           );
@@ -170,9 +175,13 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     'background-color',
     TRANSPARENT,
   );
+  // Save waits for a garment (#1400), its reason announced.
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
-  ).toHaveCSS('background-color', TRANSPARENT);
+  ).toBeDisabled();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toHaveAccessibleDescription(/Save needs a garment/);
   await test.step('one tap on Shuffle fills the rows with an idea', async () => {
     await page.getByRole('button', { name: /Shuffle/ }).click();
     for (const role of ['top', 'bottom', 'footwear']) {
@@ -181,15 +190,19 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     // The emphasis follows the bar's own state, no swap of the bar: Save
     // leads now, Shuffle steps back, the empty hint is gone.
     const save = page.getByRole('button', { name: 'Save', exact: true });
+    await expect(save).toBeEnabled();
+    await expect(save).not.toHaveAttribute('aria-describedby');
     await expect(save).not.toHaveCSS('background-color', TRANSPARENT);
     await expect(page.getByRole('button', { name: /Shuffle/ })).toHaveCSS(
       'background-color',
       TRANSPARENT,
     );
-    await expect(page.getByText('Nothing chosen yet')).toBeHidden();
+    await expect(
+      page.getByText('Choose a garment to save, or Shuffle.'),
+    ).toBeHidden();
     await page.goto('/styling');
   });
-  // Centre the newest tee for the steps below.
+  // Choose the newest tee for the steps below.
   await tap(page, tops, String(g.newTee));
   await expect(chosen(tops)).toHaveValue(String(g.newTee));
   await expect(tops.locator('[data-selected]')).toHaveAttribute(
@@ -245,7 +258,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
   });
 
   // A swipe is the strip's own scrolling: wheel it one item on and the
-  // older tee snaps to the centre and becomes the choice.
+  // older tee snaps to the start and becomes the choice.
   const box = (await strip.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(box.width / 3, 0);
@@ -259,14 +272,14 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
   );
   await expect(topSlot.locator('svg, img')).toHaveCount(1);
 
-  // A tap on the neighbour peeking at the left ("No garment") centres it;
-  // a tap on the jeans brings them back.
+  // A tap on the chosen "No garment" at the row's start keeps it; a tap on
+  // the jeans beside it brings them to the start (#1400).
   const bottoms = row(page, 'bottom');
   await tap(page, bottoms, '');
   await expect(chosen(bottoms)).toHaveValue('');
   await tap(page, bottoms, String(g.jeans));
   await expect(chosen(bottoms)).toHaveValue(String(g.jeans));
-  // Tapping the centred garment would open its page: the URL stays here.
+  // Tapping the chosen garment would open its page: the URL stays here.
   await expect(page).toHaveURL(/\/styling$/);
 
   // Lock the old tee, then Shuffle: it stays, the rest come from ideas.
@@ -425,7 +438,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
       await page.goto(`/styling?with=${socks[0]}`);
       await expect(row(page, 'accessory')).toBeVisible();
       // The first item's place in its strip does not move with the scroll
-      // (offsetLeft), so a row centred differently shows here.
+      // (offsetLeft), so a row placed differently shows here.
       const firstTiles = await page
         .locator('[data-styling-row] .styling-strip')
         .evaluateAll((strips) =>
@@ -535,8 +548,9 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
       await strip.evaluate((el) => {
         el.style.scrollSnapType = 'none';
       });
+      // To the start, the inset (scroll-padding), where the row's choice sits (#1400).
       await sock(10).evaluate((el) =>
-        el.scrollIntoView({ inline: 'center', block: 'nearest' }),
+        el.scrollIntoView({ inline: 'start', block: 'nearest' }),
       );
       await expect(chosen(accessories)).toHaveValue(String(socks[10]));
     };
@@ -556,13 +570,13 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     await swipeBackFromOldest();
     await asked;
     // One step on, so the page pushes the choice far enough that sock 10,
-    // which the observer watches, would slide into the middle.
+    // which the observer watches, would slide onto the choice line.
     await settled(strip);
     await sock(10).focus();
     await page.keyboard.press('ArrowRight');
     await expect(chosen(accessories)).toHaveValue(String(socks[9]));
     await settled(strip);
-    // Every choose from here, and what sits on the centre line once the
+    // Every choose from here, and what sits on the choice line once the
     // page has landed and the strip is rescanned: a fresh observer's first
     // look comes after the strip's own has seen the same layout.
     await strip.evaluate((el) => {
@@ -583,7 +597,8 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
                     ?.target as HTMLElement | undefined;
                   resolve([...chooses, `centred ${middle?.dataset.snapValue}`]);
                 },
-                { root: el, rootMargin: '0px -50% 0px -50%', threshold: 0 },
+                // A start strip's line (snap-strip.js, #1400).
+                { root: el, rootMargin: '0px -95% 0px -5%', threshold: 0 },
               );
               for (const item of el.querySelectorAll('[data-snap-item]')) {
                 look.observe(item);
@@ -596,7 +611,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     });
     release();
     // The newest sock lands before the choice, which no choose touched and
-    // which stays centred (snap-strip.js's anchor, put back at the swap).
+    // which stays at the start (snap-strip.js's anchor, put back at the swap).
     expect(
       await strip.evaluate(
         (el) => (el as HTMLElement & { landed?: Promise<string[]> }).landed,

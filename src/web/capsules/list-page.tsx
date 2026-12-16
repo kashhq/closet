@@ -3,6 +3,7 @@ import { PageShell } from '../layout/page-shell';
 import { EmptyState, PlinthImage } from '../layout/parts';
 import type { SharedWardrobe } from '../sharing/access';
 import type { ViewContext } from '../view-context';
+import { garmentCountLabel } from '../wardrobe/garment';
 import { capsuleUrl, wardrobeUrl } from '../wardrobe/urls';
 import {
   WardrobeAddSheet,
@@ -24,11 +25,6 @@ export interface CapsulesModel {
   canEdit: boolean;
   /** New capsule: the owner only. */
   isOwner: boolean;
-}
-
-/** "1 garment", "12 garments". */
-export function garmentCount(count: number): string {
-  return count === 1 ? t('GARMENT_COUNT_ONE') : t('GARMENT_COUNT', { count });
 }
 
 /**
@@ -109,7 +105,7 @@ function CapsuleEntry(props: {
         <div class="flex items-baseline justify-between gap-2 mb-2">
           <h2 class="text-lg font-semibold truncate">{props.name}</h2>
           <span class="text-sm text-muted shrink-0">
-            {garmentCount(props.count)}
+            {garmentCountLabel(props.count)}
           </span>
         </div>
         {props.strip.length > 0 && (

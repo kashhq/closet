@@ -328,7 +328,9 @@ describe('insights', () => {
     expect(unworn).toContain(`Last worn ${dateLabel(daysAgo(200), t.today())}`);
   });
 
-  it('most worn by wear days, ties the most recent first; least worn among garments owned 90 days', async () => {
+  // Least worn (#1400) is computed for the API and MCP, not drawn: on a
+  // closet at volume its five were the unworn list's first five.
+  it('most worn by wear days, ties the most recent first; no least worn card', async () => {
     const { html } = await page();
     // The tee's two entries yesterday are one wear: 6 days.
     expect(idsIn(html, 'insights-most-worn')).toEqual([
@@ -339,8 +341,7 @@ describe('insights', () => {
       g.belt,
     ]);
     expect(section(html, 'insights-most-worn')).toContain('Worn 6 times');
-    // The new shirt (10 days) is too new; the most worn are left out.
-    expect(idsIn(html, 'insights-least-worn')).toEqual([g.sandals, g.scarf]);
+    expect(html).not.toContain('id="insights-least-worn"');
   });
 
   it('cost per wear: price × copies over wear days; no price left out; not worn yet never divided', async () => {
@@ -357,8 +358,8 @@ describe('insights', () => {
     expect(cost).toContain('$100.00 a wear · $300.00 over 3 days');
     expect(cost).toContain('$40.00 a wear · worn once');
     expect(idsIn(cost, 'insights-not-worn-yet')).toEqual([g.sandals, g.shirt]);
-    expect(cost).toContain('Paid for, not worn yet (2)');
-    expect(cost).toContain('$60.00 · not worn yet');
+    expect(cost).toContain('Paid for, never worn (2)');
+    expect(cost).toContain('$60.00 · never worn');
   });
 
   it('pairs worn on the same days, whichever outfits held them', async () => {
@@ -422,7 +423,7 @@ describe('insights', () => {
     );
   });
 
-  it('categories and brands: garments, pieces and share of wears', async () => {
+  it('categories and brands: garments, pieces, and a labelled bar each for the closet and the wears', async () => {
     const { html } = await page();
     const keys = (id: string) =>
       [...section(html, id).matchAll(/data-key="([^"]*)"/g)].map((m) => m[1]);
@@ -433,14 +434,19 @@ describe('insights', () => {
       'bottoms',
       'outerwear',
     ]);
-    // Tops: the tee (3 copies) and the shirt; 6 of the 16 wear days.
-    expect(section(html, 'insights-categories')).toContain(
-      '2 garments · 4 pieces · 38% of wears',
+    // Tops: the tee (3 copies) and the shirt, 2 of the 8 garments; 6 of
+    // the 16 wear days. One garment is one, not "1 garments" (#1400).
+    const categories = section(html, 'insights-categories');
+    expect(categories).toMatch(
+      /data-key="tops"[^]*?2 garments · 4 pieces[^]*?data-share="closet"[^]*?>25%<[^]*?data-share="worn"[^]*?>38%</,
+    );
+    expect(categories).toMatch(
+      /data-key="outerwear"[^]*?>1 garment · 1 piece</,
     );
     // " uniqlo " is Uniqlo, spelled as the first garment added has it.
     expect(keys('insights-brands')).toEqual(['Uniqlo', 'Barbour', 'COS']);
-    expect(section(html, 'insights-brands')).toContain(
-      '2 garments · 4 pieces · 63% of wears',
+    expect(section(html, 'insights-brands')).toMatch(
+      /2 garments · 4 pieces[^]*?data-share="worn"[^]*?>63%</,
     );
     expect(section(html, 'insights-brands')).toContain('4 without a brand');
   });

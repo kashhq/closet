@@ -306,7 +306,14 @@ describe('Styling', () => {
         expect(/<button[^>]*data-styling-shuffle[^>]*>/.exec(html)![0]).toMatch(
           /class="btn btn-primary /,
         );
-        expect(html).toContain('Nothing chosen yet');
+        expect(html).toContain('Choose a garment to save, or Shuffle.');
+        // Save waits for a garment, saying why (#1400).
+        expect(
+          /<button[^>]*data-styling-save-open[^>]*>/.exec(html)![0],
+        ).toMatch(/disabled[^>]*aria-describedby="styling-save-why"/);
+        expect(html).toContain(
+          '<span id="styling-save-why" class="sr-only">Save needs a garment',
+        );
         // The strips: every closet garment of the role, newest first; the
         // wishlist item is in none.
         expect(stripOf(res.body, 'top')).toEqual([dirtyTee, tops[1], tops[0]]);
@@ -361,6 +368,10 @@ describe('Styling', () => {
         expect(unescapeHtml(styled)).toContain(
           `data-preview-garment="${bottoms[0]}"`,
         );
+        // A garment chosen: Save is live (#1400).
+        expect(
+          /<button[^>]*data-styling-save-open[^>]*>/.exec(styled)![0],
+        ).not.toMatch(/disabled|aria-describedby/);
       });
 
       // Nothing steps before public/js/snap-strip.js runs, which enables

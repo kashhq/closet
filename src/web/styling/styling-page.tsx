@@ -548,12 +548,14 @@ function PicksToggle({ context }: { context: RowContext }) {
   if (!context.picksOffered) return null;
   const on = state.picks === true;
   return (
-    <div class="px-4">
+    // The switch says what it adds (#1400): beside it, so it costs no row.
+    <div class="flex items-center gap-3 px-4">
       <button
         type="button"
-        class={`btn btn-sm rounded-full ${emphasis(on)}`}
+        class={`btn btn-sm rounded-full shrink-0 ${emphasis(on)}`}
         role="switch"
         aria-checked={on ? 'true' : 'false'}
+        aria-describedby="styling-picks-hint"
         hx-get={STYLING_ROW_PATH}
         hx-include="#styling-form"
         hx-vals={JSON.stringify({ picks: on ? '' : '1' })}
@@ -566,6 +568,9 @@ function PicksToggle({ context }: { context: RowContext }) {
         {on && <span aria-hidden="true">✓</span>}
         {t('styling.INCLUDE_PICKS')}
       </button>
+      <p id="styling-picks-hint" class="text-xs text-muted">
+        {t('styling.PICKS_HINT')}
+      </p>
     </div>
   );
 }
@@ -702,15 +707,37 @@ function StylingActions({ model }: { model: StylingModel }) {
       {model.shared ? (
         <p class="text-xs text-muted flex-1">{t('styling.SHARED_NO_SAVE')}</p>
       ) : (
-        <button
-          type="button"
-          class="btn btn-primary flex-1 group-not-has-[[data-preview-garment]:not([data-preview-garment=''])]/bar:btn-outline"
-          {...sheetOpener(SAVE_SHEET_ID)}
-        >
-          {t(model.outfit ? SAVE_CHANGES_KEY : 'SAVE')}
-        </button>
+        <>
+          {/* Disabled until a row holds a garment (#1400; POST /styling
+              refuses an empty outfit anyway): drawn so from the rows, then
+              kept by styling.js (`syncSave`) as choices and rows answers
+              move, the reason announced while it is. */}
+          <button
+            type="button"
+            class="btn btn-primary flex-1"
+            disabled={!chosenAny(model.rows)}
+            aria-describedby={chosenAny(model.rows) ? undefined : SAVE_WHY_ID}
+            {...sheetOpener(SAVE_SHEET_ID)}
+            data-styling-save-open=""
+          >
+            {t(model.outfit ? SAVE_CHANGES_KEY : 'SAVE')}
+          </button>
+          <span id={SAVE_WHY_ID} class="sr-only">
+            {t('styling.SAVE_WHY')}
+          </span>
+        </>
       )}
     </div>
+  );
+}
+
+/** Save's reason while disabled (styling.js reads the id too). */
+const SAVE_WHY_ID = 'styling-save-why';
+
+/** Whether any row holds a garment: the preview's rule (`PreviewSlot`). */
+function chosenAny(rows: readonly StylingRow[]): boolean {
+  return rows.some((row) =>
+    row.garments.some((one) => one.id === row.garmentId),
   );
 }
 

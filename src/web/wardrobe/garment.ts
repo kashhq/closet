@@ -1,5 +1,5 @@
 import { GarmentCategory, isBuiltInCategory } from '../../wardrobe/properties';
-import { t, type StringKey } from '../i18n';
+import { t, type StringKey, type Translated } from '../i18n';
 
 /**
  * What a garment's fields may hold and how they read, shared by the
@@ -107,4 +107,14 @@ export function compareSizes(a: string, b: string): number {
   if (rankA >= 0 && rankB >= 0) return rankA - rankB;
   if (rankA >= 0 || rankB >= 0) return rankA >= 0 ? -1 : 1;
   return a.localeCompare(b);
+}
+
+/** "1 garment", "12 garments": a capsule's count, insights' figures. */
+export function garmentCountLabel(count: number): Translated {
+  return count === 1 ? t('GARMENT_COUNT_ONE') : t('GARMENT_COUNT', { count });
+}
+
+/** "1 piece", "14 pieces": copies counted (a garment's quantity). */
+export function pieceCountLabel(count: number): Translated {
+  return count === 1 ? t('PIECE_COUNT_ONE') : t('PIECE_COUNT', { count });
 }
