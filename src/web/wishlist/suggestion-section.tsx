@@ -198,6 +198,7 @@ function Decisions(props: {
             <NotForMe
               action={garmentUrl(garment.id, undefined, '/dismiss')}
               returnTo={self}
+              subject={garment.name ?? undefined}
             />
           </div>
         </div>

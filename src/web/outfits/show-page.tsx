@@ -286,7 +286,7 @@ function ProposalBlock(props: {
             action={action('dismiss')}
             returnTo={returnTo}
             reasons={OUTFIT_DISMISS_REASONS}
-            label={`× ${t('agent.NOT_FOR_ME')}`}
+            crossed
           />
         </div>
       )}

@@ -6,6 +6,8 @@ import {
   type OwnerDismissReason,
 } from '../../wardrobe/suggestions';
 import { PostForm } from '../form';
+import { FormField } from '../form-field';
+import { Sheet, SheetCancel, sheetOpener } from '../layout/sheet';
 import { imageUrl, type SignablePhotoRef } from '../files/image-url';
 import { unlocksText } from '../gallery/goes-with';
 import { t, type Translated } from '../i18n';
@@ -163,61 +165,89 @@ export function ChooseForm(props: { action: string; returnTo?: string }) {
 }
 
 /**
- * "Not for me" (or "Not this need right now"), opened in place, never in a
- * sheet: the reasons first, as one required choice (radio chips), the
- * note under them, optional, then one Send (#1394, plan section 7). Two
- * taps, so a stray tap on a reason sends nothing; the route still 400s a
- * post without one. The note is a textarea so Enter never sends.
+ * "Not for me" (or "Not this need right now"): a button opening the
+ * decision in the app's `form` Sheet (a bottom sheet on a phone, the right
+ * panel from lg, as Ask your agent), never in place: an option card's
+ * rows are aligned with its neighbours' (a subgrid), so a form opened
+ * inside one would open the same height of blank space in each of them
+ * (#1394). The sheet: the reasons first, as one required choice (radio
+ * chips), the note under them, optional, then one Send (plan section 7).
+ * Two taps, so a stray tap on a reason sends nothing; the route still 400s
+ * a post without one. The note is a textarea so Enter never sends. The
+ * dialog sits in the card but shows in the top layer, so the carousel
+ * keeps it. Its id comes from `action`, one form per action on a page.
  */
 export function NotForMe(props: {
   action: string;
   returnTo?: string;
+  /** The opener's and the sheet's words: "Not for me" unless said. */
   label?: string;
+  /** The opener reads "× Not for me" (an outfit's: a way out, not a verdict). */
+  crossed?: boolean;
+  /** What is turned down (the option's, need's or outfit's name), under the sheet's title. */
+  subject?: string;
   /** The reasons offered: the owner's for a pick or a need; OUTFIT_DISMISS_REASONS for an outfit. */
   reasons?: readonly OwnerDismissReason[];
 }) {
+  const id = `not-for-me${props.action.replace(/[^a-z0-9]+/gi, '-')}`;
+  const titleId = `${id}-title`;
+  const noteId = `${id}-note`;
+  const title = props.label ?? t('agent.NOT_FOR_ME');
   return (
-    <details class="group/not-for-me" data-not-for-me="">
-      <summary class="btn btn-ghost btn-sm">
-        {props.label ?? t('agent.NOT_FOR_ME')}
-      </summary>
-      <PostForm
-        action={props.action}
-        class="flex flex-col gap-3 pt-2"
-        offlineNote={t('agent.DECIDE_OFFLINE')}
-      >
-        <ReturnTo path={props.returnTo} />
-        <fieldset class="flex flex-col gap-1">
-          <legend class="text-xs text-muted pb-1">
-            {t('agent.NOT_FOR_ME_REASON')}
-          </legend>
-          <div class="chip-row">
-            {(props.reasons ?? OWNER_DISMISS_REASONS).map((reason) => (
-              <input
-                type="radio"
-                name="reason"
-                value={reason}
-                required
-                class="btn btn-sm rounded-full"
-                aria-label={reasonText(reason)}
-              />
-            ))}
+    <div data-not-for-me="">
+      <button type="button" class="btn btn-ghost btn-sm" {...sheetOpener(id)}>
+        {props.crossed ? `× ${title}` : title}
+      </button>
+      <Sheet id={id} kind="form" labelledBy={titleId} gap={4} dismiss="close">
+        <header class="flex flex-col gap-1">
+          <h2 id={titleId} class="font-semibold text-lg">
+            {title}
+          </h2>
+          {props.subject && (
+            <p class="text-sm text-muted break-words">{props.subject}</p>
+          )}
+        </header>
+        <PostForm
+          action={props.action}
+          class="flex flex-col gap-4"
+          offlineNote={t('agent.DECIDE_OFFLINE')}
+        >
+          <ReturnTo path={props.returnTo} />
+          <fieldset class="flex flex-col gap-1">
+            <legend class="text-sm text-muted pb-1">
+              {t('agent.NOT_FOR_ME_REASON')}
+            </legend>
+            <div class="chip-row">
+              {(props.reasons ?? OWNER_DISMISS_REASONS).map((reason) => (
+                <input
+                  type="radio"
+                  name="reason"
+                  value={reason}
+                  required
+                  class="btn btn-sm rounded-full"
+                  aria-label={reasonText(reason)}
+                />
+              ))}
+            </div>
+          </fieldset>
+          <FormField id={noteId} label={t('agent.NOTE_LABEL')}>
+            <textarea
+              id={noteId}
+              name="note"
+              rows={2}
+              maxlength={500}
+              class="textarea textarea-bordered w-full"
+            ></textarea>
+          </FormField>
+          <div class="modal-action mt-0">
+            <SheetCancel />
+            <button type="submit" class="btn btn-primary">
+              {t('agent.NOT_FOR_ME_SEND')}
+            </button>
           </div>
-        </fieldset>
-        <label class="flex flex-col gap-1 text-xs text-muted">
-          {t('agent.NOTE_LABEL')}
-          <textarea
-            name="note"
-            rows={2}
-            maxlength={500}
-            class="textarea textarea-sm w-full"
-          ></textarea>
-        </label>
-        <button type="submit" class="btn btn-primary btn-sm self-start">
-          {t('agent.NOT_FOR_ME_SEND')}
-        </button>
-      </PostForm>
-    </details>
+        </PostForm>
+      </Sheet>
+    </div>
   );
 }
 

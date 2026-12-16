@@ -193,6 +193,7 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           <NotForMe
             action={needUrl(need.id, undefined, '/dismiss')}
             label={t('agent.NOT_THIS_NEED')}
+            subject={need.name}
           />
         </footer>
       )}
@@ -397,7 +398,10 @@ function OptionActions(props: {
           {t('agent.DETAILS')}
         </a>
         {model.isOwner && !chosen && (
-          <NotForMe action={garmentUrl(pick.id, undefined, '/dismiss')} />
+          <NotForMe
+            action={garmentUrl(pick.id, undefined, '/dismiss')}
+            subject={pickName(pick)}
+          />
         )}
         {model.isOwner && chosen && (
           <UndoForm

@@ -130,6 +130,25 @@ test('a desktop reviews it with the session’s list beside each need', async ({
   expect(outfits!.x).toBeGreaterThan(needs!.x + needs!.width);
   expect(outfits!.y).toBeLessThan(needs!.y + needs!.height);
   expect(outfits!.x + outfits!.width - needs!.x).toBeGreaterThan(1000);
+  // Not for me opens a sheet (#1394): the option cards share aligned rows,
+  // so nothing of theirs may move while it is open.
+  await page.locator('main [data-standing="to-decide"] a').first().click();
+  await expect(page).toHaveURL(/\/wardrobe\/wishlist\/needs\/\d+/);
+  const options = page.locator('[data-option]');
+  await expect(options.first()).toBeVisible();
+  const before = await options.evaluateAll((cards) =>
+    cards.map((card) => card.getBoundingClientRect().height),
+  );
+  await options.first().getByRole('button', { name: 'Not for me' }).click();
+  await expect(options.first().getByRole('dialog')).toBeVisible();
+  expect(
+    await options.evaluateAll((cards) =>
+      cards.map((card) => card.getBoundingClientRect().height),
+    ),
+  ).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(options.first().getByRole('dialog')).toBeHidden();
+  await page.goto(sessionPath);
   await walk(page, sessionPath, true);
   expect(errors).toEqual([]);
 });
@@ -197,7 +216,9 @@ test('a phone declines options with and without a note, undoes from the toast, a
   // With a note: a reason tapped sends nothing until Send.
   const first = page.locator('[data-option]').first();
   const optionId = await first.getAttribute('data-option');
-  await first.getByText('Not for me').click();
+  await first.getByRole('button', { name: 'Not for me' }).click();
+  // A sheet (#1394): the card and its neighbours keep their size.
+  await expect(first.getByRole('dialog')).toBeVisible();
   await first.getByRole('radio', { name: 'The colour' }).check();
   await expect(page).toHaveURL(needPath);
   await first
@@ -215,7 +236,7 @@ test('a phone declines options with and without a note, undoes from the toast, a
 
   // Without a note: a reason and Send.
   const again = page.locator(`[data-option="${optionId}"]`);
-  await again.getByText('Not for me').click();
+  await again.getByRole('button', { name: 'Not for me' }).click();
   await again.getByRole('radio', { name: 'Too pricey' }).check();
   await again.getByRole('button', { name: 'Send' }).click();
   await expect(toast).toContainText('Option set aside');
@@ -225,7 +246,7 @@ test('a phone declines options with and without a note, undoes from the toast, a
   const footer = page
     .locator('footer')
     .filter({ hasText: 'Not this need right now' });
-  await footer.getByText('Not this need right now').click();
+  await footer.getByRole('button', { name: 'Not this need right now' }).click();
   await footer.getByRole('radio', { name: 'Not now' }).check();
   await footer.getByRole('button', { name: 'Send' }).click();
   await expect(toast).toContainText('Need set aside');
