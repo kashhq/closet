@@ -1,5 +1,9 @@
 import { garmentMarks } from '../../wardrobe/marks';
-import { isNoSignal, OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
+import {
+  isNoSignal,
+  needsHeldTwice,
+  OUTFIT_DISMISS_REASONS,
+} from '../../wardrobe/suggestions';
 import { PostForm } from '../form';
 import { imageUrl } from '../files/image-url';
 import { enlargeLabel, PhotoSet, viewerTrigger } from '../files/photo-viewer';
@@ -153,7 +157,7 @@ const SECONDARY = 'btn btn-ghost btn-sm';
 
 /** What the card leads with, by where the outfit stands (one primary). */
 type Primary =
-  | { kind: 'save' | typeof LOVE_AND_CHOOSE }
+  | { kind: 'save' | typeof LOVE_AND_CHOOSE | 'alternatives' }
   | { kind: 'choose'; piece: AgentPiece }
   | { kind: 'replace'; piece: AgentPiece };
 
@@ -168,7 +172,12 @@ function primaryOf(item: AgentOutfit): Primary {
   if (item.reaction === 'loved' && toBuy) {
     return { kind: 'choose', piece: toBuy };
   }
-  return { kind: toBuy ? LOVE_AND_CHOOSE : 'save' };
+  if (!toBuy) return { kind: 'save' };
+  // Two options of one need: Love and choose refuses it (choosePieces,
+  // #1411), so the card leads to Styling to keep one.
+  return needsHeldTwice(item.pieces.filter(isPieceToBuy)).length > 0
+    ? { kind: 'alternatives' }
+    : { kind: LOVE_AND_CHOOSE };
 }
 
 /** One outfit of the agent's; `returnTo`: where its moves come back to. */
@@ -221,6 +230,11 @@ function AgentCard(props: {
             })}
           </p>
         )}
+        {primary.kind === 'alternatives' && (
+          <p class="text-sm text-warning" data-agent-alternatives="">
+            {t('outfits.agent.ALTERNATIVES')}
+          </p>
+        )}
         {primary.kind !== 'replace' && toBuy.length > 0 && (
           <p class="text-sm break-words" data-to-buy="">
             {t('outfits.agent.TO_BUY_LINE', {
@@ -252,7 +266,7 @@ function AgentCard(props: {
  * After the primary: Just love it (beside Love and choose), Change this
  * (where the machine's `change` edge takes it: proposed or loved), Edit in
  * Styling, and Not for me. One needing a replacement offers only Not for
- * me here: its primary is the edit.
+ * me here, one holding alternatives no Edit: either's primary is the edit.
  */
 function SecondaryActions(props: {
   item: AgentOutfit;
@@ -261,6 +275,8 @@ function SecondaryActions(props: {
 }) {
   const { item, primary, returnTo } = props;
   const open = primary.kind !== 'replace';
+  // Its primary is the edit already.
+  const edit = open && primary.kind !== 'alternatives';
   return (
     <div class="flex flex-wrap items-start gap-1">
       {primary.kind === LOVE_AND_CHOOSE && (
@@ -274,7 +290,7 @@ function SecondaryActions(props: {
       {open && (item.reaction === 'proposed' || item.reaction === 'loved') && (
         <ChangeThis item={item} returnTo={returnTo} />
       )}
-      {open && (
+      {edit && (
         <a
           href={stylingUrl({ outfitId: item.id, picks: true, returnTo })}
           class={SECONDARY}
@@ -338,11 +354,12 @@ function PrimaryAction(props: {
         </a>
       );
     case 'replace':
+    case 'alternatives':
       return (
         <a
           href={stylingUrl({ outfitId: item.id, picks: true, returnTo })}
           class="btn btn-primary btn-block"
-          data-agent-primary="replace"
+          data-agent-primary={primary.kind}
         >
           {t('outfits.EDIT')}
         </a>

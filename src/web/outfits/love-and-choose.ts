@@ -6,6 +6,7 @@ import { writeAll } from '../../db/write-all';
 import {
   choosePieces,
   type OutfitPieceToChoose,
+  type PiecesRefusal,
 } from '../../wardrobe/suggestions';
 import { ownerTransaction } from '../auth/queries';
 import { decideMany } from '../wishlist/decisions';
@@ -22,10 +23,10 @@ import {
  * "Love and choose its pieces" (#1395, docs/plans/2026-12-15-session-
  * review.md section 5): one owner write that loves one of the agent's
  * outfits and chooses, for each piece to buy, its option while that need is
- * still open (choosePieces, pure), naming and skipping a piece whose need is
- * decided otherwise. Its own module: it joins the reaction writer
- * (reactions.ts) and the decisions' (decideMany, src/web/wishlist/
- * decisions.ts), which imports reactions.ts.
+ * still open (choosePieces, pure). An outfit needing a replacement, or
+ * holding two options of one need, is refused whole (#1411). Its own
+ * module: it joins the reaction writer (reactions.ts) and the decisions'
+ * (decideMany, src/web/wishlist/decisions.ts), which imports reactions.ts.
  */
 
 /** The outfit's pieces to buy with their need, slot order (choosePieces' input). */
@@ -37,7 +38,9 @@ function piecesToChooseSql(
     select coalesce(json_agg(json_build_object(
       'garmentId', ${garment.id},
       'name', ${garment.name},
+      'category', ${garment.category},
       'needId', ${optionGroup.id},
+      'needName', ${optionGroup.name},
       'needStatus', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
       'wanted', ${garment.dismissedAt} is null
@@ -64,10 +67,10 @@ export type LoveAndChooseOutcome =
       reaction: JudgedReaction;
       /** The pieces this write chose. */
       chosen: NamedPiece[];
-      /** The pieces whose need was decided otherwise: left as they are. */
-      skipped: NamedPiece[];
     }
-  | ReactRefusal;
+  | ReactRefusal
+  /** Needs a replacement, or alternatives: a 409 naming why. */
+  | PiecesRefusal;
 
 const named = (piece: OutfitPieceToChoose): NamedPiece => ({
   garmentId: piece.garmentId,
@@ -77,11 +80,11 @@ const named = (piece: OutfitPieceToChoose): NamedPiece => ({
 
 /**
  * Under the owner lock: the outfit locked with its pieces read (one
- * statement), Love judged by the machine (a refusal writes nothing), the
- * open needs' choices through decideMany (its read and write), then the
- * love (one write). Five statements after the session's for any count of
- * pieces. A choice decideMany refuses after this read under the same lock
- * is a bug to surface, never to skip.
+ * statement), Love judged by the machine and the pieces by choosePieces (a
+ * refusal writes nothing), the open needs' choices through decideMany (its
+ * read and write), then the love (one write). Five statements after the
+ * session's for any count of pieces. A choice decideMany refuses after this
+ * read under the same lock is a bug to surface, never to skip.
  */
 export function loveAndChoose(
   db: Queryable,
@@ -95,7 +98,9 @@ export function loveAndChoose(
     });
     const judged = judgeReaction(read.rows[0], { event: 'love' });
     if ('ok' in judged) return judged;
-    const { choose, skipped } = choosePieces(read.pieces);
+    const choice = choosePieces(read.pieces);
+    if (!choice.ok) return choice;
+    const { choose } = choice;
     if (choose.length > 0) {
       const decided = await decideMany(
         tx,
@@ -109,11 +114,6 @@ export function loveAndChoose(
       }
     }
     await writeAll(tx, reactionWrites(tx, ownerId, [judged]));
-    return {
-      ok: true,
-      reaction: judged,
-      chosen: choose.map(named),
-      skipped: skipped.map(named),
-    };
+    return { ok: true, reaction: judged, chosen: choose.map(named) };
   });
 }

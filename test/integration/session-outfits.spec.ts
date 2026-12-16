@@ -217,26 +217,20 @@ describe('a session’s outfits', () => {
     );
   });
 
-  it('Love and choose its pieces: loved, each open need’s option chosen, a piece whose need is decided otherwise skipped and named', async () => {
+  it('Love and choose its pieces: loved, each open need’s option chosen', async () => {
     const a = await account();
     const coats = await a.need('A coat');
     const coat = await a.pick(coats, 'Wool coat');
     const otherCoat = await a.pick(coats, 'Rain coat');
     const scarves = await a.need('A scarf');
     const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
-    const navyScarf = await a.pick(scarves, 'Navy scarf', 'accessories');
     const look = await a.outfit([a.tee, coat, scarf], 'Layered');
-    // The owner chose the other scarf already.
-    expect(
-      (await decide(t.db, a.userId, { kind: 'choose', garmentId: navyScarf }))
-        .ok,
-    ).toBe(true);
 
     const res = await a.post(`/outfits/${look}/love-and-choose`, {
       returnTo: pageOf(a),
     });
     expect(res.statusCode).toBe(303);
-    expect(res.headers.location).toBe(`${pageOf(a)}?decided=love-skipped`);
+    expect(res.headers.location).toBe(`${pageOf(a)}?decided=love-chose`);
     expect(await outfitRow(look)).toMatchObject({ reaction: 'loved' });
     const needs = await t.db
       .select({
@@ -249,8 +243,7 @@ describe('a session’s outfits', () => {
       .orderBy(optionGroup.id);
     expect(needs).toEqual([
       { id: coats, status: 'resolved', resolvedGarmentId: coat },
-      // Left as the owner decided it.
-      { id: scarves, status: 'resolved', resolvedGarmentId: navyScarf },
+      { id: scarves, status: 'resolved', resolvedGarmentId: scarf },
     ]);
     const [rain] = await t.db
       .select({ reason: garment.dismissedReason })
@@ -263,8 +256,7 @@ describe('a session’s outfits', () => {
         event: 'love-and-choose',
         from: 'proposed',
         to: 'loved',
-        chosen: [coat],
-        skipped: [scarf],
+        chosen: [coat, scarf],
       }),
     );
     // Loved already: a second tap is the stale 409, nothing written.
@@ -272,7 +264,7 @@ describe('a session’s outfits', () => {
       (await a.post(`/outfits/${look}/love-and-choose`, {})).statusCode,
     ).toBe(409);
 
-    // The API twin answers what it chose and skipped, by name.
+    // The API twin answers what it chose, by name.
     const boots = await a.need('Boots');
     const boot = await a.pick(boots, 'Chelsea boots', 'footwear');
     const second = await a.outfit([a.tee, a.jeans, boot], 'Booted');
@@ -287,7 +279,6 @@ describe('a session’s outfits', () => {
       to: 'loved',
       complete: false,
       chosen: [{ garmentId: boot, name: 'Chelsea boots', needId: boots }],
-      skipped: [],
     });
 
     // Eight, the same for any count of pieces: the session; the owner
@@ -302,6 +293,91 @@ describe('a session’s outfits', () => {
       a.post(`/outfits/${third}/love-and-choose`, { returnTo: pageOf(a) }),
     );
     expect(recorded.statements).toBe(8);
+  });
+
+  it('Love and choose refuses an outfit needing a replacement: a 409 naming the piece gone, page and API, nothing written (#1411)', async () => {
+    const a = await account();
+    const coats = await a.need('A coat');
+    const coat = await a.pick(coats, 'Wool coat');
+    const scarves = await a.need('A scarf');
+    const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
+    const look = await a.outfit([a.tee, coat, scarf], 'Layered');
+    expect(
+      (await a.post(`/wardrobe/${scarf}/dismiss`, { reason: 'colour' }))
+        .statusCode,
+    ).toBe(303);
+    // Another option of its need chosen sets the piece aside too (chose_another).
+    const hats = await a.need('A hat');
+    const hat = await a.pick(hats, 'Wool hat', 'accessories');
+    const beret = await a.pick(hats, 'Beret', 'accessories');
+    const hatted = await a.outfit([a.tee, a.jeans, hat], 'Hatted');
+    expect(
+      (await decide(t.db, a.userId, { kind: 'choose', garmentId: beret })).ok,
+    ).toBe(true);
+    expect(
+      (await a.post(`/outfits/${hatted}/love-and-choose`, {})).statusCode,
+    ).toBe(409);
+
+    const sentence =
+      'This outfit needs a replacement for Grey scarf. Edit it in Styling, or say Not for me.';
+    const page = await a.post(`/outfits/${look}/love-and-choose`, {
+      returnTo: pageOf(a),
+    });
+    expect(page.statusCode).toBe(409);
+    expect(unescapeHtml(page.body)).toContain(sentence);
+    const { token } = await deviceToken(t, { email: a.email });
+    const api = await t.api(token, {
+      method: 'POST',
+      url: `/api/v1/outfits/${look}/love-and-choose`,
+    });
+    expect(api.statusCode, api.body).toBe(409);
+    expect(api.json()).toMatchObject({ detail: sentence });
+    // Nothing written: still proposed, the coat's need still open.
+    expect(await outfitRow(look)).toMatchObject({ reaction: 'proposed' });
+    expect(await outfitRow(hatted)).toMatchObject({ reaction: 'proposed' });
+    const [coatNeed] = await t.db
+      .select({ status: optionGroup.status })
+      .from(optionGroup)
+      .where(eq(optionGroup.id, coats));
+    expect(coatNeed.status).toBe('open');
+  });
+
+  it('Love and choose refuses two options of one need as alternatives: the card leads to Styling, page and API 409, nothing written (#1411)', async () => {
+    const a = await account();
+    const scarves = await a.need('A scarf');
+    const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
+    const navyScarf = await a.pick(scarves, 'Navy scarf', 'accessories');
+    const look = await a.outfit([a.tee, a.jeans, scarf, navyScarf], 'Scarves');
+    const plain = await a.outfit([a.tee, a.jeans, scarf], 'One scarf');
+
+    const html = await a.get(pageOf(a));
+    const card = cardOf(html, look)!;
+    expect(card).toContain('data-agent-primary="alternatives"');
+    expect(card).not.toContain('/love-and-choose');
+    expect(cardOf(html, plain)).toContain(
+      'data-agent-primary="love-and-choose"',
+    );
+
+    const sentence =
+      'This outfit holds more than one option for A scarf. Edit it in Styling to keep one, then love it.';
+    const page = await a.post(`/outfits/${look}/love-and-choose`, {
+      returnTo: pageOf(a),
+    });
+    expect(page.statusCode).toBe(409);
+    expect(unescapeHtml(page.body)).toContain(sentence);
+    const { token } = await deviceToken(t, { email: a.email });
+    const api = await t.api(token, {
+      method: 'POST',
+      url: `/api/v1/outfits/${look}/love-and-choose`,
+    });
+    expect(api.statusCode, api.body).toBe(409);
+    expect(api.json()).toMatchObject({ detail: sentence });
+    expect(await outfitRow(look)).toMatchObject({ reaction: 'proposed' });
+    const [need] = await t.db
+      .select({ status: optionGroup.status })
+      .from(optionGroup)
+      .where(eq(optionGroup.id, scarves));
+    expect(need.status).toBe('open');
   });
 
   it('Change this sends the note back: the agent hears `revise` with it', async () => {

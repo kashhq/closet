@@ -3134,8 +3134,7 @@
           "from",
           "to",
           "complete",
-          "chosen",
-          "skipped"
+          "chosen"
         ],
         "properties": {
           "from": {
@@ -3161,37 +3160,6 @@
           },
           "chosen": {
             "description": "The pieces whose option this chose: their needs are in Ready to buy",
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "garmentId",
-                "name",
-                "needId"
-              ],
-              "properties": {
-                "garmentId": {
-                  "type": "integer"
-                },
-                "name": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "needId": {
-                  "description": "The need it is an option of",
-                  "type": "integer"
-                }
-              }
-            }
-          },
-          "skipped": {
-            "description": "The pieces left as they were: their need is decided otherwise (another option chosen or bought, or the need set aside), or they are set aside",
             "type": "array",
             "items": {
               "type": "object",
@@ -13839,7 +13807,7 @@
         "tags": [
           "outfits"
         ],
-        "description": "A session page's Love and choose its pieces, in one write: the outfit loved, and for each piece to buy whose need is still open, that option chosen (the need goes to Ready to buy). A piece whose need is decided otherwise is left as it was and named in `skipped`. Refused as `reactions`' `love` is: an outfit your agent did not propose is a 404; one that is yours already, or not one Love takes, a 409.",
+        "description": "A session page's Love and choose its pieces, in one write: the outfit loved, and for each piece to buy whose need is still open, that option chosen (the need goes to Ready to buy). Refused as `reactions`' `love` is: an outfit your agent did not propose is a 404; one that is yours already, or not one Love takes, a 409. An outfit holding a piece that is gone (set aside, another option of its need chosen, withdrawn, or its need set aside) needs a replacement, and one holding two options of one need holds alternatives: each a 409 naming the pieces or the needs, nothing written.",
         "parameters": [
           {
             "schema": {

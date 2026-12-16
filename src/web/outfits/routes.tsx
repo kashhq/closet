@@ -533,21 +533,20 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
 
   /**
    * Love and choose its pieces (#1395): the outfit loved, each piece to
-   * buy's option chosen while its need is open; the toast says when a
-   * piece was skipped (its need decided otherwise; the card names it).
+   * buy's option chosen while its need is open.
    */
   app.post(
     '/outfits/:id/love-and-choose',
     { schema: { params: OutfitParams, body: ReactionBody } },
     async (request, reply) => {
-      const { skipped } = await loveAndChooseProposal(
+      await loveAndChooseProposal(
         { db, logger },
         actorOf(request),
         request.params.id,
       );
       return reply.redirect(
         withParams(safeReturnTo(request.body?.returnTo, '/outfits'), {
-          [DECISION_FLAG]: skipped.length > 0 ? 'love-skipped' : 'love-chose',
+          [DECISION_FLAG]: 'love-chose',
         }),
         303,
       );

@@ -433,7 +433,7 @@ export const OutfitReactionInput = Type.Union(
   },
 );
 
-/** A piece Love and choose chose, or skipped (its need decided otherwise). */
+/** A piece Love and choose chose. */
 const NamedPieceSchema = Type.Object({
   garmentId: Type.Integer(),
   name: Type.Union([Type.String(), Type.Null()]),
@@ -452,10 +452,6 @@ export const OutfitLovedAndChosen = Type.Object(
     chosen: Type.Array(NamedPieceSchema, {
       description:
         'The pieces whose option this chose: their needs are in Ready to buy',
-    }),
-    skipped: Type.Array(NamedPieceSchema, {
-      description:
-        'The pieces left as they were: their need is decided otherwise (another option chosen or bought, or the need set aside), or they are set aside',
     }),
   },
   { title: 'OutfitLovedAndChosen' },

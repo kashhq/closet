@@ -861,59 +861,95 @@ function undoGroup(
 export interface OutfitPieceToChoose {
   garmentId: number;
   name: string | null;
+  category: string;
   /** Null for a wishlist item in no need (the owner's own): nothing to choose. */
   needId: number | null;
+  /** Null exactly when needId is. */
+  needName: string | null;
   needStatus: OptionGroupStatus | null;
   resolvedGarmentId: number | null;
   wanted: boolean;
 }
 
-/** What Love and choose does with each piece to buy. */
-export interface PiecesChoice {
-  /** Pieces whose need is open: each chosen (`choose`), one per need. */
-  choose: OutfitPieceToChoose[];
-  /** Pieces chosen already: their need is resolved by them. */
-  chosen: OutfitPieceToChoose[];
-  /**
-   * Pieces whose need is decided otherwise (another option chosen or bought,
-   * the need set aside or withdrawn), set aside themselves, or a second
-   * piece of a need another piece of the outfit is chosen for: named, and
-   * left as they are.
-   */
-  skipped: OutfitPieceToChoose[];
+/**
+ * The needs an outfit's pieces to buy hold more than one option of, as each
+ * repeats: alternatives, so the outfit is not one look as proposed
+ * (#1411). Give it only pieces still wanted (not gone). Used by
+ * choosePieces and the agent card's primaryOf (src/web/outfits/
+ * agent-cards.tsx), so the card offers Love and choose only where the
+ * writer takes it.
+ */
+export function needsHeldTwice(
+  pieces: readonly { needId: number | null }[],
+): number[] {
+  const seen = new Set<number>();
+  const twice: number[] = [];
+  for (const { needId } of pieces) {
+    if (needId === null) continue;
+    if (seen.has(needId) && !twice.includes(needId)) twice.push(needId);
+    seen.add(needId);
+  }
+  return twice;
 }
+
+/** What Love and choose may do with an outfit's pieces to buy. */
+export type PiecesChoice =
+  /** The pieces whose need is open, each chosen; one chosen already needs nothing. */
+  | { ok: true; choose: OutfitPieceToChoose[] }
+  /**
+   * A piece is gone: set aside (by the owner, or chose_another), withdrawn,
+   * or under a need set aside (`offeredToStyle`'s rule, the card's
+   * holdsPieceGone). The outfit needs a replacement.
+   */
+  | { ok: false; reason: 'needs-replacement'; pieces: OutfitPieceToChoose[] }
+  /** Two options of one need: alternatives, never one look (needsHeldTwice). */
+  | {
+      ok: false;
+      reason: 'alternatives';
+      needs: { needId: number; name: string }[];
+    };
+
+export type PiecesRefusal = Extract<PiecesChoice, { ok: false }>;
 
 /**
  * Love and choose its pieces (#1395, docs/plans/2026-12-15-session-review.md
- * section 5): for each piece to buy in slot order, its option chosen while
- * its need is still open and the piece wanted; one chosen already, kept;
- * else skipped and named. Pure: the writer (loveAndChoose, src/web/outfits/
+ * section 5; #1411): an outfit with a piece gone needs a replacement, and
+ * one holding two options of a need is alternatives: both refused whole.
+ * Otherwise each piece whose need is still open is chosen; one chosen
+ * already needs nothing. Pure: the writer (loveAndChoose, src/web/outfits/
  * love-and-choose.ts) reads the pieces under the owner lock and decides
  * `choose` through decideMany.
  */
 export function choosePieces(
   pieces: readonly OutfitPieceToChoose[],
 ): PiecesChoice {
-  const answer: PiecesChoice = { choose: [], chosen: [], skipped: [] };
-  const needsTaken = new Set<number>();
-  for (const piece of pieces) {
-    if (piece.needId === null) continue;
-    if (
-      piece.needStatus === 'resolved' &&
-      piece.resolvedGarmentId === piece.garmentId
-    ) {
-      answer.chosen.push(piece);
-      needsTaken.add(piece.needId);
-    } else if (
-      piece.needStatus === 'open' &&
-      piece.wanted &&
-      !needsTaken.has(piece.needId)
-    ) {
-      answer.choose.push(piece);
-      needsTaken.add(piece.needId);
-    } else {
-      answer.skipped.push(piece);
-    }
+  // A need resolved by another piece while this one is still wanted cannot
+  // arise (a choice or a purchase sets the open siblings aside): counted
+  // gone, as it is no longer an option.
+  const gone = pieces.filter(
+    (piece) =>
+      !piece.wanted ||
+      piece.needStatus === 'dismissed' ||
+      (piece.needStatus === 'resolved' &&
+        piece.resolvedGarmentId !== piece.garmentId),
+  );
+  if (gone.length > 0) {
+    return { ok: false, reason: 'needs-replacement', pieces: gone };
   }
-  return answer;
+  const twice = needsHeldTwice(pieces);
+  if (twice.length > 0) {
+    return {
+      ok: false,
+      reason: 'alternatives',
+      // A piece with a need has its name: they are read in one join.
+      needs: twice.map((needId) => ({
+        needId,
+        name: pieces.find((piece) => piece.needId === needId)!.needName!,
+      })),
+    };
+  }
+  return {
+    ok: true,
+    choose: pieces.filter((piece) => piece.needStatus === 'open'),
+  };
 }
