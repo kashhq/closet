@@ -65,6 +65,11 @@ export const PLACEHOLDER_KINDS = {
   'refusal.session.tooMany': { max: 'data' },
   'refusal.session.reopenTooMany': { max: 'data' },
   'refusal.session.otherNeed': { id: 'data', title: 'data', sessionId: 'data' },
+  'refusal.outfit.otherSession': {
+    id: 'data',
+    title: 'data',
+    sessionId: 'data',
+  },
   'refusal.form.reminderTime': { kind: 'data' },
   'refusal.form.fieldErrors': { field: 'data', errors: 'copy' },
   'refusal.inspiration.tooManyPieces': { max: 'data' },

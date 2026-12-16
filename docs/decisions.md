@@ -2109,3 +2109,9 @@ Consequence: the page behind an open sheet can scroll by wheel or touch on the b
 Why: at 390 px an agent's option showed photo, chips and Ask on the first screen and its price and This one on the second; the requests list read every state in one muted grey with no answer; Bought a different one named its need under nine fields; a card strip's ‹ sat over "Size to buy".
 Decision: `SuggestionSection` moves into the garment page's summary above the chips at every width, and `PageShell` `split` gains `subjectBelowLg: 'compact'` (main.css caps the subject's `data-subject-media` at 30svh below lg), a layout piece, no page `lg:`. Requests: a look per state, an answer's first line, an Ask on the list and its empty state. The form's title names the need, its banner first. A card size's step buttons sit high over the photo (`CARD_STEPS`).
 Consequence: a page whose body leads with a decision opts into `compact`; a new strip card must lead with media at least 8rem tall, or its steps land on text.
+
+## 2026-12-16 — An OAuth reconnect keeps the feedback cursor (#1425)
+
+Why: a reconnect (idle grant, connector removed and re-added) minted a grant with `feedback_read_at` null, so `get_suggestion_feedback` re-told every past decision; "a rotated token hears everything" was meant for hand-made static tokens, and a reconnect is the same agent going on.
+Decision: `mintToken` gives the new grant the greatest `feedback_read_at` of the grants it replaces (same OAuth client, same user, revoked in the same transaction), in its insert. A new client, or a reconnect after the grant was revoked already (by hand, or a code replay), starts at null; a static token still starts at null.
+Consequence: the agent's first feedback read after a reconnect tells only what is new; claims and `styling_session.token_id` still name the old row (attribution shows its name).

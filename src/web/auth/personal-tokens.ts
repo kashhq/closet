@@ -417,6 +417,17 @@ export async function mintToken(
         refreshTokenHash: oauth.refreshTokenHash,
         accessExpiresAt: oauth.accessExpiresAt,
       }),
+      // A reconnect is the same agent going on (#1425): it keeps the
+      // feedback cursor of the grants it replaces (same client, same user,
+      // revoked just above in this transaction), so get_suggestion_feedback
+      // does not tell every past decision again. A new client, or one whose
+      // grant was revoked before (a disconnect, a replay), starts at null.
+      ...(replacedIds.length > 0 && {
+        feedbackReadAt: sql<Date | null>`(
+          select max(${personalAccessToken.feedbackReadAt}) from ${personalAccessToken}
+          where ${inArray(personalAccessToken.id, replacedIds)}
+        )`,
+      }),
     })
     .returning(listingColumns);
   return {

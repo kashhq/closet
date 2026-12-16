@@ -283,7 +283,9 @@ export type Proposed =
  * newOutfitSlots), then proposeOutfit, which judges them again as it
  * writes. The session the agent named refused is namedSessionRefusal's;
  * garments that are an outfit of the owner's own, or one they declined,
- * are a 409 saying which; a proposal already made is the answer.
+ * are a 409 saying which; a proposal already made is the answer in its
+ * own session and a 409 naming that session in another (#1364), so the
+ * op line's sessionId is always the outfit's.
  */
 export async function proposeOutfitTo(
   { db, logger }: ActionDeps,
@@ -314,6 +316,16 @@ export async function proposeOutfitTo(
     return proposed;
   }
   if (proposed.reason === 'session') throw namedSessionRefusal(proposed);
+  if (proposed.reason === 'other-session') {
+    throw new HttpError(
+      409,
+      t('refusal.outfit.otherSession', {
+        id: proposed.id,
+        title: proposed.session.title,
+        sessionId: proposed.session.id,
+      }),
+    );
+  }
   if (proposed.reason === 'owners') {
     throw new HttpError(
       409,
