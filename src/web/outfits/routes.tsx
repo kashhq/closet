@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { announce } from '../announce';
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { type FastifyReply, type FastifyRequest } from 'fastify';
 import { type Static, Type } from '@sinclair/typebox';
@@ -61,6 +62,7 @@ import {
   DECISION_FLAG,
   type DecisionToast,
   decisionToastOf,
+  SUBJECT_FLAG,
 } from '../wishlist/suggestion-parts';
 import { withParams } from '../wardrobe/urls';
 import { BY_PERSON } from '../write-origin';
@@ -101,6 +103,9 @@ const BuilderLinkQuery = Type.Object({
   capsule: Type.Optional(Type.String()),
 });
 
+/** `?subject=`: a decision toast's Undo target, URL state (decisionToastOf: lenient). */
+const SubjectFlag = Type.Optional(Type.String({ maxLength: 12 }));
+
 // The Saved tab picking for a day (`?for=day:D&occasion=O[&replace=E]`,
 // R5) and its list (`?show=one-offs`, #659): navigation state, read by
 // parseDestination and parseOutfitList (anything malformed is the plain
@@ -109,6 +114,7 @@ const SavedQuery = Type.Object({
   ...DestinationQuery,
   ...OutfitListQuery,
   [DECISION_FLAG]: Type.Optional(Type.String({ maxLength: 16 })),
+  [SUBJECT_FLAG]: SubjectFlag,
   // URL state (#1359): lenient, a malformed or unknown id shows every session's.
   [SESSION_FILTER]: Type.Optional(Type.String({ maxLength: 16 })),
 });
@@ -124,10 +130,11 @@ const SavedTilesQuery = Type.Object({
 
 // The gallery's pick lands here with `alreadySaved=1` when the outfit
 // existed (a one-shot flag: anything else is no toast); a reaction with
-// its toast (`decided=`).
+// its toast (`decided=`, and `subject=` for its Undo).
 const FlagQuery = Type.Object({
   alreadySaved: Type.Optional(Type.String()),
   [DECISION_FLAG]: Type.Optional(Type.String({ maxLength: 16 })),
+  [SUBJECT_FLAG]: SubjectFlag,
 });
 
 /** Where a reaction comes back to: the page it was made on (safeReturnTo). */
@@ -298,6 +305,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           return reply.redirect(
             sessionOutfitsUrl(asked, {
               [DECISION_FLAG]: request.query[DECISION_FLAG],
+              [SUBJECT_FLAG]: request.query[SUBJECT_FLAG],
             }),
             302,
           );
@@ -315,7 +323,10 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             list,
             activity,
             agentSessions,
-            toast: decisionToastOf(request.query[DECISION_FLAG]),
+            toast: decisionToastOf(
+              request.query[DECISION_FLAG],
+              request.query[SUBJECT_FLAG],
+            ),
             picking:
               day && choice
                 ? { destination: pickDestination(day, choice), choice }
@@ -409,7 +420,10 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           outfit={found.outfit}
           entries={found.entries}
           alreadySaved={alreadySavedOf(request.query.alreadySaved)}
-          toast={decisionToastOf(request.query[DECISION_FLAG])}
+          toast={decisionToastOf(
+            request.query[DECISION_FLAG],
+            request.query[SUBJECT_FLAG],
+          )}
         />,
       );
     },
@@ -500,7 +514,10 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
    * A reaction to one of the agent's outfits (#335; reactToProposal over the one
    * writer): Love (Save on a complete outfit), Not for me with a reason,
    * Undo. A native post each, 303 to the page it was made on with its
-   * toast; the refusals (a 404, a 409) are reactToProposal's.
+   * toast (Not for me's with its Undo: `?subject=`, the outfit); the
+   * refusals (a 404, a 409) are reactToProposal's. That Undo is an htmx
+   * post (public/js/toast.js), answered with the page's own navigation and
+   * the toast said through the status region.
    */
   async function reacted(
     request: FastifyRequest & { params: { id: number } },
@@ -513,8 +530,16 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     const outcome = await reactToProposal({ db, logger }, actor, id, change);
     // Save once complete: the same move, said as what it did.
     const said = toast === 'love' && outcome.complete ? 'save' : toast;
+    const back = safeReturnTo(returnTo, '/outfits');
+    if (request.headers['hx-request']) {
+      announce(reply, t(`agent.toast.${said}`));
+      return navigateTo(reply, back);
+    }
     return reply.redirect(
-      withParams(safeReturnTo(returnTo, '/outfits'), { [DECISION_FLAG]: said }),
+      withParams(back, {
+        [DECISION_FLAG]: said,
+        ...(said === 'dismiss-outfit' ? { [SUBJECT_FLAG]: id } : {}),
+      }),
       303,
     );
   }
@@ -582,7 +607,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           reason: body.reason,
           note: body.note?.trim() || null,
         },
-        { returnTo: body.returnTo, toast: 'dismiss' },
+        { returnTo: body.returnTo, toast: 'dismiss-outfit' },
       );
     },
   );

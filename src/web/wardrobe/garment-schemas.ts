@@ -50,8 +50,10 @@ export const GarmentPageQuery = Type.Object({
   bought: Type.Optional(Type.String()),
   repairSaved: Type.Optional(Type.String()),
   copyAdded: Type.Optional(Type.String()),
-  // An agent decision made on the page (#333): its toast, decisionToastOf.
+  // An agent decision made on the page (#333): its toast, decisionToastOf,
+  // and what it took for the toast's Undo (#1394; lenient URL state).
   decided: Type.Optional(Type.String({ maxLength: 16 })),
+  subject: Type.Optional(Type.String({ maxLength: 12 })),
 });
 
 /**

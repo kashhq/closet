@@ -125,7 +125,7 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
       }
       asideLabel={t('agent.review.LIST_LABEL', { title: need.sessionTitle })}
       body={{ gap: 5 }}
-      overlays={<DecisionToastView toast={model.toast} />}
+      overlays={<DecisionToastView toast={model.toast} returnTo={self} />}
     >
       <header class="flex flex-col gap-2">
         <div class="flex flex-wrap items-center gap-2">

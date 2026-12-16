@@ -106,7 +106,10 @@ export function OutfitPage(props: {
         <>
           {mayBePlanned && <PlanSheet outfitId={outfit.id} />}
           <AlreadySavedToast kind={props.alreadySaved} />
-          <DecisionToastView toast={props.toast} />
+          <DecisionToastView
+            toast={props.toast}
+            returnTo={outfitUrl(outfit.id)}
+          />
         </>
       }
     >

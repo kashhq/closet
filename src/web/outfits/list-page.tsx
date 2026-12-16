@@ -23,7 +23,7 @@ import type { AgentSessionLine } from './proposals';
 import { buyFirstNote, toBuyLine } from './to-buy';
 import type { OutfitList } from './outfit-list';
 import { OutfitListTabs } from './outfit-list-tabs';
-import { outfitUrl, savedTilesUrl, savedUrl } from './urls';
+import { outfitUrl, SAVED_PATH, savedTilesUrl, savedUrl } from './urls';
 import { PageSentinel } from '../page-sentinel';
 import { Icon } from '../layout/icon';
 
@@ -96,7 +96,7 @@ export function OutfitsPage(props: { ctx: ViewContext; model: SavedModel }) {
       }}
       width="wide"
       body={{ gap: 3 }}
-      overlays={<DecisionToastView toast={model.toast} />}
+      overlays={<DecisionToastView toast={model.toast} returnTo={SAVED_PATH} />}
     >
       {model.picking && (
         <PickingHeader destination={model.picking.destination} />
