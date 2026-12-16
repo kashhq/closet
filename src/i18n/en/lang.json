@@ -396,6 +396,7 @@
       "noReason": "no reason",
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
       "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
+      "otherSession": "These garments are outfit {id}, proposed already in the session \"{title}\" (id {sessionId}): it stays there. Propose other garments in this session.",
       "needsReplacement": "This outfit needs a replacement for {names}. Edit it in Styling, or say Not for me.",
       "alternatives": "This outfit holds more than one option for {needs}. Edit it in Styling to keep one, then love it."
     },

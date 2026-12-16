@@ -2103,3 +2103,9 @@ Consequence: a follow-up of questions keeps its session's Today row counting the
 Why: main went red at ce2865c: opening the Not for me sheet moved or narrowed every option card on the publisher's headless Linux Chromium (7.5 px at 1440, 13 px narrower at 390), failing session-review.spec.ts's "cards never move" checks; macOS's overlay scrollbars hid it. daisyUI's modal locks the root (`overflow: hidden`) and, where CSS `if()` does not run, sets its `scrollbar-gutter: stable`, so a gutter appears or a bar vanishes as a sheet opens. A gutter kept always (tried first) took 15 px from every narrow layout there instead.
 Decision: views/assets/main.css overrides the lock, unlayered: `html { overflow: visible; scrollbar-gutter: auto }`. A sheet changes nothing about the page's scroll in any browser.
 Consequence: the page behind an open sheet can scroll by wheel or touch on the backdrop (it stays inert to taps: sheets are modal dialogs; a sheet's own content does not chain). Layout specs comparing boxes across a sheet are proven only on Linux (the publisher).
+
+## 2026-12-16 — An OAuth reconnect keeps the feedback cursor (#1425)
+
+Why: a reconnect (idle grant, connector removed and re-added) minted a grant with `feedback_read_at` null, so `get_suggestion_feedback` re-told every past decision; "a rotated token hears everything" was meant for hand-made static tokens, and a reconnect is the same agent going on.
+Decision: `mintToken` gives the new grant the greatest `feedback_read_at` of the grants it replaces (same OAuth client, same user, revoked in the same transaction), in its insert. A new client, or a reconnect after the grant was revoked already (by hand, or a code replay), starts at null; a static token still starts at null.
+Consequence: the agent's first feedback read after a reconnect tells only what is new; claims and `styling_session.token_id` still name the old row (attribution shows its name).
