@@ -5,7 +5,8 @@ import {
   OWNER_DISMISS_REASONS,
   type OwnerDismissReason,
 } from '../../wardrobe/suggestions';
-import { PostForm } from '../form';
+import { OfflineNote, PostForm } from '../form';
+import { needsNetwork } from '../page-contract';
 import { FormField } from '../form-field';
 import { Sheet, SheetCancel, sheetOpener } from '../layout/sheet';
 import { imageUrl, type SignablePhotoRef } from '../files/image-url';
@@ -192,26 +193,40 @@ export function NotForMe(props: {
   const id = `not-for-me${props.action.replace(/[^a-z0-9]+/gi, '-')}`;
   const titleId = `${id}-title`;
   const noteId = `${id}-note`;
+  const subjectId = `${id}-subject`;
   const title = props.label ?? t('agent.NOT_FOR_ME');
   return (
     <div data-not-for-me="">
-      <button type="button" class="btn btn-ghost btn-sm" {...sheetOpener(id)}>
+      {/* Disabled offline with its reason beside it (R7a's rule), like
+          This one: no sheet is filled in only to find Send disabled. */}
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        {...sheetOpener(id)}
+        {...needsNetwork()}
+      >
         {props.crossed ? `× ${title}` : title}
       </button>
-      <Sheet id={id} kind="form" labelledBy={titleId} gap={4} dismiss="close">
+      <OfflineNote text={t('agent.DECIDE_OFFLINE')} />
+      <Sheet
+        id={id}
+        kind="form"
+        labelledBy={titleId}
+        describedBy={props.subject ? subjectId : undefined}
+        gap={4}
+        dismiss="close"
+      >
         <header class="flex flex-col gap-1">
           <h2 id={titleId} class="font-semibold text-lg">
             {title}
           </h2>
           {props.subject && (
-            <p class="text-sm text-muted break-words">{props.subject}</p>
+            <p id={subjectId} class="text-sm text-muted break-words">
+              {props.subject}
+            </p>
           )}
         </header>
-        <PostForm
-          action={props.action}
-          class="flex flex-col gap-4"
-          offlineNote={t('agent.DECIDE_OFFLINE')}
-        >
+        <PostForm action={props.action} class="flex flex-col gap-4">
           <ReturnTo path={props.returnTo} />
           <fieldset class="flex flex-col gap-1">
             <legend class="text-sm text-muted pb-1">

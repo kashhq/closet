@@ -48,6 +48,19 @@ async function signInAsDemo(page: Page): Promise<void> {
   ]);
 }
 
+/**
+ * Every option card's box on a need's page (`[data-option]`), in the
+ * page's coordinates (a tap may scroll the page, never move a card).
+ */
+async function cardBoxes(page: Page): Promise<number[][]> {
+  return page.locator('[data-option]').evaluateAll((cards) =>
+    cards.map((card) => {
+      const box = card.getBoundingClientRect();
+      return [box.x, box.y + window.scrollY, box.width, box.height];
+    }),
+  );
+}
+
 /** The seeded session's page, reached from the inbox as the owner would. */
 async function openSession(page: Page): Promise<string> {
   await page.goto('/wardrobe/wishlist');
@@ -136,16 +149,10 @@ test('a desktop reviews it with the session’s list beside each need', async ({
   await expect(page).toHaveURL(/\/wardrobe\/wishlist\/needs\/\d+/);
   const options = page.locator('[data-option]');
   await expect(options.first()).toBeVisible();
-  const before = await options.evaluateAll((cards) =>
-    cards.map((card) => card.getBoundingClientRect().height),
-  );
+  const before = await cardBoxes(page);
   await options.first().getByRole('button', { name: 'Not for me' }).click();
-  await expect(options.first().getByRole('dialog')).toBeVisible();
-  expect(
-    await options.evaluateAll((cards) =>
-      cards.map((card) => card.getBoundingClientRect().height),
-    ),
-  ).toEqual(before);
+  await expect(options.first().getByRole('dialog')).toBeInViewport();
+  expect(await cardBoxes(page)).toEqual(before);
   await page.keyboard.press('Escape');
   await expect(options.first().getByRole('dialog')).toBeHidden();
   await page.goto(sessionPath);
@@ -216,9 +223,11 @@ test('a phone declines options with and without a note, undoes from the toast, a
   // With a note: a reason tapped sends nothing until Send.
   const first = page.locator('[data-option]').first();
   const optionId = await first.getAttribute('data-option');
+  const before = await cardBoxes(page);
   await first.getByRole('button', { name: 'Not for me' }).click();
-  // A sheet (#1394): the card and its neighbours keep their size.
-  await expect(first.getByRole('dialog')).toBeVisible();
+  // A sheet (#1394): the cards keep their boxes, the sheet is on screen.
+  await expect(first.getByRole('dialog')).toBeInViewport();
+  expect(await cardBoxes(page)).toEqual(before);
   await first.getByRole('radio', { name: 'The colour' }).check();
   await expect(page).toHaveURL(needPath);
   await first
