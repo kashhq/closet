@@ -288,7 +288,7 @@ downloads it).
 `scripts/ci/gate_plan.sh` is the plan: the publisher host runs every job of it on
 main (`devkit/bin/check_tree.sh`, at most once per 3 h window) before it ships,
 and a red main files a `main-red` issue. The Makefile targets are thin callers of
-the npm scripts (`ci.yml`'s manual jobs call the same ones), and each brings its
+the npm scripts (`ci.yml`'s manual job calls `ci-quick`), and each brings its
 own throwaway Postgres 18 container, so none needs a database running.
 
 ```bash

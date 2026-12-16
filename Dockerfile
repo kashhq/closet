@@ -83,8 +83,8 @@ COPY LICENSE ./
 # cache and logs for `docker exec closet npm run ...`), temp files /tmp.
 RUN mkdir -p /app/data /app/models && chown node:node /app/data /app/models
 
-# The release identity, passed once by the build (ci.yml publish: the 7-char sha; the PR gate:
-# gate-<n>) and reported as /health/ready's `version`, on /about, and as the error tracker's release.
+# The release identity, passed once by the build (make ci-image: publish.sh the 7-char sha, check_tree
+# gate-<run>) and reported as /health/ready's `version`, on /about, and as the error tracker's release.
 # The image is its only source: compose never sets APP_VERSION (devkit release_check.sh guards
 # it). Last in the stage so a new value rebuilds only these layers.
 ARG APP_VERSION=dev

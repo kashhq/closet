@@ -21,8 +21,8 @@ export default defineConfig({
     hookTimeout: loadScaled(30_000),
     // Four on a developer machine, where the gate runs two PRs at once
     // (GATE_SLOTS=2) beside Postgres in Docker and more workers overload it
-    // (the Mac reached load 95 on 2026-10-12); all cores in CI, whose test job
-    // runs nothing else (.github/workflows/ci.yml).
+    // (the Mac reached load 95 on 2026-10-12); all cores in CI, where the
+    // tests run alone.
     maxWorkers: process.env.CI ? '100%' : 4,
     coverage: {
       provider: 'v8',
@@ -32,7 +32,7 @@ export default defineConfig({
       // SIGTERM), the CLIs' wrappers around specced code, and the model's
       // child process (forked and type-stripped, never instrumented).
       // scripts/smoke-image.sh covers them in the built image: booted,
-      // served and stopped before every publish (ci.yml), and nightly the
+      // served and stopped before every publish (make ci-smoke), and nightly the
       // fetch CLI plus a real cutout through child.ts (nightly.yml).
       exclude: [
         'src/**/*.spec.{ts,tsx}',
