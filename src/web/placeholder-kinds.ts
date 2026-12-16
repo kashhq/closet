@@ -53,6 +53,7 @@ export const PLACEHOLDER_KINDS = {
   'refusal.outfit.ownersAlready': { id: 'data' },
   'refusal.outfit.declined': { id: 'data', reason: 'data' },
   'refusal.outfit.needsReplacement': { names: 'data' },
+  'refusal.outfit.alternatives': { needs: 'data' },
   'refusal.need.chosen': { id: 'data' },
   'refusal.need.open': { id: 'data' },
   'refusal.need.setAside': { id: 'data', reason: 'data' },

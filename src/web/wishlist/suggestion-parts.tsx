@@ -37,7 +37,6 @@ const DECISION_TOASTS = [
   'choose',
   'love',
   'love-chose',
-  'love-skipped',
   'change',
   'save',
   'dismiss',

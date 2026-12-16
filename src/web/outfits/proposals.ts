@@ -51,6 +51,8 @@ export interface AgentPiece {
    * or under a need set aside): the outfit "needs a replacement".
    */
   setAside: boolean;
+  /** The need it is an option of, if any: two of one need are alternatives (needsHeldTwice). */
+  needId: number | null;
   photo: SignablePhotoRef | null;
 }
 
@@ -81,6 +83,7 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
       'status', ${garment.status},
       'price', ${privateColumns('OWN').price},
       'setAside', ${onWishlist()} and not ${offeredToStyle()},
+      'needId', ${garment.suggestionGroupId},
       'photo', ${photoRefJson}
     ) order by ${outfitSlot.position}), '[]')
     from ${outfitSlot}

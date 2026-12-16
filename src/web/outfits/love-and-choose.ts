@@ -6,6 +6,7 @@ import { writeAll } from '../../db/write-all';
 import {
   choosePieces,
   type OutfitPieceToChoose,
+  type PiecesRefusal,
 } from '../../wardrobe/suggestions';
 import { ownerTransaction } from '../auth/queries';
 import { decideMany } from '../wishlist/decisions';
@@ -22,11 +23,10 @@ import {
  * "Love and choose its pieces" (#1395, docs/plans/2026-12-15-session-
  * review.md section 5): one owner write that loves one of the agent's
  * outfits and chooses, for each piece to buy, its option while that need is
- * still open (choosePieces, pure), naming and skipping a piece whose need
- * another piece resolves, and refusing an outfit with a piece gone (#1411).
- * Its own module: it joins the reaction writer
- * (reactions.ts) and the decisions' (decideMany, src/web/wishlist/
- * decisions.ts), which imports reactions.ts.
+ * still open (choosePieces, pure). An outfit needing a replacement, or
+ * holding two options of one need, is refused whole (#1411). Its own
+ * module: it joins the reaction writer (reactions.ts) and the decisions'
+ * (decideMany, src/web/wishlist/decisions.ts), which imports reactions.ts.
  */
 
 /** The outfit's pieces to buy with their need, slot order (choosePieces' input). */
@@ -40,6 +40,7 @@ function piecesToChooseSql(
       'name', ${garment.name},
       'category', ${garment.category},
       'needId', ${optionGroup.id},
+      'needName', ${optionGroup.name},
       'needStatus', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
       'wanted', ${garment.dismissedAt} is null
@@ -60,35 +61,16 @@ export interface NamedPiece {
   needId: number;
 }
 
-/** A piece gone (set aside, withdrawn, or its need set aside), as a refusal names it. */
-export interface GonePiece {
-  garmentId: number;
-  name: string | null;
-  category: string;
-}
-
-/**
- * The outfit needs a replacement (#1411): a piece to buy is gone, so loving
- * it would keep an outfit that cannot be worn. A 409 naming the pieces; the
- * card offers no Love and choose for it (agent-cards' primaryOf).
- */
-export interface NeedsReplacement {
-  ok: false;
-  reason: 'needs-replacement';
-  pieces: GonePiece[];
-}
-
 export type LoveAndChooseOutcome =
   | {
       ok: true;
       reaction: JudgedReaction;
       /** The pieces this write chose. */
       chosen: NamedPiece[];
-      /** The pieces whose need another piece resolves: left as they are. */
-      skipped: NamedPiece[];
     }
   | ReactRefusal
-  | NeedsReplacement;
+  /** Needs a replacement, or alternatives: a 409 naming why. */
+  | PiecesRefusal;
 
 const named = (piece: OutfitPieceToChoose): NamedPiece => ({
   garmentId: piece.garmentId,
@@ -98,11 +80,11 @@ const named = (piece: OutfitPieceToChoose): NamedPiece => ({
 
 /**
  * Under the owner lock: the outfit locked with its pieces read (one
- * statement), Love judged by the machine (a refusal writes nothing), an
- * outfit with a piece gone refused (writes nothing), the open needs' choices through decideMany (its read and write), then the
- * love (one write). Five statements after the session's for any count of
- * pieces. A choice decideMany refuses after this read under the same lock
- * is a bug to surface, never to skip.
+ * statement), Love judged by the machine and the pieces by choosePieces (a
+ * refusal writes nothing), the open needs' choices through decideMany (its
+ * read and write), then the love (one write). Five statements after the
+ * session's for any count of pieces. A choice decideMany refuses after this
+ * read under the same lock is a bug to surface, never to skip.
  */
 export function loveAndChoose(
   db: Queryable,
@@ -116,18 +98,9 @@ export function loveAndChoose(
     });
     const judged = judgeReaction(read.rows[0], { event: 'love' });
     if ('ok' in judged) return judged;
-    const { choose, skipped, gone } = choosePieces(read.pieces);
-    if (gone.length > 0) {
-      return {
-        ok: false,
-        reason: 'needs-replacement',
-        pieces: gone.map(({ garmentId, name, category }) => ({
-          garmentId,
-          name,
-          category,
-        })),
-      };
-    }
+    const choice = choosePieces(read.pieces);
+    if (!choice.ok) return choice;
+    const { choose } = choice;
     if (choose.length > 0) {
       const decided = await decideMany(
         tx,
@@ -141,11 +114,6 @@ export function loveAndChoose(
       }
     }
     await writeAll(tx, reactionWrites(tx, ownerId, [judged]));
-    return {
-      ok: true,
-      reaction: judged,
-      chosen: choose.map(named),
-      skipped: skipped.map(named),
-    };
+    return { ok: true, reaction: judged, chosen: choose.map(named) };
   });
 }

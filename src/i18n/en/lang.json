@@ -394,7 +394,8 @@
       "noReason": "no reason",
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
       "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
-      "needsReplacement": "This outfit needs a replacement for {names}. Edit it in Styling, or say Not for me."
+      "needsReplacement": "This outfit needs a replacement for {names}. Edit it in Styling, or say Not for me.",
+      "alternatives": "This outfit holds more than one option for {needs}. Edit it in Styling to keep one, then love it."
     },
     "need": {
       "withANote": "with a note",
@@ -1139,7 +1140,6 @@
       "choose": "Chosen: it’s in Ready to buy",
       "love": "Loved. Your agent learns from it.",
       "love-chose": "Loved, and its pieces chosen: they’re in Ready to buy",
-      "love-skipped": "Loved. A second piece of one need was left as it was.",
       "change": "Sent back to your agent with your note",
       "save": "Saved to your outfits",
       "dismiss": "Set aside. Your agent learns from it.",
@@ -1438,6 +1438,7 @@
       "TO_BUY_PRICED": "{name} ({price})",
       "YOU_ASKED": "You asked: {note}",
       "NEEDS_REPLACEMENT": "Needs a replacement: {name} was set aside",
+      "ALTERNATIVES": "Two of these are options for one need: keep one in Styling, then love it.",
       "HEADING": "Outfits",
       "REPLACE_HEADING": "Needs a replacement",
       "REPLACE_HINT": "A piece of each was set aside, so it can’t be worn as proposed. Your agent replaces it, or edit it yourself.",
