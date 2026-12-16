@@ -394,7 +394,7 @@
       "noReason": "no reason",
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
       "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
-      "needsReplacement": "This outfit needs a replacement: {names} was set aside. Edit it in Styling, or say Not for me."
+      "needsReplacement": "This outfit needs a replacement for {names}. Edit it in Styling, or say Not for me."
     },
     "need": {
       "withANote": "with a note",

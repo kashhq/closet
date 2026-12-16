@@ -323,7 +323,7 @@ describe('a session’s outfits', () => {
     ).toBe(409);
 
     const sentence =
-      'This outfit needs a replacement: Grey scarf was set aside. Edit it in Styling, or say Not for me.';
+      'This outfit needs a replacement for Grey scarf. Edit it in Styling, or say Not for me.';
     const page = await a.post(`/outfits/${look}/love-and-choose`, {
       returnTo: pageOf(a),
     });
