@@ -237,6 +237,22 @@ test.describe('answering the agent’s questions', () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
+
+    // A replay refused for good puts the field back with what was typed.
+    await setWritesReachable(page, false);
+    await question(3).getByLabel('Your answer').fill('Flats only');
+    await question(3).getByRole('button', { name: 'Send' }).click();
+    await expect(question(3).locator('[data-answer-queued]')).toBeFocused();
+    await page.route('**/requests', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({ status: 404 })
+        : route.fallback(),
+    );
+    await setWritesReachable(page, true);
+    await expect(question(3).getByLabel('Your answer')).toHaveValue(
+      'Flats only',
+    );
+    await expect(question(3).locator('[data-answer-queued]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 });

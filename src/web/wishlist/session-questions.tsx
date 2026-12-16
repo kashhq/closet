@@ -205,12 +205,13 @@ function AnswerForm(props: {
         </FormField>
       </PostForm>
       {/* Outside the form: a flip moves every child of the region but its chip. */}
-      <OutboxPending class="self-start" />
       <OutboxAlternate>
-        <p class="text-sm text-muted" data-answer-queued="">
+        {/* Focused when it takes the focused Send's place (flip). */}
+        <p class="text-sm text-muted" tabindex={-1} data-answer-queued="">
           {t('agent.session.ANSWER_QUEUED')}
         </p>
       </OutboxAlternate>
+      <OutboxPending class="self-start" />
     </div>
   );
 }

@@ -627,8 +627,13 @@ function flip(region: HTMLElement): void {
   template.content.replaceChildren(...shown);
   template.before(...next);
   window.htmx?.process(region);
-  if (focused)
-    region.querySelector<HTMLElement>(':scope > form button')?.focus();
+  if (!focused) return;
+  // The other state's control, or a state with none (a question's
+  // "Answered", #1420) itself, so focus never drops to the body.
+  (
+    region.querySelector<HTMLElement>(':scope > form button') ??
+    region.querySelector<HTMLElement>(':scope > [tabindex="-1"]')
+  )?.focus();
 }
 
 function renderBanner(count: number, backingOff: boolean): void {
@@ -874,10 +879,16 @@ function mintAsk(form: HTMLFormElement): void {
   if (field) field.value = newId();
 }
 
-/** A queued ask's sheet: closed, its text cleared for the next one. */
+/**
+ * A queued ask's sheet: closed, its text cleared for the next one. Not an
+ * answer's form (a region with an other state, #1420): it is flipped away
+ * with its text, which comes back with it if the record fails.
+ */
 function closeAsk(writes: readonly Draft[]): void {
   for (const write of writes) {
-    if (write.kind !== 'request') continue;
+    if (write.kind !== 'request' || write.region.querySelector(ALTERNATE)) {
+      continue;
+    }
     const form = write.region.querySelector<HTMLFormElement>('form');
     form?.reset();
     form?.closest('dialog')?.close();
