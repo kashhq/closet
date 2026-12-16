@@ -2122,6 +2122,12 @@ Why: devkit is private and no `DEVKIT_READ_TOKEN` exists, so every nightly (and 
 Decision: the stanza replaces the four-line one and the six token steps are deleted. Below it `ifeq ($(DEVKIT),1)` holds `SHELL`, the devkit guards, eslint (its config imports devkit/lint), the server's tsc (tsconfig includes vitest.config.mts, which imports it), secrets-check, ci-db and ci-e2e/screenshots (throwaway_pg.sh is devkit's); the else is a `devkit_skip` ::notice:: line. With DEVKIT=0, ci-guards still runs actionlint, plain-js and lg-check, and ci-typecheck the views' projects (`typecheck:views`, split out of `typecheck`). smoke-image.sh skips devkit's contract probe only on Actions; the nightly's cutout-model.spec step is a notice.
 Consequence: off Actions nothing changes. On Actions ci.yml's test and e2e jobs and the nightly's cutout-model.spec are notices, not checks (the image's real cutout, the page audit, Lighthouse and WebKit still run); they return when Actions can read devkit.
 
+## 2026-12-16 — ci.yml keeps only its static job
+
+Why: since devkit #592 make runs without private devkit on Actions (DEVKIT=0, entry above), so ci.yml's `test` and `e2e` jobs only printed a skip notice: two runners spent on no-ops.
+Decision: owner decision 2026-12-16: delete both jobs; `static` (`make ci-deps ci-quick`) stays. The ci-db, ci-e2e and screenshots targets and their DEVKIT=0 skips stay: the publisher's check_tree runs them.
+Consequence: the tests, the browser run and the 390 px screenshots run only on the publisher host or by hand; no Actions artifact carries the screenshots. They return to Actions only if Actions can read devkit.
+
 ## 2026-12-16 — removeUnheldOutfits lives with outfitIsHeld, breaking the queries cycle
 
 Why: devkit #594's layer-check fails on any import cycle, and closet had one: calendar/queries → week-plan/queries (`removeUnheldOutfits`) → outfits/queries → calendar/queries (`insertEntry`).
