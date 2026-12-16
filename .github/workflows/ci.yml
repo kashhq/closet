@@ -3,8 +3,7 @@ name: CI
 # No PR runs here (owner, 2026-09-28: GitHub Actions limits) and there is no pre-merge gate: the
 # publisher host (`make publish`, homelab's devkit-publish@closet.timer; docs/decisions.md
 # 2026-10-28) proves main with check_tree over scripts/ci/gate_plan.sh's Makefile ci-* targets
-# before an image ships. What is left is a manual cloud run of those test jobs: they call the
-# same make targets, so the two cannot drift.
+# before an image ships. What is left is a manual cloud run of the static checks.
 on:
   workflow_dispatch:
 
@@ -14,10 +13,11 @@ permissions:
 # Actions are pinned by commit with the exact version beside it; Renovate (renovate.json, devkit's
 # preset) proposes updates.
 jobs:
-  # The gate's jobs, one per runner so the tests do not share it with type-aware
-  # ESLint and tsc (#113). devkit is private, so here make runs without it (Makefile DEVKIT=0,
-  # decisions 2026-12-16): static runs prettier, the views' tsc and closet's own guards, and
-  # test and e2e skip with a notice (their Postgres is devkit/bin/throwaway_pg.sh, as on the gate box).
+  # devkit is private, so here make runs without it (Makefile DEVKIT=0, decisions 2026-12-16):
+  # ci-quick runs prettier, the views' tsc and closet's own guards, and skips the devkit-backed
+  # rest with a notice. The tests and the browser run (ci-db, ci-e2e) need devkit's throwaway
+  # Postgres, so only the publisher's check_tree runs them (their no-op jobs went: decisions
+  # 2026-12-16).
   static:
     name: format, lint, types
     runs-on: ubuntu-24.04
@@ -29,53 +29,3 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: make ci-deps ci-quick
-
-  test:
-    name: unit + integration
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      # Every core: vitest.config.mts gives the tests all of them under CI.
-      # ci-db is test:cov (every Vitest project, v8 coverage); coverage is a report, never a gate.
-      - run: make ci-deps ci-db
-
-  e2e:
-    name: browser (production config)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      # The env (PWA on, VAPID keys) is the Makefile's, shared with the gate; `screenshots`
-      # then takes the 390 px shots on a server of its own.
-      - run: make ci-deps ci-e2e screenshots PLAYWRIGHT_FLAGS=--with-deps
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
-        # The HTML report playwright.config.ts writes, kept for a failed run.
-        with: { name: e2e-html-report, path: playwright-report, retention-days: 14 }
-      - id: screenshots
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: screenshots-390px
-          path: screenshots/
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: Link the screenshots
-        if: always() && steps.screenshots.outputs.artifact-url != ''
-        env:
-          URL: ${{ steps.screenshots.outputs.artifact-url }}
-        run: |
-          {
-            echo "### Phone screenshots (390 px, seed personas)"
-            echo ""
-            echo "[screenshots-390px]($URL): demo, sparse and fresh on the key pages."
-          } >> "$GITHUB_STEP_SUMMARY"

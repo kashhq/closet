@@ -103,8 +103,7 @@ export default defineConfig({
    * Specs own their data (their own users; screenshots.spec.ts resets its
    * personas and runs serially in one worker), so they may run together. */
   workers: IN_CI ? 2 : undefined,
-  /* An HTML report under playwright-report/ (ci.yml keeps it when a run
-   * fails); test:e2e:ci passes --reporter=list, which the floors read. */
+  /* An HTML report under playwright-report/ (nightly.yml keeps it); test:e2e:ci passes --reporter=list, which the floors read. */
   reporter: [['html']],
   use: {
     /* Base URL to use in actions like `await page.goto('')`: :3000 unless

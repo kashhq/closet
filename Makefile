@@ -5,7 +5,7 @@
 # a failed bootstrap. macOS's make 3.81 prints "No such file or directory" once before remaking it.
 # The seven lines are devkit-check's, exactly. DEVKIT is 0 only on GitHub Actions, where private
 # devkit cannot be fetched (devkit decisions 2026-12-16; closet's too): every devkit step an
-# Actions job reaches (ci.yml's ci-quick, ci-db, ci-e2e, screenshots) sits in an
+# Actions job reaches (ci.yml's ci-quick; ci-db, ci-e2e and screenshots on a hand run) sits in an
 # `ifeq ($(DEVKIT),1)` whose else prints a ::notice:: skip; the rest never run there. Off Actions it is 1 and an
 # unreachable devkit fails the make. Never read DEVKIT above the stanza (devkit-check refuses it).
 devkit_default_goal := $(.DEFAULT_GOAL)
@@ -21,7 +21,7 @@ DEVKIT := $(if $(devkit_skipped),0,1)
 # Thin callers: the npm scripts in package.json stay the definitions of each check. These
 # targets add only what a clean machine needs around them (a throwaway Postgres, browsers,
 # e2e env), so the publisher host (`make publish`: check_tree over scripts/ci/gate_plan.sh) and
-# ci.yml's manual jobs run the same thing.
+# a hand run read the same thing; ci.yml's manual job runs only ci-quick.
 # Run `make ci-deps` once first; the other ci-* targets assume node_modules.
 
 # Every recipe line runs on .nvmrc's Node, not PATH's (devkit #166): a hand-run target and the
@@ -186,8 +186,8 @@ endif
 ci-e2e:
 	$(call e2e_server,$(TIER) e2e --floor playwright --floor vitest -- npm run test:e2e:ci,ci-e2e)
 
-# Not a gate: 390 px (and a 1440 px block of) screenshots of the seed personas into screenshots/ (ci.yml's e2e job uploads
-# them). test/screenshots.spec.ts runs only with SEED_SCREENSHOTS, which playwright.config.ts
+# Not a gate: 390 px (and a 1440 px block of) screenshots of the seed personas into screenshots/ (run by
+# hand). test/screenshots.spec.ts runs only with SEED_SCREENSHOTS, which playwright.config.ts
 # otherwise ignores the file under.
 screenshots:
 	$(call e2e_server,SEED_SCREENSHOTS=1 npx playwright test test/screenshots.spec.ts --project=chromium,screenshots)
