@@ -65,6 +65,8 @@ describe('PLACEHOLDER_KINDS (#1100)', () => {
       'linkImport.REASON_LED',
       'mark.OUTFIT_LABEL',
       'mark.PIECE',
+      'outfits.agent.SESSION_LINE',
+      'outfits.agent.TO_BUY_PRICED',
       'refusal.form.fieldErrors',
       'sizes.BRAND_NOTE',
       'today.push.PLANNED',

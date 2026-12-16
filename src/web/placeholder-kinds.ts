@@ -420,6 +420,7 @@ export const DATA_ONLY_KEYS = [
   'QUANTITY_BADGE',
   'calendar.MORE',
   'gallery.PAIR',
+  'outfits.agent.TO_BUY_PRICED',
   'sizes.BRAND_NOTE',
   'weather.DAY_HIGH',
   'weather.DAY_RANGE',
