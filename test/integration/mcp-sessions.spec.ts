@@ -234,6 +234,19 @@ describe('MCP: styling sessions', () => {
           sessionId: empty[2],
         }),
       ).toEqual({ isError: true, value: { error: tooMany } });
+      // So are questions alone, a round's first row (#1424).
+      expect(
+        await callTool(t, agent.token, 'finish_round', {
+          sessionId: empty[1],
+          questions: ['Wool or cotton?'],
+        }),
+      ).toEqual({ isError: true, value: { error: tooMany } });
+      expect(
+        await t.db
+          .select({ id: agentRound.id })
+          .from(agentRound)
+          .where(eq(agentRound.sessionId, empty[1])),
+      ).toEqual([]);
       expect(
         await t.db
           .select({ id: optionGroup.id })
@@ -282,6 +295,18 @@ describe('MCP: styling sessions', () => {
       await leave(left, 'set_aside');
       // Empty, but a request to the agent is about it (#1359's PR C): kept.
       const askedAbout = await old(agent.userId, 'Asked about');
+      // Its only content a round that asked questions (#1424): kept.
+      const questioned = await old(agent.userId, 'Questions only');
+      expect(
+        (
+          await tool<{ round: { questions: number } | null }>(
+            t,
+            agent.token,
+            'finish_round',
+            { sessionId: questioned, questions: ['Wool or cotton?'] },
+          )
+        ).round,
+      ).toMatchObject({ questions: 1 });
       await transitionRequest(
         { db: t.db, logger: t.logger },
         { userId: agent.userId, surface: 'page' },
@@ -308,7 +333,7 @@ describe('MCP: styling sessions', () => {
       const fresh = (await start(agent.token, { title: 'Fresh' })).id;
       expect(
         (await sessionsOf(agent.userId)).map((session) => session.id),
-      ).toEqual([filled, twin, left, askedAbout, fresh]);
+      ).toEqual([filled, twin, left, askedAbout, questioned, fresh]);
       expect(
         (await sessionsOf(stranger.userId)).map((session) => session.id),
       ).toEqual([theirs]);

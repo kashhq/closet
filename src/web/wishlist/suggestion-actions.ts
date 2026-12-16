@@ -435,7 +435,8 @@ export async function withdrawSuggestion(
  * The agent's finish_round of one of the actor's sessions (finishRound): a
  * round stored, or none when nothing in the session is new (`changed:
  * false`; the feedback cursor may still have moved). A session not the
- * actor's is the session's 404, nothing written. The caller notifies the
+ * actor's is the session's 404, nothing written; questions alone that
+ * would make an empty session pass the open-session cap, its 409. The caller notifies the
  * owner after (notifyRounds). The questions are the agent's text and are
  * never logged, only their count.
  */
@@ -444,10 +445,17 @@ export async function finishAgentRound(
   actor: Actor,
   sessionId: number,
   round: Extract<RoundEnd, { tokenId: number }>,
-): Promise<Exclude<FinishOutcome, { reason: 'no-session' }>> {
+): Promise<Extract<FinishOutcome, { ok: true } | { reason: 'empty' }>> {
   const finished = await finishRound(db, actor.userId, sessionId, round);
   if (!finished.ok && finished.reason === 'no-session') {
     throw new NotFound('session');
+  }
+  if (!finished.ok && finished.reason === 'too-many') {
+    throw namedSessionRefusal({
+      ok: false,
+      reason: 'session',
+      bar: 'too-many',
+    });
   }
   logOp(logger, actor, 'round.finished', {
     roundId: finished.ok ? finished.id : null,

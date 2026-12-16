@@ -12,15 +12,17 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
 import { agentOutfitWaiting } from '../outfits/references';
 import { moveFeedbackCursor } from './feedback';
 import { OPEN_PICKS } from './inbox';
+import { namedSessionSql, openQuestionsSql } from './sessions';
 
 /**
  * The agent's rounds (#337; docs/plans/2026-10-05-muse-suggestions.md section
  * 4 A; per styling session since #1359's PR A2): the agent ends a round of
  * a session's suggestions with finish_round, which stores when (agent_round)
  * and nothing of what: a round is the session's outfits proposed and
- * options suggested in (`since`, `finished_at`], counted on every read, so
- * Today's card shrinks as the owner decides and goes at zero, with nothing
- * to dismiss. One writer, finishRound; one read, sessionRoundsSql (Today's
+ * options suggested in (`since`, `finished_at`], counted on every read, and
+ * the questions it asked the owner (#1424: a round may bring questions
+ * alone), each counted until an answer stands, so Today's card shrinks as
+ * the owner decides and answers and goes at zero, with nothing to dismiss. One writer, finishRound; one read, sessionRoundsSql (Today's
  * statement). A session whose agent never calls finish_round has its round
  * closed for it once it has been quiet a while (quietRounds, then
  * round-end.ts's closeQuietRounds on the minute).
@@ -35,6 +37,17 @@ export interface RoundCounts {
   outfits: number;
   /** Its options of needs still open, still wanted (OPEN_PICKS). */
   pieces: number;
+  /** Its questions with no answer standing (openQuestionsSql). */
+  questions: number;
+}
+
+/**
+ * Whether a round is worth storing, and a row on Today: something of it
+ * still waits on the owner. The one rule of finishRound's insert and
+ * sessionRoundsSql's filter, over a FROM item with the three counts.
+ */
+function roundWaitsSql(counted: SQL): SQL<boolean> {
+  return sql<boolean>`(${counted}.outfits + ${counted}.pieces + ${counted}.questions > 0)`;
 }
 
 /** A session whose latest round still waits, as a row of Today's card shows it. */
@@ -95,13 +108,16 @@ function countsSql(
 
 const latest = sql.identifier('latest');
 const waiting = sql.identifier('waiting');
+const counted = sql.identifier('counted');
 
 /**
  * The owner's styling sessions whose latest round still has something
  * waiting (plan section 7), as a scalar subquery: Today reads it beside
  * the day in one statement (todayFor's `needs`, src/web/today/today.ts),
  * null when none waits. Each session's latest round counts its session's
- * rows live, so a row shrinks as the owner decides and goes at zero;
+ * rows and its unanswered questions live, so a row shrinks as the owner
+ * decides and answers and goes at zero; a newer round, questions alone
+ * included, takes its session's row, as its push replaces the older's;
  * newest round first, the first TODAY_SESSIONS of them, and the count
  * behind "N more". A round without a session (an image rolled back past
  * 0079 wrote it) counts nothing.
@@ -123,32 +139,34 @@ export function sessionRoundsSql(ownerId: number): SQL<WaitingSessions | null> {
         'agent', ${waiting}.agent,
         'summary', ${waiting}.summary,
         'outfits', ${waiting}.outfits,
-        'pieces', ${waiting}.pieces
+        'pieces', ${waiting}.pieces,
+        'questions', ${waiting}.questions
       ) order by ${waiting}.finished_at desc, ${waiting}.id desc)
         filter (where ${waiting}.place <= ${TODAY_SESSIONS}),
       'count', count(*)
     ) end
     from (
-      select counted.*,
-        row_number() over (order by counted.finished_at desc, counted.id desc) as place
+      select ${counted}.*,
+        row_number() over (order by ${counted}.finished_at desc, ${counted}.id desc) as place
       from (
         select ${latest}.id, ${latest}.session_id, ${latest}.summary, ${latest}.finished_at,
           ${stylingSession.title} as title,
           ${agentLabelSql(sql`${latest}.token_id`, OWNER_READS)} as agent,
           ${counts.outfits} as outfits,
-          ${counts.pieces} as pieces
+          ${counts.pieces} as pieces,
+          ${openQuestionsSql(ownerId, sql`${latest}.questions`, sql`${latest}.id`)} as questions
         from (
           select distinct on (${agentRound.sessionId}) ${agentRound.id} as id,
             ${agentRound.sessionId} as session_id, ${agentRound.tokenId} as token_id,
             ${agentRound.since} as since, ${agentRound.finishedAt} as finished_at,
-            ${agentRound.summary} as summary
+            ${agentRound.summary} as summary, ${agentRound.questions} as questions
           from ${agentRound}
           where ${agentRound.ownerId} = ${ownerId} and ${isNotNull(agentRound.sessionId)}
           order by ${agentRound.sessionId}, ${agentRound.finishedAt} desc, ${agentRound.id} desc
         ) as ${latest}
         join ${stylingSession} on ${stylingSession.id} = ${latest}.session_id
-      ) as counted
-      where counted.outfits + counted.pieces > 0
+      ) as ${counted}
+      where ${roundWaitsSql(sql`${counted}`)}
     ) as ${waiting}
   )`;
 }
@@ -162,10 +180,17 @@ export type FinishOutcome =
       sessionId: number;
       title: string;
     } & RoundCounts)
-  /** Nothing new in the session since its last round: no round, so no card and no notification. */
+  /** Nothing new in the session since its last round and no question: no round, so no card and no notification. */
   | { ok: false; reason: 'empty' }
   /** The session is not the owner's: nothing written, the cursor unmoved. */
-  | { ok: false; reason: 'no-session' };
+  | { ok: false; reason: 'no-session' }
+  /**
+   * Questions alone would make an empty open session the owner's
+   * MAX_OPEN_SESSIONS + 1st that holds something (namedSessionSql's room,
+   * #1372's rule for a session's first row): nothing written, the cursor
+   * unmoved.
+   */
+  | { ok: false; reason: 'too-many' };
 
 /** How a round ends: the agent's own call, or the quiet close's. */
 export type RoundEnd =
@@ -197,7 +222,10 @@ export type RoundEnd =
  * owner's, in any state: a session the owner left meanwhile still takes
  * the agent's report, and its counts are what still waits, usually
  * nothing), its previous round's end, what it brought since, and the round
- * inserted only when that is something; then, when the agent hands back
+ * inserted only when that is something or the round asks questions
+ * (#1424: questions alone are kept, a session's first call before any need
+ * included, as long as the cap leaves an empty open session room for its
+ * first row, as every writer's; never a round of nothing); then, when the agent hands back
  * its feedback read's `until`, its cursor moved past what it was told
  * (moveFeedbackCursor), round or not, so a conversation that only read the
  * feedback still ends it. The cursor is the token's, across sessions (the
@@ -219,9 +247,11 @@ export function finishRound(
       /** Null when the session is not the owner's. */
       title: string | null;
       id: number | null;
+      barred: boolean;
       agent: AgentLabel | null;
       outfits: number;
       pieces: number;
+      questions: number;
     }>(sql`
       with session as (
         select ${stylingSession.title} as title from ${stylingSession}
@@ -234,24 +264,36 @@ export function finishRound(
         order by ${agentRound.finishedAt} desc, ${agentRound.id} desc
         limit 1
       ),
-      counted as (
-        select ${counts.outfits} as outfits, ${counts.pieces} as pieces
+      ${counted} as (
+        select ${counts.outfits} as outfits, ${counts.pieces} as pieces,
+          coalesce(cardinality(${sql.param(round.questions)}::text[]), 0) as questions
+      ),
+      ${namedSessionSql(ownerId, sessionId)},
+      -- Items imply the session holds something, so only questions alone
+      -- can be the row the cap bars; a past session is not counted by it.
+      admitted as (
+        select ${roundWaitsSql(sql`${counted}`)}
+          and coalesce((select room or state <> 'open' from session_named), false) as ok,
+          ${roundWaitsSql(sql`${counted}`)} as waits
+        from ${counted}
       ),
       created as (
         insert into ${agentRound} (owner_id, token_id, since, summary, questions, session_id)
         select ${ownerId}::int, ${round.tokenId}::int, ${since}, ${round.summary}::text,
           ${sql.param(round.questions)}::text[], ${sessionId}::int
-        from counted
-        where counted.outfits + counted.pieces > 0 and exists (select from session)
+        from admitted
+        where admitted.ok and exists (select from session)
         returning id
       )
       select (select title from session) as title,
         (select id from created) as id,
+        (select waits and not ok from admitted) as barred,
         ${agentLabelSql(sql`${round.tokenId}::int`, OWNER_READS)} as agent,
-        counted.outfits, counted.pieces
-      from counted`);
+        ${counted}.outfits, ${counted}.pieces, ${counted}.questions
+      from ${counted}`);
     const [row] = rows;
     if (row.title === null) return { ok: false, reason: 'no-session' };
+    if (row.barred) return { ok: false, reason: 'too-many' };
     if (round.feedbackUntil !== null) {
       await moveFeedbackCursor(tx, round.tokenId, round.feedbackUntil);
     }
@@ -264,6 +306,7 @@ export function finishRound(
       title: row.title,
       outfits: row.outfits,
       pieces: row.pieces,
+      questions: row.questions,
     };
   });
 }
