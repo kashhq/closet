@@ -108,12 +108,16 @@ function registerServiceWorker() {
 
   // The worker this window saw waiting: only it taking the page is the update.
   let waitingWorker: ServiceWorker | null = null;
-  wb.addEventListener('waiting', (event) => {
+  // Once per worker: Workbox's `waiting` and checkForUpdates' own watch may
+  // both report the same one.
+  const offerWaiting = (sw: ServiceWorker | undefined) => {
+    if (sw && sw === waitingWorker) return;
     update = 'waiting';
-    waitingWorker = event.sw ?? null;
+    waitingWorker = sw ?? null;
     console.info('[pwa] update waiting');
     showUpdateToast();
-  });
+  };
+  wb.addEventListener('waiting', (event) => offerWaiting(event.sw));
   // A new controller is the update only when it is the worker this window
   // saw waiting; any other is the active worker taking the page (the app's
   // first visit, clientsClaim, or its claim on request: claimIfUncontrolled).
@@ -148,9 +152,9 @@ function registerServiceWorker() {
   // A browser that refuses workers (a policy, some private modes, a test
   // that blocks them) rejects here: the app works on without one.
   wb.register()
-    .then(() => {
+    .then((registration) => {
       console.info('[pwa] service worker registered');
-      checkForUpdates(wb);
+      if (registration) checkForUpdates(registration, offerWaiting);
     })
     .catch((error: unknown) =>
       console.warn('[pwa] service worker registration failed', error),
@@ -162,11 +166,26 @@ function registerServiceWorker() {
 // update-check.ts). The browser checks sw.js only on a full load, and taps
 // are boosted swaps, so this asks again on coming back to the foreground and
 // every half hour while visible, only while the heartbeat says online. A
-// changed worker installs and waits: the `waiting` listener above offers it,
-// and nothing here reloads or activates it.
-function checkForUpdates(wb: Workbox) {
+// changed worker installs and waits for the toast's Reload: nothing here
+// reloads or activates it. Watched here, not through Workbox's `waiting`:
+// Workbox calls an update found past a minute after register() external and
+// stops listening for `updatefound` after the first, so a second deploy in
+// one long session would never be offered.
+function checkForUpdates(
+  registration: ServiceWorkerRegistration,
+  offerWaiting: (sw: ServiceWorker) => void,
+) {
+  registration.addEventListener('updatefound', () => {
+    const sw = registration.installing;
+    if (!sw) return;
+    sw.addEventListener('statechange', () => {
+      if (sw.state === 'installed' && registration.waiting === sw) {
+        offerWaiting(sw);
+      }
+    });
+  });
   const check = updateChecker({
-    check: () => wb.update(),
+    check: () => registration.update(),
     canCheck: () => document.visibilityState === 'visible' && heartbeatOnline(),
     now: () => Date.now(),
     onError: (error) => console.warn('[pwa] update check failed', error),

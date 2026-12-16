@@ -159,15 +159,17 @@ function guardWrites() {
 }
 
 /**
- * A zone's links: a link to a write's own form page ("Bought it",
- * BoughtItLink), which the worker never warms, so offline it would open the
- * offline page. A link has no `disabled`: it is marked `aria-disabled`,
- * main.css takes its taps, and the capture listener below its keyboard
- * activation.
+ * A guarded link: one that is itself the zone, a link to a write's own form
+ * page ("Bought it", BoughtItLink), which the worker never warms, so offline
+ * it would open the offline page. Only such a link, never every link inside
+ * a guarded form or section. A link has no `disabled`: it is marked
+ * `aria-disabled`, main.css takes its taps, and the capture listener below
+ * its keyboard activation.
  */
 function zoneLinks(zone: Element): HTMLAnchorElement[] {
-  if (zone instanceof HTMLAnchorElement) return [zone];
-  return Array.from(zone.querySelectorAll<HTMLAnchorElement>('a[href]'));
+  return zone instanceof HTMLAnchorElement && zone.hasAttribute('href')
+    ? [zone]
+    : [];
 }
 
 // Capture, ahead of htmx's boost listener on the link itself: Enter on a
