@@ -9,7 +9,7 @@ import { staleProposal } from './references';
 /**
  * The one-off cleanup of stale proposals (#1395; `npm run
  * maintenance:delete-stale-proposals`): the agent's outfits still
- * `proposed` whose every piece to buy is gone (staleProposal). Production
+ * `proposed` whose every piece to buy the agent withdrew (staleProposal). Production
  * held 22 such outfits in "Earlier suggestions": their pieces were
  * withdrawn before #1387's cascade existed, which runs only at withdrawal
  * time and backfilled nothing. The owner decided they go (2026-12-15).

@@ -80,8 +80,8 @@ npm run maintenance:repoint-cutout -- <uuid>.webp <key|unkeyed>
                               # line names <k>; `unkeyed` after a rollback past #141 (docs/operations.md)
 npm run maintenance:delete-stale-proposals -- <email> [--apply]
                               # #1395's one-off: the account's agent outfits still `proposed` whose every
-                              # piece to buy is gone (set aside, withdrawn, or under a need set aside;
-                              # staleProposal, src/web/outfits/agent-outfits.md). Without --apply a dry run:
+                              # piece to buy the agent withdrew, the piece or its need (staleProposal,
+                              # src/web/outfits/agent-outfits.md); one the owner set a piece of aside stays. Without --apply a dry run:
                               # lists them (id, name, session), writes nothing. --apply deletes exactly what
                               # the rule still takes, in one owner transaction (tombstones by the sync
                               # trigger). 1 no such account, 2 usage. Dry run first, with the owner's go:

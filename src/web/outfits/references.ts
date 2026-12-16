@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, type SQL, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   garment,
+  optionGroup,
   outfit,
   outfitCalendar,
   outfitSlot,
@@ -191,23 +192,28 @@ export function agentOutfitNeedsReplacement(): SQL {
  * proposals`): still `proposed` (the owner never reacted, so deleting it
  * loses no feedback), never held (a proposal is never planned or packed;
  * asked anyway, as deleteOutfit's cascade would take a holder), and every
- * piece to buy it holds gone, at least one. Its pieces carry the agent's
- * "never again" on their own rows.
+ * piece to buy it holds, at least one, withdrawn by the agent (the piece,
+ * or its need): what #1387's cascade would have withdrawn had it run.
+ * One holding a piece the owner set aside is not stale: it needs a
+ * replacement, the agent's to make (agentOutfitNeedsReplacement). Its
+ * pieces carry their own dismissal.
  */
 export function staleProposal(): SQL {
+  const slotsToBuy = sql`from ${outfitSlot}
+    inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
+    where ${outfitSlot.outfitId} = ${outfit.id} and ${onWishlist()}`;
   return sql`(${outfit.proposedAt} is not null
     and ${outfit.reaction} = 'proposed'
     and not ${outfitIsHeld(outfit.id)}
-    and exists (
-      select 1 from ${outfitSlot}
-      inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
-      where ${outfitSlot.outfitId} = ${outfit.id} and ${onWishlist()}
-    )
+    and exists (select 1 ${slotsToBuy})
     and not exists (
-      select 1 from ${outfitSlot}
-      inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
-      where ${outfitSlot.outfitId} = ${outfit.id}
-        and ${onWishlist()} and ${offeredToStyle()}
+      select 1 ${slotsToBuy}
+        and ${garment.dismissedReason} is distinct from 'withdrawn'
+        and not exists (
+          select 1 from ${optionGroup}
+          where ${optionGroup.id} = ${garment.suggestionGroupId}
+            and ${optionGroup.dismissedReason} = 'withdrawn'
+        )
     ))`;
 }
 

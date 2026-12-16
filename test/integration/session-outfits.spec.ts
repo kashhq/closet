@@ -419,8 +419,29 @@ describe('a session’s outfits', () => {
       const half = await a.outfit([a.tee, coat, scarf], 'Half gone');
       const loved = await a.outfit([a.jeans, rain], 'Loved');
       const own = await a.outfit([a.tee, a.jeans, a.shoes], 'Closet only');
+      // Its need withdrawn whole, the pick left as it was (before #1387).
+      const belts = await a.need('A belt');
+      const belt = await a.pick(belts, 'Woven belt', 'accessories');
+      const needGone = await a.outfit([a.jeans, belt], 'Need gone');
+      // Its only piece set aside by the owner: it needs a replacement, the
+      // agent's to make, so it is not stale.
+      const hats = await a.need('A hat');
+      const hat = await a.pick(hats, 'Wool hat', 'accessories');
+      const ownerAside = await a.outfit([a.shoes, hat], 'Owner set aside');
+      await a.post(`/wardrobe/${hat}/dismiss`, { reason: 'colour' });
       await a.post(`/outfits/${loved}/love`, {});
       await withdrawBare(a, [coat, rain]);
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(optionGroup)
+          .set({
+            status: 'dismissed',
+            dismissedReason: 'withdrawn',
+            decidedAt: new Date(),
+            withdrawnByTokenId: a.tokenId,
+          })
+          .where(eq(optionGroup.id, belts)),
+      );
       // Another owner's stale proposal: never this run's.
       const b = await account();
       const theirs = await b.pick(await b.need('A coat'), 'Their coat');
@@ -431,7 +452,8 @@ describe('a session’s outfits', () => {
       expect(dry.status).toBe(0);
       expect(dry.stdout).toBe(
         `${stale}\tStale\tsession ${a.session} (Office layers)\n` +
-          `1 stale proposals of user ${a.userId}; a dry run, nothing deleted. Run again with --apply to delete them.\n`,
+          `${needGone}\tNeed gone\tsession ${a.session} (Office layers)\n` +
+          `2 stale proposals of user ${a.userId}; a dry run, nothing deleted. Run again with --apply to delete them.\n`,
       );
       expect(await outfitRow(stale)).toBeDefined();
 
@@ -441,10 +463,11 @@ describe('a session’s outfits', () => {
         .where(eq(user.id, a.userId));
       const applied = await run([a.email, '--apply']);
       expect(applied.stdout).toContain(
-        `Deleted 1 of 1 stale proposals of user ${a.userId}.`,
+        `Deleted 2 of 2 stale proposals of user ${a.userId}.`,
       );
       expect(await outfitRow(stale)).toBeUndefined();
-      for (const kept of [half, loved, own, theirStale]) {
+      expect(await outfitRow(needGone)).toBeUndefined();
+      for (const kept of [half, loved, own, ownerAside, theirStale]) {
         expect(await outfitRow(kept)).toBeDefined();
       }
       const tombstones = await t.db
@@ -466,6 +489,7 @@ describe('a session’s outfits', () => {
       expect(after.revision).toBe(before.revision + 1);
       expect(tombstones).toEqual([
         { resourceId: stale, revision: after.revision },
+        { resourceId: needGone, revision: after.revision },
       ]);
       // Its pieces keep their own dismissal: the agent's "never again".
       const [kept] = await t.db
@@ -477,8 +501,8 @@ describe('a session’s outfits', () => {
         expect.objectContaining({
           userId: a.userId,
           surface: 'cli',
-          deleted: 1,
-          outfitIds: [stale],
+          deleted: 2,
+          outfitIds: [stale, needGone],
         }),
       );
       // Run again: nothing left to take.

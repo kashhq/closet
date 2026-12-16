@@ -9,8 +9,8 @@ import {
 
 /**
  * `npm run maintenance:delete-stale-proposals -- <email> [--apply]` (#1395):
- * the agent's outfits still `proposed` whose every piece to buy is gone
- * (set aside, withdrawn, or under a need set aside), for one owner. A dry
+ * the agent's outfits still `proposed` whose every piece to buy the agent
+ * withdrew (the piece, or its need), for one owner. A dry
  * run by default: it lists them (id, name, session) and writes nothing;
  * `--apply` deletes exactly what the rule still takes, in one owner
  * transaction (staleProposals, src/web/outfits/stale-proposals.ts). Kept
