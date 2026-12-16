@@ -4,7 +4,7 @@
  * tap in the app is a boosted swap, so an installed app left open (a phone
  * resumes it for days) would see a deploy only on a relaunch. pwa.ts
  * (views/assets/page/) asks `registration.update()` when the app comes back
- * to the foreground and every UPDATE_CHECK_INTERVAL_MS while it stays there,
+ * to the foreground or online, and every UPDATE_CHECK_INTERVAL_MS while it stays there,
  * through this rule; a found worker then waits for the user's Reload like
  * any other (updates.md): a check never reloads or activates anything.
  *

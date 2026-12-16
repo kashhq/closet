@@ -153,8 +153,8 @@ function registerServiceWorker() {
 
 // A long-open app sees a deploy (#1398; the rule: src/web/shell/
 // update-check.ts). The browser checks sw.js only on a full load, and taps
-// are boosted swaps, so this asks again on coming back to the foreground and
-// every half hour while visible, only while the heartbeat says online. A
+// are boosted swaps, so this asks again on coming back to the foreground or
+// online, and every half hour while visible, only while the heartbeat says online. A
 // changed worker installs and waits for the toast's Reload: nothing here
 // reloads or activates it. Watched here, not through Workbox's `waiting`:
 // Workbox calls an update found past a minute after register() external and
@@ -184,10 +184,14 @@ function checkForUpdates(
     now: () => Date.now(),
     onError: (error) => console.warn('[pwa] update check failed', error),
   });
-  const ask = (reason: 'visible' | 'interval') => {
+  const ask = (reason: 'visible' | 'interval' | 'online') => {
     if (check()) console.info(`[pwa] checking for an update (${reason})`);
   };
   document.addEventListener('visibilitychange', () => ask('visible'));
+  // Back online: the visible check it missed while offline.
+  document.addEventListener(CONNECTIVITY_CHANGE_EVENT, (event) => {
+    if (event.detail.state === 'online') ask('online');
+  });
   setInterval(() => ask('interval'), UPDATE_CHECK_INTERVAL_MS);
 }
 
