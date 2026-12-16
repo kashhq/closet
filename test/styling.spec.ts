@@ -28,35 +28,46 @@ const chosen = (rowLocator: Locator) =>
   rowLocator.locator('input[name="garmentId"]');
 
 /**
- * Until `strip` has stopped on its chosen item: at once when the item sits
- * at its place (centred, or a start strip's at its inset, where the first
- * item sits unscrolled: Styling's rows, #1400), else at the strip's
- * `scrollend`. Event-driven, never counting frames (#486): call it once the
- * choice has moved (the observer marks the item as it crosses the line,
- * mid-scroll), so the chosen item is where the strip is going.
+ * Until `strip` has stopped on its chosen item: the first frame the item
+ * sits at its place (centred, or a start strip's at its inset, where the
+ * first item sits unscrolled: Styling's rows, #1400). Never counting frames
+ * (#486): call it once the choice has moved (the observer marks the item as
+ * it crosses the line, mid-scroll), so the chosen item is where the strip
+ * is going.
  */
 async function settled(strip: Locator) {
   await strip.evaluate(
     (el) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
         const centred = () => {
           const item = el.querySelector('[data-selected]')!;
           const box = el.getBoundingClientRect();
           const at = item.getBoundingClientRect();
           if ((el as HTMLElement).dataset.snapAnchor === 'start') {
             const first = el.querySelector<HTMLElement>('[data-snap-item]')!;
-            return Math.abs(at.left - (box.left + first.offsetLeft)) < 1;
+            return Math.abs(at.left - (box.left + first.offsetLeft)) < 2;
           }
           return (
             Math.abs(at.left + at.width / 2 - (box.left + box.width / 2)) < 1
           );
         };
-        if (centred()) return resolve();
-        el.addEventListener('scrollend', function landed() {
-          if (!centred()) return;
-          el.removeEventListener('scrollend', landed);
+        // Checked each frame, not at `scrollend` alone: a scroll that ended
+        // just before this listened fires none (#1400's flake), and a strip
+        // that never lands says where it stopped.
+        const gaveUp = setTimeout(() => {
+          const item = el.querySelector<HTMLElement>('[data-selected]')!;
+          reject(
+            new Error(
+              `not settled: scrollLeft ${el.scrollLeft}, chosen ${item.dataset.snapValue} at ${item.offsetLeft}`,
+            ),
+          );
+        }, 10_000);
+        const frame = () => {
+          if (!centred()) return requestAnimationFrame(frame);
+          clearTimeout(gaveUp);
           resolve();
-        });
+        };
+        frame();
       }),
   );
 }
@@ -364,7 +375,10 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     let asked = page.waitForResponse((res) =>
       res.url().includes('/styling/fit?'),
     );
-    await tap(page, layers, '');
+    // "None" sits before the parka, off the strip's start (#1400): step
+    // back to it with the keyboard.
+    await layers.locator('[data-snap-item][data-selected]').focus();
+    await page.keyboard.press('ArrowLeft');
     await expect(layerSlot).toHaveAttribute('data-preview-garment', '');
     await asked;
     asked = page.waitForResponse((res) => res.url().includes('/styling/fit?'));

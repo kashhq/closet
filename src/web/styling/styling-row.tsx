@@ -162,7 +162,8 @@ function LockToggle(props: { locked: boolean; label: Translated }) {
     // daisyUI's swap: the label is the control (its input has no box), so
     // it shows the keyboard focus its checkbox has.
     // Worded, not an icon alone (#1400): "Lock" while open, "Locked" once
-    // frozen, each beside its padlock.
+    // frozen, each beside its padlock; both aria-hidden, as the swap only
+    // fades the other and the checkbox is named "Lock <role>".
     <label class="swap btn btn-ghost btn-xs font-normal has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2">
       <input
         type="checkbox"
@@ -171,7 +172,10 @@ function LockToggle(props: { locked: boolean; label: Translated }) {
         aria-label={t('styling.LOCK', { role: props.label })}
       />
       {/* Heroicons' lock-closed and lock-open, outline. */}
-      <span class="swap-on flex items-center gap-1 text-accent">
+      <span
+        class="swap-on flex items-center gap-1 text-accent"
+        aria-hidden="true"
+      >
         <Icon
           paths="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
           class="size-4"
@@ -179,7 +183,10 @@ function LockToggle(props: { locked: boolean; label: Translated }) {
         />
         {t('styling.LOCKED')}
       </span>
-      <span class="swap-off flex items-center gap-1 text-muted">
+      <span
+        class="swap-off flex items-center gap-1 text-muted"
+        aria-hidden="true"
+      >
         <Icon
           paths="M13.5 10.5V6.75a4.5 4.5 0 1 1 9 0v3.75M3.75 21.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H3.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z"
           class="size-4"

@@ -607,8 +607,11 @@ async function checkDockedFilters(page: Page) {
   // A search keeps the facets: Enter sends the filter form's fields, so
   // the answer's facets come back checked and the grid filtered (#1144).
   await colors.getByRole('radio', { name: 'Blue', exact: true }).click();
-  // The tap's answer swaps the search row too: type once it has landed.
+  // Type once the tap's answer has landed; the tap kept focus on the chip,
+  // so the search is its icon again: `/` opens it.
   await expect(page).toHaveURL(/[?&]color=blue\b/);
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
   await search.fill('shirt');
   await search.press('Enter');
   await expect(page).toHaveURL(/[?&]keyword=shirt\b/);
