@@ -116,12 +116,14 @@ async function walk(
 test('a phone reviews the session start to finish, one need after another', async ({
   page,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = pageErrors(page);
   seedDemo();
   await signInAsDemo(page);
   const sessionPath = await openSession(page);
+  await besideTheReview(page);
+  await page.goto(sessionPath);
   await walk(page, sessionPath, false);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -354,19 +356,13 @@ test.describe('answering the agent’s questions', () => {
 });
 
 /**
- * The screens beside the review (#1399), at 390 px: an option's price and
- * decision are on the first screen above the dock, and the requests list
- * asks from its own button and previews an answer on one line.
+ * The screens beside the review (#1399), at 390 px, before the walk (the
+ * demo account's sign-ins are rate limited, so no test of their own): a
+ * card strip's step clear of the text, an option's price and decision on
+ * the first screen above the dock, and the requests list asking from its
+ * own button and previewing an answer on one line.
  */
-test('a phone sees an option’s decision first and the requests list’s answers', async ({
-  page,
-}) => {
-  test.setTimeout(60_000);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const errors = pageErrors(page);
-  seedDemo();
-  await signInAsDemo(page);
-  await openSession(page);
+async function besideTheReview(page: Page): Promise<void> {
   await page.locator('main [data-standing="to-decide"] a').first().click();
   // A card strip's step sits over the option's photo, clear of its text.
   const next = page
@@ -450,5 +446,4 @@ test('a phone sees an option’s decision first and the requests list’s answer
   await expect(
     page.getByRole('button', { name: 'Ask your agent' }),
   ).toBeVisible();
-  expect(errors).toEqual([]);
-});
+}
