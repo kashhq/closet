@@ -539,6 +539,7 @@ describe('the agent inbox', () => {
         'decided=undo&subject=1',
         `decided=dismiss&subject=0${silk}`,
         'decided=dismiss&subject=x',
+        `decided=dismiss&subject=${'9'.repeat(40)}`,
       ]) {
         const res = await get(`${page}?${flags}`);
         expect(res.statusCode).toBe(200);

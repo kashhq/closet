@@ -10,7 +10,13 @@ import { HttpError } from '../errors';
 import type { WebOptions } from '../plugin';
 import { navigateTo, renderFragment, renderPage } from '../render';
 import { DEFAULT_OCCASION } from '../../wardrobe/occasions';
-import { IsoDateSchema, lenientRowId, OccasionSchema, RowId } from '../schemas';
+import {
+  IsoDateSchema,
+  lenientRowId,
+  OccasionSchema,
+  RowId,
+  ToastFlag,
+} from '../schemas';
 import { alreadySavedOf, alreadySavedParam } from '../gallery/urls';
 import { stylingUrl } from '../styling/urls';
 import { viewContext } from '../view-context';
@@ -103,9 +109,6 @@ const BuilderLinkQuery = Type.Object({
   capsule: Type.Optional(Type.String()),
 });
 
-/** `?subject=`: a decision toast's Undo target, URL state (decisionToastOf: lenient). */
-const SubjectFlag = Type.Optional(Type.String({ maxLength: 12 }));
-
 // The Saved tab picking for a day (`?for=day:D&occasion=O[&replace=E]`,
 // R5) and its list (`?show=one-offs`, #659): navigation state, read by
 // parseDestination and parseOutfitList (anything malformed is the plain
@@ -113,8 +116,8 @@ const SubjectFlag = Type.Optional(Type.String({ maxLength: 12 }));
 const SavedQuery = Type.Object({
   ...DestinationQuery,
   ...OutfitListQuery,
-  [DECISION_FLAG]: Type.Optional(Type.String({ maxLength: 16 })),
-  [SUBJECT_FLAG]: SubjectFlag,
+  [DECISION_FLAG]: ToastFlag,
+  [SUBJECT_FLAG]: ToastFlag,
   // URL state (#1359): lenient, a malformed or unknown id shows every session's.
   [SESSION_FILTER]: Type.Optional(Type.String({ maxLength: 16 })),
 });
@@ -133,8 +136,8 @@ const SavedTilesQuery = Type.Object({
 // its toast (`decided=`, and `subject=` for its Undo).
 const FlagQuery = Type.Object({
   alreadySaved: Type.Optional(Type.String()),
-  [DECISION_FLAG]: Type.Optional(Type.String({ maxLength: 16 })),
-  [SUBJECT_FLAG]: SubjectFlag,
+  [DECISION_FLAG]: ToastFlag,
+  [SUBJECT_FLAG]: ToastFlag,
 });
 
 /** Where a reaction comes back to: the page it was made on (safeReturnTo). */

@@ -1,6 +1,6 @@
 import { type Static, Type } from '@sinclair/typebox';
 import { MAX_DRAFTS_PER_USER } from '../files/pending-photos';
-import { OwnerQuery, RowId } from '../schemas';
+import { OwnerQuery, RowId, ToastFlag } from '../schemas';
 import {
   CATEGORY_MAX,
   Destination,
@@ -52,8 +52,8 @@ export const GarmentPageQuery = Type.Object({
   copyAdded: Type.Optional(Type.String()),
   // An agent decision made on the page (#333): its toast, decisionToastOf,
   // and what it took for the toast's Undo (#1394; lenient URL state).
-  decided: Type.Optional(Type.String({ maxLength: 16 })),
-  subject: Type.Optional(Type.String({ maxLength: 12 })),
+  decided: ToastFlag,
+  subject: ToastFlag,
 });
 
 /**

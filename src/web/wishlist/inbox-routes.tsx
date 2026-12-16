@@ -8,7 +8,13 @@ import type { WebOptions } from '../plugin';
 import { announce } from '../announce';
 import { t } from '../i18n';
 import { navigateTo, renderFragment, renderPage } from '../render';
-import { GarmentParams, lenientRowId, OwnerQuery, RowId } from '../schemas';
+import {
+  GarmentParams,
+  lenientRowId,
+  OwnerQuery,
+  RowId,
+  ToastFlag,
+} from '../schemas';
 import { safeReturnTo } from '../security/return-to';
 import {
   actorOf,
@@ -48,20 +54,11 @@ import {
   requireSession,
 } from './session-actions';
 
-/** `?decided=`: a decision's toast (decisionToastOf); long enough for SESSION_TOASTS'. */
-const DecidedFlag = Type.Optional(Type.String({ maxLength: 32 }));
-
-/**
- * `?subject=`: what a decision took, its toast's Undo (decisionToastOf):
- * URL state read by lenientRowId, so anything else is no Undo, never a 400.
- */
-const SubjectFlag = Type.Optional(Type.String({ maxLength: 12 }));
-
 /** A page a decision lands on: its toast's flags. */
 const LandingQuery = Type.Object({
   ...OwnerQuery.properties,
-  [DECISION_FLAG]: DecidedFlag,
-  [SUBJECT_FLAG]: SubjectFlag,
+  [DECISION_FLAG]: ToastFlag,
+  [SUBJECT_FLAG]: ToastFlag,
 });
 
 /** The past sessions' `?before=`: a cursor, lenient (lenientRowId), as the requests list's. */
@@ -88,8 +85,8 @@ const NeedQuery = Type.Object({
   // The option centred first (a thumb tapped in the inbox): URL state, so
   // an id that is none of the options centres the first.
   option: Type.Optional(Type.Union([Type.Literal(''), RowId])),
-  [DECISION_FLAG]: DecidedFlag,
-  [SUBJECT_FLAG]: SubjectFlag,
+  [DECISION_FLAG]: ToastFlag,
+  [SUBJECT_FLAG]: ToastFlag,
 });
 
 /** Where a decision comes back to: the page it was made on (checked by safeReturnTo). */
