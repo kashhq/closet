@@ -1,6 +1,7 @@
 import {
   REQUEST_ANSWER_MAX,
   REQUEST_BODY_MAX,
+  type RequestAnswers,
   type RequestEvent,
   type RequestMove,
   type RequestRefusal,
@@ -103,23 +104,26 @@ type Move = Exclude<RequestTransition, { kind: 'ask' }>;
 async function askAgent(
   { db, logger }: ActionDeps<Queryable>,
   actor: Actor,
-  { body, subject, clientId }: Extract<RequestTransition, { kind: 'ask' }>,
+  {
+    body,
+    subject,
+    answers = null,
+    clientId,
+  }: Extract<RequestTransition, { kind: 'ask' }>,
 ): Promise<TransitionOutcome> {
   const asked = await insertRequest(db, actor.userId, {
     body: checkedText(body, BODY_RULE),
     subject,
+    answers: checkedAnswers(subject, answers),
     clientId,
   });
-  if (asked === 'unseen') {
-    throw new NotFound(subject ? SUBJECT_RESOURCE[subject.kind] : 'wardrobe', {
-      logDetail: `ask about ${subjectLabel(subject)}: not seen`,
-    });
-  }
-  if (asked === 'gone') throw new HttpError(410, t('REQUEST_DELETED'));
+  if (typeof asked === 'string') throw askRefusal(asked, subject, answers);
   logOp(logger, actor, 'agent.request.asked', {
     requestId: asked.id,
     changed: asked.created,
     subject: subject?.kind ?? null,
+    answersRoundId: answers?.roundId,
+    answersQuestion: answers?.question,
     clientId: clientId ?? undefined,
   });
   return { id: asked.id, status: asked.status, changed: asked.created };
@@ -172,6 +176,44 @@ async function moveRequest(
         claim: moved.claim === 'keep' ? undefined : moved.claim,
       });
       return { id, status: moved.to, changed: true };
+  }
+}
+
+/**
+ * An answer is about its session: any other subject is the caller's 400,
+ * never agent_request_answers_check's 500.
+ */
+function checkedAnswers(
+  subject: RequestSubject | null,
+  answers: RequestAnswers | null,
+): RequestAnswers | null {
+  if (answers !== null && subject?.kind !== 'session') {
+    throw new HttpError(400, t('refusal.agentRequest.answersSession'));
+  }
+  return answers;
+}
+
+/**
+ * Why the insert wrote nothing: the unseen subject's 404 of its kind, the
+ * unknown question's, or the 410 of a request deleted since.
+ */
+function askRefusal(
+  verdict: 'unseen' | 'unasked' | 'gone',
+  subject: RequestSubject | null,
+  answers: RequestAnswers | null,
+): HttpError {
+  switch (verdict) {
+    case 'unseen':
+      return new NotFound(
+        subject ? SUBJECT_RESOURCE[subject.kind] : 'wardrobe',
+        { logDetail: `ask about ${subjectLabel(subject)}: not seen` },
+      );
+    case 'unasked':
+      return new NotFound('question', {
+        logDetail: `answer to ${JSON.stringify(answers)}: no question of ${subjectLabel(subject)}`,
+      });
+    case 'gone':
+      return new HttpError(410, t('REQUEST_DELETED'));
   }
 }
 

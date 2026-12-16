@@ -24,6 +24,7 @@ import { OUTFIT_NAME_MAX } from '../outfits/queries';
 import { tripUrl } from '../trips/urls';
 import type { ViewContext } from '../view-context';
 import { garmentUrl } from '../wardrobe/urls';
+import { BoughtItLink } from '../wishlist/bought-it';
 import type { StylingRow } from './rows';
 import {
   GarmentLook,
@@ -485,14 +486,14 @@ function Header({ model }: { model: StylingModel }) {
             <ul class="flex flex-col gap-1" data-styling-refused-buy="">
               {model.refusal.toBuy.map((piece) => (
                 <li>
-                  <a
+                  <BoughtItLink
                     href={garmentUrl(piece.id, undefined, '/bought')}
                     class="link"
                   >
                     {t('styling.BOUGHT_IT', {
                       name: piece.name ?? t('outfits.UNNAMED_GARMENT'),
                     })}
-                  </a>
+                  </BoughtItLink>
                 </li>
               ))}
             </ul>

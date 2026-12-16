@@ -54,6 +54,8 @@ export const OPERATIONS = [
   'updateOutfit',
   'deleteOutfit',
   'reactToOutfit',
+  // #1395: Love and choose its pieces, the session page's.
+  'loveOutfitAndChoosePieces',
   // #959: an outfit's public link (#669).
   'shareOutfit',
   'stopSharingOutfit',
@@ -341,6 +343,8 @@ export const PAGE_WRITES: Readonly<
   'POST /outfits/:id/share': { api: 'shareOutfit' },
   'POST /outfits/:id/share/stop': { api: 'stopSharingOutfit' },
   'POST /outfits/:id/love': { api: 'reactToOutfit' },
+  'POST /outfits/:id/love-and-choose': { api: 'loveOutfitAndChoosePieces' },
+  'POST /outfits/:id/change': { api: 'reactToOutfit' },
   'POST /outfits/:id/dismiss': { api: 'reactToOutfit' },
   'POST /outfits/:id/undo': { api: 'reactToOutfit' },
   // A pick goes where its destination says (pickTo): saved or planned, an

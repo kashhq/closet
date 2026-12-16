@@ -1,34 +1,19 @@
 import { type IsoDate, todayIn } from '../../calendar-date';
 import { dateLabel } from '../date-labels';
 import { t } from '../i18n';
-import { PAIR_GRID } from '../layout/columns';
+import { SESSION_REVIEW, SESSION_REVIEW_SIDE } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
+import { SessionOutfits } from '../outfits/agent-cards';
+import { SESSION_OUTFITS_ID } from '../outfits/urls';
 import { requestUrl } from '../requests/urls';
 import type { ViewContext } from '../view-context';
-import { categoryLabel } from '../wardrobe/garment';
-import {
-  garmentUrl,
-  needUrl,
-  sessionUrl,
-  wardrobeUrl,
-  WISHLIST_PATH,
-} from '../wardrobe/urls';
-import type { Need, SetAsideRow } from './inbox';
-import {
-  Collapsed,
-  GroupCards,
-  ReadyToBuy,
-  SectionHeading,
-  StillLooking,
-} from './inbox-page';
+import { sessionUrl, wardrobeUrl, WISHLIST_PATH } from '../wardrobe/urls';
+import { Collapsed } from './inbox-page';
+import { reviewList } from './review';
+import { ReviewNeeds, ReviewProgress } from './review-list';
 import type { SessionView } from './session-actions';
-import {
-  SessionAction,
-  SessionAsk,
-  SessionFacts,
-  SessionQuestions,
-  verdictText,
-} from './session-parts';
+import { SessionAction, verdictText } from './session-parts';
+import { SessionQuestionList } from './session-questions';
 import type { SessionDetail } from './sessions';
 import {
   type DecisionToastState,
@@ -39,10 +24,8 @@ import {
 export interface SessionPageModel {
   view: SessionView;
   viewOwner: number | undefined;
-  /** The session's move, decisions and unlocks: the owner's alone. */
+  /** The session's move and decisions: the owner's alone. */
   isOwner: boolean;
-  /** "Bought it" on a chosen pick: the owner and a MANAGE grantee. */
-  canEdit: boolean;
   toast: DecisionToastState | undefined;
   /** APP_TIMEZONE and the request's instant: a round's and the verdict's day. */
   timeZone: string;
@@ -50,27 +33,32 @@ export interface SessionPageModel {
 }
 
 /**
- * GET /wardrobe/wishlist/sessions/:id, a styling session's page (#1359,
- * docs/plans/2026-11-30-styling-sessions.md, section 6.2): the session's
- * agent, what it holds, its brief, the request it answers (the owner's
- * link back, plan section 9), its one move (Set aside or Done; a past
- * session's verdict, its day and Undo), the open questions with Ask your
- * agent about the session (the owner's), then its needs
- * in the inbox's sections scoped to it (Ready to buy, its picks paged with
- * the sentinel, still looking, bought, set aside, withdrawn and set aside
- * with the session), and every round's summary, newest first (its
- * history). Read by whoever reads the wishlist; a grantee gets no forms
- * and no unlocks.
+ * GET /wardrobe/wishlist/sessions/:id, a styling session's page: the
+ * session reviewed as one list (#1393; docs/plans/2026-12-15-session-
+ * review.md, section 4.1). Top to bottom: the agent, the brief, the
+ * request it answers (the owner's link back), how far the review has come
+ * ("3 of 12 needs decided, 15 outfits to look at"), the agent's open
+ * questions, each answered in place, with Ask your agent (the owner's,
+ * #1396: SessionQuestionList), then every need in the
+ * agent's order, each row where it stands, its options and the agent's
+ * pick with its reason, leading to the need's page; its outfits (#1395:
+ * waiting, needing a replacement, set aside; the owner's alone, beside the
+ * needs from lg, SESSION_REVIEW); what the agent withdrew, every round's
+ * summary (its history), and last the session's own move: Set aside the
+ * whole session while something waits, Done once nothing does, a past
+ * one's verdict with Undo. Read by whoever reads the wishlist; a grantee
+ * gets no forms and no outfits.
  */
 export function SessionPage(props: {
   ctx: ViewContext;
   model: SessionPageModel;
 }) {
   const { ctx, model } = props;
-  const { session, inbox } = model.view;
+  const { session, inbox, outfits } = model.view;
   const { viewOwner, isOwner } = model;
   const self = sessionUrl(session.id, viewOwner);
   const dayOf = dayLabeller(model.timeZone, model.now);
+  const list = reviewList(inbox.needs);
   return (
     <PageShell
       ctx={ctx}
@@ -79,14 +67,21 @@ export function SessionPage(props: {
         title: session.title,
         back: wardrobeUrl(viewOwner, {}, WISHLIST_PATH),
       }}
-      width="wide"
+      width="agenda"
       body={{ gap: 6 }}
       overlays={<DecisionToastView toast={model.toast} returnTo={self} />}
     >
-      <header class="flex flex-col gap-2" data-session={String(session.id)}>
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <header class="flex flex-col gap-3" data-session={String(session.id)}>
+        <div class="flex flex-wrap items-center gap-2">
           <FromAgent agent={session.agent} />
-          <SessionFacts session={session} linkOutfits={isOwner} />
+          {session.state !== 'open' && session.decidedAt !== null && (
+            <span
+              class="badge badge-soft badge-neutral"
+              data-session-verdict={session.state}
+            >
+              {verdictText(session.state, dayOf(session.decidedAt))}
+            </span>
+          )}
         </div>
         {session.brief && (
           <p class="text-sm whitespace-pre-line break-words">{session.brief}</p>
@@ -101,90 +96,68 @@ export function SessionPage(props: {
             {t('agent.session.ANSWERS_REQUEST')}
           </a>
         )}
-        <Verdict
-          session={session}
-          isOwner={isOwner}
-          self={self}
-          dayOf={dayOf}
+        <ReviewProgress
+          list={list}
+          outfitsWaiting={session.counts.outfitsWaiting}
+          outfitsHref={
+            outfits.length > 0 ? `#${SESSION_OUTFITS_ID}` : undefined
+          }
         />
-        <SessionQuestions questions={session.latestRound?.questions} />
-        {isOwner && <SessionAsk session={session} />}
       </header>
-      <ReadyToBuy
-        rows={inbox.readyToBuy}
-        brandSizes={inbox.brandSizes}
-        viewOwner={viewOwner}
-        canBuy={model.canEdit}
-      />
-      {inbox.groups.length > 0 && (
-        <section aria-labelledby="session-picks">
-          <SectionHeading id="session-picks" text={t('agent.PICKS')} />
-          <ul class={PAIR_GRID} data-inbox-section="groups">
-            <GroupCards
-              groups={inbox.groups}
-              page={1}
-              viewOwner={viewOwner}
-              moreHref={sessionMoreHref(session.id, viewOwner)}
-            />
-          </ul>
-        </section>
-      )}
-      <StillLooking
-        needs={inbox.stillLooking}
-        isOwner={isOwner}
-        returnTo={self}
-      />
-      <Bought needs={inbox.bought} viewOwner={viewOwner} />
-      <Collapsed
-        rows={inbox.setAside}
-        section="set-aside"
-        summary={(count) =>
-          count === 1
-            ? t('agent.SET_ASIDE_ONE')
-            : t('agent.SET_ASIDE_COUNT', { count })
-        }
-        isOwner={isOwner}
-        viewOwner={viewOwner}
-        returnTo={self}
-      />
-      <Collapsed
-        rows={inbox.withdrawn}
-        section="withdrawn"
-        summary={(count) =>
-          count === 1
-            ? t('agent.WITHDRAWN_ONE')
-            : t('agent.WITHDRAWN_COUNT', { count })
-        }
-        isOwner={isOwner}
-        viewOwner={viewOwner}
-        returnTo={self}
-      />
-      {/* Back with the session's Undo; one its Undo kept is the owner's own. */}
-      <Collapsed
-        rows={inbox.sessionSetAside.map(
-          (need): SetAsideRow => ({ kind: 'need', need }),
+      {/* No outfits (a grantee's read, or none proposed): one column, the
+          needs at the page's width rather than beside an empty one. */}
+      <div class={outfits.length > 0 ? SESSION_REVIEW : 'flex flex-col gap-6'}>
+        <div class="flex flex-col gap-6">
+          <SessionQuestionList
+            session={session}
+            answers={model.view.answers}
+            isOwner={isOwner}
+          />
+          {list.needs.length > 0 && (
+            <section aria-labelledby="session-needs">
+              <h2 id="session-needs" class="font-semibold">
+                {t('agent.review.NEEDS_HEADING')}
+              </h2>
+              <ReviewNeeds
+                list={list}
+                viewOwner={viewOwner}
+                notNowReturnTo={isOwner ? self : undefined}
+              />
+            </section>
+          )}
+        </div>
+        {/* Outfits are their owner's alone: a grantee reads the count above. */}
+        {outfits.length > 0 && (
+          <div class={SESSION_REVIEW_SIDE}>
+            <SessionOutfits outfits={outfits} returnTo={self} />
+          </div>
         )}
-        section="session-set-aside"
-        summary={(count) =>
-          count === 1
-            ? t('agent.session.WITH_SESSION_ONE')
-            : t('agent.session.WITH_SESSION_COUNT', { count })
-        }
-        isOwner={isOwner}
-        viewOwner={viewOwner}
-        returnTo={self}
-      />
-      <Rounds session={session} dayOf={dayOf} />
+        <div class="flex flex-col gap-6">
+          <Collapsed
+            rows={inbox.withdrawn}
+            section="withdrawn"
+            summary={(count) =>
+              count === 1
+                ? t('agent.WITHDRAWN_ONE')
+                : t('agent.WITHDRAWN_COUNT', { count })
+            }
+            isOwner={isOwner}
+            viewOwner={viewOwner}
+            returnTo={self}
+          />
+          <Rounds session={session} dayOf={dayOf} />
+          {isOwner && (
+            <footer
+              class="flex border-t border-base-300 pt-4"
+              data-session-foot=""
+            >
+              <SessionAction session={session} returnTo={self} whole />
+            </footer>
+          )}
+        </div>
+      </div>
     </PageShell>
   );
-}
-
-/** The sentinel's next page of the session's need cards. */
-export function sessionMoreHref(
-  sessionId: number,
-  viewOwner: number | undefined,
-): (page: number) => string {
-  return (page) => sessionUrl(sessionId, viewOwner, '/more', { page });
 }
 
 /**
@@ -197,81 +170,6 @@ function dayLabeller(timeZone: string, now: Date): (instant: string) => string {
   return (instant) => dateLabel(todayIn(timeZone, new Date(instant)), today);
 }
 
-/**
- * The session's one move for the owner: an open one's Set aside or Done,
- * a past one's verdict ("Withdrawn by your agent" too, #1383), its day and
- * Undo (plan section 6.3: the verdict line carries the Undo for as long as
- * the session is past).
- */
-function Verdict(props: {
-  session: SessionDetail;
-  isOwner: boolean;
-  self: string;
-  dayOf: (instant: string) => string;
-}) {
-  const { session } = props;
-  const action = props.isOwner && (
-    <SessionAction session={session} returnTo={props.self} />
-  );
-  if (session.state === 'open' || session.decidedAt === null) {
-    return action ? <div class="flex">{action}</div> : null;
-  }
-  const day = props.dayOf(session.decidedAt);
-  return (
-    <div
-      class="flex flex-wrap items-center gap-2"
-      data-session-verdict={session.state}
-    >
-      <span class="badge badge-soft badge-neutral">
-        {verdictText(session.state, day)}
-      </span>
-      {action}
-    </div>
-  );
-}
-
-/** Needs settled by a purchase: the session's history, each with what was bought. */
-function Bought(props: {
-  needs: readonly Need[];
-  viewOwner: number | undefined;
-}) {
-  if (props.needs.length === 0) return null;
-  return (
-    <section aria-labelledby="session-bought">
-      <SectionHeading id="session-bought" text={t('agent.session.BOUGHT')} />
-      <ul
-        class="flex flex-col divide-y divide-base-300"
-        data-inbox-section="bought"
-      >
-        {props.needs.map((need) => (
-          <li class="py-2 text-sm" data-bought={String(need.id)}>
-            <a
-              href={needUrl(need.id, props.viewOwner)}
-              class="link link-hover font-medium break-words"
-            >
-              {need.name}
-            </a>
-            {need.resolver && (
-              <p class="text-xs text-muted">
-                <a
-                  href={garmentUrl(need.resolver.id, props.viewOwner)}
-                  class="link link-hover"
-                >
-                  {t('agent.BOUGHT', {
-                    name:
-                      need.resolver.name ??
-                      categoryLabel(need.resolver.category),
-                  })}
-                </a>
-              </p>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 /** Every round the agent reported, newest first: the session's history. */
 function Rounds(props: {
   session: SessionDetail;
@@ -280,8 +178,10 @@ function Rounds(props: {
   const { rounds } = props.session;
   if (rounds.length === 0) return null;
   return (
-    <section aria-labelledby="session-rounds">
-      <SectionHeading id="session-rounds" text={t('agent.session.ROUNDS')} />
+    <section aria-labelledby="session-rounds" class="flex flex-col gap-2">
+      <h2 id="session-rounds" class="font-semibold">
+        {t('agent.session.ROUNDS')}
+      </h2>
       <ol class="flex flex-col gap-3" data-session-rounds="">
         {rounds.map((round) => (
           <li class="flex flex-col gap-0.5 text-sm">

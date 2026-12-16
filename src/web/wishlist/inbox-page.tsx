@@ -5,12 +5,11 @@ import { needUndoIsOwners, pickUndoIsOwners } from '../../wardrobe/suggestions';
 import { unlocksText } from '../gallery/goes-with';
 import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
-import { PageSentinel } from '../page-sentinel';
 import { CANDIDATE_GRID, OPTION_ROW, PAIR_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
-import { AskAgent } from '../requests/ask-sheet';
 import { EmptyState } from '../layout/parts';
 import { PostForm } from '../form';
+import { BoughtItLink } from './bought-it';
 import type { BrandSizeLookup } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
 import type { ViewContext } from '../view-context';
@@ -31,7 +30,6 @@ import {
   type WardrobeHeaderProps,
 } from '../wardrobe/wardrobe-header';
 import {
-  GROUPS_PAGE_SIZE,
   type Inbox,
   type InboxGroup,
   type InboxSession,
@@ -270,12 +268,10 @@ function ProductCard(props: {
         )}
       </div>
       {props.canBuy && (
-        <a
+        <BoughtItLink
           href={garmentUrl(item.id, viewOwner, '/bought')}
           class={`btn btn-primary btn-sm btn-block mt-auto${props.primary ? '' : ' btn-outline'}`}
-        >
-          {t('wishlist.BOUGHT_IT')}
-        </a>
+        />
       )}
     </li>
   );
@@ -454,40 +450,6 @@ function SessionSection(props: {
 }
 
 /**
- * One page of need cards and, when there are more, the sentinel that
- * fetches the next as it comes into view (the Ideas page's pattern): a
- * session's page (GET .../sessions/:id/more answers with this alone).
- */
-export function GroupCards(props: {
-  groups: readonly InboxGroup[];
-  page: number;
-  viewOwner: number | undefined;
-  /** The next page's address. */
-  moreHref: (page: number) => string;
-}) {
-  const { page, viewOwner } = props;
-  const start = (page - 1) * GROUPS_PAGE_SIZE;
-  const shown = props.groups.slice(start, start + GROUPS_PAGE_SIZE);
-  const more = props.groups.length > start + GROUPS_PAGE_SIZE;
-  return (
-    <>
-      {shown.map((group) => (
-        <GroupCard group={group} viewOwner={viewOwner} />
-      ))}
-      {more && (
-        <PageSentinel
-          as="li"
-          class="flex justify-center py-4 lg:col-span-2"
-          href={props.moreHref(page + 1)}
-          trigger="intersect once"
-          marker="inbox"
-        />
-      )}
-    </>
-  );
-}
-
-/**
  * A need: its name, budget and how many options, then each option's
  * photo (the link named for a screen reader: the card's title is the need) with
  * its price and, when the options differ, "Unlocks N". The card is one link to the
@@ -548,15 +510,6 @@ function GroupCard(props: {
       >
         {t('agent.DECIDE')}
       </a>
-      {/* A need is its owner's to ask about (#1286): above the stretched
-            link, like the thumbs. */}
-      {viewOwner === undefined && (
-        <AskAgent
-          subject={{ kind: 'need', id: need.id }}
-          label={need.name}
-          class="relative z-10"
-        />
-      )}
     </Card>
   );
 }

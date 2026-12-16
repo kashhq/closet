@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ConfigError } from '../../src/config';
 import { createTestApp, TestApp } from './harness';
 
 describe('GET /manifest.json', () => {
@@ -21,16 +22,48 @@ describe('GET /manifest.json', () => {
     expect(manifest.name).toBe('Household Closet');
     expect(manifest.short_name).toBe('Household Closet');
     // Issue #48: the small rasters, smallest first (<pwa-install> shows the
-    // first); the 1000 px icon.png is for link previews only.
+    // first); the 1000 px icon.png is for link previews only. #1398: the
+    // drawn icon is `any`, its full-bleed copy `maskable`, never one file
+    // both; every shortcut has its tab's icon.
     expect(
-      manifest.icons.map((icon: { src: string; sizes: string }) => [
-        icon.src,
-        icon.sizes,
-      ]),
+      manifest.icons.map(
+        (icon: { src: string; sizes: string; purpose: string }) => [
+          icon.src,
+          icon.sizes,
+          icon.purpose,
+        ],
+      ),
     ).toEqual([
-      ['/assets/icon-192.png', '192x192'],
-      ['/assets/icon-512.png', '512x512'],
+      ['/assets/icon-96.png', '96x96', 'any'],
+      ['/assets/icon-192.png', '192x192', 'any'],
+      ['/assets/icon-512.png', '512x512', 'any'],
+      ['/assets/icon-maskable-192.png', '192x192', 'maskable'],
+      ['/assets/icon-maskable-512.png', '512x512', 'maskable'],
     ]);
+    expect(
+      manifest.shortcuts.map(
+        (shortcut: { url: string; icons: { src: string }[] }) => [
+          shortcut.url,
+          shortcut.icons.map((icon) => icon.src),
+        ],
+      ),
+    ).toEqual([
+      ['/', ['/assets/shortcut-today-96.png']],
+      ['/wardrobe', ['/assets/shortcut-wardrobe-96.png']],
+      ['/styling', ['/assets/shortcut-styling-96.png']],
+      ['/wardrobe/new', ['/assets/shortcut-add-96.png']],
+    ]);
+    // Every icon the manifest names is served.
+    const srcs: string[] = [
+      ...manifest.icons.map((icon: { src: string }) => icon.src),
+      ...manifest.shortcuts.flatMap((shortcut: { icons: { src: string }[] }) =>
+        shortcut.icons.map((icon) => icon.src),
+      ),
+    ];
+    for (const src of srcs) {
+      const icon = await t.inject({ method: 'GET', url: src });
+      expect(icon.statusCode, src).toBe(200);
+    }
     // The installed app opens to Today (#15); its identity never moves.
     expect(manifest.start_url).toBe('/');
     expect(manifest.id).toBe('/wardrobe');
@@ -55,5 +88,22 @@ describe('GET /manifest.json', () => {
     expect(res.body).toContain(
       '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#191512"/>',
     );
+  });
+});
+
+describe('a custom ICON_NAME without its siblings (#1413)', () => {
+  it('refuses the boot, naming each missing file', async () => {
+    const boot = createTestApp({ ICON_NAME: 'custom.png' });
+    await expect(boot).rejects.toBeInstanceOf(ConfigError);
+    await expect(boot).rejects.toMatchObject({
+      problems: [
+        'custom.png',
+        'custom-96.png',
+        'custom-192.png',
+        'custom-512.png',
+        'custom-maskable-192.png',
+        'custom-maskable-512.png',
+      ].map((file) => expect.stringContaining(`public/assets/${file} is`)),
+    });
   });
 });

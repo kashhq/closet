@@ -32,6 +32,8 @@ describe('the agent’s outfits (#335)', () => {
   let t: TestApp;
   let tokenId: number;
   let mcpToken: string;
+  /** The styling session every fixture proposal is filed in (#1359): its page lists them (#1395). */
+  let sessionId: number;
   let tee: number;
   let jeans: number;
   let shoes: number;
@@ -65,6 +67,7 @@ describe('the agent’s outfits (#335)', () => {
         .set({
           proposedAt: at,
           addedByTokenId: tokenId,
+          sessionId,
           proposalNote: `Why ${name}`,
           reaction,
           ownerNote: reaction === 'revise' ? 'Warmer, please' : null,
@@ -87,9 +90,11 @@ describe('the agent’s outfits (#335)', () => {
   };
 
   const primaryOf = (html: string, id: number) =>
-    /data-agent-primary="([a-z]+)"/.exec(cardOf(html, id) ?? '')?.[1];
+    /data-agent-primary="([a-z-]+)"/.exec(cardOf(html, id) ?? '')?.[1];
 
-  const tab = async () => unescapeHtml((await get('/outfits')).body);
+  /** The session's page, where its outfits are reviewed (#1395). */
+  const tab = async () =>
+    unescapeHtml((await get(`/wardrobe/wishlist/sessions/${sessionId}`)).body);
 
   /** A closet accessory of its own: a garment set no earlier test saved (a save of one reuses it). */
   let belts = 0;
@@ -104,6 +109,11 @@ describe('the agent’s outfits (#335)', () => {
       .from(personalAccessToken)
       .where(eq(personalAccessToken.userId, t.owner.id));
     tokenId = token.id;
+    sessionId = (
+      await tool<{ id: number }>(t, mcpToken, 'start_session', {
+        title: 'Fixture looks',
+      })
+    ).id;
     tee = await createGarment(t, { name: 'White tee', category: 'tops' });
     jeans = await createGarment(t, { name: 'Raw jeans', category: 'bottoms' });
     shoes = await createGarment(t, {
@@ -150,9 +160,13 @@ describe('the agent’s outfits (#335)', () => {
       expect(html.indexOf(`data-agent-outfit="${newer}"`)).toBeLessThan(
         html.indexOf(`data-agent-outfit="${older}"`),
       );
-      expect(html).toContain('Your outfits');
+      // The tab: a line for the session, then the owner's own.
+      const outfitsTab = unescapeHtml((await get('/outfits')).body);
+      expect(outfitsTab).toContain(`data-agent-session="${sessionId}"`);
+      expect(outfitsTab).not.toContain('data-agent-outfit=');
+      expect(outfitsTab).toContain('Your outfits');
       // The grid's tiles: the owner's only.
-      const grid = html.slice(html.indexOf('id="saved-outfits"'));
+      const grid = outfitsTab.slice(outfitsTab.indexOf('id="saved-outfits"'));
       expect(grid).toContain(`data-outfit-id="${ownId}"`);
       expect(grid).not.toContain(`data-outfit-id="${newer}"`);
       // Picking for a day: no section, and only the owner's outfits.
@@ -214,21 +228,23 @@ describe('the agent’s outfits (#335)', () => {
       const html = await tab();
       expect(primaryOf(html, complete)).toBe('save');
       expect(primaryOf(html, loved)).toBe('choose');
-      expect(primaryOf(html, revise)).toBe('love');
+      expect(primaryOf(html, revise)).toBe('love-and-choose');
       expect(cardOf(html, revise)).toContain('You asked: Warmer, please');
       expect(primaryOf(html, replace)).toBe('replace');
       expect(cardOf(html, replace)).toContain(
         'Needs a replacement: Navy cardigan was set aside',
       );
-      // A piece to buy wears its price, and says what it unlocks.
+      // Listed apart, after the outfits waiting on the owner (#1395).
+      expect(html.indexOf('data-agent-replace=')).toBeLessThan(
+        html.indexOf(`data-agent-outfit="${replace}"`),
+      );
+      // A piece to buy wears its price, and the card names what to buy.
       const card = cardOf(html, loved)!;
       expect(card).toContain('$280');
-      expect(card).toMatch(
-        /data-unlocks-link=""[^>]*>[^<]*(Unlocks|Goes with|outfit)/i,
-      );
+      expect(card).toContain('To buy: Wool blazer ($280.00)');
     });
 
-    it('costs one statement after the session, sections and unlocks included', async () => {
+    it('the tab costs one statement after the session, its session lines included', async () => {
       const recorded = await recordQueries(() => get('/outfits'));
       expect(recorded.statements).toBe(2);
     });
@@ -257,20 +273,19 @@ describe('the agent’s outfits (#335)', () => {
         price: '150',
       });
       expect(bought.statusCode).toBe(303);
-      const html = await tab();
-      expect(cardOf(html, id)).toBeUndefined();
-      expect(html.slice(html.indexOf('id="saved-outfits"'))).toContain(
-        `data-outfit-id="${id}"`,
-      );
+      expect(cardOf(await tab(), id)).toBeUndefined();
+      const outfitsTab = (await get('/outfits')).body;
+      expect(
+        outfitsTab.slice(outfitsTab.indexOf('id="saved-outfits"')),
+      ).toContain(`data-outfit-id="${id}"`);
     });
 
     it('Save on a complete outfit makes it the owner’s at once', async () => {
       const id = await proposed('Plain day', [jeans, shoes]);
       const res = await post(`/outfits/${id}/love`, {});
       expect(res.headers.location).toBe('/outfits?decided=save');
-      const html = await tab();
-      expect(cardOf(html, id)).toBeUndefined();
-      expect(html).toContain(`data-outfit-id="${id}"`);
+      expect(cardOf(await tab(), id)).toBeUndefined();
+      expect((await get('/outfits')).body).toContain(`data-outfit-id="${id}"`);
     });
 
     it('Not for me takes a reason (400 without), keeps the outfit set aside, and Undo brings it back', async () => {
@@ -559,8 +574,7 @@ describe('the agent’s outfits (#335)', () => {
         reaction: 'proposed',
         ownerNote: null,
         dismissedReason: null,
-        // A fixture's proposal: no styling session (#1359).
-        sessionId: null,
+        sessionId,
       });
     });
   });

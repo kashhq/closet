@@ -78,6 +78,16 @@ export interface RequestSubject {
   id: number;
 }
 
+/**
+ * The question of a styling session's round a request answers (#1396):
+ * the round's id and the question's 1-based position in its questions.
+ * Only beside the session as the subject, the round that session's.
+ */
+export interface RequestAnswers {
+  roundId: number;
+  question: number;
+}
+
 /** A move of an existing request; the ask is the insert. */
 export type RequestEvent =
   | { kind: 'claim'; tokenId: number }

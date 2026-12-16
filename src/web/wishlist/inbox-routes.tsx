@@ -20,19 +20,15 @@ import {
   garmentUrl,
   needUrl,
   SESSIONS_PATH,
+  sessionUrl,
   WISHLIST_PATH,
   withParams,
 } from '../wardrobe/urls';
 import { NeedPage } from './group-page';
 import { readInbox } from './inbox';
-import {
-  GroupCards,
-  INBOX_SEEN_PATH,
-  InboxPage,
-  NewFromAgent,
-} from './inbox-page';
+import { INBOX_SEEN_PATH, InboxPage, NewFromAgent } from './inbox-page';
 import { PastSessionsPage } from './past-sessions-page';
-import { SessionPage, sessionMoreHref } from './session-page';
+import { SessionPage } from './session-page';
 import {
   DECISION_FLAG,
   type DecisionToast,
@@ -65,12 +61,6 @@ const LandingQuery = Type.Object({
   ...OwnerQuery.properties,
   [DECISION_FLAG]: DecidedFlag,
   [SESSION_FLAG]: SessionFlag,
-});
-
-/** A session's next page of need cards; the first is the page's own. */
-const MoreQuery = Type.Object({
-  ...OwnerQuery.properties,
-  page: Type.Integer({ minimum: 2, maximum: 100 }),
 });
 
 /** The past sessions' `?before=`: a cursor, lenient (lenientRowId), as the requests list's. */
@@ -216,13 +206,15 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     `${SESSIONS_PATH}/:id`,
     { schema: { params: SessionParams, querystring: LandingQuery } },
     async (request, reply) => {
-      const view = await requireSession(db, actorOf(request), {
-        id: request.params.id,
-        ownerId: request.query.ownerId,
-      });
+      const view = await requireSession(
+        db,
+        actorOf(request),
+        { id: request.params.id, ownerId: request.query.ownerId },
+        { unlocks: false, outfits: true, answers: true },
+      );
       const { access, viewOwner } = view;
       logger.debug(
-        `Session ${view.session.id} of wardrobe ${access.ownerId}: ${view.inbox.groups.length} needs with options, ${view.inbox.counted} options counted in ${view.inbox.searchMs.toFixed(0)}ms`,
+        `Session ${view.session.id} of wardrobe ${access.ownerId}: ${view.inbox.needs.length} needs, ${view.inbox.groups.length} to decide, ${view.outfits.length} agent outfits`,
       );
       return renderPage(
         reply,
@@ -232,36 +224,10 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             view,
             viewOwner,
             isOwner: access.isOwner,
-            canEdit: access.canManage,
             toast: toastOf(request.query),
             timeZone: config.timeZone,
             now: new Date(),
           }}
-        />,
-      );
-    },
-  );
-
-  // A session's next page of need cards (the sentinel's `intersect once`):
-  // always a fragment.
-  app.get(
-    `${SESSIONS_PATH}/:id/more`,
-    { schema: { params: SessionParams, querystring: MoreQuery } },
-    async (request, reply) => {
-      const { id } = request.params;
-      const { viewOwner, inbox } = await requireSession(
-        db,
-        actorOf(request),
-        { id, ownerId: request.query.ownerId },
-        true,
-      );
-      return renderFragment(
-        reply,
-        <GroupCards
-          groups={inbox.groups}
-          page={request.query.page}
-          viewOwner={viewOwner}
-          moreHref={sessionMoreHref(id, viewOwner)}
         />,
       );
     },
@@ -304,7 +270,14 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     },
   );
 
-  /** makeDecision() for the owner, then 303 to the page it was made on with its toast. */
+  /**
+   * makeDecision() for the owner, then 303 with its toast: to the page it
+   * was made on when it sent `returnTo`, else, for a decision that `leadOn`s
+   * (This one, Not for me, Not this need; #1393, plan section 4.2), to its
+   * session's next need still waiting (the session's page once none is),
+   * else to `fallback`. The need page sends no `returnTo` for these, so a
+   * review walks the session one need after another.
+   */
   async function decided(
     request: WardrobeRequest,
     reply: FastifyReply,
@@ -313,16 +286,30 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       returnTo,
       fallback,
       toast,
-    }: { returnTo: string | undefined; fallback: string; toast: DecisionToast },
+      leadOn = false,
+    }: {
+      returnTo: string | undefined;
+      fallback: string;
+      toast: DecisionToast;
+      leadOn?: boolean;
+    },
   ): Promise<FastifyReply> {
-    await makeDecision(
+    const { next } = await makeDecision(
       { db, logger },
       actorOf(request),
       request.query.ownerId,
       decision,
+      { leadOn: leadOn && returnTo === undefined },
     );
+    const lead =
+      next &&
+      (next.needId === null
+        ? sessionUrl(next.sessionId, undefined)
+        : needUrl(next.needId, undefined));
     return reply.redirect(
-      withParams(safeReturnTo(returnTo, fallback), { [DECISION_FLAG]: toast }),
+      withParams(safeReturnTo(returnTo, lead ?? fallback), {
+        [DECISION_FLAG]: toast,
+      }),
       303,
     );
   }
@@ -345,6 +332,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         returnTo: request.body?.returnTo,
         fallback: garmentUrl(request.params.id, undefined),
         toast: 'choose',
+        leadOn: true,
       },
     ),
   );
@@ -373,6 +361,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           returnTo: request.body.returnTo,
           fallback: garmentUrl(request.params.id, undefined),
           toast: 'dismiss',
+          leadOn: true,
         },
       ),
   );
@@ -415,6 +404,7 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           returnTo: request.body.returnTo,
           fallback: needUrl(request.params.id, undefined),
           toast: 'dismiss',
+          leadOn: true,
         },
       ),
   );

@@ -752,23 +752,6 @@ export const ROUTES: Route[] = [
     },
   },
   {
-    name: 'GET /wardrobe/wishlist/sessions/:id/more',
-    kind: 'read',
-    ok: 200,
-    secret: needName,
-    vias: BOTH,
-    request: (f, q) => ({
-      method: 'GET',
-      url: `/wardrobe/wishlist/sessions/${f.sessionId}/more?page=2${q && `&${q.slice(1)}`}`,
-    }),
-    expect: {
-      owner: 'ok',
-      manager: ['notFound', 'ok'],
-      viewer: ['notFound', 'ok'],
-      stranger: 'notFound',
-    },
-  },
-  {
     name: 'GET /wardrobe/wishlist/needs/:id',
     kind: 'read',
     ok: 200,

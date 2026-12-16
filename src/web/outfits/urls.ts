@@ -1,4 +1,5 @@
 import { SECTION_HOME } from '../layout/sections';
+import { sessionUrl } from '../wardrobe/urls';
 import { destinationQuery, type OutfitDestination } from './destination';
 import { type OutfitList, withOutfitList } from './outfit-list';
 
@@ -21,16 +22,27 @@ export function savedUrl(destination: OutfitDestination): string {
     : SAVED_PATH;
 }
 
-/** The query naming the styling session whose From the agent cards Outfits shows alone (#1359). */
+/**
+ * `/outfits?session=<id>`: once Outfits filtered to one styling session's
+ * cards (#1359); since #1395 a 302 to that session's outfits (sessionOutfitsUrl),
+ * so cached links, Today's rows and pushes sent before still land.
+ */
 export const SESSION_FILTER = 'session';
 
+/** The id of the session page's outfits section, the anchor sessionOutfitsUrl lands on. */
+export const SESSION_OUTFITS_ID = 'session-outfits';
+
 /**
- * Outfits with its From the agent section filtered to one styling
- * session's (#1359, plan section 8): a session's outfits count, Today's
- * row and the round's push lead here.
+ * A styling session's outfits, on its page (#1395, docs/plans/2026-12-15-
+ * session-review.md section 5): the Outfits tab's session lines, a
+ * session's outfits count, Today's row and the round's push lead here.
+ * Outfits are the owner's alone, so the owner's page (no `?ownerId=`).
  */
-export function sessionOutfitsUrl(sessionId: number): string {
-  return `${SAVED_PATH}?${SESSION_FILTER}=${sessionId}`;
+export function sessionOutfitsUrl(
+  sessionId: number,
+  params: Record<string, string | undefined> = {},
+): string {
+  return `${sessionUrl(sessionId, undefined, '', params)}#${SESSION_OUTFITS_ID}`;
 }
 
 /** The Saved grid's next page (#660): its sentinel's GET, always a fragment. */

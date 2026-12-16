@@ -34,7 +34,9 @@ import {
   brandSizeLookup,
   brandSizesSql,
 } from '../sizes/queries';
+import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
 import { priceJsonPair } from '../wardrobe/private-fields';
+import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
 import {
@@ -64,9 +66,6 @@ import {
  * wanted() and nothing else; every decision is decide()'s (decisions.ts).
  */
 
-/** Need cards per page of a session's page (the Ideas sentinel's paging, doc section 7). */
-export const GROUPS_PAGE_SIZE = 10;
-
 /** Need cards a session's section of the inbox shows; the rest are on its page (plan section 6.1). */
 export const SESSION_TOP_NEEDS = 3;
 
@@ -84,6 +83,8 @@ export interface AgentPick {
   rank: number | null;
   /** The agent's reasoning. */
   note: string | null;
+  /** The size to buy, as the agent gave it (suggest_garment's `size`); null: none given. */
+  size: string | null;
   dismissedAt: string | null;
   dismissedReason: DismissReason | null;
   dismissedNote: string | null;
@@ -202,6 +203,7 @@ const pickJson = (
   'photo', ${photoRefJson},
   'rank', ${garment.suggestionRank},
   'note', ${garment.suggestionNote},
+  'size', ${garment.size},
   'dismissedAt', ${garment.dismissedAt},
   'dismissedReason', ${garment.dismissedReason},
   'dismissedNote', ${garment.dismissedNote},
@@ -520,13 +522,17 @@ function sortGroups(
  * The inbox of `ownerId`'s wardrobe as `viewerId` reads it with `role`, in one
  * statement: the needs, the own items, the switcher, and for the owner
  * the brand notes and "Unlocks N" (counted after the statement, one search
- * per open pick; logged with its time by the route). `groupsOnly`: the
- * next page's cards (GET /wardrobe/wishlist/more), which read the needs and
- * the unlocks alone. The switcher only with `switcher`: the page's, never
- * its next pages', the API's or MCP's. `sessionId`: one session's needs
+ * per open pick; logged with its time by the route; `unlocks: false` skips
+ * them, the session page's list, which sorts by the agent's order and
+ * shows none). The switcher only with `switcher`: the page's, never the
+ * API's or MCP's. `sessionId`: one session's needs
  * (#1359, inboxScope: list_suggestions' scope, a session's read); with
  * `sessionDetail`, the session itself in the same statement
- * (sessionDetailSql: null when it is not the owner's or holds nothing).
+ * (sessionDetailSql: null when it is not the owner's or holds nothing),
+ * and with `sessionOutfits` its agent outfits for the owner (its page's,
+ * #1395: agentOutfitsSql, folded into the same statement), with
+ * `sessionAnswers` the owner's answers to its questions (#1396,
+ * sessionAnswersSql, the same statement).
  * `bySession`: the open needs in a section per session, and how many past
  * sessions there are (the inbox page's; plan section 6.1), still in the
  * one statement.
@@ -537,26 +543,36 @@ export async function readInbox(
     ownerId,
     viewerId,
     role,
-    groupsOnly = false,
+    unlocks: countUnlocks = true,
     switcher,
     sessionId,
     sessionDetail = false,
+    sessionOutfits = false,
+    sessionAnswers = false,
     bySession = false,
   }: {
     ownerId: number;
     viewerId: number;
     role: WardrobeRole;
-    groupsOnly?: boolean;
+    unlocks?: boolean;
     switcher?: boolean;
     sessionId?: number;
     sessionDetail?: boolean;
+    sessionOutfits?: boolean;
+    sessionAnswers?: boolean;
     bySession?: boolean;
   },
 ): Promise<
   Inbox & {
+    /** Every need read, oldest first: the agent's order (a session's review list). */
+    needs: Need[];
     searchMs: number;
     counted: number;
     session: SessionDetail | null | undefined;
+    /** With `sessionOutfits`, for the owner: the session's agent outfits (its page's). */
+    outfits: AgentOutfit[] | undefined;
+    /** With `sessionAnswers`, for the owner: the answers to its questions. */
+    answers: QuestionAnswer[] | undefined;
   }
 > {
   const isOwner = role === 'OWN';
@@ -565,19 +581,29 @@ export async function readInbox(
   const reader = isOwner ? OWNER_READS : viewer;
   const row = await selectScalars(db, {
     needs: needsSql(ownerId, scope.needs, viewer, role),
-    own:
-      groupsOnly || !scope.own ? undefined : ownItemsSql(ownerId, viewer, role),
+    own: scope.own ? ownItemsSql(ownerId, viewer, role) : undefined,
     sharedWardrobes: switcher ? sharedWardrobesSql(viewerId) : undefined,
-    brandSizes: isOwner && !groupsOnly ? brandSizesSql(ownerId) : undefined,
-    unlocks: isOwner
-      ? goesWithManyInputsSql(ownerId, scope.unlocks)
-      : undefined,
+    brandSizes: isOwner ? brandSizesSql(ownerId) : undefined,
+    unlocks:
+      isOwner && countUnlocks
+        ? goesWithManyInputsSql(ownerId, scope.unlocks)
+        : undefined,
     session:
       sessionDetail && sessionId !== undefined
         ? sessionDetailSql(ownerId, sessionId, reader)
         : undefined,
     sessions: bySession ? inboxSessionsSql(ownerId, reader) : undefined,
     pastSessions: bySession ? pastSessionCountSql(ownerId) : undefined,
+    // Outfits are their owner's alone: a grantee reads the session's counts only.
+    outfits:
+      isOwner && sessionOutfits && sessionId !== undefined
+        ? agentOutfitsSql(ownerId, sessionId)
+        : undefined,
+    // A request is its asker's alone (src/web/requests/AGENTS.md).
+    answers:
+      isOwner && sessionAnswers && sessionId !== undefined
+        ? sessionAnswersSql(ownerId, sessionId)
+        : undefined,
   });
   const started = performance.now();
   const inputs = row.unlocks && readManyGoesWithInputs(row.unlocks);
@@ -586,6 +612,7 @@ export async function readInbox(
   const sections = sectionsOf(row.needs, row.own ?? [], unlocks);
   return {
     ...sections,
+    needs: row.needs,
     sessions: (row.sessions ?? []).map((session) =>
       sessionSection(session, sections),
     ),
@@ -595,6 +622,8 @@ export async function readInbox(
     searchMs,
     counted: inputs?.items.length ?? 0,
     session: row.session,
+    outfits: row.outfits,
+    answers: row.answers,
   };
 }
 
@@ -693,20 +722,34 @@ function sectionsOf(
 /** A need's decision screen (C): the need, and for the owner each option judged. */
 export interface NeedDetail {
   need: Need;
-  /** Its open picks, most unlocks first; the chosen one when resolved. */
+  /**
+   * Every need of its session, oldest first (itself among them): the
+   * review list beside it and its place in it (#1393, plan section 4.3).
+   */
+  sessionNeeds: Need[];
+  /** Its open picks in the agent's rank order (its pick first). */
   options: AgentPick[];
   /** Picks set aside (by the owner, or because another was chosen) or withdrawn by the agent. */
   setAside: AgentPick[];
   /** By pick id: the count and the best outfits; undefined for a grantee. */
   judged: Map<number, BestOutfits<ClosetGarment>> | undefined;
   brandSizes: BrandSizeLookup | undefined;
+  /**
+   * Its session's agent outfits (#1395), joined to each option in memory on
+   * `pieces[].id` ("in N of this session's outfits"); undefined for a grantee.
+   */
+  sessionOutfits: AgentOutfit[] | undefined;
 }
+
+/** The need a page names, to scope the read to its session's needs. */
+const namedNeed = alias(optionGroup, 'named_need');
 
 /**
  * The need `groupId` of `ownerId`'s wardrobe (undefined when it is not
- * theirs), in one statement: the need with its picks and what settled it,
- * and for the owner the brand notes and each wanted pick's best outfits
- * with their closet (bestOutfitsOf).
+ * theirs), in one statement: every need of its session with their picks
+ * and what settled them (the review list; the need among them), and for
+ * the owner the brand notes and each of the need's wanted picks' best
+ * outfits with their closet (bestOutfitsOf).
  */
 export async function readNeed(
   db: Db,
@@ -723,13 +766,19 @@ export async function readNeed(
   },
 ): Promise<(NeedDetail & { searchMs: number }) | undefined> {
   const isOwner = role === 'OWN';
+  const sessionOfNeed = sql`(
+    select ${namedNeed.sessionId} from ${optionGroup} as ${sql.identifier('named_need')}
+    where ${and(eq(namedNeed.id, groupId), eq(namedNeed.ownerId, ownerId))}
+  )`;
   const row = await selectScalars(db, {
     needs: needsSql(
       ownerId,
-      eq(optionGroup.id, groupId),
+      sql`${optionGroup.sessionId} = ${sessionOfNeed}`,
       { viewerId, ownsWardrobe: isOwner },
       role,
     ),
+    // "In N of this session's outfits" (#1395): the owner's alone.
+    outfits: isOwner ? agentOutfitsSql(ownerId, sessionOfNeed) : undefined,
     brandSizes: isOwner ? brandSizesSql(ownerId) : undefined,
     judged: isOwner
       ? goesWithManyInputsSql(
@@ -738,26 +787,21 @@ export async function readNeed(
         )
       : undefined,
   });
-  const [need] = row.needs;
+  const need = row.needs.find((one) => one.id === groupId);
   if (!need) return undefined;
   const started = performance.now();
   const judged =
     row.judged && bestOutfitsOf(readManyGoesWithInputs(row.judged));
   const searchMs = performance.now() - started;
-  const value = (pick: AgentPick) => countValue(judged?.get(pick.id));
   return {
     need,
-    options: need.picks
-      .filter(isOpenPick)
-      .sort(
-        (a, b) =>
-          value(b) - value(a) ||
-          (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
-          a.id - b.id,
-      ),
+    sessionNeeds: row.needs,
+    // needPicksSql's order: the agent's rank, its pick first.
+    options: need.picks.filter(isOpenPick),
     setAside: need.picks.filter((pick) => !isOpenPick(pick)),
     judged,
     brandSizes: row.brandSizes && brandSizeLookup(row.brandSizes),
+    sessionOutfits: row.outfits,
     searchMs,
   };
 }

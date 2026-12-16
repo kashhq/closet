@@ -3013,7 +3013,7 @@
       },
       "OutfitReactionInput": {
         "title": "OutfitReactionInput",
-        "description": "`love` (keep it; once every piece is bought it is yours), `decline` (Not for me, with a reason) or `reconsider` (undo that)",
+        "description": "`love` (keep it; once every piece is bought it is yours), `change` (Change this: your note says what; your agent hears it as `revise`), `decline` (Not for me, with a reason) or `reconsider` (undo that)",
         "anyOf": [
           {
             "type": "object",
@@ -3026,6 +3026,27 @@
                 "enum": [
                   "love"
                 ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "event",
+              "note"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "enum": [
+                  "change"
+                ]
+              },
+              "note": {
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "\\S",
+                "type": "string"
               }
             }
           },
@@ -3103,6 +3124,70 @@
           },
           "complete": {
             "type": "boolean"
+          }
+        }
+      },
+      "OutfitLovedAndChosen": {
+        "title": "OutfitLovedAndChosen",
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "complete",
+          "chosen"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "loved",
+              "revise",
+              "declined"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "loved",
+              "revise",
+              "declined"
+            ]
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "chosen": {
+            "description": "The pieces whose option this chose: their needs are in Ready to buy",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "garmentId",
+                "name",
+                "needId"
+              ],
+              "properties": {
+                "garmentId": {
+                  "type": "integer"
+                },
+                "name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "needId": {
+                  "description": "The need it is an option of",
+                  "type": "integer"
+                }
+              }
+            }
           }
         }
       },
@@ -5548,6 +5633,9 @@
           "agentNote": {
             "type": "string"
           },
+          "size": {
+            "type": "string"
+          },
           "setAside": {
             "description": "Set aside (\"Not for me\", or another option chosen): Undo brings it back",
             "type": "boolean"
@@ -5884,6 +5972,9 @@
           "agentNote": {
             "type": "string"
           },
+          "size": {
+            "type": "string"
+          },
           "setAside": {
             "description": "Set aside (\"Not for me\", or another option chosen): Undo brings it back",
             "type": "boolean"
@@ -6181,9 +6272,14 @@
         "title": "StylingSessionRound",
         "type": "object",
         "required": [
+          "id",
           "finishedAt"
         ],
         "properties": {
+          "id": {
+            "description": "What a request answering one of its questions names (NewAgentRequest `answers.roundId`)",
+            "type": "integer"
+          },
           "finishedAt": {
             "format": "date-time",
             "type": "string"
@@ -6193,7 +6289,7 @@
             "type": "string"
           },
           "questions": {
-            "description": "What the agent needs you to tell it before its next round (answered through Ask your agent)",
+            "description": "What the agent needs you to tell it before its next round: answered by a request about the session whose `answers` names the round and the question's position from 1",
             "type": "array",
             "items": {
               "type": "string"
@@ -9289,6 +9385,27 @@
           }
         }
       },
+      "AgentRequestAnswers": {
+        "title": "AgentRequestAnswers",
+        "description": "The styling session question this request answers; only with the session as its subject",
+        "type": "object",
+        "required": [
+          "roundId",
+          "question"
+        ],
+        "properties": {
+          "roundId": {
+            "description": "The round (its session's `latestRound.id`, or an earlier round's)",
+            "type": "integer"
+          },
+          "question": {
+            "minimum": 1,
+            "maximum": 3,
+            "description": "The question's position in the round's `questions`, from 1",
+            "type": "integer"
+          }
+        }
+      },
       "AgentRequest": {
         "title": "AgentRequest",
         "description": "Something you asked your agent: any of your agent tokens finds it over MCP, claims it and answers it. `subject` is absent with none or once you no longer see it (a share ended, the garment deleted); `claimedBy` names the agent working on it only while `claimed`, `answeredBy` the one that answered",
@@ -9324,6 +9441,9 @@
           },
           "subject": {
             "$ref": "#/components/schemas/AgentRequestSubject"
+          },
+          "answers": {
+            "$ref": "#/components/schemas/AgentRequestAnswers"
           },
           "claimedBy": {
             "$ref": "#/components/schemas/Agent"
@@ -9412,6 +9532,26 @@
               "id": {
                 "minimum": 1,
                 "maximum": 2147483647,
+                "type": "integer"
+              }
+            }
+          },
+          "answers": {
+            "description": "Answers one of a styling session's questions: the round (GET /styling-sessions/{id}'s `latestRound.id`) and the question's position from 1. Only with that session as the `subject` (else a 400); a round not that session's, or a position past its questions, is a 404",
+            "type": "object",
+            "required": [
+              "roundId",
+              "question"
+            ],
+            "properties": {
+              "roundId": {
+                "minimum": 1,
+                "maximum": 2147483647,
+                "type": "integer"
+              },
+              "question": {
+                "minimum": 1,
+                "maximum": 3,
                 "type": "integer"
               }
             }
@@ -10627,6 +10767,9 @@
           },
           "subject": {
             "$ref": "#/components/schemas/AgentRequestSubject"
+          },
+          "answers": {
+            "$ref": "#/components/schemas/AgentRequestAnswers"
           },
           "claimedAt": {
             "format": "date-time",
@@ -13651,7 +13794,7 @@
         "tags": [
           "outfits"
         ],
-        "description": "The Outfits tab's Love, Not for me and its Undo. An outfit your agent did not propose is a 404; one that is yours already, or a move its reaction does not take (a double tap), a 409.",
+        "description": "A session page's Love, Change this (a note required), Not for me and its Undo. An outfit your agent did not propose is a 404; one that is yours already, or a move its reaction does not take (a double tap; Change this on one sent back already), a 409.",
         "requestBody": {
           "required": true,
           "content": {
@@ -13661,7 +13804,7 @@
               }
             }
           },
-          "description": "`love` (keep it; once every piece is bought it is yours), `decline` (Not for me, with a reason) or `reconsider` (undo that)"
+          "description": "`love` (keep it; once every piece is bought it is yours), `change` (Change this: your note says what; your agent hears it as `revise`), `decline` (Not for me, with a reason) or `reconsider` (undo that)"
         },
         "parameters": [
           {
@@ -13682,6 +13825,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OutfitReacted"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outfits/{id}/love-and-choose": {
+      "post": {
+        "operationId": "loveOutfitAndChoosePieces",
+        "summary": "Loves an outfit your agent proposed and chooses its pieces to buy",
+        "tags": [
+          "outfits"
+        ],
+        "description": "A session page's Love and choose its pieces, in one write: the outfit loved, and for each piece to buy whose need is still open, that option chosen (the need goes to Ready to buy). Refused as `reactions`' `love` is: an outfit your agent did not propose is a 404; one that is yours already, or not one Love takes, a 409. An outfit holding a piece that is gone (set aside, another option of its need chosen, withdrawn, or its need set aside) needs a replacement, and one holding two options of one need holds alternatives: each a 409 naming the pieces or the needs, nothing written.",
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutfitLovedAndChosen"
                 }
               }
             }
@@ -18711,7 +18908,7 @@
         "tags": [
           "agent requests"
         ],
-        "description": "Waits `open` until one of your agent tokens connects over MCP, claims it and answers it; it is asked whether or not an agent is connected now. A `subject` you cannot see is the 404 of its kind. 201 with its `Location`. With a `clientId`, a retry answers the first request of that id (200, its `Location`) and creates nothing.",
+        "description": "Waits `open` until one of your agent tokens connects over MCP, claims it and answers it; it is asked whether or not an agent is connected now. A `subject` you cannot see is the 404 of its kind. `answers` names the styling session question it answers. 201 with its `Location`. With a `clientId`, a retry answers the first request of that id (200, its `Location`) and creates nothing.",
         "requestBody": {
           "required": true,
           "content": {

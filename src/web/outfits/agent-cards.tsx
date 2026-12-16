@@ -1,11 +1,13 @@
-import type { OutfitCount } from '../../wardrobe/goes-with';
 import { garmentMarks } from '../../wardrobe/marks';
-import { isNoSignal, OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
+import {
+  isNoSignal,
+  needsHeldTwice,
+  OUTFIT_DISMISS_REASONS,
+} from '../../wardrobe/suggestions';
 import { PostForm } from '../form';
 import { imageUrl } from '../files/image-url';
 import { enlargeLabel, PhotoSet, viewerTrigger } from '../files/photo-viewer';
-import { unlocksText } from '../gallery/goes-with';
-import { t } from '../i18n';
+import { joinCopy, t, type Translated } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
 import { AGENT_GRID, AGENT_PIECES } from '../layout/columns';
 import { GarmentMark, markLabel } from '../layout/garment-mark';
@@ -14,75 +16,70 @@ import { stylingUrl } from '../styling/urls';
 import { categoryLabel, priceLabel } from '../wardrobe/garment';
 import { sessionUrl } from '../wardrobe/urls';
 import { NotForMe, reasonText, UndoForm } from '../wishlist/suggestion-parts';
+import { DECLINE_NOTE_MAX } from './schemas';
 import {
-  isSetAside,
   type AgentOutfit,
   type AgentPiece,
-  type SessionFilter,
+  type AgentSessionLine,
+  standingOf,
 } from './proposals';
 import { isPieceToBuy } from './references';
-import { outfitUrl, SAVED_PATH, sessionOutfitsUrl } from './urls';
+import { outfitUrl, SESSION_OUTFITS_ID, sessionOutfitsUrl } from './urls';
 
 /**
- * The Outfits tab's From the agent section (#335, docs/plans/2026-10-05-agent-
- * suggestions.md section 4 B): the agent's outfits waiting on the owner as large
- * cards, every piece big (a tap opens the photo viewer), pieces to buy
- * badged with their price and what they unlock; then those set aside,
+ * The agent's outfits as their owner reviews them (#335; on their styling
+ * session's page since #1395, docs/plans/2026-12-15-session-review.md
+ * section 5): those waiting on the owner as large cards, every piece big (a
+ * tap opens the photo viewer), pieces to buy badged with their price and
+ * named under the note; then those needing a replacement (a piece gone,
+ * the agent's to fix), apart and out of every count; then those set aside,
  * collapsed, each with Undo. One markup: a card per row on a phone, two
- * from `lg` (AGENT_GRID), the four pieces of a row filling the card. Static: the bytes change only
- * when an outfit or a piece does, so bare /outfits stays byte-stable (a
- * card's session badge is a title, never changed after its insert).
- * Filtered to one styling session (`?session=`, #1359) it says which, with
- * the way back to all, and every move returns to the filtered page.
+ * from `lg` (AGENT_GRID). The Outfits tab shows a line per session
+ * (AgentSessionLines) so the owner's own outfits lead it.
  */
-export function AgentSection(props: {
+export function SessionOutfits(props: {
   outfits: readonly AgentOutfit[];
-  unlocks: ReadonlyMap<number, OutfitCount>;
-  session?: SessionFilter;
+  /** The page the moves come back to: the session's own. */
+  returnTo: string;
 }) {
-  const waiting = props.outfits.filter((item) => !isSetAside(item));
-  const setAside = props.outfits.filter(isSetAside);
-  if (props.outfits.length === 0) return null;
-  const returnTo = props.session
-    ? sessionOutfitsUrl(props.session.id)
-    : SAVED_PATH;
+  const { outfits, returnTo } = props;
+  if (outfits.length === 0) return null;
+  const waiting = outfits.filter((item) => standingOf(item) === 'waiting');
+  const toReplace = outfits.filter((item) => standingOf(item) === 'replace');
+  const setAside = outfits.filter((item) => standingOf(item) === 'set-aside');
   return (
     <section
+      id={SESSION_OUTFITS_ID}
       class="flex flex-col gap-3"
-      aria-labelledby="agent-outfits-title"
+      aria-labelledby="session-outfits-title"
       data-agent-outfits=""
     >
-      {props.session && (
-        <p
-          class="flex flex-wrap items-center gap-x-2 text-sm px-1"
-          data-session-filter={String(props.session.id)}
-        >
-          <span class="text-muted">
-            {t('outfits.agent.ONLY_SESSION', { title: props.session.title })}
-          </span>
-          <a href={SAVED_PATH} class="link py-2">
-            {t('outfits.agent.ALL_SESSIONS')}
-          </a>
-        </p>
-      )}
+      <h2 id="session-outfits-title" class="font-semibold">
+        {t('outfits.agent.HEADING')}
+      </h2>
       {waiting.length > 0 && (
-        <>
-          <h2 id="agent-outfits-title" class="font-semibold px-1">
-            {t('outfits.agent.TITLE', { agent: agentOf(waiting) })}{' '}
-            <span class="font-normal text-muted">· {waiting.length}</span>
-          </h2>
+        <ul class={AGENT_GRID}>
+          {waiting.map((item, index) => (
+            <AgentCard item={item} eager={index < 2} returnTo={returnTo} />
+          ))}
+        </ul>
+      )}
+      {toReplace.length > 0 && (
+        <section
+          class="flex flex-col gap-2 pt-2"
+          aria-labelledby="session-replace-title"
+          data-agent-replace=""
+        >
+          <h3 id="session-replace-title" class="font-semibold">
+            {t('outfits.agent.REPLACE_HEADING')}
+          </h3>
+          <p class="text-sm text-muted">{t('outfits.agent.REPLACE_HINT')}</p>
           <ul class={AGENT_GRID}>
-            {waiting.map((item, index) => (
-              <AgentCard
-                item={item}
-                unlocks={props.unlocks}
-                eager={index < 2}
-                returnTo={returnTo}
-                badged={!props.session}
-              />
+            {toReplace.map((item) => (
+              <AgentCard item={item} eager={false} returnTo={returnTo} />
             ))}
           </ul>
-        </>
+        </section>
       )}
       {setAside.length > 0 && (
         <SetAside outfits={setAside} returnTo={returnTo} />
@@ -91,42 +88,111 @@ export function AgentSection(props: {
   );
 }
 
-/** The agent's name as the token says it; "the agent" when none did. */
-function agentOf(outfits: readonly AgentOutfit[]): string {
-  return suggestingAgentName(outfits.find((o) => o.agent)?.agent ?? null);
+/**
+ * The Outfits tab's "From <agent>" (#1395): one line per styling session
+ * with the agent's outfits pending ("Winter office layers: 15 outfits to
+ * look at"), each a link to the session's outfits, where they are decided.
+ * Static: a line changes only when an outfit does, so bare /outfits stays
+ * byte-stable.
+ */
+export function AgentSessionLines(props: {
+  lines: readonly AgentSessionLine[];
+}) {
+  if (props.lines.length === 0) return null;
+  return (
+    <section
+      class="flex flex-col gap-1 px-1"
+      aria-labelledby="agent-sessions-title"
+      data-agent-sessions=""
+    >
+      <h2 id="agent-sessions-title" class="font-semibold">
+        {t('outfits.agent.TITLE', {
+          agent: suggestingAgentName(
+            props.lines.find((line) => line.agent)?.agent ?? null,
+          ),
+        })}
+      </h2>
+      <ul class="flex flex-col">
+        {props.lines.map((line) => (
+          <li>
+            <a
+              href={sessionOutfitsUrl(line.id)}
+              class="link flex min-h-11 items-center text-sm break-words"
+              data-agent-session={String(line.id)}
+            >
+              {t('outfits.agent.SESSION_LINE', {
+                title: line.title,
+                what: lineWhat(line),
+              })}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
+
+/** "15 outfits to look at", "2 need a replacement", or both. */
+function lineWhat(line: AgentSessionLine): Translated {
+  const parts: Translated[] = [];
+  if (line.waiting > 0) {
+    parts.push(
+      line.waiting === 1
+        ? t('agent.review.OUTFITS_ONE')
+        : t('agent.review.OUTFITS', { count: line.waiting }),
+    );
+  }
+  if (line.toReplace > 0) {
+    parts.push(
+      line.toReplace === 1
+        ? t('outfits.agent.LINE_REPLACE_ONE')
+        : t('outfits.agent.LINE_REPLACE', { count: line.toReplace }),
+    );
+  }
+  return joinCopy(parts, ', ');
+}
+
+/** The card's moves after its primary: a row of ghost buttons. */
+const SECONDARY = 'btn btn-ghost btn-sm';
 
 /** What the card leads with, by where the outfit stands (one primary). */
 type Primary =
-  | { kind: 'save' | 'love' }
+  | { kind: 'save' | typeof LOVE_AND_CHOOSE | 'alternatives' }
   | { kind: 'choose'; piece: AgentPiece }
   | { kind: 'replace'; piece: AgentPiece };
 
+const LOVE_AND_CHOOSE = 'love-and-choose';
+
 function primaryOf(item: AgentOutfit): Primary {
-  const setAsidePiece = item.pieces.find((p) => p.setAside);
-  if (setAsidePiece) return { kind: 'replace', piece: setAsidePiece };
+  const gone = item.pieces.find((p) => p.setAside);
+  if (gone && item.reaction !== 'declined') {
+    return { kind: 'replace', piece: gone };
+  }
   const toBuy = item.pieces.find(isPieceToBuy);
-  if (item.reaction === 'loved' && toBuy)
+  if (item.reaction === 'loved' && toBuy) {
     return { kind: 'choose', piece: toBuy };
-  return { kind: toBuy ? 'love' : 'save' };
+  }
+  if (!toBuy) return { kind: 'save' };
+  // Two options of one need: Love and choose refuses it (choosePieces,
+  // #1411), so the card leads to Styling to keep one.
+  return needsHeldTwice(item.pieces.filter(isPieceToBuy)).length > 0
+    ? { kind: 'alternatives' }
+    : { kind: LOVE_AND_CHOOSE };
 }
 
-/**
- * One outfit of the agent's. `returnTo`: where its moves come back to (the
- * tab, filtered as it was). `badged`: "From <session>" under its name,
- * linking to the session's page; not while the section is filtered to it.
- */
+/** One outfit of the agent's; `returnTo`: where its moves come back to. */
 function AgentCard(props: {
   item: AgentOutfit;
-  unlocks: ReadonlyMap<number, OutfitCount>;
   eager: boolean;
   returnTo: string;
-  badged: boolean;
 }) {
   const { item, returnTo } = props;
   const viewerSet = `agent-outfit-${item.id}-photos`;
   const primary = primaryOf(item);
   const name = item.name || t('UNTITLED_OUTFIT');
+  const toBuy = item.pieces.filter(
+    (piece) => isPieceToBuy(piece) && !piece.setAside,
+  );
   return (
     <li
       id={`agent-outfit-${item.id}`}
@@ -147,14 +213,13 @@ function AgentCard(props: {
             </span>
           )}
         </div>
-        {props.badged && <SessionBadge item={item} />}
         {item.note && (
-          <p class="text-sm text-muted line-clamp-2" data-agent-note="">
+          <p class="text-sm text-muted break-words" data-agent-note="">
             {item.note}
           </p>
         )}
         {item.reaction === 'revise' && item.ownerNote && (
-          <p class="text-sm" data-owner-note="">
+          <p class="text-sm break-words" data-owner-note="">
             {t('outfits.agent.YOU_ASKED', { note: item.ownerNote })}
           </p>
         )}
@@ -162,6 +227,18 @@ function AgentCard(props: {
           <p class="text-sm text-warning" data-needs-replacement="">
             {t('outfits.agent.NEEDS_REPLACEMENT', {
               name: pieceName(primary.piece),
+            })}
+          </p>
+        )}
+        {primary.kind === 'alternatives' && (
+          <p class="text-sm text-warning" data-agent-alternatives="">
+            {t('outfits.agent.ALTERNATIVES')}
+          </p>
+        )}
+        {primary.kind !== 'replace' && toBuy.length > 0 && (
+          <p class="text-sm break-words" data-to-buy="">
+            {t('outfits.agent.TO_BUY_LINE', {
+              pieces: toBuy.map(toBuyText).join(', '),
             })}
           </p>
         )}
@@ -174,39 +251,69 @@ function AgentCard(props: {
       />
       <ul class={AGENT_PIECES}>
         {item.pieces.map((piece) => (
-          <PieceTile
-            piece={piece}
-            unlocks={props.unlocks.get(piece.id)}
-            viewerSet={viewerSet}
-            eager={props.eager}
-          />
+          <PieceTile piece={piece} viewerSet={viewerSet} eager={props.eager} />
         ))}
       </ul>
-      <div class="mt-auto flex flex-wrap items-center gap-2 border-t border-base-300 pt-3">
+      <div class="mt-auto flex flex-col gap-2 border-t border-base-300 pt-3">
         <PrimaryAction item={item} primary={primary} returnTo={returnTo} />
-        {primary.kind !== 'replace' && (
-          <a
-            href={stylingUrl({
-              outfitId: item.id,
-              picks: true,
-              returnTo,
-            })}
-            class="link link-hover text-sm"
-          >
-            {t('outfits.EDIT')}
-          </a>
-        )}
-        <div class="ml-auto">
-          <NotForMe
-            action={`${outfitUrl(item.id)}/dismiss`}
-            returnTo={returnTo}
-            reasons={OUTFIT_DISMISS_REASONS}
-            label={`× ${t('agent.NOT_FOR_ME')}`}
-          />
-        </div>
+        <SecondaryActions item={item} primary={primary} returnTo={returnTo} />
       </div>
     </li>
   );
+}
+
+/**
+ * After the primary: Just love it (beside Love and choose), Change this
+ * (where the machine's `change` edge takes it: proposed or loved), Edit in
+ * Styling, and Not for me. One needing a replacement offers only Not for
+ * me here, one holding alternatives no Edit: either's primary is the edit.
+ */
+function SecondaryActions(props: {
+  item: AgentOutfit;
+  primary: Primary;
+  returnTo: string;
+}) {
+  const { item, primary, returnTo } = props;
+  const open = primary.kind !== 'replace';
+  // Its primary is the edit already.
+  const edit = open && primary.kind !== 'alternatives';
+  return (
+    <div class="flex flex-wrap items-start gap-1">
+      {primary.kind === LOVE_AND_CHOOSE && (
+        <PostForm action={`${outfitUrl(item.id)}/love`}>
+          <input type="hidden" name="returnTo" value={returnTo} />
+          <button type="submit" class={SECONDARY} data-agent-love-only="">
+            {t('outfits.agent.LOVE_ONLY')}
+          </button>
+        </PostForm>
+      )}
+      {open && (item.reaction === 'proposed' || item.reaction === 'loved') && (
+        <ChangeThis item={item} returnTo={returnTo} />
+      )}
+      {edit && (
+        <a
+          href={stylingUrl({ outfitId: item.id, picks: true, returnTo })}
+          class={SECONDARY}
+        >
+          {t('outfits.EDIT')}
+        </a>
+      )}
+      <NotForMe
+        action={`${outfitUrl(item.id)}/dismiss`}
+        returnTo={returnTo}
+        reasons={OUTFIT_DISMISS_REASONS}
+        label={`× ${t('agent.NOT_FOR_ME')}`}
+      />
+    </div>
+  );
+}
+
+/** "Wool blazer ($280)": a piece to buy as the card's To buy line names it. */
+function toBuyText(piece: AgentPiece): string {
+  const name = pieceName(piece);
+  return piece.price
+    ? t('outfits.agent.TO_BUY_PRICED', { name, price: priceLabel(piece.price) })
+    : name;
 }
 
 function PrimaryAction(props: {
@@ -217,19 +324,21 @@ function PrimaryAction(props: {
   const { item, primary, returnTo } = props;
   switch (primary.kind) {
     case 'save':
-    case 'love':
+    case LOVE_AND_CHOOSE:
       return (
-        <PostForm action={`${outfitUrl(item.id)}/love`}>
+        <PostForm
+          action={`${outfitUrl(item.id)}/${primary.kind === 'save' ? 'love' : LOVE_AND_CHOOSE}`}
+        >
           <input type="hidden" name="returnTo" value={returnTo} />
           <button
             type="submit"
-            class="btn btn-primary"
+            class="btn btn-primary btn-block"
             data-agent-primary={primary.kind}
           >
             {t(
               primary.kind === 'save'
                 ? 'outfits.agent.SAVE'
-                : 'outfits.agent.LOVE',
+                : 'outfits.agent.LOVE_AND_CHOOSE',
             )}
           </button>
         </PostForm>
@@ -238,27 +347,58 @@ function PrimaryAction(props: {
       return (
         <a
           href={`/wardrobe/${primary.piece.id}`}
-          class="btn btn-primary"
+          class="btn btn-primary btn-block"
           data-agent-primary="choose"
         >
           {t('outfits.agent.CHOOSE_PIECES')}
         </a>
       );
     case 'replace':
+    case 'alternatives':
       return (
         <a
-          href={stylingUrl({
-            outfitId: item.id,
-            picks: true,
-            returnTo,
-          })}
-          class="btn btn-primary"
-          data-agent-primary="replace"
+          href={stylingUrl({ outfitId: item.id, picks: true, returnTo })}
+          class="btn btn-primary btn-block"
+          data-agent-primary={primary.kind}
         >
           {t('outfits.EDIT')}
         </a>
       );
   }
+}
+
+/**
+ * "Change this" (#1395), opened in place like Not for me: the note (what to
+ * change; required, the machine's `change` edge writes it), then Send. The
+ * agent hears it through get_suggestion_feedback as `revise` with the note.
+ */
+function ChangeThis(props: { item: AgentOutfit; returnTo: string }) {
+  const fieldId = `change-note-${props.item.id}`;
+  return (
+    <details class="group/change" data-change-this="">
+      <summary class={SECONDARY}>{t('outfits.agent.CHANGE')}</summary>
+      <PostForm
+        action={`${outfitUrl(props.item.id)}/change`}
+        class="flex flex-col gap-2 pt-2"
+      >
+        <input type="hidden" name="returnTo" value={props.returnTo} />
+        <label for={fieldId} class="text-xs text-muted">
+          {t('outfits.agent.CHANGE_LABEL')}
+        </label>
+        <textarea
+          id={fieldId}
+          name="note"
+          rows={2}
+          required
+          maxlength={DECLINE_NOTE_MAX}
+          class="textarea textarea-sm w-full"
+        ></textarea>
+        <button type="submit" class="btn btn-outline btn-sm self-start">
+          {t('outfits.agent.CHANGE_SEND')}
+        </button>
+      </PostForm>
+    </details>
+  );
 }
 
 const pieceName = (piece: AgentPiece) =>
@@ -284,20 +424,16 @@ function pieceMark(piece: AgentPiece) {
  * card is the pieces. A marked piece wears its mark over its foot, the
  * link to its page: a piece to buy its price (or "To buy"; its page has
  * This one, Bought it and its need's options), a set-aside pick "Set
- * aside", an archived piece "Archived". A piece to buy also shows, when it
- * is a number worth reading, what it
- * unlocks with the closet, never at the cap ("50+", which a large closet
- * gives most pieces and so tells nothing, the inbox's rule).
+ * aside", an archived piece "Archived". "Unlocks N" is the need page's,
+ * not read here (the session page reads no unlocks).
  */
 function PieceTile(props: {
   piece: AgentPiece;
-  unlocks: OutfitCount | undefined;
   viewerSet: string;
   eager: boolean;
 }) {
   const { piece } = props;
   const name = pieceName(piece);
-  const toBuy = isPieceToBuy(piece);
   const mark = pieceMark(piece);
   return (
     <li class="flex flex-col gap-1 min-w-0" data-piece={String(piece.id)}>
@@ -346,23 +482,14 @@ function PieceTile(props: {
           </a>
         )}
       </div>
-      {toBuy && props.unlocks && !props.unlocks.capped && (
-        <a
-          href={`/wardrobe/${piece.id}`}
-          class="text-xs link link-hover inline-flex items-start leading-tight"
-          data-unlocks-link=""
-        >
-          {unlocksText(props.unlocks)}
-        </a>
-      )}
     </li>
   );
 }
 
 /**
  * "From Autumn office layers": the styling session the outfit came in
- * (#1359, plan section 8), linking to the session's page. Outfits are the
- * owner's alone, so the page is theirs (no `?ownerId=`).
+ * (#1359, plan section 8), linking to the session's page: the outfit page's.
+ * Outfits are the owner's alone, so the page is theirs (no `?ownerId=`).
  */
 export function SessionBadge({
   item,
@@ -390,8 +517,8 @@ function SetAside({
   returnTo: string;
 }) {
   return (
-    <details class="px-1" data-agent-set-aside="">
-      <summary class="link link-hover text-sm text-muted flex items-center">
+    <details data-agent-set-aside="">
+      <summary class="link link-hover text-sm text-muted flex min-h-11 items-center">
         {t('outfits.agent.SET_ASIDE_COUNT', { count: outfits.length })}
       </summary>
       <ul class="flex flex-col gap-1 pt-1">

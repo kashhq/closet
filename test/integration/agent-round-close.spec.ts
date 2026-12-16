@@ -238,7 +238,7 @@ describe('a round its agent left open', () => {
         payload: {
           title: 'Stylist finished a round',
           body: 'Spec session: 1 outfit, 2 pieces',
-          url: `/outfits?session=${session}`,
+          url: `/wardrobe/wishlist/sessions/${session}#session-outfits`,
           tag: `agent-round-${session}`,
         },
       },

@@ -16,7 +16,7 @@ import {
   type SessionState,
 } from '../../wardrobe/styling-sessions';
 import { ownerTransaction } from '../auth/queries';
-import { agentOutfitWaiting } from '../outfits/references';
+import { agentOutfitPending, agentOutfitWaiting } from '../outfits/references';
 import { onWishlist, wanted } from '../wardrobe/status';
 import {
   type AgentLabel,
@@ -52,8 +52,9 @@ function sessionHolds(sessionId: SQL): SQL<boolean> {
 /**
  * Whether anything of the session waits on the owner (plan section 2.4):
  * an open need (with options wanted, or still looking), or one of its
- * outfits the From the agent cards hold (agentOutfitWaiting). A need chosen
- * and not bought waits in Ready to buy, not on a decision. What
+ * outfits waiting on the owner (agentOutfitWaiting; one needing a
+ * replacement waits on the agent, so it never blocks Done, #1395). A need
+ * chosen and not bought waits in Ready to buy, not on a decision. What
  * sessionTransition takes Set aside and Done by. `sessionId` renders
  * qualified (a parameter, or a column of the caller's).
  */
@@ -385,8 +386,9 @@ export interface SessionSummary {
   createdAt: string;
   decidedAt: string | null;
   requestId: number | null;
-  /** Its latest round, null before its first. */
+  /** Its latest round, null before its first; its id is what an answer to a question names (#1396). */
   latestRound: {
+    id: number;
     finishedAt: string;
     summary: string | null;
     questions: string[] | null;
@@ -402,13 +404,17 @@ export interface SessionCounts {
   stillLooking: number;
   /** Needs the owner chose an option for and has not bought yet. */
   readyToBuy: number;
-  /** Its outfits waiting on the owner (agentOutfitWaiting). */
+  /**
+   * Its outfits waiting on the owner (agentOutfitWaiting): never one
+   * needing a replacement, the agent's to fix.
+   */
   outfitsWaiting: number;
   /**
    * What the owner settled: needs chosen, bought or set aside (ready to buy
    * among them), and outfits saved, loved or declined. Never what the agent
    * withdrew or the session's Set aside took (ownersWord): that is the
-   * session's state, not a decision of each.
+   * session's state, not a decision of each; nor an outfit still pending
+   * (agentOutfitPending: waiting, or needing a replacement).
    */
   decided: number;
 }
@@ -457,6 +463,7 @@ function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
     'requestId', ${stylingSession.requestId},
     'latestRound', (
       select json_build_object(
+        'id', ${agentRound.id},
         'finishedAt', ${agentRound.finishedAt},
         'summary', ${agentRound.summary},
         'questions', ${agentRound.questions}
@@ -480,7 +487,7 @@ function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
       'decided', ${needs(sql`${optionGroup.status} <> 'open' and ${ownersWord(optionGroup.dismissedReason)}`)}
         + (
           select count(*)::int from ${outfit}
-          where ${outfit.sessionId} = ${sessionId} and not ${agentOutfitWaiting()}
+          where ${outfit.sessionId} = ${sessionId} and not ${agentOutfitPending()}
             and ${ownersWord(outfit.dismissedReason)}
         )
     )
@@ -717,6 +724,7 @@ export function pastSessionCountSql(ownerId: number): SQL<number> {
 
 /** A round of a session, as its history lists it. */
 export interface SessionRound {
+  id: number;
   finishedAt: string;
   summary: string | null;
   questions: string[] | null;
@@ -739,6 +747,7 @@ export function sessionDetailSql(
   return sql<SessionDetail | null>`(
     select (${sessionJsonSql(reader)})::jsonb || jsonb_build_object('rounds', (
       select coalesce(json_agg(json_build_object(
+        'id', ${agentRound.id},
         'finishedAt', ${agentRound.finishedAt},
         'summary', ${agentRound.summary},
         'questions', ${agentRound.questions}

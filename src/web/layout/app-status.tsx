@@ -1,7 +1,12 @@
 import { t } from '../i18n';
 import type { ViewContext } from '../view-context';
 import { ClockIcon } from './parts';
-import { APP_STATUS_ID, role, statusTextAttributes } from '../page-contract';
+import {
+  APP_STATUS_ID,
+  role,
+  STATUS_STACK_ID,
+  statusTextAttributes,
+} from '../page-contract';
 import { Icon } from './icon';
 
 /**
@@ -43,14 +48,20 @@ export function AppStatus({ ctx }: { ctx: ViewContext }) {
       data-time-zone={signedIn ? ctx.timeZone : undefined}
       {...(signedIn ? outboxText() : {})}
     >
-      {/* The banners stack under the app bar; the stack itself takes no
-          taps, so an empty one never covers the page. */}
-      <div class="fixed top-bar left-rail right-0 z-[999] px-4 pt-2 flex flex-col gap-2 pointer-events-none">
+      {/* The banners stack under the app bar, and the page moves down by
+          the stack's height (connectivity.ts measures it into
+          --app-status-h, main.css's `.app-status-stack`), so a banner never
+          covers the page's first rows. Empty, it is 0 px tall and takes no
+          taps. */}
+      <div
+        id={STATUS_STACK_ID}
+        class="app-status-stack fixed left-rail right-0 z-[999] px-4 flex flex-col gap-2"
+      >
         <div
           id="connectivity-banner"
           role="status"
           aria-live="polite"
-          class="hidden pointer-events-auto"
+          class="hidden"
         >
           <div class="alert alert-warning alert-soft py-2 text-sm shadow-sm">
             <OfflineIcon class="size-5 shrink-0" />
@@ -145,12 +156,7 @@ function outboxText(): Record<`data-text-outbox-${string}`, string> {
 function OutboxStatus() {
   return (
     <>
-      <div
-        id="outbox-banner"
-        role="status"
-        aria-live="polite"
-        class="hidden pointer-events-auto"
-      >
+      <div id="outbox-banner" role="status" aria-live="polite" class="hidden">
         <div class="alert alert-info alert-soft py-2 text-sm shadow-sm">
           <ClockIcon class="size-5 shrink-0" />
           <span {...role('text')}></span>
@@ -162,7 +168,7 @@ function OutboxStatus() {
         id="outbox-notice"
         role="status"
         aria-label={t('outbox.NOTICE')}
-        class="hidden pointer-events-auto"
+        class="hidden"
       >
         <div class="alert alert-error alert-soft py-2 text-sm shadow-sm items-start">
           <ul {...role('list')} class="flex flex-col gap-1 flex-1 min-w-0"></ul>

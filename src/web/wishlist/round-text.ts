@@ -7,8 +7,8 @@ import type { RoundCounts } from './rounds';
 /**
  * How an agent's round is said and where it leads (#337; per styling
  * session since #1359's PR C), the same on Today's card and in its
- * notification: "Autumn office layers: 3 outfits, 7 pieces", and Outfits
- * filtered to the session when it brought outfits, else the session's page.
+ * notification: "Autumn office layers: 3 outfits, 7 pieces", leading to
+ * the session's page (at its outfits when it brought some, #1395).
  */
 
 /** "3 outfits, 7 pieces", "1 outfit", "7 pieces": only what there is. */
@@ -60,7 +60,7 @@ export function roundPushBody(title: string, counts: RoundCounts): Translated {
   return t('agent.round.PUSH_BODY', { title, what: roundWhat(counts) });
 }
 
-/** Where Review goes: the session's outfits first (doc section 1), else its page. */
+/** Where Review goes: the session's page, at its outfits when the round brought some (#1395). */
 export function roundReviewPath(
   sessionId: number,
   { outfits }: RoundCounts,

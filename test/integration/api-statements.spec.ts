@@ -15,6 +15,7 @@ import {
   userIdOf,
 } from './harness';
 import { jpeg, type LinkSites, startLinkSites } from './link-sites';
+import { mintToken } from './mcp';
 import { apiStatementsOf, statementsOf, twinCounter } from './twin-statements';
 import {
   brandRow,
@@ -358,6 +359,18 @@ describe('API statements per route', () => {
           json: { event: 'love' },
         },
         {
+          page: 'POST /outfits/:id/change',
+          given: 'proposal',
+          form: { note: 'Warmer shoes' },
+          json: { event: 'change', note: 'Warmer shoes' },
+        },
+        // #1395: a proposal of closet garments has no piece to choose, so no
+        // decideMany: the twin pays the page's count, whatever it chooses.
+        {
+          page: 'POST /outfits/:id/love-and-choose',
+          given: 'proposal',
+        },
+        {
           page: 'POST /wardrobe/:id/wear',
           op: 'wearGarment',
           ids: loose,
@@ -645,7 +658,12 @@ describe('API statements per route', () => {
     let photo: Buffer;
 
     beforeAll(async () => {
-      token = await twinToken();
+      // A device of its own, minted, not signed in (SIGN_IN_LIMIT is spent
+      // too): API_LIMIT is per token, and the sections above spend the shared
+      // twin device's minute (#1395's two reactions tipped it).
+      const minted = await mintToken(t, t.owner.id, 'Selfie twin', 'device');
+      if (!minted.created) throw new Error('No device token');
+      token = minted.token;
       photo = await jpegPhoto(320, 240);
     });
 

@@ -94,7 +94,8 @@ export function queuedTarget(
 
 /**
  * An ask's region (src/web/requests/ask-sheet.tsx), by its subject:
- * `request` on Today, `request:garment:41` on a garment's page. Every ask
+ * `request` on Today, `request:garment:41` on a garment's page,
+ * `request:session:5:answer:12:2` under a session's question. Every ask
  * is its own record, the region's key completed with the client id the
  * outbox mints into the sheet's form at the tap (requestRecordKey), so two
  * asks never collapse into one and a replay is idempotent on
@@ -104,9 +105,15 @@ export function queuedTarget(
  */
 export function requestTarget(
   subject: { kind: string; id: number } | null,
+  answers?: { roundId: number; question: number },
 ): QueuedTarget {
+  const about = subject ? `request:${subject.kind}:${subject.id}` : 'request';
   return {
-    key: subject ? `request:${subject.kind}:${subject.id}` : 'request',
+    // An answer to a session's question (#1396) is a region of its own, so
+    // its "Waiting to sync" shows under that question alone.
+    key: answers
+      ? `${about}:answer:${answers.roundId}:${answers.question}`
+      : about,
     path: QUEUEABLE_ROUTES.request,
   };
 }

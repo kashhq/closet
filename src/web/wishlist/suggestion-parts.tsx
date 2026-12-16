@@ -36,6 +36,8 @@ export const SESSION_FLAG = 'session';
 const DECISION_TOASTS = [
   'choose',
   'love',
+  'love-chose',
+  'change',
   'save',
   'dismiss',
   'undo',
@@ -96,15 +98,20 @@ export function setAsideText(row: {
     : reasonText(row.dismissedReason);
 }
 
-/** The page a decision comes back to, checked again by the route (safeReturnTo). */
-function ReturnTo({ path }: { path: string }) {
+/**
+ * The page a decision comes back to, checked again by the route
+ * (safeReturnTo). None: the route leads on to the session's next need
+ * still waiting (the need page's This one and Not for me, #1393).
+ */
+function ReturnTo({ path }: { path: string | undefined }) {
+  if (path === undefined) return null;
   return <input type="hidden" name="returnTo" value={path} />;
 }
 
 /** "This one": the card's one primary action. */
-export function ChooseForm(props: { action: string; returnTo: string }) {
+export function ChooseForm(props: { action: string; returnTo?: string }) {
   return (
-    <PostForm action={props.action}>
+    <PostForm action={props.action} offlineNote={t('agent.DECIDE_OFFLINE')}>
       <ReturnTo path={props.returnTo} />
       <button type="submit" class="btn btn-primary btn-block">
         {t('agent.THIS_ONE')}
@@ -121,7 +128,7 @@ export function ChooseForm(props: { action: string; returnTo: string }) {
  */
 export function NotForMe(props: {
   action: string;
-  returnTo: string;
+  returnTo?: string;
   label?: string;
   /** The reasons offered: the owner's for a pick or a need; OUTFIT_DISMISS_REASONS for an outfit. */
   reasons?: readonly OwnerDismissReason[];
@@ -131,7 +138,11 @@ export function NotForMe(props: {
       <summary class="btn btn-ghost btn-sm">
         {props.label ?? t('agent.NOT_FOR_ME')}
       </summary>
-      <PostForm action={props.action} class="flex flex-col gap-2 pt-2">
+      <PostForm
+        action={props.action}
+        class="flex flex-col gap-2 pt-2"
+        offlineNote={t('agent.DECIDE_OFFLINE')}
+      >
         <ReturnTo path={props.returnTo} />
         <label class="flex flex-col gap-1 text-xs text-muted">
           {t('agent.NOTE_LABEL')}

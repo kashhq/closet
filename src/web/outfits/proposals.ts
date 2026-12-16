@@ -9,18 +9,16 @@ import {
 import type { GarmentStatus } from '../../wardrobe/status';
 import { photoRefJson } from '../files/queries';
 import type { SignablePhotoRef } from '../files/image-url';
-import type { OutfitCount } from '../../wardrobe/goes-with';
 import type { LookReaction } from '../../wardrobe/look-reaction';
 import type { OutfitSetAsideReason } from '../../wardrobe/suggestions';
-import { unlocksOf } from '../gallery/ideas';
-import {
-  goesWithManyInputsSql,
-  type ManyGoesWithInputsJson,
-  readManyGoesWithInputs,
-} from '../gallery/queries';
 import { privateColumns } from '../wardrobe/private-fields';
-import { onWishlist } from '../wardrobe/status';
-import { agentOutfit } from './references';
+import { offeredToStyle, onWishlist } from '../wardrobe/status';
+import {
+  agentOutfit,
+  agentOutfitNeedsReplacement,
+  agentOutfitPending,
+  agentOutfitWaiting,
+} from './references';
 import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
 
 /**
@@ -32,9 +30,12 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
  * - **the owner's** (`ownersOutfit`): never proposed, or a proposal loved
  *   while complete ("Save" is Love on a complete outfit). The Saved grid,
  *   the pickers, the garment page's strip.
- * - **from the agent** (`awaitingOwner`): proposed or sent back, or loved but
- *   still holding a piece to buy. The Outfits tab's first section.
- * - **set aside**: declined, with a reason. Collapsed under it, to undo.
+ * - **from the agent**, on its styling session's page (#1395): waiting on
+ *   the owner (`agentOutfitWaiting`: proposed or sent back, or loved but
+ *   still holding a piece to buy), or needing a replacement (a piece gone:
+ *   `agentOutfitNeedsReplacement`, the agent's to fix). The Outfits tab
+ *   shows a line per session (agentSessionLinesSql).
+ * - **set aside**: declined, with a reason. Collapsed on the session page, to undo.
  * Bought it moves a loved outfit from the agent's to the owner's by itself.
  */
 
@@ -45,8 +46,13 @@ export interface AgentPiece {
   category: string;
   status: GarmentStatus;
   price: string | null;
-  /** A pick the owner set aside: the outfit "needs a replacement". */
+  /**
+   * A piece to buy gone (holdsPieceGone, references.ts: set aside, withdrawn,
+   * or under a need set aside): the outfit "needs a replacement".
+   */
   setAside: boolean;
+  /** The need it is an option of, if any: two of one need are alternatives (needsHeldTwice). */
+  needId: number | null;
   photo: SignablePhotoRef | null;
 }
 
@@ -76,7 +82,8 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
       'category', ${garment.category},
       'status', ${garment.status},
       'price', ${privateColumns('OWN').price},
-      'setAside', ${garment.dismissedAt} is not null,
+      'setAside', ${onWishlist()} and not ${offeredToStyle()},
+      'needId', ${garment.suggestionGroupId},
       'photo', ${photoRefJson}
     ) order by ${outfitSlot.position}), '[]')
     from ${outfitSlot}
@@ -87,14 +94,16 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
 }
 
 /**
- * The owner's agent outfits not theirs yet (awaiting them, or set aside),
- * newest proposal first, as one scalar subquery for savedContext's
- * statement; with `sessionId`, only that session's (list_suggestions'
- * scope). Raw SQL, so `outfit` renders qualified (references.ts).
+ * The owner's agent outfits not theirs yet (awaiting them, needing a
+ * replacement, or set aside), newest proposal first, as one scalar
+ * subquery; with `sessionId` (an id, or a subquery naming one), only that
+ * session's: its page and a need's (readInbox, readNeed) and
+ * list_suggestions' scope. Raw SQL, so `outfit` renders qualified
+ * (references.ts).
  */
 export function agentOutfitsSql(
   ownerId: number,
-  sessionId?: number,
+  sessionId?: number | SQL,
 ): SQL<AgentOutfit[]> {
   return sql<AgentOutfit[]>`(
     select coalesce(json_agg(json_build_object(
@@ -121,56 +130,66 @@ export function agentOutfitsSql(
   )`;
 }
 
+/** Where one of the agent's outfits stands on its session's page. */
+export type AgentOutfitStanding = 'waiting' | 'replace' | 'set-aside';
+
 /**
- * The pieces to buy of the owner's agent outfits, with the closet and the
- * avoided pairs once, to count what each unlocks (unlocksOf: the inbox's
- * "Unlocks N", #333). For savedContext's statement.
+ * agentOutfitWaiting's and agentOutfitNeedsReplacement's rule over an
+ * outfit as agentOutfitsSql read it (its pieces' `setAside` is
+ * holdsPieceGone's): set aside (declined), needing a replacement (a piece
+ * gone: the agent's to fix), else waiting on the owner. Pure.
  */
-export function agentUnlocksInputsSql(
-  ownerId: number,
-): SQL<ManyGoesWithInputsJson> {
-  return goesWithManyInputsSql(
-    ownerId,
-    sql`${garment.id} in (select ${outfitSlot.garmentId} from ${outfitSlot} inner join ${outfit} on ${eq(outfit.id, outfitSlot.outfitId)} where ${and(eq(outfit.ownerId, ownerId), agentOutfit(), onWishlist())})`,
-  );
+export function standingOf(
+  item: Pick<AgentOutfit, 'reaction' | 'pieces'>,
+): AgentOutfitStanding {
+  if (item.reaction === 'declined') return 'set-aside';
+  return item.pieces.some((piece) => piece.setAside) ? 'replace' : 'waiting';
 }
 
-/** agentUnlocksInputsSql's answer: each piece to buy's count. */
-export function readAgentUnlocks(
-  json: ManyGoesWithInputsJson,
-): Map<number, OutfitCount> {
-  return unlocksOf(readManyGoesWithInputs(json));
-}
-
-/** The session `?session=` filters Outfits' From the agent section to (#1359). */
-export interface SessionFilter {
+/**
+ * A styling session's line on the Outfits tab (#1395): its outfits waiting
+ * on the owner, and those needing a replacement.
+ */
+export interface AgentSessionLine {
   id: number;
   title: string;
+  /** The agent that started the session: the tab's heading names it. */
+  agent: AgentLabel | null;
+  waiting: number;
+  toReplace: number;
 }
 
 /**
- * The From the agent section filtered to session `sessionId` (`?session=`,
- * plan section 8): its outfits alone, and the session, when it has any
- * here; otherwise every outfit and no filter. URL state, so lenient: an
- * unknown id, another owner's, or a session with none of its outfits left
- * shows them all, never a 400.
+ * The owner's open sessions with an agent outfit pending (agentOutfitPending),
+ * newest proposal first, each with its counts, as a scalar subquery for
+ * savedContext's statement: the Outfits tab's "From your agent" lines, so
+ * the owner's own outfits lead their tab (docs/plans/2026-12-15-session-
+ * review.md section 5). Open only: a past session (Done leaves its outfits
+ * needing a replacement proposed, and no agent tool writes into it) keeps
+ * them on its own page, never as a line the owner cannot clear. A title is
+ * never changed after its insert, so bare /outfits stays byte-stable
+ * between writes.
  */
-export function filterBySession(
-  outfits: readonly AgentOutfit[],
-  sessionId: number | undefined,
-): { outfits: AgentOutfit[]; session: SessionFilter | undefined } {
-  const of = outfits.filter((item) => item.sessionId === sessionId);
-  const [first] = of;
-  if (first?.sessionId == null || first.sessionTitle === null) {
-    return { outfits: [...outfits], session: undefined };
-  }
-  return {
-    outfits: of,
-    session: { id: first.sessionId, title: first.sessionTitle },
-  };
-}
-
-/** Which of the agent's outfits a section shows: awaiting the owner, or set aside. */
-export function isSetAside(item: Pick<AgentOutfit, 'reaction'>): boolean {
-  return item.reaction === 'declined';
+export function agentSessionLinesSql(ownerId: number): SQL<AgentSessionLine[]> {
+  return sql<AgentSessionLine[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${stylingSession.id},
+      'title', ${stylingSession.title},
+      'agent', ${agentLabelSql(stylingSession.tokenId, OWNER_READS)},
+      'waiting', pending.waiting,
+      'toReplace', pending.to_replace
+    ) order by pending.newest desc, ${stylingSession.id} desc), '[]')
+    from (
+      select ${outfit.sessionId} as session_id,
+        count(*) filter (where ${agentOutfitWaiting()})::int as waiting,
+        count(*) filter (where ${agentOutfitNeedsReplacement()})::int as to_replace,
+        max(${outfit.proposedAt}) as newest
+      from ${outfit}
+      where ${and(eq(outfit.ownerId, ownerId), agentOutfitPending())}
+        and ${outfit.sessionId} is not null
+      group by ${outfit.sessionId}
+    ) as pending
+    inner join ${stylingSession} on ${stylingSession.id} = pending.session_id
+      and ${stylingSession.state} = 'open'
+  )`;
 }

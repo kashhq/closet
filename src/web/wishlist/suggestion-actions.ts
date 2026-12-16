@@ -17,6 +17,7 @@ import {
 import {
   type CreateGroupOutcome,
   createOptionGroup,
+  type Decided,
   decide,
   markSuggestedProduct,
   type NeedChanges,
@@ -131,18 +132,22 @@ function undoClashText(reason: UndoClash): Translated {
  * 403, an unseen wardrobe or another's pick or need the 404 of what the
  * decision names), else a 409: an Undo that would repeat what the agent
  * has since (undoClashText), or a page gone stale or a double tap.
- * Answers what it set aside and restored.
+ * Answers what it set aside and restored, and with `leadOn` (a page's
+ * This one or Not for me, #1393) the session's next need waiting on the
+ * owner, read in decide's own read.
  */
 export async function makeDecision(
   { db, logger }: ActionDeps,
   actor: Actor,
   ownerId: number | '' | undefined,
   decision: OwnerDecision,
+  options: { leadOn?: boolean } = {},
 ): Promise<
   AuthorizedWardrobe & {
     groupId: number | null;
     dismissed: number[];
     restored: number[];
+    next: Decided['next'];
   }
 > {
   const subject = subjectOf(decision);
@@ -153,7 +158,7 @@ export async function makeDecision(
     'own',
     subject.resource,
   );
-  const outcome = await decide(db, wardrobe.access.ownerId, decision);
+  const outcome = await decide(db, wardrobe.access.ownerId, decision, options);
   if (!outcome.ok) {
     const logDetail = `${decision.kind} on ${subject.label}: ${outcome.reason}`;
     if (outcome.reason === 'not-found') {
@@ -181,6 +186,7 @@ export async function makeDecision(
     groupId: outcome.groupId,
     dismissed: outcome.dismissed,
     restored: outcome.restored,
+    next: outcome.next,
   };
 }
 

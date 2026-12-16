@@ -49,7 +49,27 @@ test.describe('service worker update', () => {
     const setNetwork = await networkSwitch(context);
     const refetches = await recordRefetches(context);
 
+    // The app's first visit on this origin: its first worker installs and
+    // claims the page, which is no update (#1398 review): no toast, and the
+    // page is loaded once, never reloaded by the claim.
+    let loads = 0;
+    const countLoad = () => {
+      loads += 1;
+    };
+    page.on('load', countLoad);
     await openControlled(page, () => page.goto(`${next.origin}/wardrobe`));
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () =>
+            (await navigator.serviceWorker.getRegistration())?.active?.state,
+        ),
+      )
+      .toBe('activated');
+    await page.waitForLoadState('networkidle');
+    page.off('load', countLoad);
+    expect(loads).toBe(1);
+    await expect(updateToast(page)).toHaveCount(0);
     // The installed app opened again: a document the worker controls from
     // its first request (the other test's first window is the first visit).
     await openControlled(page, () => page.reload());

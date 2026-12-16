@@ -9,7 +9,12 @@ import { EmptyState } from '../layout/parts';
 import { tripUrl } from '../trips/urls';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
-import { garmentUrl, needUrl, sessionUrl } from '../wardrobe/urls';
+import {
+  garmentUrl,
+  needUrl,
+  sessionQuestionUrl,
+  sessionUrl,
+} from '../wardrobe/urls';
 import {
   AnswerView,
   GotItForm,
@@ -119,6 +124,7 @@ export function RequestPage(props: {
         data-request={String(row.id)}
         data-status={row.status}
       >
+        <AnsweredQuestion row={row} />
         <p class="whitespace-pre-line break-words">{row.body}</p>
         {row.subject && row.subjectView && (
           <SubjectLink subject={row.subject} view={row.subjectView} />
@@ -139,6 +145,19 @@ export function RequestPage(props: {
         )}
       </Card>
     </PageShell>
+  );
+}
+
+/** "Your agent asked: Wool or cotton?", linked to the question on its session's page (#1396). */
+function AnsweredQuestion({ row }: { row: AgentRequestRow }) {
+  if (!row.answers || row.subject?.kind !== 'session') return null;
+  return (
+    <p class="text-sm text-muted break-words" data-request-answers="">
+      {t('requests.ANSWERS')}{' '}
+      <a href={sessionQuestionUrl(row.subject.id, row.answers)} class="link">
+        {row.answers.text}
+      </a>
+    </p>
   );
 }
 

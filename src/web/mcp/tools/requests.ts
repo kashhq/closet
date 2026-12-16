@@ -134,7 +134,7 @@ export const requestTools = [
   defineTool({
     name: 'list_agent_requests',
     title: 'List requests to my agent',
-    description: `What the owner asked of you in the app ("Ask your agent"): the open requests, the ones this token holds, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (what they asked), createdAt, status (open or claimed), claimedByYou, and subject: the garment (as search_garments answers one), trip (as list_trips), need (as list_suggestions) or styling session (as list_sessions: the owner answering its open questions) it is about, null when none. Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only token you can read the requests but not claim them, so ask the owner to connect a token that can make changes.`,
+    description: `What the owner asked of you in the app ("Ask your agent"): the open requests, the ones this token holds, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (what they asked), createdAt, status (open or claimed), claimedByYou, and subject: the garment (as search_garments answers one), trip (as list_trips), need (as list_suggestions) or styling session (as list_sessions: the owner answering its open questions) it is about, null when none; and answers, when the owner answered one of a session's questions in place: the round's id (list_sessions' latestRound.id), the question's position from 1 and its text, so you know what the body replies to (null for any other request). Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only token you can read the requests but not claim them, so ask the owner to connect a token that can make changes.`,
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {
@@ -155,6 +155,7 @@ export const requestTools = [
             row.subject && subjects.has(row.id)
               ? { kind: row.subject.kind, ...subjects.get(row.id) }
               : null,
+          answers: row.answers,
           claimedByYou:
             row.status === 'claimed' && row.claimedByTokenId === ctx.tokenId,
         })),

@@ -14,6 +14,7 @@ import { isDeletedClientId } from '../../db/errors';
 import { OWNER_LOCKED, ownerLockSql } from '../../db/owner-lock';
 import {
   agentRequest,
+  agentRound,
   garment,
   optionGroup,
   personalAccessToken,
@@ -22,6 +23,7 @@ import {
 } from '../../db/schema';
 import {
   CLAIM_LEASE_MINUTES,
+  type RequestAnswers,
   type RequestState,
   type RequestStatus,
   type RequestSubject,
@@ -49,6 +51,8 @@ export interface AgentRequestRow {
   subjectView: SubjectView | null;
   /** The owner of a garment subject's wardrobe (the asker's, or a sharer's); null for any other. */
   subjectOwnerId: number | null;
+  /** The session's question it answers (#1396), with the question's words; null for any other. */
+  answers: AnsweredQuestion | null;
   /** The token holding the claim, as its owner reads it; null once the token is gone. */
   claimedBy: AgentLabel | null;
   claimedByTokenId: number | null;
@@ -71,6 +75,24 @@ const subjectSql = sql<RequestSubject | null>`case
   when ${agentRequest.tripId} is not null then json_build_object('kind', 'trip', 'id', ${agentRequest.tripId})
   when ${agentRequest.optionGroupId} is not null then json_build_object('kind', 'need', 'id', ${agentRequest.optionGroupId})
   when ${agentRequest.sessionId} is not null then json_build_object('kind', 'session', 'id', ${agentRequest.sessionId})
+end`;
+
+/** A round's question a request answers, as stored, and its words (the agent's, never edited). */
+export interface AnsweredQuestion extends RequestAnswers {
+  text: string;
+}
+
+/**
+ * The question a request answers. Its session is the subject, so it is seen
+ * while the subject is; the round is always there (a key with no ON DELETE
+ * action) and holds the position (the ask's statement checked it).
+ */
+const answersSql = sql<AnsweredQuestion | null>`case
+  when ${agentRequest.answersRoundId} is not null then json_build_object(
+    'roundId', ${agentRequest.answersRoundId},
+    'question', ${agentRequest.answersQuestion},
+    'text', (select ${agentRound.questions}[${agentRequest.answersQuestion}] from ${agentRound} where ${agentRound.id} = ${agentRequest.answersRoundId})
+  )
 end`;
 
 /**
@@ -101,6 +123,7 @@ const rowOf = (ownerId: number) => ({
   subject: subjectSql,
   subjectView: subjectViewSql(ownerId),
   subjectOwnerId: garment.ownerId,
+  answers: answersSql,
   claimedBy: agentLabelSql(agentRequest.claimedByTokenId, OWNER_READS),
   claimedByTokenId: agentRequest.claimedByTokenId,
   claimedAt: agentRequest.claimedAt,
@@ -220,6 +243,8 @@ export function agentRequestsByIds(db: Queryable, ids: readonly number[]) {
       tripId: agentRequest.tripId,
       optionGroupId: agentRequest.optionGroupId,
       sessionId: agentRequest.sessionId,
+      answersRoundId: agentRequest.answersRoundId,
+      answersQuestion: agentRequest.answersQuestion,
       claimedAt: agentRequest.claimedAt,
       answer: agentRequest.answer,
       answeredAt: agentRequest.answeredAt,
@@ -238,6 +263,8 @@ export type SyncedAgentRequestRow = Awaited<
 export interface NewRequest {
   body: string;
   subject: RequestSubject | null;
+  /** The subject session's round question it answers (#1396); absent for any other ask. */
+  answers?: RequestAnswers | null;
   clientId: string | null;
 }
 
@@ -268,6 +295,25 @@ function subjectSeenSql(ownerId: number, subject: RequestSubject | null): SQL {
   }
 }
 
+/**
+ * Whether `answers` names a question of `sessionId`'s round: the round the
+ * session's (the composite key would refuse another with a 500, so the
+ * statement judges it first) and the position within its questions, which
+ * no constraint can hold. The subject's own check (subjectSeenSql) says
+ * the session is the asker's.
+ */
+function questionAskedSql(
+  sessionId: number | null,
+  answers: RequestAnswers | null,
+): SQL {
+  if (answers === null) return sql`true`;
+  if (sessionId === null) return sql`false`;
+  return sql`exists (select from ${agentRound} where ${and(
+    eq(agentRound.id, answers.roundId),
+    eq(agentRound.sessionId, sessionId),
+  )} and coalesce(cardinality(${agentRound.questions}), 0) >= ${answers.question}::int)`;
+}
+
 const idOf = (subject: RequestSubject | null, kind: RequestSubject['kind']) =>
   subject?.kind === kind ? subject.id : null;
 
@@ -278,7 +324,8 @@ const idOf = (subject: RequestSubject | null, kind: RequestSubject['kind']) =>
  * a client id (the outbox's replay, the API's retry) a request of that id
  * already stored is the answer, `created: false` and its status now, whatever this one says;
  * the constraint arbitrates, never a read first. 'unseen': the subject is
- * not the asker's to name (or the account is gone). 'gone': the id of a
+ * not the asker's to name (or the account is gone). 'unasked': the subject
+ * is seen, but `answers` names no question of its round. 'gone': the id of a
  * request deleted since (none today: only the account's cascade deletes,
  * which writes no tombstone).
  */
@@ -287,28 +334,41 @@ export async function insertRequest(
   ownerId: number,
   ask: NewRequest,
 ): Promise<
-  { id: number; status: RequestStatus; created: boolean } | 'unseen' | 'gone'
+  | { id: number; status: RequestStatus; created: boolean }
+  | 'unseen'
+  | 'unasked'
+  | 'gone'
 > {
-  let written: { seen: boolean; id: number | null };
+  const sessionId = idOf(ask.subject, 'session');
+  const answers = ask.answers ?? null;
+  let written: { seen: boolean; asked: boolean; id: number | null };
   try {
-    const { rows } = await db.execute<{ seen: boolean; id: number | null }>(
+    const { rows } = await db.execute<{
+      seen: boolean;
+      asked: boolean;
+      id: number | null;
+    }>(
       sql`
         with ${ownerLockSql(db, ownerId)},
         seen as (
-          select ${OWNER_LOCKED} and ${subjectSeenSql(ownerId, ask.subject)} as ok
+          select ${OWNER_LOCKED} and ${subjectSeenSql(ownerId, ask.subject)} as ok,
+            ${questionAskedSql(sessionId, answers)} as asked
         ),
         inserted as (
           insert into ${agentRequest}
-            (owner_id, body, garment_id, trip_id, option_group_id, session_id, client_id)
+            (owner_id, body, garment_id, trip_id, option_group_id, session_id,
+             answers_round_id, answers_question, client_id)
           select ${ownerId}::int, ${ask.body}::text,
             ${idOf(ask.subject, 'garment')}::int, ${idOf(ask.subject, 'trip')}::int,
-            ${idOf(ask.subject, 'need')}::int, ${idOf(ask.subject, 'session')}::int,
+            ${idOf(ask.subject, 'need')}::int, ${sessionId}::int,
+            ${answers && answers.roundId}::int, ${answers && answers.question}::smallint,
             ${ask.clientId}::uuid
-          from seen where seen.ok
+          from seen where seen.ok and seen.asked
           on conflict (owner_id, client_id) do nothing
           returning id
         )
-        select (select ok from seen) as seen, (select id from inserted) as id`,
+        select (select ok from seen) as seen, (select asked from seen) as asked,
+          (select id from inserted) as id`,
     );
     written = rows[0];
   } catch (error) {
@@ -320,20 +380,31 @@ export async function insertRequest(
   }
   // A replay finds its first request even once the subject is unseen: the
   // id names the ask, not what it is about.
-  if (ask.clientId !== null) {
-    const [first] = await db
-      .select({ id: agentRequest.id, status: agentRequest.status })
-      .from(agentRequest)
-      .where(
-        and(
-          eq(agentRequest.ownerId, ownerId),
-          eq(agentRequest.clientId, ask.clientId),
-        ),
-      );
-    if (first) return { ...first, created: false };
-  }
-  // Seen, yet nothing inserted and nothing found: the conflicting row went.
-  return written.seen ? 'gone' : 'unseen';
+  const first = await requestOfClientId(db, ownerId, ask.clientId);
+  if (first) return { ...first, created: false };
+  if (!written.seen) return 'unseen';
+  if (!written.asked) return 'unasked';
+  // Seen and asked, yet nothing inserted and nothing found: the conflicting row went.
+  return 'gone';
+}
+
+/** The asker's request created with `clientId`, if any (an ask's replay). */
+async function requestOfClientId(
+  db: Queryable,
+  ownerId: number,
+  clientId: string | null,
+): Promise<{ id: number; status: RequestStatus } | undefined> {
+  if (clientId === null) return undefined;
+  const [first] = await db
+    .select({ id: agentRequest.id, status: agentRequest.status })
+    .from(agentRequest)
+    .where(
+      and(
+        eq(agentRequest.ownerId, ownerId),
+        eq(agentRequest.clientId, clientId),
+      ),
+    );
+  return first;
 }
 
 /** The claim's token is revoked: its claim is free (src/wardrobe/agent-requests.ts). */
@@ -485,5 +556,43 @@ export function todayRequestsSql(ownerId: number): SQL<TodayRequests> {
     'count', (select count(*)::int from ${agentRequest} as ${card} where ${showing}),
     'waiting', exists (select from ${agentRequest} as ${card} where ${card}.owner_id = ${ownerId}::int and ${card}.status in ('open', 'claimed')),
     'connected', ${agentConnectedSql(ownerId)}
+  )`;
+}
+
+/** A request answering a session's question, as the session page shows it under the question. */
+export interface QuestionAnswer {
+  id: number;
+  roundId: number;
+  question: number;
+  body: string;
+  status: RequestStatus;
+  answer: string | null;
+}
+
+/**
+ * The asker's answers to `sessionId`'s questions (#1396), oldest first, a
+ * withdrawn one left out (its question takes an answer again), as a scalar
+ * subquery for the session page's one statement (readInbox). Every
+ * round's: the page keeps its latest round's. The asker's alone, as every
+ * request: a grantee's read never asks for it.
+ */
+export function sessionAnswersSql(
+  ownerId: number,
+  sessionId: number,
+): SQL<QuestionAnswer[]> {
+  return sql<QuestionAnswer[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${agentRequest.id},
+      'roundId', ${agentRequest.answersRoundId},
+      'question', ${agentRequest.answersQuestion},
+      'body', ${agentRequest.body},
+      'status', ${agentRequest.status},
+      'answer', ${agentRequest.answer}
+    ) order by ${agentRequest.id}), '[]')
+    from ${agentRequest}
+    where ${agentRequest.ownerId} = ${ownerId}::int
+      and ${agentRequest.sessionId} = ${sessionId}::int
+      and ${agentRequest.answersRoundId} is not null
+      and ${agentRequest.status} <> 'withdrawn'
   )`;
 }

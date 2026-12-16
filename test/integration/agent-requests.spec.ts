@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { agentRequest, personalAccessToken } from '../../src/db/schema';
+import {
+  agentRequest,
+  agentRound,
+  personalAccessToken,
+} from '../../src/db/schema';
 import {
   CLAIM_LEASE_MINUTES,
   REQUEST_ANSWER_MAX,
@@ -29,7 +33,7 @@ import {
   userIdOf,
 } from './harness';
 import { interleave } from './interleave';
-import { mintToken } from './mcp';
+import { callTool, mintToken } from './mcp';
 import { createOptionGroup } from '../../src/web/wishlist/decisions';
 import { insertSession } from '../../src/web/wishlist/sessions';
 
@@ -484,6 +488,262 @@ describe('the asker', () => {
     const id = Number(/^\/requests\/(\d+)$/.exec(sent.headers.location!)![1]);
     expect((await rowOf(id))?.body).toBe(atLimit.replaceAll('\r\n', '\n'));
     expect((await send(`${atLimit}f`)).statusCode).toBe(400);
+  });
+});
+
+// #1396 (session review R5): a session's questions are answered in place,
+// each answer a request about the session naming its round and question.
+describe('an answer to a session question', () => {
+  /** An asker's session holding a need, with a round of `questions`. */
+  async function sessionWithRound(who: Asker, questions: string[]) {
+    const tokenId = await who.agent(`Stylist ${questions.length}`);
+    const started = await insertSession(t.db, who.id, {
+      title: `Office layers ${questions.length}`,
+      brief: null,
+      requestId: null,
+      tokenId,
+    });
+    if (!started.ok) throw new Error('no session');
+    await createOptionGroup(t.db, who.id, {
+      name: 'A navy blazer',
+      budget: null,
+      note: null,
+      tokenId,
+      sessionId: started.id,
+    });
+    const [round] = await t.db
+      .insert(agentRound)
+      .values({ ownerId: who.id, sessionId: started.id, tokenId, questions })
+      .returning({ id: agentRound.id });
+    return { sessionId: started.id, roundId: round.id, tokenId };
+  }
+
+  it('is stored with its round and question, shown under it, and read by the agent and the API', async () => {
+    const a = await asker('requests-answers@example.com');
+    const questions = ['Do you wear wool?', 'Any colour to avoid?'];
+    const { sessionId, roundId, tokenId } = await sessionWithRound(
+      a,
+      questions,
+    );
+    const sessionHref = `/wardrobe/wishlist/sessions/${sessionId}`;
+    const page = async () =>
+      unescapeHtml(
+        (
+          await t.inject({
+            method: 'GET',
+            url: sessionHref,
+            headers: { cookie: a.cookie },
+          })
+        ).body,
+      );
+    const questionOf = (html: string, position: number) =>
+      new RegExp(
+        `<li id="question-${roundId}-${position}"[\\s\\S]*?(?=<li id="question-|</ol>)`,
+      ).exec(html)![0];
+    const before = await page();
+    expect(questionOf(before, 1)).toContain('Do you wear wool?');
+    expect(questionOf(before, 2)).toMatch(
+      new RegExp(
+        `name="answersRound" value="${roundId}"[\\s\\S]*name="answersQuestion" value="2"`,
+      ),
+    );
+
+    const sent = await t.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        body: 'Yes, merino',
+        subjectKind: 'session',
+        subjectId: String(sessionId),
+        answersRound: String(roundId),
+        answersQuestion: '1',
+      },
+      headers: { cookie: a.cookie },
+    });
+    expect([sent.statusCode, sent.headers.location]).toEqual([
+      303,
+      `${sessionHref}#question-${roundId}-1`,
+    ]);
+    const [row] = await t.db
+      .select()
+      .from(agentRequest)
+      .where(eq(agentRequest.sessionId, sessionId));
+    expect(row).toMatchObject({
+      body: 'Yes, merino',
+      answersRoundId: roundId,
+      answersQuestion: 1,
+    });
+    expect(t.logs.ops('agent.request.asked')).toContainEqual(
+      expect.objectContaining({
+        requestId: row.id,
+        answersRoundId: roundId,
+        answersQuestion: 1,
+      }),
+    );
+    // The field gives way to the answer; the other question keeps its own.
+    const after = await page();
+    expect(questionOf(after, 1)).toMatch(
+      new RegExp(
+        `data-answer="${row.id}" data-answer-status="open"[\\s\\S]*Yes, merino[\\s\\S]*Sent, waiting for your agent[\\s\\S]*href="/requests/${row.id}"`,
+      ),
+    );
+    expect(questionOf(after, 1)).not.toContain('data-answer-form');
+    expect(questionOf(after, 2)).toContain('data-answer-form="2"');
+
+    // The agent reads what it answers; its reply shows under the question.
+    const reader = await mintToken(t, a.id, 'Reader');
+    if (!reader.created) throw new Error('no token');
+    const listed = await callTool(t, reader.token, 'list_agent_requests');
+    expect(listed.value).toMatchObject({
+      requests: [
+        {
+          id: row.id,
+          subject: { kind: 'session', id: sessionId },
+          answers: { roundId, question: 1, text: 'Do you wear wool?' },
+        },
+      ],
+    });
+    await transitionRequest(deps(), agentOf(a.id), {
+      kind: 'answer',
+      id: row.id,
+      tokenId,
+      answer: 'Noted: merino only.',
+    });
+    expect(questionOf(await page(), 1)).toMatch(
+      /Your agent replied[\s\S]*Noted: merino only\./,
+    );
+    // The request's page names the question; the API resource the pair.
+    const detail = unescapeHtml(
+      (
+        await t.inject({
+          method: 'GET',
+          url: `/requests/${row.id}`,
+          headers: { cookie: a.cookie },
+        })
+      ).body,
+    );
+    expect(detail).toContain(
+      `Your agent asked: <a href="${sessionHref}#question-${roundId}-1" class="link">Do you wear wool?</a>`,
+    );
+    const resource = await t.api(a.device, {
+      method: 'GET',
+      url: `/api/v1/agent-requests/${row.id}`,
+    });
+    expect(resource.json()).toMatchObject({
+      subject: { kind: 'session', id: sessionId },
+      answers: { roundId, question: 1 },
+    });
+  });
+
+  it('refuses an answer without its session, to another round or past its questions; the database holds the pair', async () => {
+    const a = await asker('requests-answers-refused@example.com');
+    const mine = await sessionWithRound(a, ['Do you wear wool?']);
+    const other = await sessionWithRound(a, ['Heels?', 'Flats?']);
+    const answer = (
+      subject: object | undefined,
+      answers: { roundId: number; question: number },
+    ) => ask(a, { body: 'Yes', subject, answers });
+    const session = { kind: 'session', id: mine.sessionId };
+    // Not about a session: the caller's 400, never the check's 500.
+    expect(
+      expectProblem(
+        await answer(undefined, { roundId: mine.roundId, question: 1 }),
+        400,
+        'validation',
+      ).detail,
+    ).toBe('An answer to a question is about its styling session');
+    // Another session's round, a position past the round's questions: the
+    // unknown question's 404; past the most a round holds, a 400.
+    for (const answers of [
+      { roundId: other.roundId, question: 1 },
+      { roundId: mine.roundId, question: 2 },
+    ]) {
+      expect(
+        expectProblem(await answer(session, answers), 404, 'not_found').detail,
+      ).toBe('Question not found');
+    }
+    expectProblem(
+      await answer(session, { roundId: mine.roundId, question: 4 }),
+      400,
+      'validation',
+    );
+    // Another's session (a grantee's included: a session is its owner's
+    // alone) is the session's 404, whatever round it names.
+    const b = await asker('requests-answers-stranger@example.com');
+    expect(
+      expectProblem(
+        await ask(b, {
+          body: 'Yes',
+          subject: session,
+          answers: { roundId: mine.roundId, question: 1 },
+        }),
+        404,
+        'not_found',
+      ).detail,
+    ).toBe('Session not found');
+    // The page's form: a round without its question is a 400.
+    const half = await t.inject({
+      method: 'POST',
+      url: '/requests',
+      payload: {
+        body: 'Yes',
+        subjectKind: 'session',
+        subjectId: String(mine.sessionId),
+        answersRound: String(mine.roundId),
+      },
+      headers: { cookie: a.cookie },
+    });
+    expect(half.statusCode).toBe(400);
+    expect(
+      await t.db
+        .select({ id: agentRequest.id })
+        .from(agentRequest)
+        .where(eq(agentRequest.ownerId, a.id)),
+    ).toEqual([]);
+
+    // The database's own rule, whatever a writer sends: both or neither,
+    // and the round the request's session's.
+    const insert = (values: Partial<typeof agentRequest.$inferInsert>) =>
+      asFixture(t.db, (tx) =>
+        tx.insert(agentRequest).values({ ownerId: a.id, body: 'x', ...values }),
+      );
+    await expect(
+      insert({ sessionId: mine.sessionId, answersRoundId: mine.roundId }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'agent_request_answers_check' },
+    });
+    await expect(
+      insert({ answersRoundId: mine.roundId, answersQuestion: 1 }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'agent_request_answers_check' },
+    });
+    await expect(
+      insert({
+        sessionId: mine.sessionId,
+        answersRoundId: other.roundId,
+        answersQuestion: 1,
+      }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: '23503',
+        constraint: 'agent_request_answers_round_foreign',
+      },
+    });
+  });
+
+  it('is replayed once on its client id', async () => {
+    const a = await asker('requests-answers-replay@example.com');
+    const { sessionId, roundId } = await sessionWithRound(a, ['Wool?']);
+    const payload = {
+      body: 'Yes',
+      subject: { kind: 'session', id: sessionId },
+      answers: { roundId, question: 1 },
+      clientId: randomUUID(),
+    };
+    const first = await ask(a, payload);
+    expect(first.statusCode, first.body).toBe(201);
+    const again = await ask(a, payload);
+    expect([again.statusCode, again.json()]).toEqual([200, first.json()]);
   });
 });
 

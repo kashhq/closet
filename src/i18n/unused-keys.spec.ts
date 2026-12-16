@@ -32,6 +32,7 @@ const DYNAMIC_PREFIXES = [
   'gallery.problem.', // gallery/chips.tsx, by IdeaProblem
   'agent.reason.', // wishlist/suggestion-parts.tsx
   'agent.toast.', // the decision toasts
+  'agent.review.standing.', // wishlist/review-list.tsx, by NeedStanding
   'occasion.', // date-labels.ts
   'property.', // wardrobe/labels.ts: property.<name>.<value>
   'roles.', // wardrobe/labels.ts
