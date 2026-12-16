@@ -161,6 +161,55 @@ test('offline: PostForms are guarded, and queued writes wait, save and stay orde
     expect(picks).toHaveLength(1);
   });
 
+  await test.step('offline, the banner takes its own room and Bought it waits, saying why (#1398)', async () => {
+    const coat = await createGarment(page, 'Wished coat', 'outerwear', {
+      to: 'wishlist',
+    });
+    await page.goto('/');
+    // Today's first row: the weather line (here the prompt to set a place).
+    const line = page.locator('#weather-line');
+    await expect(line).toBeVisible();
+    const online = (await line.boundingBox())!.y;
+    await setReachable(page, false);
+    const banner = page.locator('#connectivity-banner');
+    // The page moves down by the banner's height (connectivity.js measures
+    // the stack into --app-status-h), so nothing is under the banner.
+    await expect
+      .poll(async () => (await line.boundingBox())!.y)
+      .toBeGreaterThan(online);
+    const bannerBox = (await banner.boundingBox())!;
+    expect((await line.boundingBox())!.y).toBeGreaterThanOrEqual(
+      bannerBox.y + bannerBox.height,
+    );
+    expect(
+      await line.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + 8, box.top + 4);
+        return el.contains(hit);
+      }),
+    ).toBe(true);
+    await setReachable(page, true);
+    await expect.poll(async () => (await line.boundingBox())!.y).toBe(online);
+
+    // A link to a write's form page, which the worker never saved: disabled
+    // offline (tap and keyboard), its reason beside it.
+    await page.goto(`/wardrobe/${coat}`);
+    const bought = page.getByRole('link', { name: 'Bought it' });
+    const reason = page.getByText('Recording a purchase needs a connection.');
+    await expect(reason).toBeHidden();
+    await setReachable(page, false);
+    await expect(bought).toHaveAttribute('aria-disabled', 'true');
+    await expect(reason).toBeVisible();
+    await bought.focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`/wardrobe/${coat}$`));
+    await setReachable(page, true);
+    await expect(bought).not.toHaveAttribute('aria-disabled');
+    await expect(reason).toBeHidden();
+    await bought.click();
+    await expect(page).toHaveURL(new RegExp(`/wardrobe/${coat}/bought$`));
+  });
+
   await test.step('wears and ticks queue offline, save on reconnect, and stay their account’s', async () => {
     const email = await signIn(page, 'outbox');
     const chinos = await createGarment(page, 'Navy chinos');

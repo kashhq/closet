@@ -727,6 +727,10 @@ describe('the agent inbox', () => {
           `/wardrobe/${chosen}/bought"[\\s\\S]*?/wardrobe/new\\?forNeed=${id}"`,
         ),
       );
+      // Offline (#1398): Bought it is a guarded link with its reason.
+      expect(card).toContain(
+        `href="/wardrobe/${chosen}/bought" class="btn btn-primary btn-block" data-needs-network="">Bought it</a><p data-offline-note="" role="note" class="text-xs text-muted">Recording a purchase needs a connection.</p>`,
+      );
       // Prefilled from the chosen pick.
       const form = await get(`/wardrobe/new?forNeed=${id}`);
       expect(form.statusCode).toBe(200);
@@ -937,6 +941,19 @@ describe('the agent inbox', () => {
       expect(html).toContain('data-other-options');
       expect(html).toContain(`href="/wardrobe/${second}"`);
       expect(html).not.toContain('hx-delete=');
+      // Offline (#1398): This one, Not for me and Bought it are disabled
+      // with their reason beside them, shown only offline (main.css).
+      expect(
+        html.match(
+          /data-offline-note="" role="note"[^>]*>Deciding needs a connection\./g,
+        ),
+      ).toHaveLength(2);
+      expect(html).toMatch(
+        new RegExp(
+          `href="/wardrobe/${first}/bought" class="btn btn-ghost btn-sm" data-needs-network=""`,
+        ),
+      );
+      expect(html).toContain('Recording a purchase needs a connection.');
       // Back goes to the need's screen.
       expect(html).toContain(
         `href="/wardrobe/wishlist/needs/${id}" class="btn btn-ghost btn-sm btn-circle"`,

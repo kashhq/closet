@@ -10,6 +10,7 @@ import { PageShell } from '../layout/page-shell';
 import { AskAgent } from '../requests/ask-sheet';
 import { EmptyState } from '../layout/parts';
 import { PostForm } from '../form';
+import { BoughtItLink } from './bought-it';
 import type { BrandSizeLookup } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
 import type { ViewContext } from '../view-context';
@@ -268,12 +269,10 @@ function ProductCard(props: {
         )}
       </div>
       {props.canBuy && (
-        <a
+        <BoughtItLink
           href={garmentUrl(item.id, viewOwner, '/bought')}
           class={`btn btn-primary btn-sm btn-block mt-auto${props.primary ? '' : ' btn-outline'}`}
-        >
-          {t('wishlist.BOUGHT_IT')}
-        </a>
+        />
       )}
     </li>
   );

@@ -5,6 +5,7 @@ import { suggestingAgentName } from '../write-origin';
 import { categoryLabel } from '../wardrobe/garment';
 import type { GarmentDetail } from '../wardrobe/queries';
 import { garmentUrl, needUrl } from '../wardrobe/urls';
+import { BoughtItLink } from './bought-it';
 import { isOpenPick, type AgentPick, type SuggestionContext } from './inbox';
 import {
   ChooseForm,
@@ -190,10 +191,10 @@ function Decisions(props: {
               returnTo={self}
             />
           ) : (
-            <BoughtItLink href={bought} primary />
+            <BoughtIt href={bought} primary />
           )}
           <div class="flex flex-wrap items-start gap-1">
-            {need && <BoughtItLink href={bought} />}
+            {need && <BoughtIt href={bought} />}
             <NotForMe
               action={garmentUrl(garment.id, undefined, '/dismiss')}
               returnTo={self}
@@ -204,7 +205,7 @@ function Decisions(props: {
     case STATE.chosen:
       return (
         <div class="flex flex-col gap-2" data-suggestion-actions="">
-          <BoughtItLink href={bought} primary />
+          <BoughtIt href={bought} primary />
           <div class="flex flex-wrap items-start gap-1">
             {need && (
               <UndoForm
@@ -242,16 +243,15 @@ function Decisions(props: {
 }
 
 /** "Bought it", to the purchase form: the one primary, or beside This one. */
-function BoughtItLink(props: { href: string; primary?: boolean }) {
+function BoughtIt(props: { href: string; primary?: boolean }) {
   return (
-    <a
+    <BoughtItLink
       href={props.href}
       class={
         props.primary ? 'btn btn-primary btn-block' : 'btn btn-ghost btn-sm'
       }
-    >
-      {t('wishlist.BOUGHT_IT')}
-    </a>
+      noteClass={props.primary ? undefined : 'basis-full'}
+    />
   );
 }
 

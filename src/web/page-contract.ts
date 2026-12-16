@@ -61,6 +61,15 @@ export interface ConnectivityChange {
 export const APP_STATUS_ID = 'app-status';
 
 /**
+ * The banners' stack under the app bar (offline, waiting to sync, not
+ * saved): connectivity.ts writes its height to `--app-status-h` on <html>,
+ * which main.css adds to every offset from the top, so a banner takes its
+ * own room and never covers the page (#1398).
+ */
+export const STATUS_STACK_ID = 'app-status-stack';
+export const STATUS_HEIGHT_PROPERTY = '--app-status-h';
+
+/**
  * The strings the page's scripts show, as `data-text-<name>` on
  * #app-status (AppStatus writes every one: the record is total), so the
  * scripts stay free of i18n. The outbox's own `data-text-outbox-*` are its

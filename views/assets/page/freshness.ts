@@ -45,6 +45,7 @@ import {
   FETCHED_AT,
   FRESHNESS_CHANGE_EVENT,
   FRESHNESS_ID,
+  OFFLINE_FALLBACK,
   PAGE_ETAG,
   type StatusText,
   statusTextAttribute,
@@ -126,8 +127,12 @@ function newDisplay(): Display {
 function render() {
   const element = document.getElementById(FRESHNESS_ID);
   if (!element) return;
+  // The offline fallback page is precached: its age is no page's, and under
+  // "Offline" it read as the age of a page never saved (#1398).
   const label =
-    display.fromCache && Date.now() >= display.quietUntil
+    display.fromCache &&
+    Date.now() >= display.quietUntil &&
+    !document.querySelector(`[${OFFLINE_FALLBACK}]`)
       ? ageLabel(Date.now() - display.fetchedAt, document.documentElement.lang)
       : null;
   if (label) {

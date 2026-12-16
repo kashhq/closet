@@ -24,6 +24,8 @@ import {
   roleSelector,
   SAVED_PAGES,
   SAVED_PAGES_NONE,
+  STATUS_HEIGHT_PROPERTY,
+  STATUS_STACK_ID,
   type StatusText,
   statusTextAttribute,
 } from '../../../src/web/page-contract';
@@ -131,6 +133,12 @@ function guardWrites() {
         control.dataset[GUARD_MARK] = '';
         guarded += 1;
       }
+      for (const link of zoneLinks(zone)) {
+        if (GUARD_MARK in link.dataset) continue;
+        link.setAttribute('aria-disabled', 'true');
+        link.dataset[GUARD_MARK] = '';
+        guarded += 1;
+      }
     }
     // Only newly disabled controls: a page whose writes are not counted
     // here while offline posts into the worker's offline page (#411).
@@ -141,12 +149,42 @@ function guardWrites() {
     }
     return;
   }
-  for (const control of document.querySelectorAll<Control>(GUARD_SELECTOR)) {
-    control.disabled = false;
-    control.removeAttribute('aria-disabled');
-    delete control.dataset[GUARD_MARK];
+  for (const guarded of document.querySelectorAll<HTMLElement>(
+    GUARD_SELECTOR,
+  )) {
+    if (isControl(guarded)) guarded.disabled = false;
+    guarded.removeAttribute('aria-disabled');
+    delete guarded.dataset[GUARD_MARK];
   }
 }
+
+/**
+ * A guarded link: one that is itself the zone, a link to a write's own form
+ * page ("Bought it", BoughtItLink), which the worker never warms, so offline
+ * it would open the offline page. Only such a link, never every link inside
+ * a guarded form or section. A link has no `disabled`: it is marked
+ * `aria-disabled`, main.css takes its taps, and the capture listener below
+ * its keyboard activation.
+ */
+function zoneLinks(zone: Element): HTMLAnchorElement[] {
+  return zone instanceof HTMLAnchorElement && zone.hasAttribute('href')
+    ? [zone]
+    : [];
+}
+
+// Capture, ahead of htmx's boost listener on the link itself: Enter on a
+// focused guarded link is a click that main.css's pointer-events cannot stop.
+document.addEventListener(
+  'click',
+  (event) => {
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest(`a${GUARD_SELECTOR}`);
+    if (!link) return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+  { capture: true },
+);
 
 function setState(next: Connectivity) {
   if (next === state) return;
@@ -272,6 +310,34 @@ document.addEventListener('htmx:afterSettle', () => {
 });
 
 void probe('load');
+
+/**
+ * The banners' stack is fixed under the app bar, and the page is offset by
+ * its height (`--app-status-h`, main.css), so a banner takes room of its
+ * own instead of covering the first rows (Today's weather, #1398). Measured,
+ * not set per banner: any of its writers (this module, the outbox) changes
+ * it, and a banner wraps to two lines at 390 px or at a large text size. The
+ * stack is in the body, so each boosted swap brings a new one to observe.
+ * Here because this module is the one that runs on every page.
+ */
+const stackObserver = new ResizeObserver((entries) => {
+  const box = entries[0]?.borderBoxSize[0];
+  const height = box ? Math.round(box.blockSize) : 0;
+  const root = document.documentElement;
+  const value = `${height}px`;
+  if (root.style.getPropertyValue(STATUS_HEIGHT_PROPERTY) === value) return;
+  root.style.setProperty(STATUS_HEIGHT_PROPERTY, value);
+});
+
+function observeStatusStack() {
+  stackObserver.disconnect();
+  const stack = document.getElementById(STATUS_STACK_ID);
+  if (stack) stackObserver.observe(stack);
+  else document.documentElement.style.removeProperty(STATUS_HEIGHT_PROPERTY);
+}
+
+document.addEventListener('htmx:afterSettle', observeStatusStack);
+observeStatusStack();
 
 /**
  * The offline fallback page is precached, so it cannot know which tab roots

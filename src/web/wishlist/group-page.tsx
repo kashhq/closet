@@ -14,6 +14,7 @@ import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
 import { garmentUrl, needUrl, sessionUrl, wardrobeUrl } from '../wardrobe/urls';
+import { BoughtItLink } from './bought-it';
 import { type AgentPick, type NeedDetail, sharedUnlocks } from './inbox';
 import { Unlocks } from './inbox-page';
 import { reviewList, reviewPlace } from './review';
@@ -362,12 +363,10 @@ function OptionActions(props: {
         <ChooseForm action={garmentUrl(pick.id, undefined, '/choose')} />
       )}
       {chosen && model.canEdit && (
-        <a
+        <BoughtItLink
           href={garmentUrl(pick.id, model.viewOwner, '/bought')}
           class="btn btn-primary btn-block"
-        >
-          {t('wishlist.BOUGHT_IT')}
-        </a>
+        />
       )}
       {chosen && model.isOwner && <BoughtDifferent needId={need.id} />}
       <div class="flex flex-wrap items-start gap-1">
