@@ -169,9 +169,19 @@ describe('a session’s outfits', () => {
     expect(cardOf(html, broken)).toContain(
       'Needs a replacement: Grey scarf was set aside',
     );
-    // The Outfits tab: a line for the session.
+    // The Outfits tab: a line for the session; a link from before (#1359's
+    // filter, a reaction's toast on it) lands on the session's outfits.
     expect(await a.get('/outfits')).toContain(
       'Office layers: 1 outfit to look at, 1 needs a replacement',
+    );
+    const before = await t.inject({
+      method: 'GET',
+      url: `/outfits?session=${a.session}&decided=love`,
+      headers: { cookie: a.cookie },
+    });
+    expect(before.statusCode).toBe(302);
+    expect(before.headers.location).toBe(
+      `${pageOf(a)}?decided=love#session-outfits`,
     );
     const today = await a.get('/');
     expect(today).toContain(`data-today-session="${a.session}"`);
@@ -198,8 +208,13 @@ describe('a session’s outfits', () => {
     // Done is the session's move now, and the machine takes it.
     const done = await a.post(`${pageOf(a)}/done`, { returnTo: pageOf(a) });
     expect(done.statusCode, done.body).toBe(303);
-    // The proposals stay proposed: the agent's to fix or withdraw.
+    // The proposals stay proposed, on the session's page; the tab's line
+    // goes with the open session, as nothing there is the owner's to do.
     expect((await outfitRow(broken)).reaction).toBe('proposed');
+    expect(cardOf(await a.get(pageOf(a)), broken)).toBeDefined();
+    expect(await a.get('/outfits')).not.toContain(
+      `data-agent-session="${a.session}"`,
+    );
   });
 
   it('Love and choose its pieces: loved, each open need’s option chosen, a piece whose need is decided otherwise skipped and named', async () => {

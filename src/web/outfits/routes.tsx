@@ -293,7 +293,14 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const asked = lenientRowId(request.query[SESSION_FILTER]);
       if (asked !== undefined) {
         if (agentSessions.some((line) => line.id === asked)) {
-          return reply.redirect(sessionOutfitsUrl(asked), 302);
+          // A reaction posted from a page cached before carries its toast
+          // here (`?session=<id>&decided=`): it goes on with the redirect.
+          return reply.redirect(
+            sessionOutfitsUrl(asked, {
+              [DECISION_FLAG]: request.query[DECISION_FLAG],
+            }),
+            302,
+          );
         }
         logger.debug(
           `GET /outfits: session ${asked} has no agent outfit of user ${ownerId} pending, showing the tab`,

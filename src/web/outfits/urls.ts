@@ -38,8 +38,11 @@ export const SESSION_OUTFITS_ID = 'session-outfits';
  * session's outfits count, Today's row and the round's push lead here.
  * Outfits are the owner's alone, so the owner's page (no `?ownerId=`).
  */
-export function sessionOutfitsUrl(sessionId: number): string {
-  return `${sessionUrl(sessionId, undefined)}#${SESSION_OUTFITS_ID}`;
+export function sessionOutfitsUrl(
+  sessionId: number,
+  params: Record<string, string | undefined> = {},
+): string {
+  return `${sessionUrl(sessionId, undefined, '', params)}#${SESSION_OUTFITS_ID}`;
 }
 
 /** The Saved grid's next page (#660): its sentinel's GET, always a fragment. */

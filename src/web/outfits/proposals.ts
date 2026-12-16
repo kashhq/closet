@@ -157,12 +157,15 @@ export interface AgentSessionLine {
 }
 
 /**
- * The owner's sessions with an agent outfit pending (agentOutfitPending),
+ * The owner's open sessions with an agent outfit pending (agentOutfitPending),
  * newest proposal first, each with its counts, as a scalar subquery for
  * savedContext's statement: the Outfits tab's "From your agent" lines, so
  * the owner's own outfits lead their tab (docs/plans/2026-12-15-session-
- * review.md section 5). A title is never changed after its insert, so bare
- * /outfits stays byte-stable between writes.
+ * review.md section 5). Open only: a past session (Done leaves its outfits
+ * needing a replacement proposed, and no agent tool writes into it) keeps
+ * them on its own page, never as a line the owner cannot clear. A title is
+ * never changed after its insert, so bare /outfits stays byte-stable
+ * between writes.
  */
 export function agentSessionLinesSql(ownerId: number): SQL<AgentSessionLine[]> {
   return sql<AgentSessionLine[]>`(
@@ -184,5 +187,6 @@ export function agentSessionLinesSql(ownerId: number): SQL<AgentSessionLine[]> {
       group by ${outfit.sessionId}
     ) as pending
     inner join ${stylingSession} on ${stylingSession.id} = pending.session_id
+      and ${stylingSession.state} = 'open'
   )`;
 }
