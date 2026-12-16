@@ -435,9 +435,10 @@ export async function withdrawSuggestion(
  * The agent's finish_round of one of the actor's sessions (finishRound): a
  * round stored, or none when nothing in the session is new (`changed:
  * false`; the feedback cursor may still have moved). A session not the
- * actor's is the session's 404, nothing written; questions alone that
- * would make an empty session pass the open-session cap, its 409. The caller notifies the
- * owner after (notifyRounds). The questions are the agent's text and are
+ * actor's is the session's 404, nothing written; questions alone on a past
+ * session, or making an empty one pass the open-session cap, its 409. A
+ * retry with the same questions answers the stored round (`repeated`).
+ * The caller notifies the owner after (notifyRounds), never for a repeat. The questions are the agent's text and are
  * never logged, only their count.
  */
 export async function finishAgentRound(
@@ -450,17 +451,18 @@ export async function finishAgentRound(
   if (!finished.ok && finished.reason === 'no-session') {
     throw new NotFound('session');
   }
-  if (!finished.ok && finished.reason === 'too-many') {
+  if (!finished.ok && finished.reason === 'session') {
     throw namedSessionRefusal({
       ok: false,
       reason: 'session',
-      bar: 'too-many',
+      bar: finished.bar,
     });
   }
   logOp(logger, actor, 'round.finished', {
     roundId: finished.ok ? finished.id : null,
     sessionId,
-    changed: finished.ok,
+    changed: finished.ok && !finished.repeated,
+    repeated: finished.ok && finished.repeated,
     outfits: finished.ok ? finished.outfits : 0,
     pieces: finished.ok ? finished.pieces : 0,
     questions: round.questions?.length ?? 0,

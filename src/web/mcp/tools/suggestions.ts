@@ -522,7 +522,7 @@ export const suggestionTools = [
   defineTool({
     name: 'finish_round',
     title: 'Finish a round of suggestions',
-    description: `WRITES: ends a styling session's round of suggestions (sessionId), once per session you worked on, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested in that session since its last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's unscoped get_suggestion_feedback (once, on any of the session rounds): what it told you is then not told again (what it did not, a decision made since, still is). questions, at most ${SESSION_QUESTIONS_MAX}, are what you need the owner to tell you before the next round; they are kept even when the round brings nothing else (ask before you suggest, or follow up on the owner's answers): the card and notification then say "2 questions for you", and the owner answers each on the session's page, which list_agent_requests then gives you as a request naming the question; on a session that holds nothing yet they count against the open-session cap, as its first need would. With nothing new in the session since its last round and no questions there is no round, card or notification (round: null), and feedbackUntil still ends what you read. The answer's round counts what it brought: outfits, pieces and questions. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit in the session, with no summary and your feedback told again.`,
+    description: `WRITES: ends a styling session's round of suggestions (sessionId), once per session you worked on, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested in that session since its last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's unscoped get_suggestion_feedback (once, on any of the session rounds): what it told you is then not told again (what it did not, a decision made since, still is). questions, at most ${SESSION_QUESTIONS_MAX}, are what you need the owner to tell you before the next round; they are kept even when the round brings nothing else (ask before you suggest, or follow up on the owner's answers): the card and notification then say "2 questions for you", and the owner answers each on the session's page, which list_agent_requests then gives you as a request naming the question; on a session that holds nothing yet they count against the open-session cap, as its first need would, and a session the owner left takes none. The same questions again with nothing new answer the round already stored (repeated: true), so a retry is safe. With nothing new in the session since its last round and no questions there is no round, card or notification (round: null), and feedbackUntil still ends what you read. The answer's round counts what it brought: outfits, pieces and questions. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit in the session, with no summary and your feedback told again.`,
     input: z.object({
       sessionId: sessionIdInput(),
       summary: z
@@ -566,15 +566,19 @@ export const suggestionTools = [
       if (!finished.ok) {
         return { round: null, feedbackRead: feedbackUntil !== undefined };
       }
-      const [notified] = await notifyRounds(ctx.push, ctx.webLogger, [
-        { ...finished, ownerId: ctx.userId },
-      ]);
+      // A retry's round was notified when it was stored.
+      const [notified] = finished.repeated
+        ? [0]
+        : await notifyRounds(ctx.push, ctx.webLogger, [
+            { ...finished, ownerId: ctx.userId },
+          ]);
       return {
         round: {
           id: finished.id,
           outfits: finished.outfits,
           pieces: finished.pieces,
           questions: finished.questions,
+          repeated: finished.repeated,
         },
         notified,
         feedbackRead: feedbackUntil !== undefined,

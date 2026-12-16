@@ -293,6 +293,19 @@ describe('MCP: styling sessions', () => {
       const theirs = await old(stranger.userId, 'Theirs');
       const left = await old(agent.userId, 'Left');
       await leave(left, 'set_aside');
+      // A session the owner left takes no questions alone (#1424).
+      expect(
+        await callTool(t, agent.token, 'finish_round', {
+          sessionId: left,
+          questions: ['Still interested?'],
+        }),
+      ).toEqual({
+        isError: true,
+        value: {
+          error:
+            'The owner set this session aside: start a new session for new work',
+        },
+      });
       // Empty, but a request to the agent is about it (#1359's PR C): kept.
       const askedAbout = await old(agent.userId, 'Asked about');
       // Its only content a round that asked questions (#1424): kept.
