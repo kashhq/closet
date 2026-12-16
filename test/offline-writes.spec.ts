@@ -22,6 +22,7 @@ import { WEBKIT_CANNOT_WATCH_WORKER } from './support/webkit-limits';
 import { addDays } from '../src/calendar-date';
 import { queueableKindOf, REPLAY_TIMEOUT_MS } from '../src/offline-writes';
 import { CACHED_AT_HEADER } from '../src/web/page-cache';
+import { STATUS_STACK_ID } from '../src/web/page-contract';
 
 /**
  * Every PostForm is disabled offline (#411; owner, 2026-10-22): when
@@ -177,17 +178,54 @@ test('offline: PostForms are guarded, and queued writes wait, save and stay orde
     await expect
       .poll(async () => (await line.boundingBox())!.y)
       .toBeGreaterThan(online);
-    const bannerBox = (await banner.boundingBox())!;
-    expect((await line.boundingBox())!.y).toBeGreaterThanOrEqual(
-      bannerBox.y + bannerBox.height,
-    );
-    expect(
-      await line.evaluate((el) => {
+    const clearOfBanner = async () => {
+      const bannerBox = (await banner.boundingBox())!;
+      const lineBox = (await line.boundingBox())!;
+      const hit = await line.evaluate((el) => {
         const box = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + 8, box.top + 4);
-        return el.contains(hit);
+        return el.contains(
+          document.elementFromPoint(box.left + 8, box.top + 4),
+        );
+      });
+      return hit && lineBox.y >= bannerBox.y + bannerBox.height;
+    };
+    expect(await clearOfBanner()).toBe(true);
+    // Back restores A's body from htmx's history cache: the stack measured
+    // must be the restored one, not B's, detached (#1412; htmx 2.0.10 fires
+    // afterSettle on a restore, so connectivity.js re-observes then).
+    await page.getByRole('link', { name: 'Wardrobe' }).first().click();
+    await expect(page).toHaveURL(/\/wardrobe$/);
+    // Settled once a ResizeObserver made after the restore has reported:
+    // observers report in the order they were made, in one rendering step,
+    // so connectivity.js's has seen whichever stack it watches by then (the
+    // clock is fake, so a frame count would not say so).
+    await page.evaluate((stackId) => {
+      (window as { restored?: Promise<void> }).restored = new Promise(
+        (resolve) =>
+          document.addEventListener(
+            'htmx:historyRestore',
+            () =>
+              new ResizeObserver((_, observer) => {
+                observer.disconnect();
+                resolve();
+              }).observe(document.getElementById(stackId)!),
+            { once: true },
+          ),
+      );
+    }, STATUS_STACK_ID);
+    await page.goBack();
+    // The same document, so htmx restored A: a full load would not have
+    // the promise, and would prove nothing.
+    expect(
+      await page.evaluate(async () => {
+        const { restored } = window as { restored?: Promise<void> };
+        if (!restored) return false;
+        await restored;
+        return true;
       }),
     ).toBe(true);
+    await expect(banner).toBeVisible();
+    expect(await clearOfBanner()).toBe(true);
     await setReachable(page, true);
     await expect.poll(async () => (await line.boundingBox())!.y).toBe(online);
 

@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
   <!-- App icon. Rendered to icon.png and favicon.ico by `npm run generate:icons`.
-       Everything sits inside the central 80% (100..900) so a maskable crop keeps it intact. -->
+       Everything sits inside the central 80% square (100..900); the bar's ends lie outside the
+       maskable safe circle, so the maskable copies shrink the art (generate-icons.ts, #1414). -->
   <rect width="1000" height="1000" rx="220" fill="#222428"/>
   <g fill="none" stroke="#ffffff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
     <!-- hook: open loop above the shoulders, joined to the neck at the bottom -->
