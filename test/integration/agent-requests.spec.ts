@@ -633,6 +633,35 @@ describe('an answer to a session question', () => {
       subject: { kind: 'session', id: sessionId },
       answers: { roundId, question: 1 },
     });
+
+    // #1419: a newer round takes the top; the answered one moves to the
+    // history, its questions still at their anchors (the request page's
+    // link lands there), the answer read-only.
+    const [newer] = await t.db
+      .insert(agentRound)
+      .values({
+        ownerId: a.id,
+        sessionId,
+        tokenId,
+        questions: ['Long or cropped?'],
+      })
+      .returning({ id: agentRound.id });
+    const later = await page();
+    expect(later.match(/id="question-\d+-\d+"/g)).toEqual([
+      `id="question-${newer.id}-1"`,
+      `id="question-${roundId}-1"`,
+      `id="question-${roundId}-2"`,
+    ]);
+    const history = new RegExp(
+      `<ol[^>]*data-round-questions="${roundId}"[\\s\\S]*?</ol>\\s*</li>`,
+    ).exec(later)![0];
+    expect(history).toMatch(
+      new RegExp(
+        `<li id="question-${roundId}-1"[\\s\\S]*Do you wear wool\\?[\\s\\S]*Yes, merino[\\s\\S]*Noted: merino only\\.`,
+      ),
+    );
+    expect(history).toContain('Any colour to avoid?');
+    expect(history).not.toContain('data-answer-form');
   });
 
   it('refuses an answer without its session, to another round or past its questions; the database holds the pair', async () => {

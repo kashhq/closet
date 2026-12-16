@@ -5,6 +5,7 @@ import { SESSION_REVIEW, SESSION_REVIEW_SIDE } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
 import { SessionOutfits } from '../outfits/agent-cards';
 import { SESSION_OUTFITS_ID } from '../outfits/urls';
+import type { QuestionAnswer } from '../requests/queries';
 import { requestUrl } from '../requests/urls';
 import type { ViewContext } from '../view-context';
 import { sessionUrl, wardrobeUrl, WISHLIST_PATH } from '../wardrobe/urls';
@@ -13,7 +14,7 @@ import { reviewList } from './review';
 import { ReviewNeeds, ReviewProgress } from './review-list';
 import type { SessionView } from './session-actions';
 import { SessionAction, verdictText } from './session-parts';
-import { SessionQuestionList } from './session-questions';
+import { PastRoundQuestions, SessionQuestionList } from './session-questions';
 import type { SessionDetail } from './sessions';
 import {
   type DecisionToastState,
@@ -145,7 +146,12 @@ export function SessionPage(props: {
             viewOwner={viewOwner}
             returnTo={self}
           />
-          <Rounds session={session} dayOf={dayOf} />
+          <Rounds
+            session={session}
+            dayOf={dayOf}
+            answers={model.view.answers}
+            isOwner={isOwner}
+          />
           {isOwner && (
             <footer
               class="flex border-t border-base-300 pt-4"
@@ -170,12 +176,19 @@ function dayLabeller(timeZone: string, now: Date): (instant: string) => string {
   return (instant) => dateLabel(todayIn(timeZone, new Date(instant)), today);
 }
 
-/** Every round the agent reported, newest first: the session's history. */
+/**
+ * Every round the agent reported, newest first: the session's history; an
+ * earlier round's questions under its summary, each at its anchor with
+ * what the owner answered (#1419: PastRoundQuestions; the latest round's
+ * are SessionQuestionList's, above).
+ */
 function Rounds(props: {
   session: SessionDetail;
   dayOf: (instant: string) => string;
+  answers: readonly QuestionAnswer[];
+  isOwner: boolean;
 }) {
-  const { rounds } = props.session;
+  const { rounds, latestRound } = props.session;
   if (rounds.length === 0) return null;
   return (
     <section aria-labelledby="session-rounds" class="flex flex-col gap-2">
@@ -195,6 +208,13 @@ function Rounds(props: {
                 </span>
               )}
             </p>
+            {round.id !== latestRound?.id && (
+              <PastRoundQuestions
+                round={round}
+                answers={props.answers}
+                isOwner={props.isOwner}
+              />
+            )}
           </li>
         ))}
       </ol>

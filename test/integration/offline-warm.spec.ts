@@ -602,8 +602,16 @@ describe('GET /offline/warm', () => {
       expect(list.keep).toEqual([`/trips/${ids[WARM_TRIP_CAP]}`]);
     });
 
+    // Pages the warm lists by their own rule, each tested where it is made:
+    // a closet garment's page, an open session's (agent-inbox.spec.ts).
+    const WARMED_BY_THEIR_OWN = [
+      /^\/wardrobe\/\d+$/,
+      /^\/wardrobe\/wishlist\/sessions\/\d+$/,
+    ];
+
     // The invariant: a page showsQueuedWrite names is Today, a tab root, a
-    // warmed garment page, or a queueable page the warm list holds.
+    // warmed garment page, a warmed open session's page (agent-inbox.spec.ts)
+    // or a queueable page the warm list holds.
     it('covers every page that shows a queued write', async () => {
       const list = await warmList(cookie);
       const id = tripIds.sooner;
@@ -614,6 +622,7 @@ describe('GET /offline/warm', () => {
         `/trips/${id}`,
         `/wardrobe/${id}`,
         `/outfits/${id}`,
+        `/wardrobe/wishlist/sessions/${id}`,
         '/wardrobe',
         '/wardrobe/wishlist',
         '/insights',
@@ -623,7 +632,7 @@ describe('GET /offline/warm', () => {
       const covered = (path: string) =>
         path === '/' ||
         TAB_ROOTS.has(path) ||
-        /^\/wardrobe\/\d+$/.test(path) ||
+        WARMED_BY_THEIR_OWN.some((page) => page.test(path)) ||
         (isQueueablePage(path) && list.pages.includes(path));
       for (const kind of Object.keys(QUEUEABLE_ROUTES) as QueueableKind[]) {
         const write = queuedTarget(kind, id).path;
