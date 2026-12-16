@@ -670,6 +670,8 @@ export function syncedWritePaths(paths: unknown): string[] {
 const ENTRY_PAGES = new Set(['/', '/calendar']);
 // A styling session's page (web/wardrobe/urls.ts sessionUrl): warmed while
 // the session is open (warm-list.ts), and it answers the agent's questions.
+/** The requests list: its Ask posts here, and it lists what was asked. */
+const REQUESTS_PAGE = '/requests';
 const SESSION_PAGE = /^\/wardrobe\/wishlist\/sessions\/[1-9]\d{0,9}$/;
 
 /**
@@ -709,12 +711,16 @@ export function showsQueuedWrite(writePath: string, pagePath: string): boolean {
     case 'item':
       return pagePath === `/trips/${id}`;
     case 'request':
-      // Today's card lists it; a styling session's page shows an answer to
-      // its question under it (#1420: until then the region shows the
-      // queued one, so a stale copy would offer the field again); the path
-      // names no session, so every session page. /requests reads fresh on
-      // every open.
-      return pagePath === '/' || SESSION_PAGE.test(pagePath);
+      // Today's card and the requests list (its own Ask, #1399) list it; a
+      // styling session's page shows an answer to its question under it
+      // (#1420: until then the region shows the queued one, so a stale copy
+      // would offer the field again); the path names no session, so every
+      // session page. The write's path is the list's (`POST /requests`).
+      return (
+        pagePath === '/' ||
+        pagePath === REQUESTS_PAGE ||
+        SESSION_PAGE.test(pagePath)
+      );
     case undefined:
       return false;
   }

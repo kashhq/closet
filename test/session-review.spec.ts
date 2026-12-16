@@ -368,6 +368,20 @@ test('a phone sees an option’s decision first and the requests list’s answer
   await signInAsDemo(page);
   await openSession(page);
   await page.locator('main [data-standing="to-decide"] a').first().click();
+  // A card strip's step sits over the option's photo, clear of its text.
+  const next = page
+    .locator('.snap-strip-frame', { has: page.locator('[data-option]') })
+    .locator('[data-snap-step="1"]');
+  await expect(next).toBeVisible();
+  const step = (await next.boundingBox())!;
+  const photo = (await page
+    .locator('[data-option]')
+    .first()
+    .locator('> *')
+    .first()
+    .boundingBox())!;
+  expect(step.y).toBeGreaterThanOrEqual(photo.y);
+  expect(step.y + step.height).toBeLessThanOrEqual(photo.y + photo.height);
   const option = await page
     .locator('[data-option]')
     .first()

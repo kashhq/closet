@@ -66,11 +66,11 @@ export function RequestStatusLine(props: {
   }
 }
 
-/** The answer's first line, clamped to one, on the requests list (its page shows it whole). */
+/** The answer's first line, cut to one line, on the requests list (its page shows it whole). */
 export function AnswerPreview(props: { answer: string }) {
   return (
-    <p class="text-sm line-clamp-1 break-words" data-request-preview="">
-      {props.answer}
+    <p class="text-sm truncate" data-request-preview="">
+      {props.answer.split('\n', 1)[0]}
     </p>
   );
 }

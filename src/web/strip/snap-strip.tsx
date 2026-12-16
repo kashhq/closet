@@ -14,6 +14,16 @@ import { pageModule } from '../page-contract';
  * pieces, Ideas, Today, Goes-with's best outfits and an agent need's options.
  */
 
+/** Step buttons beside a tile: the strip's middle, the tile's photo. */
+const TILE_STEPS = 'top-1/2 -translate-y-1/2';
+/**
+ * Beside a card (an idea, a need's option, a best outfit), whose middle is
+ * its text (#1399: ‹ sat over "Size to buy"): high on the card, over its
+ * photo or collage, which every card leads with and which is taller than
+ * this at every width a card has.
+ */
+const CARD_STEPS = 'top-24';
+
 /**
  * An item's width and the strip's end spacers go together: each spacer is
  * half the strip less half an item and the strip's gap (`gap-3`, 0.75rem,
@@ -29,16 +39,6 @@ import { pageModule } from '../page-contract';
  * from `lg`, which only a `strip` keeps whole (`DESKTOP`: a `row` drops the
  * spacers, a `grid` both).
  */
-/** Step buttons beside a tile: the strip's middle, the tile's photo. */
-const TILE_STEPS = 'top-1/2 -translate-y-1/2';
-/**
- * Beside a card (an idea, a need's option, a best outfit), whose middle is
- * its text (#1399: ‹ sat over "Size to buy"): high on the card, over its
- * photo or collage, which every card leads with and which is taller than
- * this at every width a card has.
- */
-const CARD_STEPS = 'top-24';
-
 const SIZES = {
   regular: {
     item: 'w-28',

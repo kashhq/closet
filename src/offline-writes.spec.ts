@@ -998,8 +998,8 @@ describe('after a sync, the worker’s refetch', () => {
     ['/trips/7/items/packed', ['/trips/7'], ['/trips/8']],
     [
       '/requests',
-      ['/', '/wardrobe/wishlist/sessions/5'],
-      ['/requests', '/wardrobe/wishlist', '/wardrobe/wishlist/sessions/5/x'],
+      ['/', '/requests', '/wardrobe/wishlist/sessions/5'],
+      ['/requests/5', '/wardrobe/wishlist', '/wardrobe/wishlist/sessions/5/x'],
     ],
     ['/wardrobe/41', [], ['/wardrobe/41', '/laundry']],
   ])(
