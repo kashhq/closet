@@ -25,6 +25,7 @@ import {
   type UndoClashes,
 } from '../../wardrobe/suggestions';
 import type { GarmentStatus } from '../../wardrobe/status';
+import { nextWaitingNeed, type QueuedNeed } from '../../wardrobe/review-queue';
 import { ownerTransaction } from '../auth/queries';
 import {
   cascadeRowsSql,
@@ -78,6 +79,12 @@ export interface Decided {
   groupId: number | null;
   dismissed: number[];
   restored: number[];
+  /**
+   * Where the owner goes next (`leadOn`, #1393): the need of its session
+   * still waiting on them (nextWaitingNeed), null once none does.
+   * Undefined when not asked, or for a lone suggestion (no session).
+   */
+  next?: { sessionId: number; needId: number | null };
 }
 
 /**
@@ -115,6 +122,9 @@ interface GroupRow {
   dismissedReason: DismissReason | null;
   decidedAt: string | null;
   sessionOpen: boolean;
+  sessionId: number;
+  /** Its session's needs in the agent's order: read only `withQueue`. */
+  queue?: QueuedNeed[];
 }
 
 interface PickRow {
@@ -174,13 +184,17 @@ const subjectGroup = alias(optionGroup, 'subject_group');
  * suggestion of the owner's outside any group. `withClashes` reads whether
  * another need holds the group's name (sameNameNeedSql, the group left
  * out); the products a link is matched against are suggestedProductsSql,
- * read once beside it. decideMany's (a VALUES list) and transitionSession's
- * (a session's needs) read.
+ * read once beside it. `withQueue` reads the group's session's needs, each
+ * waiting on the owner or not (an open need with a wanted option), in the
+ * agent's order: where a page's decision leads (decideMany's `leadOn`).
+ * decideMany's (a VALUES list) and transitionSession's (a session's needs)
+ * read.
  */
 export function subjectsReadSql(
   ownerId: number,
   subjects: SQL,
   withClashes: boolean,
+  withQueue = false,
 ): SQL<SubjectRead[]> {
   const garmentOf = sql`(select ${garment.suggestionGroupId} from ${garment}
     where ${garment.id} = subject.garment_id and ${eq(garment.ownerId, ownerId)})`;
@@ -193,6 +207,19 @@ export function subjectsReadSql(
         sql`${subjectGroup.id}`,
       )})`
     : sql`false`;
+  const queue = withQueue
+    ? sql`, 'queue', (
+        select json_agg(json_build_object(
+          'id', ${optionGroup.id},
+          'waiting', ${optionGroup.status} = 'open' and exists (
+            select 1 from ${garment}
+            where ${and(eq(garment.suggestionGroupId, optionGroup.id), wanted())}
+          )
+        ) order by ${optionGroup.id})
+        from ${optionGroup}
+        where ${eq(optionGroup.ownerId, ownerId)} and ${optionGroup.sessionId} = ${subjectGroup.sessionId}
+      )`
+    : sql``;
   return sql<SubjectRead[]>`(
     select coalesce(json_agg(json_build_object(
       'group', case when ${subjectGroup.id} is null then null else json_build_object(
@@ -204,7 +231,8 @@ export function subjectsReadSql(
         'sessionOpen', exists (
           select 1 from ${stylingSession}
           where ${stylingSession.id} = ${subjectGroup.sessionId} and ${stylingSession.state} = 'open'
-        )
+        ),
+        'sessionId', ${subjectGroup.sessionId}${queue}
       ) end,
       'picks', (
         select coalesce(json_agg(json_build_object(
@@ -544,19 +572,27 @@ function cascadeOf(
  * each garment it takes back (setGarmentStatus). Dismissals and the
  * groups' decided_at are stamped with the transaction's time (now()), so a
  * choice and the siblings it set aside share one instant, which is how its
- * undo finds them.
+ * undo finds them. `leadOn` (a page's decision, #1393) reads each group's
+ * session's needs in the same read and answers where each decision leads
+ * (`Decided.next`), so leading on costs no statement.
  */
 export function decideMany(
   db: Queryable,
   ownerId: number,
   decisions: readonly SuggestionDecision[],
+  { leadOn = false }: { leadOn?: boolean } = {},
 ): Promise<DecideManyOutcome> {
   const clashes = decisions.some((d) => CLASH_KINDS.has(d.kind));
   const products = decisions.some((d) => PRODUCT_KINDS.has(d.kind));
   const cascades = decisions.some((d) => CASCADE_KINDS.has(d.kind));
   return ownerTransaction(db, ownerId, 'decide', async (tx) => {
     const read = await selectScalars(tx, {
-      subjects: subjectsReadSql(ownerId, subjectValues(decisions), clashes),
+      subjects: subjectsReadSql(
+        ownerId,
+        subjectValues(decisions),
+        clashes,
+        leadOn,
+      ),
       products: products ? suggestedProductsSql(ownerId) : undefined,
       outfits: cascades
         ? cascadeRowsSql(ownerId, outfitsHoldingSql(ownerId, decisions))
@@ -584,14 +620,42 @@ export function decideMany(
     ]);
     return {
       ok: true,
-      decided: judged.map(({ groupId, outcome }) => ({
-        groupId,
-        dismissed: outcome.dismiss.map((d) => d.garmentId),
-        restored: outcome.restore,
+      decided: judged.map((one, index) => ({
+        groupId: one.groupId,
+        dismissed: one.outcome.dismiss.map((d) => d.garmentId),
+        restored: one.outcome.restore,
+        next: leadOn ? nextOf(read.subjects[index], one) : undefined,
       })),
       outfits: cascadedOutfits(reacted),
     };
   });
+}
+
+/**
+ * Where a decision leads: its group's session's next need waiting on the
+ * owner, the group itself judged as the decision leaves it (the queue was
+ * read before the write): still open with a wanted option not just set
+ * aside, or one just restored. Undefined for a lone suggestion.
+ */
+function nextOf(read: SubjectRead, { outcome }: Judged): Decided['next'] {
+  const { group } = read;
+  if (!group?.queue) return undefined;
+  const dismissed = new Set(outcome.dismiss.map((d) => d.garmentId));
+  const restored = new Set(outcome.restore);
+  const status = outcome.group?.status ?? group.status;
+  const waiting =
+    status === 'open' &&
+    read.picks.some(
+      (pick) =>
+        pick.wanted &&
+        (pick.dismissedAt === null
+          ? !dismissed.has(pick.id)
+          : restored.has(pick.id)),
+    );
+  return {
+    sessionId: group.sessionId,
+    needId: nextWaitingNeed(group.queue, { id: group.id, waiting }),
+  };
 }
 
 /** The outfits a cascade moved, by which way. */
@@ -615,8 +679,9 @@ export async function decide(
   db: Queryable,
   ownerId: number,
   decision: SuggestionDecision,
+  options: { leadOn?: boolean } = {},
 ): Promise<DecideOutcome> {
-  const outcome = await decideMany(db, ownerId, [decision]);
+  const outcome = await decideMany(db, ownerId, [decision], options);
   if (!outcome.ok) return { ok: false, reason: outcome.reason };
   return { ok: true, ...outcome.decided[0], outfits: outcome.outfits };
 }

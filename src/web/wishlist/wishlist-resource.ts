@@ -83,6 +83,8 @@ const WishlistGarment = Type.Object(
     rank: Type.Optional(Type.Integer({ minimum: 1 })),
     /** The agent's reasoning. */
     agentNote: Type.Optional(Type.String()),
+    /** The size to buy, as the agent gave it. */
+    size: Type.Optional(Type.String()),
     setAside: Type.Boolean({
       description:
         'Set aside ("Not for me", or another option chosen): Undo brings it back',
@@ -128,6 +130,7 @@ function toPick(
       thumbUrl: pick.photo && imageUrl(pick.photo, 'thumb'),
       rank: pick.rank,
       agentNote: pick.note,
+      size: pick.size,
       setAsideReason: pick.dismissedReason,
       setAsideNote: pick.dismissedNote,
       withdrawnBy: agentNameOf(pick.withdrawnBy),

@@ -12,14 +12,11 @@ import { BrandSizeNote } from '../sizes/views';
 import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
-import {
-  garmentUrl,
-  needUrl,
-  wardrobeUrl,
-  WISHLIST_PATH,
-} from '../wardrobe/urls';
+import { garmentUrl, needUrl, sessionUrl, wardrobeUrl } from '../wardrobe/urls';
 import { type AgentPick, type NeedDetail, sharedUnlocks } from './inbox';
 import { Unlocks } from './inbox-page';
+import { reviewList, reviewPlace } from './review';
+import { ReviewNeeds, ReviewSteps } from './review-list';
 import {
   ChooseForm,
   type DecisionToastState,
@@ -78,38 +75,54 @@ function shownPicks(
 }
 
 /**
- * GET /wardrobe/wishlist/needs/:id, a need's decision screen (#333;
- * docs/plans/2026-10-05-muse-suggestions.md, section 4 C): the need, its
- * budget and the agent's reasoning behind a tap, then its options. On a phone a
- * snap strip, one card centred with the next peeking; from `lg` the same
- * markup as columns side by side (the strip's `options` size), so options
- * compare directly. Each card: the photo (the shared viewer), price
- * against the budget, Unlocks N, the brand size note, the agent's note, **This
+ * GET /wardrobe/wishlist/needs/:id, a need's decision screen (#333; the
+ * review queue's detail since #1393, docs/plans/2026-12-15-session-
+ * review.md, sections 4.2 and 4.3): the need, its budget and the agent's
+ * reasoning in full, its place in its session ("4 of 12" between the
+ * previous and the next need), then its options in the agent's order. On
+ * a phone a snap strip, one card centred with the next peeking; from `lg`
+ * the session's needs as the list on the left (PageShell's `review`
+ * layout, the session page's own list) and the options side by side. Each
+ * card: the photo (the shared viewer), the agent's pick marked on its rank
+ * 1, price against the budget, the size to buy, Unlocks N (only where the
+ * options differ), the brand size note, the agent's note in full, **This
  * one** (the card's one primary), then View product, Details and Not for
  * me in place, and its best outfits with the closet under it. A chosen
- * need shows its pick with Bought it; a need set aside, Undo. Every
- * decision is a PostForm back here (suggestion-routes.tsx, decide()).
+ * need shows its pick with Bought it; a need set aside, Undo. This one,
+ * Not for me and Not this need send no `returnTo`, so the route leads on
+ * to the session's next need still waiting (decided(), inbox-routes.tsx);
+ * an Undo comes back here.
  */
 export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
   const { ctx, model } = props;
-  const { need, options, setAside } = model.detail;
+  const { need, options, setAside, sessionNeeds } = model.detail;
   const self = needUrl(need.id, model.viewOwner);
   const chosen =
     need.status === 'resolved'
       ? need.picks.find((pick) => pick.id === need.resolvedGarmentId)
       : undefined;
   const shown = shownPicks(model.detail, chosen);
-  // The same count on every option decides nothing: said once, in the facts.
+  // The same count on every option (zero included) decides nothing: none shown.
   const shared = sharedUnlocks(shown, model.detail.judged);
+  const list = reviewList(sessionNeeds);
+  const place = reviewPlace(list, need.id);
   return (
     <PageShell
       ctx={ctx}
       name="need"
       bar={{
         title: need.name,
-        back: wardrobeUrl(model.viewOwner, {}, WISHLIST_PATH),
+        back: sessionUrl(need.sessionId, model.viewOwner),
       }}
-      width="wide"
+      layout="review"
+      aside={
+        <ReviewNeeds
+          list={list}
+          viewOwner={model.viewOwner}
+          current={need.id}
+        />
+      }
+      asideLabel={t('agent.review.LIST_LABEL', { title: need.sessionTitle })}
       body={{ gap: 5 }}
       overlays={<DecisionToastView toast={model.toast} />}
     >
@@ -118,21 +131,13 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           <FromAgent agent={need.agent} />
           <NeedState model={model} chosen={chosen} />
         </div>
-        <NeedFacts
-          budget={need.budget}
-          options={options.length}
-          unlocks={shared}
-        />
+        <NeedFacts budget={need.budget} options={options.length} />
         {need.note && (
-          <details class="text-sm">
-            <summary class="link link-hover text-muted">
-              {t('agent.WHY', { agent: suggestingAgentName(need.agent) })}
-            </summary>
-            <p class="pt-1 whitespace-pre-line" data-need-note="">
-              {need.note}
-            </p>
-          </details>
+          <p class="text-sm whitespace-pre-line break-words" data-need-note="">
+            {need.note}
+          </p>
         )}
+        {place && <ReviewSteps place={place} viewOwner={model.viewOwner} />}
       </header>
       {shown.length > 0 && (
         <>
@@ -175,7 +180,6 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           <BoughtDifferent needId={need.id} />
           <NotForMe
             action={needUrl(need.id, undefined, '/dismiss')}
-            returnTo={self}
             label={t('agent.NOT_THIS_NEED')}
           />
         </footer>
@@ -293,17 +297,32 @@ function OptionCard(props: {
       ) : (
         <ProductPhoto photo={null} alt="" />
       )}
+      {pick.rank === 1 && !chosen && (
+        <span
+          class="badge badge-soft badge-primary self-start"
+          data-agent-pick=""
+        >
+          {t('agent.review.PICK_BADGE', {
+            agent: suggestingAgentName(need.agent),
+          })}
+        </span>
+      )}
       <div>
         <h2 class="font-semibold break-words">{pickName(pick)}</h2>
         {pick.brand && <p class="text-sm text-muted">{pick.brand}</p>}
       </div>
       <PriceAgainstBudget price={pick.price} budget={need.budget} />
+      {pick.size && (
+        <p class="text-sm" data-pick-size="">
+          {t('agent.review.SIZE', { size: pick.size })}
+        </p>
+      )}
       {model.isOwner && props.showUnlocks && <Unlocks count={best} />}
       {brandSizes && (
         <BrandSizeNote note={brandSizes(pick.brand)} size="text-xs" clamp />
       )}
       {pick.note && (
-        <p class="text-sm line-clamp-2" data-pick-note="">
+        <p class="text-sm whitespace-pre-line break-words" data-pick-note="">
           {pick.note}
         </p>
       )}
@@ -332,10 +351,7 @@ function OptionActions(props: {
   return (
     <div class="flex flex-col gap-2 pt-1">
       {model.isOwner && !chosen && (
-        <ChooseForm
-          action={garmentUrl(pick.id, undefined, '/choose')}
-          returnTo={self}
-        />
+        <ChooseForm action={garmentUrl(pick.id, undefined, '/choose')} />
       )}
       {chosen && model.canEdit && (
         <a
@@ -364,10 +380,7 @@ function OptionActions(props: {
           {t('agent.DETAILS')}
         </a>
         {model.isOwner && !chosen && (
-          <NotForMe
-            action={garmentUrl(pick.id, undefined, '/dismiss')}
-            returnTo={self}
-          />
+          <NotForMe action={garmentUrl(pick.id, undefined, '/dismiss')} />
         )}
         {model.isOwner && chosen && (
           <UndoForm

@@ -15,7 +15,7 @@ import {
   authorizeWardrobe,
 } from '../sharing/access';
 import { OWNER_READS } from '../write-origin';
-import { type Inbox, readInbox } from './inbox';
+import { type Inbox, type Need, readInbox } from './inbox';
 import { transitionSession } from './session-transitions';
 import {
   insertSession,
@@ -166,7 +166,8 @@ export async function readWardrobePastSessions(
 /** A session as its page and API read it: itself, its rounds and its needs in the inbox's sections. */
 export interface SessionView {
   session: SessionDetail;
-  inbox: Inbox & { searchMs: number; counted: number };
+  /** `needs`: every need of the session, the agent's order (its page's review list). */
+  inbox: Inbox & { needs: Need[]; searchMs: number; counted: number };
 }
 
 /**
@@ -174,14 +175,14 @@ export interface SessionView {
  * reads its wishlist: the session with its rounds, and its needs in the
  * inbox's sections (readInbox scoped to it, the owner's with unlocks), in
  * one statement after the share's. Not the wardrobe's, or holding nothing,
- * is the session's 404. `groupsOnly`: its next page of need cards (the
- * page's sentinel), which reads the needs and the unlocks alone.
+ * is the session's 404. `unlocks: false`: no option's "Unlocks N" (the
+ * session page's list, in the agent's order; the API's read keeps them).
  */
 export async function requireSession(
   db: Db,
   actor: Actor,
   address: { id: number; ownerId: number | '' | undefined },
-  groupsOnly = false,
+  { unlocks = true }: { unlocks?: boolean } = {},
 ): Promise<AuthorizedWardrobe & SessionView> {
   const wardrobe = await authorizeWardrobe(
     db,
@@ -196,7 +197,7 @@ export async function requireSession(
     role: wardrobe.access.role,
     sessionId: address.id,
     sessionDetail: true,
-    groupsOnly,
+    unlocks,
   });
   if (!session) throw new NotFound('session');
   return { ...wardrobe, session, inbox };

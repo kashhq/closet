@@ -5548,6 +5548,9 @@
           "agentNote": {
             "type": "string"
           },
+          "size": {
+            "type": "string"
+          },
           "setAside": {
             "description": "Set aside (\"Not for me\", or another option chosen): Undo brings it back",
             "type": "boolean"
@@ -5882,6 +5885,9 @@
             "type": "integer"
           },
           "agentNote": {
+            "type": "string"
+          },
+          "size": {
             "type": "string"
           },
           "setAside": {
