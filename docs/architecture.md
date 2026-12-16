@@ -76,8 +76,9 @@ views/
   assets/              main.css (Tailwind source), src-sw.ts (service worker source), fonts.css (the
                        webfonts' entry for `npm run generate:vendor`)
 public/                Static: sw.js, bundle.css, vendor/, modules/, *.br/*.gz (generated), js/,
-                       assets/ (icon.svg is the source; icon.png, icon-192.png, icon-512.png and
-                       favicon.ico come from `npm run generate:icons`)
+                       assets/ (icon.svg is the source; icon.png, icon-{96,192,512}.png,
+                       icon-maskable-{192,512}.png, shortcut-*-96.png and favicon.ico come
+                       from `npm run generate:icons`)
 test/                  Playwright specs (check_tree runs them in Chromium, the nightly in WebKit too; PWA on)
   support/, integration/  the harness and its helpers: test/AGENTS.md
 drizzle/               Generated migrations (NNNN_name.sql) + meta/ (journal, snapshots). Shipped in the image

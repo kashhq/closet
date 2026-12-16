@@ -43,7 +43,6 @@ const DECISION_TOASTS = [
   'choose',
   'love',
   'love-chose',
-  'love-skipped',
   'change',
   'save',
   'dismiss',
@@ -154,7 +153,7 @@ function ReturnTo({ path }: { path: string | undefined }) {
 /** "This one": the card's one primary action. */
 export function ChooseForm(props: { action: string; returnTo?: string }) {
   return (
-    <PostForm action={props.action}>
+    <PostForm action={props.action} offlineNote={t('agent.DECIDE_OFFLINE')}>
       <ReturnTo path={props.returnTo} />
       <button type="submit" class="btn btn-primary btn-block">
         {t('agent.THIS_ONE')}
@@ -182,7 +181,11 @@ export function NotForMe(props: {
       <summary class="btn btn-ghost btn-sm">
         {props.label ?? t('agent.NOT_FOR_ME')}
       </summary>
-      <PostForm action={props.action} class="flex flex-col gap-3 pt-2">
+      <PostForm
+        action={props.action}
+        class="flex flex-col gap-3 pt-2"
+        offlineNote={t('agent.DECIDE_OFFLINE')}
+      >
         <ReturnTo path={props.returnTo} />
         <fieldset class="flex flex-col gap-1">
           <legend class="text-xs text-muted pb-1">

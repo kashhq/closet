@@ -4,9 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addDays, instantAt, type IsoDate } from '../../src/calendar-date';
 import {
   agentRequest,
+  agentRound,
   garment,
   garmentWear,
   outfitCalendar,
+  stylingSession,
   tripGarmentPacked,
   tripItem,
   wardrobeShare,
@@ -609,6 +611,52 @@ describe('queued writes', () => {
         .from(agentRequest)
         .where(eq(agentRequest.clientId, KEY)),
     ).toEqual([]);
+  });
+
+  // An answer to a session's question (#1396) is an ask too: its replay
+  // stores one request naming the round and the question.
+  it('stores an answer queued offline exactly once, with what it answers', async () => {
+    const [session] = await t.db
+      .insert(stylingSession)
+      .values({ ownerId: t.owner.id, title: 'Queued answers' })
+      .returning({ id: stylingSession.id });
+    const [round] = await t.db
+      .insert(agentRound)
+      .values({
+        ownerId: t.owner.id,
+        sessionId: session.id,
+        questions: ['Wool?', 'Heels?'],
+      })
+      .returning({ id: agentRound.id });
+    const clientId = '1a2b3c4d-0000-4000-8000-00000000a5c1';
+    const answer = {
+      body: 'Flats only',
+      subjectKind: 'session',
+      subjectId: String(session.id),
+      answersRound: String(round.id),
+      answersQuestion: '2',
+      clientId,
+    };
+    expect(outcome(await replay('/requests', answer))).toEqual([
+      204,
+      'changed',
+    ]);
+    expect(outcome(await replay('/requests', answer))).toEqual([
+      204,
+      'unchanged',
+    ]);
+    expect(
+      await t.db
+        .select({
+          sessionId: agentRequest.sessionId,
+          answersRoundId: agentRequest.answersRoundId,
+          answersQuestion: agentRequest.answersQuestion,
+        })
+        .from(agentRequest)
+        .where(eq(agentRequest.clientId, clientId)),
+    ).toEqual([
+      { sessionId: session.id, answersRoundId: round.id, answersQuestion: 2 },
+    ]);
   });
 
   it('refuses another account’s replay, 409 account, nothing written', async () => {

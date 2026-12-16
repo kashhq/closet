@@ -47,6 +47,7 @@ interface Listed {
     decidedAt: string | null;
     requestId: number | null;
     latestRound: {
+      id: number;
       finishedAt: string;
       summary: string | null;
       questions: string[] | null;
@@ -868,23 +869,26 @@ describe('MCP: styling sessions', () => {
           })
           .where(eq(outfit.id, declined.id)),
       );
-      await t.db.insert(agentRound).values([
-        {
-          ownerId: agent.userId,
-          tokenId: agent.tokenId,
-          sessionId: work.id,
-          finishedAt: new Date('2026-11-05T11:00:00.000Z'),
-          summary: 'Older round',
-        },
-        {
-          ownerId: agent.userId,
-          tokenId: agent.tokenId,
-          sessionId: work.id,
-          finishedAt: new Date('2026-11-06T11:00:00.000Z'),
-          summary: 'Latest round',
-          questions: ['Wool or cotton?'],
-        },
-      ]);
+      const [, latest] = await t.db
+        .insert(agentRound)
+        .values([
+          {
+            ownerId: agent.userId,
+            tokenId: agent.tokenId,
+            sessionId: work.id,
+            finishedAt: new Date('2026-11-05T11:00:00.000Z'),
+            summary: 'Older round',
+          },
+          {
+            ownerId: agent.userId,
+            tokenId: agent.tokenId,
+            sessionId: work.id,
+            finishedAt: new Date('2026-11-06T11:00:00.000Z'),
+            summary: 'Latest round',
+            questions: ['Wool or cotton?'],
+          },
+        ])
+        .returning({ id: agentRound.id });
       // A past session holding a need, and an open one holding nothing,
       // which is not listed.
       const [past] = await t.db
@@ -920,6 +924,8 @@ describe('MCP: styling sessions', () => {
             decidedAt: null,
             requestId: null,
             latestRound: {
+              // What an answer to its questions names (#1396).
+              id: latest.id,
               finishedAt: '2026-11-06T11:00:00.000Z',
               summary: 'Latest round',
               questions: ['Wool or cotton?'],

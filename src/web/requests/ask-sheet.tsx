@@ -14,7 +14,7 @@ import { REQUESTS_PATH } from './urls';
 /**
  * "Ask your agent" (#1286; docs/plans/2026-11-27-mcp-oauth.md sections 3.3
  * and 3.4): one sheet, its opener and its "Waiting to sync", placed on
- * Today (no subject), a wishlist need's card, a styling session's section
+ * Today (no subject), a wishlist need's page, a styling session's section
  * and page (#1359), a trip's page and a garment's page (own or shared). A `PostForm` to POST /requests holding the text and
  * the hidden subject; a send lands on the request's page.
  *

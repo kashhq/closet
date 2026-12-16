@@ -345,6 +345,7 @@
       "orderItem": "Order item not found",
       "outfit": "Outfit not found",
       "outfitRule": "Outfit rule not found",
+      "question": "Question not found",
       "repair": "Repair not found",
       "selfie": "Selfie not found",
       "share": "Share not found",
@@ -369,7 +370,8 @@
       "bodyBlank": "The request is empty",
       "bodyTooLong": "The request is longer than {max} characters",
       "answerBlank": "The answer is empty",
-      "answerTooLong": "The answer is longer than {max} characters"
+      "answerTooLong": "The answer is longer than {max} characters",
+      "answersSession": "An answer to a question is about its styling session"
     },
     "replay": {
       "tooOld": "Too long ago to save: add it from the calendar",
@@ -393,7 +395,9 @@
     "outfit": {
       "noReason": "no reason",
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
-      "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again"
+      "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
+      "needsReplacement": "This outfit needs a replacement for {names}. Edit it in Styling, or say Not for me.",
+      "alternatives": "This outfit holds more than one option for {needs}. Edit it in Styling to keep one, then love it."
     },
     "need": {
       "withANote": "with a note",
@@ -1058,6 +1062,7 @@
     "ARCHIVE_REPLACED": "Also archive {name}, which this replaces",
     "MOVE_TO_CLOSET": "Move to closet",
     "BOUGHT_TOAST": "In your closet now",
+    "BOUGHT_OFFLINE": "Recording a purchase needs a connection.",
     "NOT_ON_WISHLIST": "This is no longer on the wishlist.",
     "SUGGESTION_NOT_DELETED": "This is a suggestion from your agent: it is kept as feedback for it, never deleted.",
     "REMOVE": "Remove from wishlist",
@@ -1091,6 +1096,7 @@
     "NOT_FOR_ME": "Not for me",
     "NOT_FOR_ME_REASON": "Why not? Your agent learns from it.",
     "NOT_FOR_ME_SEND": "Send",
+    "DECIDE_OFFLINE": "Deciding needs a connection.",
     "NOTE_LABEL": "A note for your agent (optional)",
     "NOT_THIS_NEED": "Not this need right now",
     "BOUGHT_DIFFERENT": "Bought a different one",
@@ -1139,7 +1145,6 @@
       "choose": "Chosen: it’s in Ready to buy",
       "love": "Loved. Your agent learns from it.",
       "love-chose": "Loved, and its pieces chosen: they’re in Ready to buy",
-      "love-skipped": "Loved. A piece whose need you decided otherwise was left as it was.",
       "change": "Sent back to your agent with your note",
       "save": "Saved to your outfits",
       "dismiss": "Option set aside. Your agent learns from it.",
@@ -1180,7 +1185,12 @@
       "SET_ASIDE_COUNT": "{count} set aside",
       "NOTHING_DECIDED": "Nothing decided",
       "SET_ASIDE_WHOLE": "Set aside the whole session",
-      "QUESTIONS_HEADING": "Questions for you"
+      "QUESTIONS_HEADING": "Questions for you",
+      "ANSWER_LABEL": "Your answer",
+      "ANSWER_SEND": "Send",
+      "ANSWER_SENT": "Sent, waiting for your agent",
+      "ANSWER_REPLIED": "Your agent replied",
+      "ANSWER_VIEW": "View request"
     },
     "review": {
       "NEEDS_HEADING": "Needs",
@@ -1440,6 +1450,7 @@
       "TO_BUY_PRICED": "{name} ({price})",
       "YOU_ASKED": "You asked: {note}",
       "NEEDS_REPLACEMENT": "Needs a replacement: {name} was set aside",
+      "ALTERNATIVES": "Two of these are options for one need: keep one in Styling, then love it.",
       "HEADING": "Outfits",
       "REPLACE_HEADING": "Needs a replacement",
       "REPLACE_HINT": "A piece of each was set aside, so it can’t be worn as proposed. Your agent replaces it, or edit it yourself.",
@@ -1636,6 +1647,7 @@
     "OLDER": "Older requests",
     "ASKED": "Asked {day}",
     "ABOUT": "About:",
+    "ANSWERS": "Your agent asked:",
     "OPENED": "Your agent opened",
     "NO_AGENT": "No agent is connected yet. It will wait until one connects.",
     "CONNECT_AGENT": "Connect an agent",

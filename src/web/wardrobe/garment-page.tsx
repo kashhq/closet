@@ -57,6 +57,7 @@ import { GarmentCondition } from './garment-condition';
 import { GarmentPhotoView, PHOTO_SHEET_ID } from './garment-photo';
 import { RepairLogSection } from './repair-log';
 import type { RepairLog } from './repairs';
+import { BoughtItLink } from '../wishlist/bought-it';
 import { fabricWeightLabel, valueLabel } from './labels';
 import type { GarmentDetail } from './queries';
 import {
@@ -457,12 +458,11 @@ function PrimaryActions({ model }: { model: GarmentPageModel }) {
         <StyleThisLink garmentId={garment.id} viewOwner={viewOwner} />
       )}
       {buy && (
-        <a
+        <BoughtItLink
           href={garmentUrl(garment.id, viewOwner, '/bought')}
           class="btn btn-primary flex-1"
-        >
-          {t('wishlist.BOUGHT_IT')}
-        </a>
+          noteClass="basis-full"
+        />
       )}
     </div>
   );

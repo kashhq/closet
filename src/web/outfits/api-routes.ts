@@ -350,13 +350,13 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         summary:
           'Loves an outfit your agent proposed and chooses its pieces to buy',
         description:
-          "A session page's Love and choose its pieces, in one write: the outfit loved, and for each piece to buy whose need is still open, that option chosen (the need goes to Ready to buy). A piece whose need is decided otherwise is left as it was and named in `skipped`. Refused as `reactions`' `love` is: an outfit your agent did not propose is a 404; one that is yours already, or not one Love takes, a 409.",
+          "A session page's Love and choose its pieces, in one write: the outfit loved, and for each piece to buy whose need is still open, that option chosen (the need goes to Ready to buy). Refused as `reactions`' `love` is: an outfit your agent did not propose is a 404; one that is yours already, or not one Love takes, a 409. An outfit holding a piece that is gone (set aside, another option of its need chosen, withdrawn, or its need set aside) needs a replacement, and one holding two options of one need holds alternatives: each a 409 naming the pieces or the needs, nothing written.",
         params: OutfitParams,
         response: apiResponses({ 200: OutfitLovedAndChosen }),
       },
     },
     async (request) => {
-      const { reaction, chosen, skipped } = await loveAndChooseProposal(
+      const { reaction, chosen } = await loveAndChooseProposal(
         { db, logger },
         actorOf(request),
         request.params.id,
@@ -366,7 +366,6 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         to: reaction.to,
         complete: reaction.complete,
         chosen,
-        skipped,
       };
     },
   );

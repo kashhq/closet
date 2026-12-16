@@ -209,6 +209,13 @@ describe('requestTarget', () => {
       expect(target).toEqual({ key: region, path: '/requests' });
       expect(requestRegionKey(requestRecordKey(target.key, id))).toBe(region);
     }
+    // An answer to a session's question (#1396): a region of its own.
+    const answer = requestTarget(
+      { kind: 'session', id: 5 },
+      { roundId: 12, question: 2 },
+    );
+    expect(answer.key).toBe('request:session:5:answer:12:2');
+    expect(requestRegionKey(requestRecordKey(answer.key, id))).toBe(answer.key);
   });
 });
 

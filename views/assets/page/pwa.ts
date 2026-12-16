@@ -17,7 +17,7 @@
  * controls them): the old hard-navigate-on-next-boosted-GET hack existed only
  * because the worker used to seize control mid-session; with the user
  * choosing the moment there is nothing to work around. test/sw-update.spec.ts
- * walks both.
+ * walks both. An open app asks for a new worker itself (checkForUpdates).
  */
 import type { PWAInstallElement } from '@khmyznikov/pwa-install';
 import { watchFreshness } from 'freshness';
@@ -38,6 +38,11 @@ import {
   PAGE_MESSAGES,
   WORKER_MESSAGES,
 } from '../../../src/worker-messages';
+import {
+  UPDATE_CHECK_INTERVAL_MS,
+  updateChecker,
+} from '../../../src/web/shell/update-check';
+import { updateFlow } from '../../../src/web/shell/update-flow';
 
 const text = (name: StatusText) =>
   document
@@ -51,14 +56,9 @@ const heartbeatOnline = () =>
 
 function registerServiceWorker() {
   const wb = new Workbox('/sw.js');
-  // What this window knows of an update: 'none'; 'waiting' (a new worker is
-  // installed and the toast offers it); 'active' (the new worker already
-  // controls this page: another window of the app accepted it, and
-  // clientsClaim took this one too, without reloading it). Reload then has
-  // nothing left to activate and only reloads; messageSkipWaiting would
-  // find no waiting worker and the tap would do nothing.
-  let update: 'none' | 'waiting' | 'active' = 'none';
-  let reloadRequested = false;
+  // The update's rules (phases, when a worker is an update, when to reload)
+  // are src/web/shell/update-flow.ts; this does what it answers.
+  const flow = updateFlow<ServiceWorker>();
   let toast: ReturnType<typeof showToast> | null = null;
 
   const showUpdateToast = () => {
@@ -69,14 +69,14 @@ function registerServiceWorker() {
       action: {
         label: text('reload'),
         onClick: () => {
-          if (update === 'active') {
+          const action = flow.accept();
+          if (action === 'reload') {
             console.info('[pwa] update already active, reloading');
             window.location.reload();
-            return;
+          } else if (action === 'skip-waiting') {
+            console.info('[pwa] update accepted, activating new worker');
+            wb.messageSkipWaiting();
           }
-          reloadRequested = true;
-          console.info('[pwa] update accepted, activating new worker');
-          wb.messageSkipWaiting();
         },
       },
     });
@@ -91,7 +91,7 @@ function registerServiceWorker() {
   // never navigator.onLine) is not online. An update another window already
   // activated has nothing left to activate: its Reload stays a plain reload.
   const guardReload = () => {
-    if (!toast?.button || update !== 'waiting') return;
+    if (!toast?.button || flow.phase !== 'waiting') return;
     const online = heartbeatOnline();
     toast.button.disabled = !online;
     if (online) toast.button.removeAttribute('aria-disabled');
@@ -102,53 +102,97 @@ function registerServiceWorker() {
   };
   document.addEventListener(CONNECTIVITY_CHANGE_EVENT, guardReload);
 
-  // The worker this window saw waiting: only it taking the page is the update.
-  let waitingWorker: ServiceWorker | null = null;
-  wb.addEventListener('waiting', (event) => {
-    update = 'waiting';
-    waitingWorker = event.sw ?? null;
+  const offerWaiting = (sw: ServiceWorker, hadPrior: boolean) => {
+    if (flow.found(sw, hadPrior) === 'none') return;
     console.info('[pwa] update waiting');
     showUpdateToast();
+  };
+  // Workbox fires `waiting` only for a worker still waiting 200 ms after
+  // `installed`, which a worker does only beside an active one: never the
+  // app's first, which activates at once. So it always had a prior.
+  wb.addEventListener('waiting', (event) => {
+    if (event.sw) offerWaiting(event.sw, true);
   });
-  // A new controller is the update only when it is the worker this window
-  // saw waiting; any other is the active worker taking the page (the app's
-  // first visit, clientsClaim, or its claim on request: claimIfUncontrolled).
-  // Workbox fires `controlling` on every controllerchange. Not Workbox's
-  // `isUpdate`: that says whether a worker controlled the page when pwa.ts
-  // registered, so a page opened before the first worker never reloaded onto
-  // a later update.
+  // Workbox fires `controlling` on every controllerchange; the flow tells
+  // the update (the worker this window saw waiting) from the active worker
+  // claiming the page (the first visit, clientsClaim, claimIfUncontrolled).
+  // Not Workbox's `isUpdate`: that says whether a worker controlled the page
+  // when pwa.ts registered, so a page opened before the first worker never
+  // reloaded onto a later update.
   wb.addEventListener('controlling', () => {
-    if (update === 'none') return;
-    if (
-      update === 'waiting' &&
-      navigator.serviceWorker.controller !== waitingWorker
-    ) {
-      return;
-    }
-    if (reloadRequested) {
+    const action = flow.controlling(navigator.serviceWorker.controller);
+    if (action === 'reload') {
       window.location.reload();
-      return;
+    } else if (action === 'show-toast') {
+      // Accepted in another window: this page keeps running until the user
+      // reloads it (never force a reload), so the toast stays on offer.
+      console.info('[pwa] update activated by another window');
+      if (!toast?.element.isConnected) showUpdateToast();
     }
-    // Accepted in another window: this page keeps running until the user
-    // reloads it (never force a reload), so the toast stays on offer.
-    update = 'active';
-    console.info('[pwa] update activated by another window');
-    if (!toast?.element.isConnected) showUpdateToast();
   });
   // The toast lives in the body and is lost on every boosted navigation;
   // keep it until the user acts.
   document.addEventListener('htmx:afterSettle', () => {
-    if (update !== 'none' && !toast?.element.isConnected) showUpdateToast();
+    if (flow.phase !== 'none' && !toast?.element.isConnected) {
+      showUpdateToast();
+    }
   });
 
   // A browser that refuses workers (a policy, some private modes, a test
   // that blocks them) rejects here: the app works on without one.
   wb.register()
-    .then(() => console.info('[pwa] service worker registered'))
+    .then((registration) => {
+      console.info('[pwa] service worker registered');
+      if (registration) checkForUpdates(registration, offerWaiting);
+    })
     .catch((error: unknown) =>
       console.warn('[pwa] service worker registration failed', error),
     );
   claimIfUncontrolled();
+}
+
+// A long-open app sees a deploy (#1398; the rule: src/web/shell/
+// update-check.ts). The browser checks sw.js only on a full load, and taps
+// are boosted swaps, so this asks again on coming back to the foreground or
+// online, and every half hour while visible, only while the heartbeat says online. A
+// changed worker installs and waits for the toast's Reload: nothing here
+// reloads or activates it. Watched here, not through Workbox's `waiting`:
+// Workbox calls an update found past a minute after register() external and
+// stops listening for `updatefound` after the first, so a second deploy in
+// one long session would never be offered.
+function checkForUpdates(
+  registration: ServiceWorkerRegistration,
+  offerWaiting: (sw: ServiceWorker, hadPrior: boolean) => void,
+) {
+  registration.addEventListener('updatefound', () => {
+    const sw = registration.installing;
+    if (!sw) return;
+    // Read as it is found: the app's first worker has no prior, and is no
+    // update however it passes `installed` (update-flow.ts).
+    const hadPrior =
+      registration.active !== null ||
+      navigator.serviceWorker.controller !== null;
+    sw.addEventListener('statechange', () => {
+      if (sw.state === 'installed' && registration.waiting === sw) {
+        offerWaiting(sw, hadPrior);
+      }
+    });
+  });
+  const check = updateChecker({
+    check: () => registration.update(),
+    canCheck: () => document.visibilityState === 'visible' && heartbeatOnline(),
+    now: () => Date.now(),
+    onError: (error) => console.warn('[pwa] update check failed', error),
+  });
+  const ask = (reason: 'visible' | 'interval' | 'online') => {
+    if (check()) console.info(`[pwa] checking for an update (${reason})`);
+  };
+  document.addEventListener('visibilitychange', () => ask('visible'));
+  // Back online: the visible check it missed while offline.
+  document.addEventListener(CONNECTIVITY_CHANGE_EVENT, (event) => {
+    if (event.detail.state === 'online') ask('online');
+  });
+  setInterval(() => ask('interval'), UPDATE_CHECK_INTERVAL_MS);
 }
 
 // The first worker's activation claims only the pages already running

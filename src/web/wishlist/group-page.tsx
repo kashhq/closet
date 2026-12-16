@@ -7,6 +7,7 @@ import { ideaName } from '../gallery/ideas';
 import { t } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
 import { PageShell } from '../layout/page-shell';
+import { AskAgent } from '../requests/ask-sheet';
 import { OutfitCollage } from '../outfits/collage';
 import { type AgentOutfit, standingOf } from '../outfits/proposals';
 import { BrandSizeNote } from '../sizes/views';
@@ -14,6 +15,7 @@ import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
 import { garmentUrl, needUrl, sessionUrl, wardrobeUrl } from '../wardrobe/urls';
+import { BoughtItLink } from './bought-it';
 import { type AgentPick, type NeedDetail, sharedUnlocks } from './inbox';
 import { Unlocks } from './inbox-page';
 import { reviewList, reviewPlace } from './review';
@@ -139,6 +141,15 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           </p>
         )}
         {place && <ReviewSteps place={place} viewOwner={model.viewOwner} />}
+        {/* The need's one Ask (#1396: the inbox's per-card ones went); a
+            request is its asker's, about their own need. */}
+        {model.isOwner && (
+          <AskAgent
+            subject={{ kind: 'need', id: need.id }}
+            label={need.name}
+            class="self-start"
+          />
+        )}
       </header>
       {shown.length > 0 && (
         <>
@@ -362,12 +373,10 @@ function OptionActions(props: {
         <ChooseForm action={garmentUrl(pick.id, undefined, '/choose')} />
       )}
       {chosen && model.canEdit && (
-        <a
+        <BoughtItLink
           href={garmentUrl(pick.id, model.viewOwner, '/bought')}
           class="btn btn-primary btn-block"
-        >
-          {t('wishlist.BOUGHT_IT')}
-        </a>
+        />
       )}
       {chosen && model.isOwner && <BoughtDifferent needId={need.id} />}
       <div class="flex flex-wrap items-start gap-1">

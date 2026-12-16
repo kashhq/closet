@@ -10,10 +10,10 @@ import {
 import { dirname, join } from 'node:path';
 
 /**
- * The statement counts the integration specs pin, as the metrics ratchet's
- * `statements.<METHOD>:<route template>` keys (devkit docs/metrics-keys.md,
- * decision H of 2026-10-13): every request made inside a recordQueries
- * block (test/integration/harness.ts), keyed by its method and route and
+ * The statement counts the integration specs pin, reported as
+ * `<METHOD>:<route template>` keys (decision H of 2026-10-13): every request
+ * made inside a recordQueries block (test/integration/harness.ts), keyed by
+ * its method and route and
  * holding the most statements any such request sent. Deterministic, as the
  * specs are: the same commit gives the same file.
  *

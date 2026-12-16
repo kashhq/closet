@@ -4,6 +4,7 @@ import {
   choosePieces,
   decideSuggestion,
   type GroupState,
+  needsHeldTwice,
   type OutfitPieceToChoose,
   type PickState,
   productUrlKey,
@@ -866,30 +867,69 @@ describe('choosePieces (#1395: Love and choose its pieces)', () => {
   ): OutfitPieceToChoose => ({
     garmentId,
     name: `Piece ${garmentId}`,
+    category: 'top',
     needId,
+    needName: needId === null ? null : `Need ${needId}`,
     needStatus: needId === null ? null : 'open',
     resolvedGarmentId: null,
     wanted: true,
     ...extra,
   });
+  const ids = (pieces: OutfitPieceToChoose[]) => pieces.map((p) => p.garmentId);
 
-  it('chooses each open need’s piece, keeps one chosen, skips one decided otherwise, and passes over an own item', () => {
+  it('chooses each open need’s piece; one chosen already and an own item need nothing', () => {
     const answer = choosePieces([
       piece(1, 10),
       piece(2, 11, { needStatus: 'resolved', resolvedGarmentId: 2 }),
+      piece(6, null),
+    ]);
+    if (!answer.ok) throw new Error(answer.reason);
+    expect(ids(answer.choose)).toEqual([1]);
+  });
+
+  it('refuses an outfit with a piece gone: set aside, withdrawn, its need set aside or resolved by another (#1411)', () => {
+    const answer = choosePieces([
+      piece(1, 10),
       piece(3, 12, { needStatus: 'resolved', resolvedGarmentId: 9 }),
       piece(4, 13, { needStatus: 'dismissed' }),
       piece(5, 14, { wanted: false }),
-      piece(6, null),
+      piece(6, null, { wanted: false }),
     ]);
-    expect(answer.choose.map((p) => p.garmentId)).toEqual([1]);
-    expect(answer.chosen.map((p) => p.garmentId)).toEqual([2]);
-    expect(answer.skipped.map((p) => p.garmentId)).toEqual([3, 4, 5]);
+    if (answer.ok || answer.reason !== 'needs-replacement') {
+      throw new Error('expected needs-replacement');
+    }
+    expect(ids(answer.pieces)).toEqual([3, 4, 5, 6]);
   });
 
-  it('chooses one piece per need: a second of the same need is skipped', () => {
-    const answer = choosePieces([piece(1, 10), piece(2, 10)]);
-    expect(answer.choose.map((p) => p.garmentId)).toEqual([1]);
-    expect(answer.skipped.map((p) => p.garmentId)).toEqual([2]);
+  it('refuses two options of one need as alternatives, naming the need once (#1411)', () => {
+    expect(
+      choosePieces([piece(1, 10), piece(2, 10), piece(3, 10), piece(4, 11)]),
+    ).toEqual({
+      ok: false,
+      reason: 'alternatives',
+      needs: [{ needId: 10, name: 'Need 10' }],
+    });
+    // A piece gone is told first: it needs a replacement either way.
+    expect(
+      choosePieces([
+        piece(1, 10),
+        piece(2, 10),
+        piece(5, 14, { wanted: false }),
+      ]),
+    ).toMatchObject({ ok: false, reason: 'needs-replacement' });
+  });
+
+  it('needsHeldTwice: the needs held more than once, in the order each repeats; an own item is in none', () => {
+    expect(
+      needsHeldTwice([
+        { needId: 11 },
+        { needId: 10 },
+        { needId: null },
+        { needId: null },
+        { needId: 10 },
+        { needId: 11 },
+        { needId: 10 },
+      ]),
+    ).toEqual([10, 11]);
   });
 });

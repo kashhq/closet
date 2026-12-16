@@ -11,7 +11,12 @@ import type { ViewContext } from '../view-context';
 import type { ReminderSettings } from './queries';
 import type { SendReport } from './sender';
 import { PUSH_SETTINGS_ID } from './urls';
-import { PUSH_REMINDERS_ID, pushAction, pushShownIn } from '../page-contract';
+import {
+  needsNetwork,
+  PUSH_REMINDERS_ID,
+  pushAction,
+  pushShownIn,
+} from '../page-contract';
 
 /**
  * Profile › Notifications (a Profile section until #728, its own page
@@ -77,18 +82,23 @@ export function PushSettingsPage(props: { ctx: ViewContext }) {
               the state is on (POST /push/reminders/form) and they replace
               this slot. */}
         <div id={PUSH_REMINDERS_ID} {...pushShownIn('on')} hidden></div>
+        {/* Sends to all of the user's devices (the answer says how many),
+            but offered only while this one's are on (#1398): off, Enable is
+            the one thing to do here, and a test that never reaches the
+            phone in hand reads as a failure. */}
+        <button
+          type="button"
+          class="btn btn-outline"
+          hx-post="/push/test"
+          hx-target="#push-test-result"
+          hx-swap="innerHTML"
+          {...pushShownIn('on')}
+          {...needsNetwork()}
+          hidden
+        >
+          {t('PUSH_SEND_TEST')}
+        </button>
       </push-settings>
-      {/* Sends to all of the user's devices, not only this one, so it is
-            there whatever this browser's state; the answer says how many. */}
-      <button
-        type="button"
-        class="btn btn-outline"
-        hx-post="/push/test"
-        hx-target="#push-test-result"
-        hx-swap="innerHTML"
-      >
-        {t('PUSH_SEND_TEST')}
-      </button>
       <div id="push-test-result" aria-live="polite"></div>
     </SettingsPage>
   );

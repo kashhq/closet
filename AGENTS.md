@@ -175,7 +175,7 @@ Deviations from `~/.claude/conventions/`, each with its `docs/decisions.md` entr
 
 - **Job outcomes add `discarded` and `interrupted`** (the cutout queue), non-alerting; any error or timeout is `failure`. `JOB_OUTCOMES` and `metrics.spec.ts` hold the list (2026-10-13, Observability contract).
 - **Statement counts are pinned by the specs alone** (an API twin's from `PAGE_WRITES`: `test/AGENTS.md`); `build/statements.json` (`make ci-db`) only reports the most each `<METHOD>:<route>` sent in `recordQueries` (2026-10-13; #721).
-- **No pull-request job in Actions and no pre-merge gate**: a PR merges on review rounds (`@codex review`, or `make review PR=<n>`), and main is proven at deploy by the publisher's check_tree (devkit 2026-11-02); `ci.yml` runs only by hand.
+- **No pull-request job in Actions and no pre-merge gate**: a PR merges after one review round, and main is proven at deploy by the publisher's check_tree (devkit 2026-11-02); `ci.yml` runs only by hand.
 - **`nightly.yml` runs on a `schedule:`**: the page audit, Lighthouse, the real cutout model and WebKit, too slow for any PR; nothing in it gates a deploy (2026-10-16, Convention deltas declared).
 - **The image smoke is `scripts/smoke-image.sh`, not devkit's `boot_image.sh`**: it boots on the host network, then runs devkit's `contract_probe.sh` (2026-10-16, Convention deltas declared).
 
@@ -195,7 +195,6 @@ npm run check                 # check:static + test:all (~80 s)
 make install                  # git hooks, once per checkout or worktree
 make ci-quick                 # guards (docs-check among them), secrets, lint, types
 make ci-unit | ci-db | ci-e2e # the plan's jobs
-make review PR=<n>            # one local review round; make merge PR=<n> squash-merges
 ```
 
 The CLIs (`maintenance:reconcile`, `user:set-password`, `push:revoke-all`, `order-mail:bind-owner`, `seed`, `cutout:fetch-model`) run from `dist/` and never migrate; Builds, test suites, and `npm ci` go through a `build:build-runner` subagent, never inline.
@@ -214,10 +213,9 @@ Planned contract items still missing (`docs/decisions.md` 2026-10-16, Convention
 
 - **Backlog: GitHub issues, ordered by the pinned Roadmap (#27).** Pull the first unchecked item whose dependencies are done; new ideas go in the **Later** milestone.
 - Before implementing, read `docs/PROJECT_LOG.md`, this file and the area's doc. Plan in plain text and get approval before writing code or spawning implementers; approval of a goal is not approval of an implementation.
-- **Tests are budgeted and lean** (owner directive 2026-10-13; `test/AGENTS.md`): `make ci-unit` ≤ 60 s, `ci-db` ≤ 110 s, `ci-e2e` ≤ 180 s, each with a collected-count floor. A test earns its place (`test/AGENTS.md`): behavior goes in `test/integration/`; Playwright is held by the `ci-e2e` time budget, not a scenario count: a scenario earns its place by what only a real browser shows.
-- **Metrics are an on-demand report for cleanup rounds** (`make ci-metrics`, `make metrics-tighten`), not a per-PR gate (devkit 2026-11-13).
+- **Tests are lean** (owner directive 2026-10-13; `test/AGENTS.md`): aim for `make ci-unit` ≤ 60 s, `ci-db` ≤ 110 s, `ci-e2e` ≤ 180 s (nothing enforces it since devkit 2026-12-15). A test earns its place: behavior goes in `test/integration/`; a Playwright scenario earns its place by what only a real browser shows.
 - **Before a feature is called done** it is verified in a browser as an installed PWA at phone width (Playwright at 390 px).
-- **Changes land through pull requests** (owner decision 2026-09-26): a branch `<issue>-<slug>` (own worktree when agents run in parallel), a PR linking its issue, a review round (`@codex review`, or `make review PR=<n>`; docs-only PRs owe none) with its P0/P1 findings answered once. `make merge PR=<n>` squash-merges once the rounds allow: no pre-merge gate (devkit 2026-11-02), at most `DEVKIT_REVIEW_ROUNDS` (3) rounds; below the cap P0/P1 block, at it only P0 and the rest is filed as issues. Parallel branches that clash show on main and are fixed forward. Merging publishes, then deploys.
+- **Changes land through pull requests** (owner decision 2026-09-26): a branch `<issue>-<slug>` in its own worktree under `.claude/worktrees/<branch>`, a PR linking its issue; one review round (`@codex review` or an in-session reviewer agent; docs-only PRs owe none), its findings answered once; then `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>`. No pre-merge gate: the publisher proves main before deploy (devkit 2026-12-15). Parallel branches that clash show on main and are fixed forward. Merging publishes, then deploys.
 - **Migrations and parallel branches:** two branches that each generate `NNNN` collide in `drizzle/meta/_journal.json`; the later rebases on `main`, deletes its migration and snapshot and regenerates. Never hand-merge a journal.
 - pre-commit runs guards, staged secrets and lint; pre-push typecheck and unit; never bypass either with `--no-verify`; fix a failed hook in a new commit, never amend.
 - A new pattern or gotcha is written in its area's `AGENTS.md` and, if it is a decision, a dated `docs/decisions.md` entry, in the same commit. What an area doc may hold: `docs/conventions.md#what-an-area-doc-holds`.

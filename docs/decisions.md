@@ -2039,12 +2039,23 @@ Why: every row an agent leaves (needs, options, proposed outfits, rounds, a requ
 Decision: the persona's transaction mints an `mcp` token named by the bible's Account `Agent` row (`mintToken`, Agent access's own writer) and drops its secret; every agent row goes through the writers the MCP tools call, nested as savepoints. `--token`'s printed token stays separate: the seeded data never depends on a flag.
 Consequence: the demo shows an agent connected; no one can present its token; agent rows carry the seed's `now()`, so the identical-twice proof compares them by name, not instant.
 
+## 2026-12-15 — devkit holds the rules, not the enforcement: the merge path and metrics go
+
+Why: devkit 7b66fbb (#576, #577) removed the metrics ratchet, scorecard, tier budgets and floors, and its merge, review, PR and gate scripts with the commit-msg trailer check; closet's targets and plan variables for them ran or set nothing.
+Decision: drop `make ci-metrics`/`metrics-*`/`gate`/`pr`/`merge`/`review`, `docs/metrics/` and its merge driver, `GATE_MERGE_REQUIRES`/`GATE_CODEX_REVIEW` and `.githooks/commit-msg`; the tiers pass only `--floor <runner>` (the clock shift's reach check); `scripts/ci/metrics.conf` keeps only the vuln watch's line. A PR merges after one review round with a plain `gh pr merge --squash --delete-branch --match-head-commit`.
+Consequence: the publisher's check_tree is the only proof of main; the test-time aims in AGENTS.md are advice. knip, dependency-cruiser, `knip.jsonc`, `.jscpd.json` and the statements report now have no reader (a lockfile follow-up).
+
+## 2026-12-15 — The installed app: banners take room, a long-open app checks for updates, no `display_override` (#1398)
+
+Why: the PWA audit (epic #1390, R7a) found the fixed status banners covering 100 to 170 px of the page, "Bought it" opening the offline page, decisions disabled offline with no reason, and an app left open never seeing a deploy (boosted taps never reload, so the browser never refetches `sw.js`).
+Decision: the banner stack is measured into `--app-status-h` and every top offset reads `--page-top` (bar plus banners), not a sticky in-flow stack (the body is `h-screen`, so a sticky child would stop after one viewport); a link to a write's form page is `data-needs-network` with an `OfflineNote` beside it, like a form; `pwa.js` calls `registration.update()` on turning visible and every 30 min while visible and online, 5 min apart at least (`update-check.ts`), and a found worker waits for Reload as before. Manifest: `any` icons 96/192/512 and separate full-bleed `maskable` 192/512, shortcut icons from the dock's drawings; no `display_override` (window-controls-overlay needs a drag region and title-bar insets in the app bar first; minimal-ui and tabbed add nothing) and no `launch_handler` (focus-existing would make a shortcut do nothing without a launchQueue consumer).
+Consequence: a custom `ICON_NAME` ships five siblings (README); the desktop window keeps the OS title bar over the app bar until a layout issue takes window-controls-overlay on.
+
 ## 2026-12-15 — A decision leads on inside decide's own read; the need page gets a `review` layout (#1393)
 
 Why: the review queue's 303 needs the session's next waiting need after a decision, and statements are pinned (a decision is 6); `index`'s 15rem nav and 40rem body cannot hold a row of thumbs beside three options compared side by side.
 Decision: `decide(..., { leadOn })` reads the subject group's session's needs (`subjectsReadSql`'s `queue`) in its one read under the owner lock and answers `next` (`nextWaitingNeed`: the need itself while it still waits, then later ones, then earlier, else the session page); only a page post without `returnTo` asks. A `review` layout (22rem list, the rest the detail, hidden below lg) joins `page-shell.tsx`. The session page drops its paging and its unlocks.
 Consequence: no pin moved; the API twins answer as before; a still-looking need is skipped (nothing to choose) and a need set aside with its session counts as undecided.
-
 ## 2026-12-15 — Waiting means the owner can act; stale proposals go by a one-off command (#1395)
 
 Why: `agentOutfitWaiting` looked at no piece, so outfits holding a set-aside or withdrawn piece counted as "to look at", blocked Done and kept Today's card; production's "Earlier suggestions" held 22 such outfits, their pieces withdrawn before #1387's cascade.
@@ -2056,3 +2067,15 @@ Consequence: `GET /api/v1/outfits?proposed=true` and `list_sessions`' `outfitsWa
 Why: Not for me's toast had no Undo (`?decided=dismiss` named no pick), so the owner hunted for it in the collapsed set-aside list; only a session's moves carried one, through their own `?session=`.
 Decision: every decision's 303 carries what it took as `?subject=<id>`, and the toast says what that id is (`UNDO_OF`: This one's need, the option, the need, the outfit, the session); the toasts that differed only in their subject got their own words ("Need set aside", "Outfit set aside"). The Undo posts the existing `/undo` routes through htmx, which every decision route now answers with `navigateTo` and `announce`. Not for me's reasons became one required radio choice with one Send.
 Consequence: `?session=` is gone from the toasts (no client caches it); a new undoable decision adds a toast, an `UNDO_OF` row and an htmx answer on its `/undo`.
+
+## 2026-12-15 — A missing ICON_NAME file stops the boot; maskable art sits in the safe circle (#1413, #1414)
+
+Why: the manifest names `<stem>-96.png` and the `-maskable-` pair by ICON_NAME, so a custom icon shipped without them booted and 404'd in the install dialog and on the home screen; and the maskable copies' hanger reached 42% of the side from the centre, past the W3C safe circle (40%), so a round mask could clip the bar's ends.
+Decision: `createApp` throws a `ConfigError` per file of `appIconFiles(ICON_NAME)` missing from `public/assets/`, naming it and the README row; no fallback (no other install is known; no back-compat before a client ships). `generate-icons.ts` draws the maskable art at 0.9 of the side on a full-bleed ground (farthest glyph pixel 38%, measured).
+Consequence: an install with a custom icon must ship all six files or it does not boot; a new icon size goes in `app-icon.ts`, which the check and the manifest share.
+
+## 2026-12-15 — A session's question is answered by a request naming it (#1396)
+
+Why: a round's questions had no answer but a free-form request about the session, which nothing tied to a question, so the agent had to guess what a reply replied to.
+Decision: `agent_request` gains `answers_round_id` and `answers_question` (1-based), both or neither beside `session_id` by a check, the round the request's session's by a composite key onto `agent_round (id, session_id)`, no ON DELETE action; the position within the round's questions is the insert's statement's. A second answer to one question is allowed (the page offers none while one stands). The feed carries the pair; `FEED_COVERAGE` does not move: every stored row answers nothing, which a cached row already says.
+Consequence: an answer is an ask, so the outbox, `clientId` replay and every request surface take it unchanged; `list_agent_requests` names the question's text; the inbox cards lose their per-need Ask for the need page's one.
