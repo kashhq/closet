@@ -2127,3 +2127,9 @@ Consequence: off Actions nothing changes. On Actions ci.yml's test and e2e jobs 
 Why: since devkit #592 make runs without private devkit on Actions (DEVKIT=0, entry above), so ci.yml's `test` and `e2e` jobs only printed a skip notice: two runners spent on no-ops.
 Decision: owner decision 2026-12-16: delete both jobs; `static` (`make ci-deps ci-quick`) stays. The ci-db, ci-e2e and screenshots targets and their DEVKIT=0 skips stay: the publisher's check_tree runs them.
 Consequence: the tests, the browser run and the 390 px screenshots run only on the publisher host or by hand; no Actions artifact carries the screenshots. They return to Actions only if Actions can read devkit.
+
+## 2026-12-16 — removeUnheldOutfits lives with outfitIsHeld, breaking the queries cycle
+
+Why: devkit #594's layer-check fails on any import cycle, and closet had one: calendar/queries → week-plan/queries (`removeUnheldOutfits`) → outfits/queries → calendar/queries (`insertEntry`).
+Decision: `removeUnheldOutfits` moves to `src/web/outfits/references.ts`, beside `outfitIsHeld`, whose doc already named it as its consumer. It deletes outfits by the outfit-holding rule, so the outfits area owns it; calendar, replace, plan and week-plan/queries import it from there. The edge `calendar → week-plan` is gone, not hidden: no re-export, no lazy import. `.devkit-rev` moves to 6741957 so layer-check enforces it.
+Consequence: `import_cycles=0`. A new caller that deletes outfits nothing holds imports `outfits/references`, never a feature's queries.

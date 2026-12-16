@@ -33,8 +33,7 @@ import type {
 import { type GarmentWeatherFields, matchGarment } from '../../weather/match';
 import type { IsoDate } from '../../calendar-date';
 import { type OutfitGarment, outfitGarmentsSql } from '../outfits/queries';
-import { ONE_OFF_ORIGINS } from '../../wardrobe/outfit-origin';
-import { outfitIsHeld } from '../outfits/references';
+import { removeUnheldOutfits } from '../outfits/references';
 import { awayOnSql } from '../trips/away';
 import { wearsSinceWashSql } from '../wears/queries';
 
@@ -350,60 +349,6 @@ export async function removeAutoEntries(
     rows.filter((r) => r.outfit_created).map((r) => r.outfit_id),
   );
   return { entries: rows.length, outfits };
-}
-
-/**
- * Deletes each of `outfitIds` (outfits the planner created, which the
- * caller has just taken off their entries) that nothing holds any more
- * (outfitIsHeld: no calendar entry, no trip). One held elsewhere, or one
- * the planner found already saved (never passed here), is the person's and
- * stays. The one rule for Undo, the re-plan's swap (removeAutoEntries) and
- * changing an auto entry's outfit (replaceEntryOutfit, #69). Returns how
- * many went.
- *
- * The outfits are locked (FOR UPDATE, in id order) before the question is
- * asked: a trip or calendar row being added for one meanwhile needs the
- * outfit's key lock for its foreign key, so it either committed before the
- * lock (and is seen here) or waits and then fails on the deleted outfit,
- * never silently cascaded away. So two statements, never one: a delete
- * whose own WHERE asks outfitIsHeld would wait on that row lock and then
- * judge by the snapshot it started with.
- *
- * A plain delete, not deleteOutfit per outfit (#165: four statements
- * each): an unheld outfit has no calendar entry (so no wears or selfies of
- * its entries to keep) and no trip (so no packing list to prune), which is
- * everything deleteOutfit's rules keep; its slots cascade.
- */
-export async function removeUnheldOutfits(
-  tx: Queryable,
-  ownerId: number,
-  outfitIds: readonly number[],
-): Promise<number> {
-  const candidates = [...new Set(outfitIds)];
-  if (candidates.length === 0) return 0;
-  const locked = await tx
-    .select({ id: outfit.id })
-    .from(outfit)
-    .where(and(inArray(outfit.id, candidates), eq(outfit.ownerId, ownerId)))
-    .orderBy(outfit.id)
-    .for('update');
-  if (locked.length === 0) return 0;
-  const deleted = await tx
-    .delete(outfit)
-    .where(
-      and(
-        inArray(
-          outfit.id,
-          locked.map((row) => row.id),
-        ),
-        not(outfitIsHeld(outfit.id)),
-        // A one-off only: an adopted outfit is `person` by then, and an
-        // agent's or a person's is never pruned (#748).
-        inArray(outfit.origin, [...ONE_OFF_ORIGINS]),
-      ),
-    )
-    .returning({ id: outfit.id });
-  return deleted.length;
 }
 
 /**

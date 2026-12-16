@@ -34,7 +34,7 @@ export type StaleProposal = {
  * transaction: the rows locked FOR UPDATE in id order (a reaction or an
  * edit of one waits, then finds it gone), then one delete re-asking the
  * rule, so a row that changed while the lock was awaited stays. A plain
- * delete, as removeUnheldOutfits' (src/web/week-plan/queries.ts), never
+ * delete, as removeUnheldOutfits' (./references.ts), never
  * deleteOutfit per outfit: the rule asks outfitIsHeld, so there is no
  * calendar entry (no wears or selfies to keep) and no trip (no packing list
  * to prune); its slots cascade, and the sync trigger writes each outfit's

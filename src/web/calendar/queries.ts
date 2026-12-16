@@ -27,9 +27,9 @@ import {
   keptOutfit,
   outfitMayBeHeld,
   type PieceToBuy,
+  removeUnheldOutfits,
 } from '../outfits/references';
 import { deleteEntrySelfie, entrySelfieSql } from '../selfies/queries';
-import { removeUnheldOutfits } from '../week-plan/queries';
 import {
   changeEntryWorn,
   type EntryWornOutcome,

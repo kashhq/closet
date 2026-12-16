@@ -11,10 +11,8 @@ import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
 import { detachEntrySelfie } from '../selfies/queries';
-import {
-  plannerCreatedOutfit,
-  removeUnheldOutfits,
-} from '../week-plan/queries';
+import { removeUnheldOutfits } from '../outfits/references';
+import { plannerCreatedOutfit } from '../week-plan/queries';
 import type { IsoDate } from '../../calendar-date';
 import { occasionLabel } from '../date-labels';
 import type { WriteOrigin } from '../write-origin';
