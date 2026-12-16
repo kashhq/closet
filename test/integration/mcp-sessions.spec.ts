@@ -611,6 +611,52 @@ describe('MCP: styling sessions', () => {
         },
       });
     });
+
+    it('suggest_outfit refuses the garments of a proposal in another session, naming it, writing nothing; its own session answers alreadyProposed (#1364)', async () => {
+      const agent = await agentAccount();
+      const first = await start(agent.token, { title: 'First' });
+      const second = await start(agent.token, { title: 'Second' });
+      const tee = await closetGarment(agent, 'Tee', 'tops');
+      const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
+      const propose = (sessionId: number) =>
+        callTool(t, agent.token, 'suggest_outfit', {
+          garmentIds: [jeans, tee],
+          sessionId,
+        });
+      const proposed = await propose(first.id);
+      expect(proposed.isError).toBe(false);
+      const { id } = proposed.value as { id: number };
+      const rowsBefore = await t.db
+        .select()
+        .from(outfit)
+        .where(eq(outfit.ownerId, agent.userId));
+      const opsBefore = t.logs.ops('outfit.proposed').length;
+
+      expect(await propose(second.id)).toEqual({
+        isError: true,
+        value: {
+          error: `These garments are outfit ${id}, proposed already in the session "First" (id ${first.id}): it stays there. Propose other garments in this session.`,
+        },
+      });
+      expect(
+        await t.db
+          .select()
+          .from(outfit)
+          .where(eq(outfit.ownerId, agent.userId)),
+      ).toEqual(rowsBefore);
+      expect(t.logs.ops('outfit.proposed')).toHaveLength(opsBefore);
+
+      // In its own session a retry is the answer, logged with that session.
+      expect(await propose(first.id)).toEqual({
+        isError: false,
+        value: { id, alreadyProposed: 'proposed' },
+      });
+      expect(t.logs.ops('outfit.proposed').at(-1)).toMatchObject({
+        outfitId: id,
+        changed: false,
+        sessionId: first.id,
+      });
+    });
   });
 
   describe('finish_round per session', () => {

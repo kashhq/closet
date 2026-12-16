@@ -475,6 +475,26 @@ describe('OAuth token endpoint', () => {
       expect((await grantOf(again.access_token)).revokedAt).toBeNull();
       issued(await refresh(again.refresh_token));
     });
+
+    it('carries the feedback cursor over on a reconnect of the same client; a new client starts fresh (#1425)', async () => {
+      const old = await connect();
+      const readAt = new Date('2026-12-01T09:00:00Z');
+      await t.db
+        .update(personalAccessToken)
+        .set({ feedbackReadAt: readAt })
+        .where(eq(personalAccessToken.tokenHash, hashToken(old.access_token)));
+      const again = await connect();
+      expect((await grantOf(old.access_token)).revokedAt).not.toBeNull();
+      expect((await grantOf(again.access_token)).feedbackReadAt).toEqual(
+        readAt,
+      );
+
+      clientId = `${clientId}?second`;
+      const other = await connect();
+      expect((await grantOf(other.access_token)).feedbackReadAt).toBeNull();
+      // The first client's grant stands beside it, cursor and all.
+      expect((await grantOf(again.access_token)).revokedAt).toBeNull();
+    });
     it('leaves a grant idle past its days out of the cap, and Agent Access says it expired', async () => {
       const idle = await connect();
       await t.db

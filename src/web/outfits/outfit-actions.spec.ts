@@ -224,6 +224,18 @@ describe('the outfit path for its owner', () => {
     await expect(
       proposeOutfitTo(deps, owner, asked, proposal),
     ).rejects.toMatchObject({ statusCode: 409 });
+    vi.mocked(proposeOutfit).mockResolvedValue({
+      ok: false,
+      reason: 'other-session',
+      id: OUTFIT,
+      session: { id: 7, title: 'Office' },
+    });
+    await expect(
+      proposeOutfitTo(deps, owner, asked, proposal),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message: `These garments are outfit ${OUTFIT}, proposed already in the session "Office" (id 7): it stays there. Propose other garments in this session.`,
+    });
   });
 });
 

@@ -895,6 +895,8 @@ export function sameGarmentsOutfit(
         ),
       // Null for the owner's own: what a proposal meeting it answers (proposeOutfit).
       reaction: outfit.reaction,
+      // A proposal's session: one named elsewhere is refused (proposeOutfit, #1364).
+      sessionId: sql<number | null>`${outfit.sessionId}`.as('session_id'),
     })
     .from(outfit)
     .innerJoin(outfitSlot, eq(outfitSlot.outfitId, outfit.id))
@@ -929,6 +931,17 @@ type OutfitOnce = {
 };
 
 /**
+ * A proposal's existing outfit filed in another session than the one named
+ * (#1364): that session, for the refusal to name. Read only by a proposal,
+ * in insertOutfitOnce's statement. The owner's own, so naming it reveals
+ * nothing.
+ */
+export type OtherSession = { id: number; title: string };
+
+/** insertOutfitOnce's answer to a proposal: its row, and the other session holding it. */
+type ProposedOnce = OutfitOnce & { otherSession: OtherSession | null };
+
+/**
  * The outfit row of a save, once: inserted only when no outfit of the
  * owner's already has exactly these garments, else that one, in one
  * statement (a CTE: the lookup, the insert where it found nothing, and
@@ -952,14 +965,14 @@ async function insertOutfitOnce(
   fields: OutfitOnceFields,
   garmentIds: readonly number[],
   proposal: Omit<OutfitProposalInput, 'tokenId'>,
-): Promise<OutfitOnce | SessionRefusal>;
+): Promise<ProposedOnce | SessionRefusal>;
 async function insertOutfitOnce(
   tx: Queryable,
   ownerId: number,
   fields: OutfitOnceFields,
   garmentIds: readonly number[],
   proposal?: Omit<OutfitProposalInput, 'tokenId'>,
-): Promise<OutfitOnce | SessionRefusal> {
+): Promise<OutfitOnce | ProposedOnce | SessionRefusal> {
   // No public link until Share is tapped (#669, setPublicShare).
   if (garmentIds.length === 0) {
     const [created] = await tx
@@ -973,8 +986,9 @@ async function insertOutfitOnce(
     ? sql`now(), ${proposal.note}::text, 'proposed', ${proposal.sessionId}::int`
     : sql`null, null, null, null::int`;
   // One row: the outfit (inserted or existing), beside a proposal's
-  // session; the outfit's columns are null only when the session refused.
-  const { rows } = await tx.execute<OutfitOnce & Partial<NamedSessionRow>>(sql`
+  // session and, for an existing proposal, the other session it is filed
+  // in; the outfit's columns are null only when the session refused.
+  const { rows } = await tx.execute<OutfitOnceRow>(sql`
     with existing as (${sameGarmentsOutfit(tx, ownerId, garmentIds)}),
     ${proposal ? sql`${namedSessionSql(ownerId, proposal.sessionId)},` : sql``}
     created as (
@@ -983,20 +997,51 @@ async function insertOutfitOnce(
       where not exists (select from existing)${proposal ? sql` and ${SESSION_WRITABLE}` : sql``}
       returning id, name
     )
-    select saved.*${proposal ? sql`, ${NAMED_SESSION_COLUMNS}` : sql``}
+    select saved.id, saved.name, saved.existing, saved.pending, saved.reaction${
+      proposal ? proposalColumns(proposal.sessionId) : sql``
+    }
     from (values (1)) as one left join lateral (
-      select id, name, false as existing, false as pending, null as reaction from created
+      select id, name, false as existing, false as pending, null as reaction, null::int as session_id from created
       union all
-      select id, name, true as existing, pending, reaction from existing
+      select id, name, true as existing, pending, reaction, session_id from existing
     ) as saved on true`);
-  const [{ sessionState, sessionRoom, ...saved }] = rows;
-  if (!proposal) return saved;
+  const [row] = rows;
+  // Without a proposal the row has no proposal columns: it is the outfit.
+  if (!proposal) return row;
+  return proposedOnce(row);
+}
+
+/** insertOutfitOnce's raw row: a proposal's columns (proposalColumns) only when it is one. A type, as a raw row (execute). */
+type OutfitOnceRow = OutfitOnce &
+  Partial<NamedSessionRow> & { otherSession?: OtherSession | null };
+
+/** A proposal's row judged: the named session refused, else the outfit with the other session holding it. */
+function proposedOnce({
+  sessionState,
+  sessionRoom,
+  otherSession,
+  ...saved
+}: OutfitOnceRow): ProposedOnce | SessionRefusal {
   return (
     sessionRefused({
       sessionState: sessionState ?? null,
       sessionRoom: sessionRoom ?? false,
-    }) ?? saved
+    }) ?? { ...saved, otherSession: otherSession ?? null }
   );
+}
+
+/**
+ * A proposal's columns beside insertOutfitOnce's row: the named session as
+ * NAMED_SESSION_COLUMNS reads it, and the session an existing proposal is
+ * filed in when it is another (OtherSession, #1364).
+ */
+function proposalColumns(sessionId: number): SQL {
+  return sql`, ${NAMED_SESSION_COLUMNS}, (
+    select json_build_object('id', ${stylingSession.id}, 'title', ${stylingSession.title})
+    from ${stylingSession}
+    where ${stylingSession.id} = saved.session_id
+      and ${stylingSession.id} <> ${sessionId}::int
+  ) as "otherSession"`;
 }
 
 /** What insertOutfitOnce writes beside the garments. */
@@ -1088,8 +1133,14 @@ export type ProposeOutcome =
   | { ok: true; id: number; slots: number }
   /** The session the agent named is not the owner's, or not open: nothing written. */
   | SessionRefusal
-  /** These garments were proposed already and not set aside (its reaction: proposed, sent back or loved): nothing written. */
+  /** These garments were proposed already in this session and not set aside (its reaction: proposed, sent back or loved): nothing written. */
   | { ok: true; id: number; alreadyProposed: LookReaction }
+  /**
+   * These garments were proposed already, not set aside, in another
+   * session (#1364): refused naming it, as a pick of another session's
+   * need is (judgePickSession), so the agent knows where its outfit lives.
+   */
+  | { ok: false; reason: 'other-session'; id: number; session: OtherSession }
   /** The garments are an outfit of the owner's own: nothing to propose. */
   | { ok: false; reason: 'owners'; id: number }
   /**
@@ -1110,8 +1161,9 @@ export type ProposeOutcome =
  * name is insertSlots' rule as for any save (closet garments, and picks
  * offered to style with: a new outfit is held by nothing). When the
  * garments are an outfit already, nothing is written and the answer says
- * whose: a proposal not set aside is the answer (a retry creates nothing),
- * the owner's own or one they set aside is refused, and one set aside
+ * whose: a proposal not set aside is the answer (a retry creates nothing)
+ * in its own session and refused naming it in another (#1364), the
+ * owner's own or one they set aside is refused, and one set aside
  * with its session (#1359: "not this batch", never "never again") or
  * withdrawn (#1383: the agent's own act) is proposed again into the
  * session named (reproposeWithoutSignal), unless a piece of it stays
@@ -1149,6 +1201,14 @@ export function proposeOutfit(
       return { ok: false, reason: 'owners', id: saved.id };
     }
     if (saved.reaction !== 'declined') {
+      if (saved.otherSession) {
+        return {
+          ok: false,
+          reason: 'other-session',
+          id: saved.id,
+          session: saved.otherSession,
+        };
+      }
       return { ok: true, id: saved.id, alreadyProposed: saved.reaction };
     }
     // The withdrawal cascade's own row (locked), so a piece still withdrawn
