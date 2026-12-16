@@ -34,7 +34,8 @@
  *    page's wide column, three in a trip's main column). Not `OUTFIT_GRID`:
  *    its two phone columns would halve the rows a phone has always shown,
  *    and a `row` collage in its 12rem tile scrolls by the fourth piece.
- *  - `CARD_GRID`: a list of cards (the trips list, the capsules list, #1071):
+ *  - `CARD_GRID`: a list of cards (the trips list, the capsules list, #1071;
+ *    the inbox's styling sessions, #1397):
  *    one on a phone, from `lg` `--tile-card`. **No gap of its own**: the
  *    list's spacing is its cards' (a bordered trip card's `gap-2`, a
  *    chromeless capsule entry's `gap-6`), the same at both sizes, so a list
@@ -46,8 +47,6 @@
  *  - `CARD_COLUMNS`: blocks of mixed height (Insights' cards) flowing down
  *    CSS columns, so a short card leaves no hole: one on a phone (stacked
  *    with the same 1rem gap), two at `lg`, three at `xl`.
- *  - `PAIR_GRID`: two side by side from `lg` (the Wishlist inbox's agent
- *    picks).
  *  - `AGENT_GRID`: the agent's outfit cards (the Outfits tab, #335), the page's
  *    hero, every piece big: one on a phone, two from `lg` (never three:
  *    the pieces being decided on must stay the largest images on the page,
@@ -83,8 +82,7 @@
  *    numbers).
  *  - `THUMB_ROW` / `THUMB_ROW_WIDE`: a card's row of three or four small
  *    photos (the link import's photo choice, a need's best outfits; a
- *    capsule's newest garments, a suggestion's other options);
- *    `OPTION_ROW` the inbox's three options of a need, roomier from `lg`.
+ *    capsule's newest garments, a suggestion's other options).
  */
 export const GALLERY_GRID =
   'grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-[repeat(auto-fill,minmax(var(--tile-garment),1fr))]';
@@ -101,7 +99,6 @@ export const CARD_GRID =
 
 export const CARD_COLUMNS =
   'space-y-4 lg:space-y-0 lg:columns-2 lg:gap-4 xl:columns-3 lg:*:mb-4 lg:*:break-inside-avoid';
-export const PAIR_GRID = 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2';
 export const AGENT_GRID = 'grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2';
 export const AGENT_PIECES = 'grid grid-cols-4 gap-1.5';
 export const SESSION_REVIEW =
@@ -119,4 +116,3 @@ export const BRAND_SIZE_FIELDS = 'grid grid-cols-[2fr_1fr] gap-2';
 export const STAT_GRID = 'grid grid-cols-3 gap-2';
 export const THUMB_ROW = 'grid grid-cols-3 gap-2';
 export const THUMB_ROW_WIDE = 'grid grid-cols-4 gap-2';
-export const OPTION_ROW = 'grid grid-cols-3 gap-2 lg:gap-3';

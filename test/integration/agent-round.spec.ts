@@ -216,7 +216,7 @@ describe('a round of the agent’s', () => {
         payload: {
           title: 'Stylist finished a round',
           body: 'Spec session: 1 outfit, 2 pieces',
-          url: `/wardrobe/wishlist/sessions/${session}#session-outfits`,
+          url: `/wardrobe/wishlist/sessions/${session}`,
           tag: `agent-round-${session}`,
         },
         ttl: 24 * 60 * 60,
@@ -314,12 +314,14 @@ describe('a round of the agent’s', () => {
       expect(record.statements).toBe(3);
       const html = await todayHtml();
       expect(html).toContain(`data-agent-round="${roundId}"`);
+      // A row: the title over what waits; who and what it said are the
+      // session page's, where Review leads (#1397).
       expect(html).toContain(
-        'Stylist · Spec session: 1 outfit, 2 pieces to consider',
+        'Spec session</p><p class="truncate text-xs text-muted">1 outfit, 2 pieces to consider',
       );
-      expect(html).toContain('Office basics');
+      expect(html).not.toContain('Office basics');
       expect(html).toContain(
-        `href="/wardrobe/wishlist/sessions/${session}#session-outfits" class="btn btn-primary`,
+        `href="/wardrobe/wishlist/sessions/${session}" class="btn btn-primary`,
       );
       // One the agent card: the needs' waits behind the round's.
       expect(html).not.toContain('data-agent-needs');
@@ -382,7 +384,9 @@ describe('a round of the agent’s', () => {
           .reverse()
           .map((row) => row.session),
       );
-      expect(four).toContain('Stylist · Travel: 1 outfit to consider');
+      expect(four).toContain(
+        'Travel</p><p class="truncate text-xs text-muted">1 outfit to consider',
+      );
       expect(four).toMatch(/href="\/wardrobe\/wishlist"[^>]*>1 more session</);
 
       // Outfits (#1395): a line per session, each leading to its page,

@@ -105,7 +105,7 @@ export function agentName(label: AgentLabel): string {
  * The suggestion agent's rows (needs, suggestions, proposals, rounds) as
  * their pages word them mid-sentence: the label, or "your agent" for one no
  * token made (drizzle/0040's migrated plan candidates). A sentence-initial
- * use has its own `_UNNAMED` key instead (roundCard, Today's needs card).
+ * use has its own `_UNNAMED` key instead (the round's push title, Today's needs line).
  */
 export function suggestingAgentName(label: AgentLabel | null): string {
   return label ? agentName(label) : t('agent.AGENT');

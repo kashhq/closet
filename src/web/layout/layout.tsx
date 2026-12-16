@@ -99,6 +99,8 @@ export interface LayoutProps extends PageMeta {
   ctx: ViewContext;
   /** <title>; the app name when absent. */
   title?: string;
+  /** The connectivity banner's line on this page (AppStatus's `offlineNote`). */
+  offlineNote?: string;
   children?: Child;
 }
 
@@ -136,6 +138,7 @@ export function Layout({
   ogUrl = ctx.ogUrl,
   ogImage = ctx.ogImage,
   webPage,
+  offlineNote,
   children,
 }: LayoutProps) {
   // Every first-party static URL carries ?v=appVersion (src/build-info.ts):
@@ -288,7 +291,7 @@ export function Layout({
         class="h-screen min-h-dvh flex flex-col"
       >
         {children}
-        <AppStatus ctx={ctx} />
+        <AppStatus ctx={ctx} offlineNote={offlineNote} />
         <PhotoViewer />
         <ConfirmSheet />
       </body>

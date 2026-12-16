@@ -3,7 +3,8 @@ import type { Logger } from '../../logger';
 import { OwnerLockTimeout } from '../errors';
 import type { AgentLabel } from '../write-origin';
 import type { DeviceMessage, PushSender } from '../push/sender';
-import { roundPushBody, roundPushTitle, roundReviewPath } from './round-text';
+import { sessionUrl } from '../wardrobe/urls';
+import { roundPushBody, roundPushTitle } from './round-text';
 import {
   finishRound,
   type QuietRound,
@@ -58,7 +59,7 @@ function roundMessage(round: EndedRound): DeviceMessage {
     payload: {
       title: roundPushTitle(round.agent),
       body: roundPushBody(round.title, round),
-      url: roundReviewPath(round.sessionId, round),
+      url: sessionUrl(round.sessionId, undefined),
       tag: roundTag(round.sessionId),
     },
     options: { ttlSeconds: ROUND_TTL_SECONDS },

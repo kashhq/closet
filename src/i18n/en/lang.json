@@ -1074,7 +1074,7 @@
     "MADE_BY": "Made by {name}",
     "READY": "Ready to buy",
     "OWN": "Your wishlist",
-    "STILL_LOOKING": "Still looking for:",
+    "OWN_JUMP": "Your wishlist ({count}) ↓",
     "NOT_NOW_NEED": "Not now: {need}",
     "SET_ASIDE_COUNT": "{count} set aside",
     "SET_ASIDE_ONE": "1 set aside",
@@ -1086,7 +1086,6 @@
     "OPTIONS": "{count} options",
     "OPTIONS_ONE": "1 option",
     "UP_TO": "Up to {price}",
-    "DECIDE": "Compare and choose",
     "NEW": "New suggestions:",
     "NEW_MORE": "and {count} more",
     "FROM": "From {agent}",
@@ -1118,8 +1117,7 @@
     "TODAY_CARD_UNNAMED": "Your agent has {count} needs for you to decide on",
     "TODAY_CARD_UNNAMED_ONE": "Your agent has 1 need for you to decide on",
     "round": {
-      "CARD": "{agent} · {title}: {what} to consider",
-      "CARD_UNNAMED": "Your agent · {title}: {what} to consider",
+      "WAITING": "{what} to consider",
       "BOTH": "{outfits}, {pieces}",
       "OUTFITS": "{count} outfits",
       "OUTFITS_ONE": "1 outfit",
@@ -1155,16 +1153,9 @@
       "session-undo": "Session open again"
     },
     "session": {
-      "SET_ASIDE": "Set aside",
-      "SET_ASIDE_LABEL": "Set aside the session {title}",
       "DONE": "Done",
       "DONE_LABEL": "Done with the session {title}",
       "UNDO_LABEL": "Undo: open the session {title} again",
-      "NEEDS": "{count} needs",
-      "NEEDS_ONE": "1 need",
-      "LOOKING": "{count} still looking",
-      "READY": "{count} ready to buy",
-      "ALL_NEEDS": "All {count} needs",
       "QUESTIONS": "{count} questions for you",
       "QUESTIONS_ONE": "1 question for you",
       "ROUNDS": "Rounds",
@@ -1657,11 +1648,15 @@
       "CLAIMED_UNNAMED": "Your agent is on it",
       "ANSWERED": "Answered",
       "WITHDRAWN": "Withdrawn"
+    },
+    "today": {
+      "OPEN": "Sent",
+      "CLAIMED": "In progress"
     }
   },
   "today": {
     "TITLE": "Today",
-    "OFFLINE": "Offline: this is Today from your last visit. Wearing an outfit needs a connection.",
+    "OFFLINE": "You are offline: this is Today from your last visit. Wearing an outfit needs a connection.",
     "REFRESH": "Refresh",
     "REFRESH_LABEL": "Refresh ideas",
     "STRIP_LABEL": "Ideas for today, more to either side",

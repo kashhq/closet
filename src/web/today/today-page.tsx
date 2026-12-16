@@ -22,9 +22,9 @@ import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
 import { sheetOpener } from '../layout/sheet';
 import { OutfitCollage, outfitLabel } from '../outfits/collage';
 import type { NeedsToDecide } from '../wishlist/inbox';
-import { roundCard, roundReviewPath } from '../wishlist/round-text';
+import { roundWaiting } from '../wishlist/round-text';
 import type { WaitingSession, WaitingSessions } from '../wishlist/rounds';
-import { WISHLIST_PATH } from '../wardrobe/urls';
+import { sessionUrl, WISHLIST_PATH } from '../wardrobe/urls';
 import { ADD_SHEET_ID, AddSheet } from '../wardrobe/wardrobe-header';
 import { EntrySelfie } from '../selfies/views';
 import { WornControl } from '../wears/worn-control';
@@ -33,7 +33,7 @@ import type { ViewContext } from '../view-context';
 import { UserWeatherLine } from '../weather/views';
 import { PlanWeekForm } from '../week-plan/views';
 import { AskAgent } from '../requests/ask-sheet';
-import { TodayRequestsCard } from '../requests/today-card';
+import { TodayRequestsSection } from '../requests/today-card';
 import type { FirstRun, IdeasRow, PlannedRow, TodayModel } from './today';
 import { TODAY_PATH, todayIdeasUrl, WEAR_THIS_PATH, WORE_FLAG } from './urls';
 
@@ -88,6 +88,7 @@ export function TodayPage(props: {
       bar={{ title: dayLabel(model.today) }}
       width="wide"
       body={{ gap: 4 }}
+      offlineNote={t('today.OFFLINE')}
       overlays={
         <>
           {firstRun && (
@@ -110,15 +111,11 @@ export function TodayPage(props: {
       {model.away.map((trip) => (
         <AwayLink trip={trip} class="self-start" />
       ))}
-      <p
-        data-offline-note=""
-        class="alert alert-warning alert-soft py-2 text-sm"
-        role="note"
-      >
-        {t('today.OFFLINE')}
-      </p>
-      <AgentCard sessions={model.sessions} needs={model.needs} />
-      {model.requests && <TodayRequestsCard requests={model.requests} />}
+      <AgentBlock
+        sessions={model.sessions}
+        needs={model.needs}
+        requests={model.requests}
+      />
       {/* Not on the first-run path: its one primary is adding a garment. */}
       {!firstRun && (
         <AskAgent subject={null} label={t('today.TITLE')} class="self-start" />
@@ -216,33 +213,61 @@ function FirstRunCard({ stage }: { stage: FirstRun }) {
   );
 }
 
-/** One agent card at most: the waiting sessions', else the needs'. */
-function AgentCard(props: Pick<TodayModel, 'sessions' | 'needs'>) {
-  if (props.sessions) return <SessionsCard sessions={props.sessions} />;
-  if (props.needs) return <NeedsCard needs={props.needs} />;
+/**
+ * The agent's one block (#1397; docs/plans/2026-12-15-session-review.md
+ * section 8): what waits on the owner from their agent, as rows a control high,
+ * so the day's own rows start on the first phone screen (the height
+ * budget, test/styling-sessions.spec.ts: three session rows and three
+ * requests together). The sessions' rows, else the needs' line (one agent
+ * part at most), then the requests' rows (TodayRequestsSection). Nothing
+ * when none of them has a row.
+ */
+function AgentBlock(
+  props: Pick<TodayModel, 'sessions' | 'needs' | 'requests'>,
+) {
+  const agent = agentPart(props);
+  const requests = props.requests?.shown.length ? props.requests : undefined;
+  if (!agent && !requests) return null;
+  return (
+    <Card variant="content" bodyClass="p-3 gap-3" data-today-agent="">
+      {agent}
+      {agent && requests && <hr class="border-base-300" />}
+      {requests && <TodayRequestsSection requests={requests} />}
+    </Card>
+  );
+}
+
+/** The block's agent part: the waiting sessions' rows, else the needs' line, else none. */
+function agentPart(props: Pick<TodayModel, 'sessions' | 'needs'>) {
+  if (props.sessions) return <SessionRows sessions={props.sessions} />;
+  if (props.needs) return <NeedsLine needs={props.needs} />;
   return null;
 }
 
 /**
  * The styling sessions whose latest round still waits (#337, #1359's plan
- * section 7): a row each, "Stylist · Autumn office layers: 3 outfits, 7
- * pieces to consider", the round's one line clamped, and Review to the
- * session's outfits (else its page); newest round first, at most
+ * section 7): a row each, its title over "3 outfits, 7 pieces to
+ * consider" (no taller than its Review button), and Review to the
+ * session's page (the review list, #1393); newest round first, at most
  * TODAY_SESSIONS, then "N more" to the inbox. Counted live, so a row
- * shrinks as the owner decides and goes at zero (nothing to dismiss). It
- * takes the needs card's place: one agent card at most.
+ * shrinks as the owner decides and goes at zero (nothing to dismiss).
+ * Which agent, and what it said, are the session page's.
  */
-function SessionsCard({ sessions }: { sessions: WaitingSessions }) {
+function SessionRows({ sessions }: { sessions: WaitingSessions }) {
   const more = sessions.count - sessions.shown.length;
   return (
-    <Card
-      as="section"
-      variant="content"
-      bodyClass="p-3 gap-3"
-      aria-label={t('agent.round.CARD_LABEL')}
+    <section
+      class="flex flex-col gap-1"
+      aria-labelledby="today-sessions-title"
       data-today-sessions={String(sessions.count)}
     >
-      <ul class="flex flex-col gap-3 divide-y divide-base-300">
+      <h3
+        id="today-sessions-title"
+        class="text-xs font-semibold uppercase tracking-wide text-muted"
+      >
+        {t('agent.round.CARD_LABEL')}
+      </h3>
+      <ul class="flex flex-col divide-y divide-base-300">
         {sessions.shown.map((row) => (
           <SessionRow row={row} />
         ))}
@@ -258,27 +283,25 @@ function SessionsCard({ sessions }: { sessions: WaitingSessions }) {
             : t('agent.round.MORE', { count: more })}
         </a>
       )}
-    </Card>
+    </section>
   );
 }
 
 function SessionRow({ row }: { row: WaitingSession }) {
   return (
     <li
-      class="flex items-center gap-3 pb-3 last:pb-0"
+      class="flex items-center gap-3 py-1.5"
       data-agent-round={String(row.roundId)}
       data-today-session={String(row.sessionId)}
     >
-      <div class="flex-1 min-w-0">
-        <p class="text-sm font-semibold break-words">
-          {roundCard(row.agent, row.title, row)}
-        </p>
-        {row.summary && (
-          <p class="text-sm text-muted line-clamp-1">{row.summary}</p>
-        )}
+      {/* Two short lines inside the Review button's 44 px row, each cut
+          to its width, so the count is never the part cut off. */}
+      <div class="flex-1 min-w-0 leading-tight">
+        <p class="truncate text-sm font-medium">{row.title}</p>
+        <p class="truncate text-xs text-muted">{roundWaiting(row)}</p>
       </div>
       <a
-        href={roundReviewPath(row.sessionId, row)}
+        href={sessionUrl(row.sessionId, undefined)}
         class="btn btn-primary btn-sm shrink-0"
         aria-label={t('agent.round.REVIEW_LABEL', { title: row.title })}
       >
@@ -301,24 +324,18 @@ function needsText({ agent, count }: NeedsToDecide): Translated {
 }
 
 /**
- * "Dana’s agent has 4 needs for you to decide on", with Review (the Wishlist
- * inbox, #333). Gone by itself once no open need has an option left to
- * choose: nothing to dismiss.
+ * "Dana’s agent has 4 needs for you to decide on", with Review (the
+ * Wishlist inbox, #333): the block's agent part while no round waits.
+ * Gone by itself once no open need has an option left to choose.
  */
-function NeedsCard({ needs }: { needs: NeedsToDecide }) {
-  const text = needsText(needs);
+function NeedsLine({ needs }: { needs: NeedsToDecide }) {
   return (
-    <Card
-      as="article"
-      variant="content"
-      bodyClass="p-3 flex-row items-center gap-3"
-      data-agent-needs={String(needs.count)}
-    >
-      <p class="text-sm flex-1 min-w-0 break-words">{text}</p>
+    <div class="flex items-center gap-3" data-agent-needs={String(needs.count)}>
+      <p class="text-sm flex-1 min-w-0 break-words">{needsText(needs)}</p>
       <a href={WISHLIST_PATH} class="btn btn-primary btn-sm shrink-0">
         {t('agent.REVIEW')}
       </a>
-    </Card>
+    </div>
   );
 }
 
