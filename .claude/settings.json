@@ -19,9 +19,6 @@
       "Bash(make ci-unit)",
       "Bash(make ci-guards)",
       "Bash(make ci-check)",
-      "Bash(make metrics-snapshot)",
-      "Bash(make metrics-tighten)",
-      "Bash(make scorecard)",
       "Bash(make help)"
     ],
     "deny": ["Read(.env*)", "Artifact", "ArtifactComments", "ArtifactData", "AskUserQuestion", "SendFeedback"]

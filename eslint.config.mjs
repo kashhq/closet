@@ -218,7 +218,7 @@ export default typescriptEslint.config(
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-floating-promises': 'warn',
-      // Warnings, not errors: the metrics report counts them (make ci-metrics).
+      // Warnings, not errors: signals for a cleanup round, never a failed commit.
       complexity: ['warn', 10],
       'max-depth': ['warn', 3],
       // One assertion style: `<T>value` does not parse in .tsx files, so
