@@ -462,13 +462,19 @@
    (below). */
 html {
   scroll-padding-top: calc(var(--page-top) + 0.5rem);
-  /* The scrollbar's room is always kept (#1427): an open sheet locks the
-     page's scroll, and where scrollbars take room (Linux, Windows) the page
-     would widen by the bar and every centred column move half of it. daisyUI
-     keeps the gutter only while a modal is open, through CSS `if()` and a
-     scroll-driven animation, which not every browser runs; unlayered, this
-     outranks its layered rule. */
-  scrollbar-gutter: stable;
+}
+/* From lg the scrollbar's room is always kept (#1427): an open sheet locks
+   the page's scroll, and where scrollbars take room (Linux, Windows) the page
+   would widen by the bar and every centred column move half of it. daisyUI
+   keeps the gutter only while a modal is open, through CSS `if()` and a
+   scroll-driven animation, which not every browser runs; unlayered, this
+   outranks its layered rule. Never below lg: a phone's scrollbars overlay the
+   page, and a kept gutter would take 15 px from every narrow layout where
+   they do not (a desktop window, the Linux test browser). */
+@media (min-width: 1024px) {
+  html {
+    scrollbar-gutter: stable;
+  }
 }
 :root:has(.dock) {
   scroll-padding-bottom: calc(var(--spacing-dock) + 0.5rem);
