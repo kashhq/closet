@@ -17,8 +17,18 @@ export const SlotCategory = Type.String({
   pattern: '\\S',
 });
 
-/** "Not for me"'s optional note on one of the agent's outfits. */
+/** "Not for me"'s optional note on one of the agent's outfits, and "Change this"'s required one. */
 export const DECLINE_NOTE_MAX = 500;
+
+/**
+ * "Change this"'s note (#1395): what the owner wants changed, required (the
+ * machine's `change` edge writes it), so blank is a 400 like none.
+ */
+export const ChangeNote = Type.String({
+  minLength: 1,
+  maxLength: DECLINE_NOTE_MAX,
+  pattern: '\\S',
+});
 
 /**
  * `?before=` of a saved-outfit list's next page (#660): the previous page's

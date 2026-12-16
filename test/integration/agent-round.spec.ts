@@ -216,7 +216,7 @@ describe('a round of the agent’s', () => {
         payload: {
           title: 'Stylist finished a round',
           body: 'Spec session: 1 outfit, 2 pieces',
-          url: `/outfits?session=${session}`,
+          url: `/wardrobe/wishlist/sessions/${session}#session-outfits`,
           tag: `agent-round-${session}`,
         },
         ttl: 24 * 60 * 60,
@@ -319,7 +319,7 @@ describe('a round of the agent’s', () => {
       );
       expect(html).toContain('Office basics');
       expect(html).toContain(
-        `href="/outfits?session=${session}" class="btn btn-primary`,
+        `href="/wardrobe/wishlist/sessions/${session}#session-outfits" class="btn btn-primary`,
       );
       // One the agent card: the needs' waits behind the round's.
       expect(html).not.toContain('data-agent-needs');
@@ -385,31 +385,33 @@ describe('a round of the agent’s', () => {
       expect(four).toContain('Stylist · Travel: 1 outfit to consider');
       expect(four).toMatch(/href="\/wardrobe\/wishlist"[^>]*>1 more session</);
 
-      // Outfits (plan section 8): each card names its session, and
-      // ?session= shows one session's alone, its moves coming back to it;
-      // URL state, so an unknown or malformed id shows them all.
-      const outfits = async (query: string) =>
-        unescapeHtml((await get(`/outfits${query}`)).body);
-      const cards = (html: string) =>
-        Array.from(html.matchAll(/data-agent-outfit="(\d+)"/g), (m) =>
-          Number(m[1]),
-        );
+      // Outfits (#1395): a line per session, each leading to its page,
+      // where its outfits are; ?session= (a link from before) lands there
+      // too; URL state, so an unknown or malformed id shows the tab.
+      const outfits = (query: string) => get(`/outfits${query}`);
       const weekend = rows[1];
-      const bare = await outfits('');
+      const bare = unescapeHtml((await outfits('')).body);
       expect(bare).toContain(
-        `href="/wardrobe/wishlist/sessions/${weekend.session}" class="link link-hover text-xs text-muted self-start break-words" data-outfit-session="${weekend.session}">From Weekend`,
+        `href="/wardrobe/wishlist/sessions/${weekend.session}#session-outfits"`,
       );
-      expect(cards(bare)).toHaveLength(4);
+      expect(bare).toContain('Weekend: 1 outfit to look at');
+      expect(bare).not.toContain('data-agent-outfit=');
       const filtered = await outfits(`?session=${weekend.session}`);
-      expect(filtered).toContain(`data-session-filter="${weekend.session}"`);
-      expect(cards(filtered)).toEqual([weekend.outfit]);
-      expect(filtered).toContain(
-        `name="returnTo" value="/outfits?session=${weekend.session}"`,
+      expect(filtered.statusCode).toBe(302);
+      expect(filtered.headers.location).toBe(
+        `/wardrobe/wishlist/sessions/${weekend.session}#session-outfits`,
+      );
+      const page = unescapeHtml(
+        (await get(`/wardrobe/wishlist/sessions/${weekend.session}`)).body,
+      );
+      expect(page).toContain(`data-agent-outfit="${weekend.outfit}"`);
+      expect(page).toContain(
+        `name="returnTo" value="/wardrobe/wishlist/sessions/${weekend.session}"`,
       );
       for (const query of ['?session=999999', '?session=abc']) {
         const all = await outfits(query);
-        expect(all).not.toContain('data-session-filter');
-        expect(cards(all)).toHaveLength(4);
+        expect(all.statusCode).toBe(200);
+        expect(all.body).toContain('data-agent-sessions');
       }
 
       // The newest decided: it leaves, and the oldest shows again.

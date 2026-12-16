@@ -33,7 +33,7 @@ import {
   reactionWrites,
   type ReactRefusal,
 } from '../outfits/reactions';
-import { agentOutfitWaiting } from '../outfits/references';
+import { agentOutfitPending } from '../outfits/references';
 import {
   decisionWrites,
   type Judged,
@@ -123,7 +123,8 @@ function holdingPicksOf(sessionId: number, which: SQL): SQL {
 
 /**
  * What each move takes: Set aside the session's waiting items (an open
- * need; an outfit agentOutfitWaiting holds); withdraw its open needs and
+ * need; an outfit agentOutfitPending holds, one needing a replacement
+ * too: "not this batch" takes the batch); withdraw its open needs and
  * the outfits that may go with them (its own, and those holding a pick of
  * them: judgeCascade takes the `proposed` ones); Undo exactly what its
  * Set aside or withdrawal wrote (a need of its reason at the session's
@@ -144,7 +145,7 @@ function itemsOf(
     case 'set-aside':
       return {
         needs: needsOf(ownerId, sessionId, openNeeds),
-        outfits: outfitsOf(sessionId, agentOutfitWaiting()),
+        outfits: outfitsOf(sessionId, agentOutfitPending()),
       };
     case 'withdraw':
       return {

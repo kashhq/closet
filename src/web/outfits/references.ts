@@ -9,7 +9,7 @@ import {
 } from '../../db/schema';
 import { KEPT_ORIGINS } from '../../wardrobe/outfit-origin';
 import type { GarmentStatus } from '../../wardrobe/status';
-import { onWishlist } from '../wardrobe/status';
+import { offeredToStyle, onWishlist } from '../wardrobe/status';
 
 /**
  * What holds an outfit: a calendar entry (any day, worn or not) and a trip
@@ -139,12 +139,76 @@ export function agentOutfit(): SQL {
 }
 
 /**
- * One of the agent's outfits still waiting on the owner: not theirs yet, and
- * not set aside (the From the agent section's cards). What a round's Today card
- * counts (src/web/wishlist/rounds.ts) and GET /api/v1/outfits?proposed=true.
+ * One of the agent's outfits not settled: not the owner's yet and not set
+ * aside (proposed, sent back, or loved with pieces to buy). Waiting on the
+ * owner (agentOutfitWaiting), or on the agent (agentOutfitNeedsReplacement).
+ * What a session's Set aside takes (transitionSession), and the complement
+ * of what a session counts as decided (sessionJsonSql).
+ */
+export function agentOutfitPending(): SQL {
+  return sql`(${agentOutfit()} and ${outfit.reaction} <> 'declined')`;
+}
+
+/**
+ * The outfit (the `outfit` row of the caller's statement, rendered
+ * qualified) holds a piece to buy the owner can no longer take: set aside
+ * (theirs, or chose_another), withdrawn by the agent, or under a need set
+ * aside (`offeredToStyle`'s rule, Styling's). As proposed it cannot be worn.
+ */
+function holdsPieceGone(): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1 from ${outfitSlot}
+    inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
+    where ${outfitSlot.outfitId} = ${outfit.id}
+      and ${onWishlist()} and not ${offeredToStyle()}
+  )`;
+}
+
+/**
+ * **Waiting means the owner can act** (#1395, docs/plans/2026-12-15-
+ * session-review.md section 5): one of the agent's pending outfits holding
+ * no piece gone (holdsPieceGone). The one predicate of every "to look at"
+ * count: a session's `outfitsWaiting` and whether it waits (Done's gate,
+ * sessionWaitingSql), a round's and Today's card (src/web/wishlist/
+ * rounds.ts), the Outfits tab's session lines and GET
+ * /api/v1/outfits?proposed=true.
  */
 export function agentOutfitWaiting(): SQL {
-  return sql`(${agentOutfit()} and ${outfit.reaction} <> 'declined')`;
+  return sql`(${agentOutfitPending()} and not ${holdsPieceGone()})`;
+}
+
+/**
+ * A pending outfit holding a piece gone: "Needs a replacement", the agent's
+ * to fix (list_suggestions tells it), listed apart on the session page and
+ * out of every count agentOutfitWaiting keeps.
+ */
+export function agentOutfitNeedsReplacement(): SQL {
+  return sql`(${agentOutfitPending()} and ${holdsPieceGone()})`;
+}
+
+/**
+ * A stale proposal (#1395's one-off cleanup, `maintenance:delete-stale-
+ * proposals`): still `proposed` (the owner never reacted, so deleting it
+ * loses no feedback), never held (a proposal is never planned or packed;
+ * asked anyway, as deleteOutfit's cascade would take a holder), and every
+ * piece to buy it holds gone, at least one. Its pieces carry the agent's
+ * "never again" on their own rows.
+ */
+export function staleProposal(): SQL {
+  return sql`(${outfit.proposedAt} is not null
+    and ${outfit.reaction} = 'proposed'
+    and not ${outfitIsHeld(outfit.id)}
+    and exists (
+      select 1 from ${outfitSlot}
+      inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
+      where ${outfitSlot.outfitId} = ${outfit.id} and ${onWishlist()}
+    )
+    and not exists (
+      select 1 from ${outfitSlot}
+      inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
+      where ${outfitSlot.outfitId} = ${outfit.id}
+        and ${onWishlist()} and ${offeredToStyle()}
+    ))`;
 }
 
 /**

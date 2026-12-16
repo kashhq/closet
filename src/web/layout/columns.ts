@@ -53,6 +53,13 @@
  *    the pieces being decided on must stay the largest images on the page,
  *    about 150 px at 1440); a row's cards stretch to the tallest, so their
  *    actions line up at the foot. `AGENT_PIECES` is a card's four pieces.
+ *  - `SESSION_REVIEW`: a styling session's page (#1395), three blocks in
+ *    reading order: the lead (questions and needs), the outfits
+ *    (`SESSION_REVIEW_SIDE`) and the trail (withdrawn, rounds, the
+ *    session's move). Stacked on a phone; from `lg` the lead and the trail
+ *    share the left column and the outfits, two cards to a row
+ *    (`AGENT_GRID`), fill the right one beside both; the trail's row takes
+ *    the slack, so the lead keeps its height (`MONTH_DAY`'s trick).
  *  - `WEEK_DAYS`: the Calendar week's seven days, the phone's strip of
  *    letters (`WEEK_STRIP`) and the desktop grid's columns (`WEEK_COLUMNS`,
  *    #467; its rows are `weekRows`, layout/calendar-grid.ts).
@@ -97,6 +104,10 @@ export const CARD_COLUMNS =
 export const PAIR_GRID = 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2';
 export const AGENT_GRID = 'grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2';
 export const AGENT_PIECES = 'grid grid-cols-4 gap-1.5';
+export const SESSION_REVIEW =
+  'flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[auto_1fr] lg:items-start lg:gap-x-8';
+export const SESSION_REVIEW_SIDE =
+  'lg:col-start-2 lg:row-start-1 lg:row-span-2';
 export const WEEK_STRIP = 'grid grid-cols-7 gap-1';
 export const WEEK_COLUMNS = 'lg:grid lg:grid-cols-7 lg:gap-2';
 export const MONTH_DAY =

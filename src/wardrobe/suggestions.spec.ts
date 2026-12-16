@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   budgetFit,
+  choosePieces,
   decideSuggestion,
   type GroupState,
+  type OutfitPieceToChoose,
   type PickState,
   productUrlKey,
 } from './suggestions';
@@ -853,5 +855,41 @@ describe('budgetFit', () => {
     expect(budgetFit('0.30', '0.29')).toBe('over');
     expect(budgetFit(null, '50.00')).toBe('unknown');
     expect(budgetFit('50.00', null)).toBe('unknown');
+  });
+});
+
+describe('choosePieces (#1395: Love and choose its pieces)', () => {
+  const piece = (
+    garmentId: number,
+    needId: number | null,
+    extra: Partial<OutfitPieceToChoose> = {},
+  ): OutfitPieceToChoose => ({
+    garmentId,
+    name: `Piece ${garmentId}`,
+    needId,
+    needStatus: needId === null ? null : 'open',
+    resolvedGarmentId: null,
+    wanted: true,
+    ...extra,
+  });
+
+  it('chooses each open need’s piece, keeps one chosen, skips one decided otherwise, and passes over an own item', () => {
+    const answer = choosePieces([
+      piece(1, 10),
+      piece(2, 11, { needStatus: 'resolved', resolvedGarmentId: 2 }),
+      piece(3, 12, { needStatus: 'resolved', resolvedGarmentId: 9 }),
+      piece(4, 13, { needStatus: 'dismissed' }),
+      piece(5, 14, { wanted: false }),
+      piece(6, null),
+    ]);
+    expect(answer.choose.map((p) => p.garmentId)).toEqual([1]);
+    expect(answer.chosen.map((p) => p.garmentId)).toEqual([2]);
+    expect(answer.skipped.map((p) => p.garmentId)).toEqual([3, 4, 5]);
+  });
+
+  it('chooses one piece per need: a second of the same need is skipped', () => {
+    const answer = choosePieces([piece(1, 10), piece(2, 10)]);
+    expect(answer.choose.map((p) => p.garmentId)).toEqual([1]);
+    expect(answer.skipped.map((p) => p.garmentId)).toEqual([2]);
   });
 });

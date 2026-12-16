@@ -25,7 +25,9 @@ Moved out of `AGENTS.md` (#723) so the auto-loaded doc keeps only invariants, go
                        location sits at, last attempted over 30 days ago; src/weather/AGENTS.md),
                        after-restore.ts + .cli.ts (`npm run maintenance:after-restore`, #653: the post-restore
                        command), repoint-cutout.ts + .cli.ts (`npm run maintenance:repoint-cutout`: a row
-                       pointed at a cutout set in storage, through the state machine)
+                       pointed at a cutout set in storage, through the state machine),
+                       delete-stale-proposals.ts + .cli.ts (`npm run maintenance:delete-stale-proposals`,
+                       #1395: the agent's stale proposals, a dry run unless --apply)
 ```
 
 ## Commands
@@ -76,6 +78,14 @@ npm run maintenance:repoint-cutout -- <uuid>.webp <key|unkeyed>
                               # pending or failed; refused (exit 3) for an outfit selfie. Version and garment
                               # revision move; clears the row's missing mark. The `Keeping variant key <k>`
                               # line names <k>; `unkeyed` after a rollback past #141 (docs/operations.md)
+npm run maintenance:delete-stale-proposals -- <email> [--apply]
+                              # #1395's one-off: the account's agent outfits still `proposed` whose every
+                              # piece to buy is gone (set aside, withdrawn, or under a need set aside;
+                              # staleProposal, src/web/outfits/agent-outfits.md). Without --apply a dry run:
+                              # lists them (id, name, session), writes nothing. --apply deletes exactly what
+                              # the rule still takes, in one owner transaction (tombstones by the sync
+                              # trigger). 1 no such account, 2 usage. Dry run first, with the owner's go:
+                              # docker exec closet npm run maintenance:delete-stale-proposals -- <email>
 ```
 
 ## Gotchas

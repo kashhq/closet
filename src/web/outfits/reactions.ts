@@ -32,14 +32,17 @@ import { outfitIsComplete, ownersOutfit } from './references';
  */
 
 /**
- * A reaction to one of the agent's outfits: the owner's on the Outfits tab
- * (Not for me with one of OUTFIT_DISMISS_REASONS), a session's Set aside
+ * A reaction to one of the agent's outfits: the owner's on the session page
+ * (Love, Change this with a note, Not for me with one of
+ * OUTFIT_DISMISS_REASONS, its Undo), a session's Set aside
  * (declined `session_set_aside`), a withdrawal (declined `withdrawn`, its
  * session's or a piece's, #1383) and their Undo (`restore`). The agent's
  * own edits are its tools'.
  */
 export type OutfitReaction =
   | { event: 'love' }
+  /** "Change this" (#1395): the owner's note, required, says what to change. */
+  | { event: 'change'; note: string }
   | { event: 'decline'; reason: OutfitDismissReason; note: string | null }
   | { event: 'reconsider' }
   | { event: 'set-aside' }
@@ -216,7 +219,7 @@ export interface JudgedReaction {
   from: LookReaction;
   to: LookReaction;
   note: LookNoteEffect;
-  /** The note written with Not for me. */
+  /** The note written with Change this or Not for me. */
   written: string | null;
   reason: OutfitSetAsideReason | null;
   /** Written with a session's Set aside or a withdrawal: where it found the outfit. */
@@ -260,14 +263,16 @@ export function judgeReaction(
   if (!move.ok) {
     return { ok: false, reason: 'not-allowed', reaction: move.reaction };
   }
-  const decline = change.event === 'decline';
   const remembers = change.event === 'set-aside' || change.event === 'withdraw';
   return {
     outfitId: row.id,
     from: move.from,
     to: move.to,
     note: move.note,
-    written: decline ? change.note : null,
+    written:
+      change.event === 'decline' || change.event === 'change'
+        ? change.note
+        : null,
     reason: reasonOf(change),
     // Their sources are never declined (SET_ASIDE_FROM).
     setAsideFrom: remembers && move.from !== 'declined' ? move.from : null,

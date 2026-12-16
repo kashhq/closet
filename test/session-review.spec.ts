@@ -123,6 +123,52 @@ test('a desktop reviews it with the session’s list beside each need', async ({
   seedDemo();
   await signInAsDemo(page);
   const sessionPath = await openSession(page);
+  // The width is used (#1395): the outfits fill a column beside the needs.
+  const needs = await page.locator('#session-needs').boundingBox();
+  const outfits = await page.locator('#session-outfits').boundingBox();
+  expect(outfits!.x).toBeGreaterThan(needs!.x + needs!.width);
+  expect(outfits!.y).toBeLessThan(needs!.y + needs!.height);
+  expect(outfits!.x + outfits!.width - needs!.x).toBeGreaterThan(1000);
   await walk(page, sessionPath, true);
+  expect(errors).toEqual([]);
+});
+
+test('a phone loves an outfit and chooses its pieces from the session page', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = pageErrors(page);
+  seedDemo();
+  await signInAsDemo(page);
+  const sessionPath = await openSession(page);
+  // Stacked on the phone: the needs, then the outfits, nothing wider.
+  const outfits = page.locator('#session-outfits');
+  expect((await outfits.boundingBox())!.y).toBeGreaterThan(
+    (await page.locator('#session-needs').boundingBox())!.y,
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  // One waiting on the owner, with pieces to buy: Love it, choose its pieces.
+  const card = outfits
+    .locator('[data-agent-outfit]')
+    .filter({
+      has: page.locator('[data-agent-primary="love-and-choose"]'),
+    })
+    .first();
+  const id = await card.getAttribute('data-agent-outfit');
+  await card
+    .getByRole('button', { name: 'Love it, choose its pieces' })
+    .click();
+  await expect(page.locator('#toast-host')).toContainText('Loved');
+  await expect(page).toHaveURL(sessionPath);
+  // Loved, its pieces chosen: more needs decided than the seed's one.
+  const loved = page.locator(`[data-agent-outfit="${id}"]`);
+  await expect(loved).toHaveAttribute('data-reaction', 'loved');
+  await expect(loved.locator('[data-agent-primary="choose"]')).toBeVisible();
+  await expect(page.locator('[data-review-progress]')).not.toContainText(
+    '1 of 12 needs decided',
+  );
   expect(errors).toEqual([]);
 });

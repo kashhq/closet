@@ -34,6 +34,7 @@ import {
   brandSizeLookup,
   brandSizesSql,
 } from '../sizes/queries';
+import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
 import { priceJsonPair } from '../wardrobe/private-fields';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
@@ -526,7 +527,9 @@ function sortGroups(
  * API's or MCP's. `sessionId`: one session's needs
  * (#1359, inboxScope: list_suggestions' scope, a session's read); with
  * `sessionDetail`, the session itself in the same statement
- * (sessionDetailSql: null when it is not the owner's or holds nothing).
+ * (sessionDetailSql: null when it is not the owner's or holds nothing),
+ * and with `sessionOutfits` its agent outfits for the owner (its page's,
+ * #1395: agentOutfitsSql, folded into the same statement).
  * `bySession`: the open needs in a section per session, and how many past
  * sessions there are (the inbox page's; plan section 6.1), still in the
  * one statement.
@@ -541,6 +544,7 @@ export async function readInbox(
     switcher,
     sessionId,
     sessionDetail = false,
+    sessionOutfits = false,
     bySession = false,
   }: {
     ownerId: number;
@@ -550,6 +554,7 @@ export async function readInbox(
     switcher?: boolean;
     sessionId?: number;
     sessionDetail?: boolean;
+    sessionOutfits?: boolean;
     bySession?: boolean;
   },
 ): Promise<
@@ -559,6 +564,8 @@ export async function readInbox(
     searchMs: number;
     counted: number;
     session: SessionDetail | null | undefined;
+    /** With `sessionOutfits`, for the owner: the session's agent outfits (its page's). */
+    outfits: AgentOutfit[] | undefined;
   }
 > {
   const isOwner = role === 'OWN';
@@ -580,6 +587,11 @@ export async function readInbox(
         : undefined,
     sessions: bySession ? inboxSessionsSql(ownerId, reader) : undefined,
     pastSessions: bySession ? pastSessionCountSql(ownerId) : undefined,
+    // Outfits are their owner's alone: a grantee reads the session's counts only.
+    outfits:
+      isOwner && sessionOutfits && sessionId !== undefined
+        ? agentOutfitsSql(ownerId, sessionId)
+        : undefined,
   });
   const started = performance.now();
   const inputs = row.unlocks && readManyGoesWithInputs(row.unlocks);
@@ -598,6 +610,7 @@ export async function readInbox(
     searchMs,
     counted: inputs?.items.length ?? 0,
     session: row.session,
+    outfits: row.outfits,
   };
 }
 
@@ -708,6 +721,11 @@ export interface NeedDetail {
   /** By pick id: the count and the best outfits; undefined for a grantee. */
   judged: Map<number, BestOutfits<ClosetGarment>> | undefined;
   brandSizes: BrandSizeLookup | undefined;
+  /**
+   * Its session's agent outfits (#1395), joined to each option in memory on
+   * `pieces[].id` ("in N of this session's outfits"); undefined for a grantee.
+   */
+  sessionOutfits: AgentOutfit[] | undefined;
 }
 
 /** The need a page names, to scope the read to its session's needs. */
@@ -735,16 +753,19 @@ export async function readNeed(
   },
 ): Promise<(NeedDetail & { searchMs: number }) | undefined> {
   const isOwner = role === 'OWN';
+  const sessionOfNeed = sql`(
+    select ${namedNeed.sessionId} from ${optionGroup} as ${sql.identifier('named_need')}
+    where ${and(eq(namedNeed.id, groupId), eq(namedNeed.ownerId, ownerId))}
+  )`;
   const row = await selectScalars(db, {
     needs: needsSql(
       ownerId,
-      sql`${optionGroup.sessionId} = (
-        select ${namedNeed.sessionId} from ${optionGroup} as ${sql.identifier('named_need')}
-        where ${and(eq(namedNeed.id, groupId), eq(namedNeed.ownerId, ownerId))}
-      )`,
+      sql`${optionGroup.sessionId} = ${sessionOfNeed}`,
       { viewerId, ownsWardrobe: isOwner },
       role,
     ),
+    // "In N of this session's outfits" (#1395): the owner's alone.
+    outfits: isOwner ? agentOutfitsSql(ownerId, sessionOfNeed) : undefined,
     brandSizes: isOwner ? brandSizesSql(ownerId) : undefined,
     judged: isOwner
       ? goesWithManyInputsSql(
@@ -767,6 +788,7 @@ export async function readNeed(
     setAside: need.picks.filter((pick) => !isOpenPick(pick)),
     judged,
     brandSizes: row.brandSizes && brandSizeLookup(row.brandSizes),
+    sessionOutfits: row.outfits,
     searchMs,
   };
 }

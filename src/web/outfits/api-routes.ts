@@ -1,5 +1,5 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
-import { CloneType, Type } from '@sinclair/typebox';
+import { CloneType, type Static, Type } from '@sinclair/typebox';
 import { todayIn } from '../../calendar-date';
 import { DEFAULT_OCCASION } from '../../wardrobe/occasions';
 import { apiResponses } from '../api/contract';
@@ -19,6 +19,7 @@ import { PublicShare, publicShareUrl } from '../share/urls';
 import { API_PREFIX } from '../surface';
 import {
   editOutfit,
+  loveAndChooseProposal,
   saveOutfit,
   reactToProposal,
   removeOutfit,
@@ -29,6 +30,7 @@ import {
   NewOutfit,
   Outfit,
   OutfitListItem,
+  OutfitLovedAndChosen,
   OutfitPatch,
   OutfitReacted,
   OutfitReactionInput,
@@ -44,6 +46,22 @@ import type { OutfitReaction } from './reactions';
 import { OUTFIT_PAGE_SIZE } from './page-size';
 import { OutfitParams } from './schemas';
 import { BY_PERSON } from '../write-origin';
+
+/** The reaction a `reactions` body asks for, its notes trimmed (a blank decline note is none). */
+function reactionOf(body: Static<typeof OutfitReactionInput>): OutfitReaction {
+  switch (body.event) {
+    case 'decline':
+      return {
+        event: 'decline',
+        reason: body.reason,
+        note: body.note?.trim() || null,
+      };
+    case 'change':
+      return { event: 'change', note: body.note.trim() };
+    default:
+      return { event: body.event };
+  }
+}
 
 const OutfitListQuery = Type.Object({
   cursor: Type.Optional(ListCursor),
@@ -304,7 +322,7 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: ['outfits'],
         summary: 'Reacts to an outfit your agent proposed',
         description:
-          "The Outfits tab's Love, Not for me and its Undo. An outfit your agent did not propose is a 404; one that is yours already, or a move its reaction does not take (a double tap), a 409.",
+          "A session page's Love, Change this (a note required), Not for me and its Undo. An outfit your agent did not propose is a 404; one that is yours already, or a move its reaction does not take (a double tap; Change this on one sent back already), a 409.",
         params: OutfitParams,
         body: OutfitReactionInput,
         response: apiResponses({ 200: OutfitReacted }),
@@ -313,22 +331,43 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
     async (request) => {
       const { id } = request.params;
       const actor = actorOf(request);
-      const { body } = request;
-      const change: OutfitReaction =
-        body.event === 'decline'
-          ? {
-              event: 'decline',
-              reason: body.reason,
-              note: body.note?.trim() || null,
-            }
-          : { event: body.event };
       const { from, to, complete } = await reactToProposal(
         { db, logger },
         actor,
         id,
-        change,
+        reactionOf(request.body),
       );
       return { from, to, complete };
+    },
+  );
+
+  app.post(
+    `${OUTFIT_PATH}/love-and-choose`,
+    {
+      schema: {
+        operationId: 'loveOutfitAndChoosePieces',
+        tags: ['outfits'],
+        summary:
+          'Loves an outfit your agent proposed and chooses its pieces to buy',
+        description:
+          "A session page's Love and choose its pieces, in one write: the outfit loved, and for each piece to buy whose need is still open, that option chosen (the need goes to Ready to buy). A piece whose need is decided otherwise is left as it was and named in `skipped`. Refused as `reactions`' `love` is: an outfit your agent did not propose is a 404; one that is yours already, or not one Love takes, a 409.",
+        params: OutfitParams,
+        response: apiResponses({ 200: OutfitLovedAndChosen }),
+      },
+    },
+    async (request) => {
+      const { reaction, chosen, skipped } = await loveAndChooseProposal(
+        { db, logger },
+        actorOf(request),
+        request.params.id,
+      );
+      return {
+        from: reaction.from,
+        to: reaction.to,
+        complete: reaction.complete,
+        chosen,
+        skipped,
+      };
     },
   );
 

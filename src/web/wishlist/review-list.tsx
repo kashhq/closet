@@ -234,13 +234,14 @@ function lookingText(agent: AgentLabel | null): Translated {
 
 /**
  * "3 of 12 needs decided, 15 outfits to look at": how far the review has
- * come, the outfits a link to where they are decided for the owner (R4
- * brings them onto this page), with a bar for the eye.
+ * come, the outfits a link to where they are decided for the owner (the
+ * page's own outfits, #1395), with a bar for the eye. Outfits needing a
+ * replacement are the agent's, never counted (agentOutfitWaiting).
  */
 export function ReviewProgress(props: {
   list: ReviewList;
   outfitsWaiting: number;
-  /** Outfits filtered to the session: the owner's alone (a grantee reads the count). */
+  /** The page's outfits section: the owner's alone (a grantee reads the count). */
   outfitsHref: string | undefined;
 }) {
   const { list, outfitsWaiting } = props;

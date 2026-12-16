@@ -23,6 +23,7 @@ import { OUTFIT_PAGE_SIZE } from './page-size';
 import { OutfitListQuery, parseOutfitList } from './outfit-list';
 import {
   editOutfit,
+  loveAndChooseProposal,
   reactToProposal,
   removeOutfit,
   requireOutfitPage,
@@ -39,14 +40,19 @@ import {
   outfitText,
 } from './queries';
 import {
+  ChangeNote,
   DECLINE_NOTE_MAX,
   OutfitCursor,
   OutfitParams,
   SlotCategory,
 } from './schemas';
 import { OutfitPage } from './show-page';
-import { outfitUrl, SAVED_TILES_PATH, SESSION_FILTER } from './urls';
-import { type AgentOutfit, filterBySession } from './proposals';
+import {
+  outfitUrl,
+  SAVED_TILES_PATH,
+  SESSION_FILTER,
+  sessionOutfitsUrl,
+} from './urls';
 import type { OutfitReaction } from './reactions';
 import { OUTFIT_DISMISS_REASONS } from '../../wardrobe/suggestions';
 import { actorOf } from '../sharing/access';
@@ -137,6 +143,12 @@ const DeclineBody = Type.Object({
     OUTFIT_DISMISS_REASONS.map((reason) => Type.Literal(reason)),
   ),
   note: Type.Optional(Type.String({ maxLength: DECLINE_NOTE_MAX })),
+});
+
+/** "Change this" on one of the agent's outfits: a note saying what (a 400 without one, or a blank one). */
+const ChangeBody = Type.Object({
+  returnTo: Type.Optional(Type.String({ maxLength: 2048 })),
+  note: ChangeNote,
 });
 
 // The form posts one category + garmentId pair per row, in row order (a
@@ -248,22 +260,6 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   { config, db, logger },
   done,
 ) => {
-  /** `?session=` (#1359), lenient: an id with none of the owner's agent outfits here shows them all. */
-  const sessionFiltered = (
-    outfits: AgentOutfit[],
-    query: string | undefined,
-    ownerId: number,
-  ) => {
-    const asked = lenientRowId(query);
-    const filtered = filterBySession(outfits, asked);
-    if (asked !== undefined && !filtered.session) {
-      logger.debug(
-        `GET /outfits: session ${asked} has no agent outfit of user ${ownerId} here, showing all`,
-      );
-    }
-    return filtered;
-  };
-
   app.get(
     '/outfits',
     { schema: { querystring: SavedQuery } },
@@ -278,7 +274,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       }
       const day = destination.kind === 'day' ? destination : undefined;
       const list = parseOutfitList(request.query.show);
-      const { page, activity, choice, agent } = await savedContext(
+      const { page, activity, choice, agentSessions } = await savedContext(
         db,
         ownerId,
         today,
@@ -291,11 +287,18 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           `GET /outfits: entry ${day.replace} is not user ${ownerId}'s on ${day.day} (${day.occasion}), picking another`,
         );
       }
-      const filtered = sessionFiltered(
-        agent.outfits,
-        request.query[SESSION_FILTER],
-        ownerId,
-      );
+      // `?session=` (#1359's filter, a link cached or pushed before #1395):
+      // its outfits are on the session's page now. URL state, so lenient:
+      // a session with none of the owner's agent outfits pending is the tab.
+      const asked = lenientRowId(request.query[SESSION_FILTER]);
+      if (asked !== undefined) {
+        if (agentSessions.some((line) => line.id === asked)) {
+          return reply.redirect(sessionOutfitsUrl(asked), 302);
+        }
+        logger.debug(
+          `GET /outfits: session ${asked} has no agent outfit of user ${ownerId} pending, showing the tab`,
+        );
+      }
       return renderPage(
         reply,
         <OutfitsPage
@@ -304,7 +307,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             ...page,
             list,
             activity,
-            agent: { ...agent, ...filtered },
+            agentSessions,
             toast: decisionToastOf(request.query[DECISION_FLAG]),
             picking:
               day && choice
@@ -519,6 +522,44 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         { event: 'love' },
         { returnTo: request.body?.returnTo, toast: 'love' },
       ),
+  );
+
+  /**
+   * Love and choose its pieces (#1395): the outfit loved, each piece to
+   * buy's option chosen while its need is open; the toast says when a
+   * piece was skipped (its need decided otherwise; the card names it).
+   */
+  app.post(
+    '/outfits/:id/love-and-choose',
+    { schema: { params: OutfitParams, body: ReactionBody } },
+    async (request, reply) => {
+      const { skipped } = await loveAndChooseProposal(
+        { db, logger },
+        actorOf(request),
+        request.params.id,
+      );
+      return reply.redirect(
+        withParams(safeReturnTo(request.body?.returnTo, '/outfits'), {
+          [DECISION_FLAG]: skipped.length > 0 ? 'love-skipped' : 'love-chose',
+        }),
+        303,
+      );
+    },
+  );
+
+  // Change this (#1395): the note says what to change; required.
+  app.post(
+    '/outfits/:id/change',
+    { schema: { params: OutfitParams, body: ChangeBody } },
+    async (request, reply) => {
+      const { body } = request;
+      return reacted(
+        request,
+        reply,
+        { event: 'change', note: body.note.trim() },
+        { returnTo: body.returnTo, toast: 'change' },
+      );
+    },
   );
 
   app.post(

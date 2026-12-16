@@ -14,13 +14,12 @@ import type { DayDestination } from './destination';
 import { outfitTabs } from './outfit-tabs';
 import { AgentBadge } from '../agent-badge';
 import type { OutfitActivity, GarmentOutfit, SavedOutfit } from './queries';
-import type { OutfitCount } from '../../wardrobe/goes-with';
 import {
   type DecisionToastState,
   DecisionToastView,
 } from '../wishlist/suggestion-parts';
-import { AgentSection } from './agent-cards';
-import type { AgentOutfit, SessionFilter } from './proposals';
+import { AgentSessionLines } from './agent-cards';
+import type { AgentSessionLine } from './proposals';
 import { buyFirstNote, toBuyLine } from './to-buy';
 import type { OutfitList } from './outfit-list';
 import { OutfitListTabs } from './outfit-list-tabs';
@@ -47,16 +46,11 @@ export interface SavedModel {
    */
   picking?: { destination: DayDestination; choice: DayChoice };
   /**
-   * The agent's outfits not the owner's yet, and what their pieces to buy
-   * unlock (#335): the From the agent section above the grid. Never read while
-   * picking.
+   * The styling sessions with the agent's outfits pending (#1395): a line
+   * each above the grid, leading to the session's page, where they are
+   * decided. Never read while picking.
    */
-  agent: {
-    outfits: AgentOutfit[];
-    unlocks: Map<number, OutfitCount>;
-    /** `?session=` (#1359): the section shows this styling session's alone. */
-    session?: SessionFilter;
-  };
+  agentSessions: AgentSessionLine[];
   /** A reaction's toast (`?decided=`). */
   toast: DecisionToastState | undefined;
 }
@@ -107,10 +101,9 @@ export function OutfitsPage(props: { ctx: ViewContext; model: SavedModel }) {
       {model.picking && (
         <PickingHeader destination={model.picking.destination} />
       )}
-      {!model.picking && <AgentSection {...model.agent} />}
-      {!model.picking && model.agent.outfits.length > 0 && (
-        <h2 class="font-semibold px-1 pt-2">{t('outfits.agent.YOURS')}</h2>
-      )}
+      {/* A few lines, then the owner's own under their list tabs (no second
+          "Your outfits" heading above the tab of that name). */}
+      {!model.picking && <AgentSessionLines lines={model.agentSessions} />}
       <OutfitListTabs
         list={model.list}
         href={savedUrl(destination ?? { kind: 'none' })}

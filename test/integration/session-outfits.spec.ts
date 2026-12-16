@@ -1,0 +1,496 @@
+import { PassThrough } from 'node:stream';
+import { and, eq, inArray } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  garment,
+  optionGroup,
+  outfit,
+  syncTombstone,
+  user,
+} from '../../src/db/schema';
+import { runDeleteStaleProposals } from '../../src/maintenance/delete-stale-proposals';
+import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { deviceToken } from './api';
+import { createGarment, createWishlistItem } from './garments';
+import {
+  asFixture,
+  createTestApp,
+  recordQueries,
+  type TestApp,
+  unescapeHtml,
+  userIdOf,
+} from './harness';
+import { mintToken, tool } from './mcp';
+
+/**
+ * A session's outfits on its page (#1395, docs/plans/2026-12-15-session-
+ * review.md section 5): the cards, those needing a replacement apart and
+ * out of every count (the session's, Done's gate, Today's), Love and choose
+ * its pieces, Change this and the agent hearing it as `revise`, the need
+ * page's "in N of this session's outfits", and the one-off delete of stale
+ * proposals (maintenance:delete-stale-proposals). Each test has an account
+ * of its own; the matrix rows are authorization-outfits.routes.ts', the API
+ * twins' counts api-statements.spec.ts'.
+ */
+describe('a session’s outfits', () => {
+  let t: TestApp;
+  let accounts = 0;
+
+  beforeAll(async () => {
+    t = await createTestApp();
+  });
+
+  afterAll(() => t?.cleanup());
+
+  /** A new account with an agent token, a session, and its closet tee, jeans and shoes. */
+  async function account() {
+    const email = `session-outfits-${++accounts}@example.com`;
+    const cookie = await t.register(email);
+    const userId = await userIdOf(t, email);
+    const minted = await mintToken(t, userId, 'Stylist');
+    if (!minted.created) throw new Error('No token');
+    const call = <T>(name: string, args: Record<string, unknown> = {}) =>
+      tool<T>(t, minted.token, name, args);
+    const closet = (name: string, category: string) =>
+      createGarment(t, { name, category, cookie });
+    const tee = await closet('Tee', 'tops');
+    const jeans = await closet('Jeans', 'bottoms');
+    const shoes = await closet('Shoes', 'footwear');
+    const session = (
+      await call<{ id: number }>('start_session', { title: 'Office layers' })
+    ).id;
+    let picks = 0;
+    return {
+      email,
+      userId,
+      cookie,
+      token: minted.token,
+      tokenId: minted.id,
+      call,
+      session,
+      tee,
+      jeans,
+      shoes,
+      need: async (name: string) =>
+        (
+          await call<{ id: number }>('create_option_group', {
+            name,
+            sessionId: session,
+          })
+        ).id,
+      /** A pick of the need, by the agent's token. */
+      pick: async (groupId: number, name: string, category = 'outerwear') => {
+        const id = await createWishlistItem(t, {
+          name,
+          category,
+          price: '120',
+          sourceUrl: `https://shop.example/p/${userId}-${++picks}`,
+          cookie,
+        });
+        expect(
+          await markSuggestion(t.db, userId, id, {
+            tokenId: minted.id,
+            groupId,
+            note: null,
+            rank: null,
+          }),
+        ).toBe('marked');
+        return id;
+      },
+      outfit: async (garmentIds: number[], name?: string) =>
+        (
+          await call<{ id: number }>('suggest_outfit', {
+            garmentIds,
+            sessionId: session,
+            name,
+          })
+        ).id,
+      get: async (url: string) =>
+        unescapeHtml(
+          (await t.inject({ method: 'GET', url, headers: { cookie } })).body,
+        ),
+      post: (url: string, payload: Record<string, string> = {}) =>
+        t.inject({ method: 'POST', url, payload, headers: { cookie } }),
+    };
+  }
+  type Account = Awaited<ReturnType<typeof account>>;
+
+  const pageOf = (a: Account) => `/wardrobe/wishlist/sessions/${a.session}`;
+
+  const outfitRow = async (id: number) =>
+    (await t.db.select().from(outfit).where(eq(outfit.id, id)))[0];
+
+  const counts = async (a: Account) => {
+    const { sessions } = await a.call<{
+      sessions: {
+        id: number;
+        counts: { outfitsWaiting: number; decided: number };
+      }[];
+    }>('list_sessions');
+    return sessions.find((s) => s.id === a.session)!.counts;
+  };
+
+  /** One card's markup: up to the next card. */
+  const cardOf = (html: string, id: number) => {
+    const start = html.indexOf(`data-agent-outfit="${id}"`);
+    if (start === -1) return undefined;
+    const next = html.indexOf('data-agent-outfit="', start + 1);
+    return html.slice(start, next === -1 ? undefined : next);
+  };
+
+  it('lists its outfits; one holding a piece gone waits on the agent: apart, and out of the counts, Done’s gate and Today', async () => {
+    const a = await account();
+    const coats = await a.need('A coat');
+    const coat = await a.pick(coats, 'Wool coat');
+    const scarves = await a.need('A scarf');
+    const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
+    const waiting = await a.outfit([a.tee, a.jeans, coat], 'Office');
+    const broken = await a.outfit([a.tee, a.jeans, scarf], 'Cold office');
+    await a.call('finish_round', { sessionId: a.session, summary: 'Two' });
+    expect(await counts(a)).toMatchObject({ outfitsWaiting: 2 });
+
+    // The owner sets the scarf aside: its outfit can't be worn as proposed.
+    expect(
+      (await a.post(`/wardrobe/${scarf}/dismiss`, { reason: 'colour' }))
+        .statusCode,
+    ).toBe(303);
+    expect(await counts(a)).toEqual(
+      expect.objectContaining({ outfitsWaiting: 1, decided: 0 }),
+    );
+    const html = await a.get(pageOf(a));
+    expect(html).toContain('1 outfit to look at');
+    const replace = html.indexOf('data-agent-replace=');
+    expect(html.indexOf(`data-agent-outfit="${waiting}"`)).toBeLessThan(
+      replace,
+    );
+    expect(html.indexOf(`data-agent-outfit="${broken}"`)).toBeGreaterThan(
+      replace,
+    );
+    expect(cardOf(html, broken)).toContain(
+      'Needs a replacement: Grey scarf was set aside',
+    );
+    // The Outfits tab: a line for the session.
+    expect(await a.get('/outfits')).toContain(
+      'Office layers: 1 outfit to look at, 1 needs a replacement',
+    );
+    const today = await a.get('/');
+    expect(today).toContain(`data-today-session="${a.session}"`);
+    expect(today).toContain('Office layers: 1 outfit');
+
+    // Decide the rest: the coat need set aside, then the outfit holding it
+    // needs a replacement too, and nothing waits on the owner.
+    expect(
+      (
+        await a.post(`/wardrobe/wishlist/needs/${coats}/dismiss`, {
+          reason: 'not_now',
+        })
+      ).statusCode,
+    ).toBe(303);
+    expect(
+      (
+        await a.post(`/wardrobe/wishlist/needs/${scarves}/dismiss`, {
+          reason: 'not_now',
+        })
+      ).statusCode,
+    ).toBe(303);
+    expect(await counts(a)).toMatchObject({ outfitsWaiting: 0 });
+    expect(await a.get('/')).not.toContain(`data-today-session="${a.session}"`);
+    // Done is the session's move now, and the machine takes it.
+    const done = await a.post(`${pageOf(a)}/done`, { returnTo: pageOf(a) });
+    expect(done.statusCode, done.body).toBe(303);
+    // The proposals stay proposed: the agent's to fix or withdraw.
+    expect((await outfitRow(broken)).reaction).toBe('proposed');
+  });
+
+  it('Love and choose its pieces: loved, each open need’s option chosen, a piece whose need is decided otherwise skipped and named', async () => {
+    const a = await account();
+    const coats = await a.need('A coat');
+    const coat = await a.pick(coats, 'Wool coat');
+    const otherCoat = await a.pick(coats, 'Rain coat');
+    const scarves = await a.need('A scarf');
+    const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
+    const navyScarf = await a.pick(scarves, 'Navy scarf', 'accessories');
+    const look = await a.outfit([a.tee, coat, scarf], 'Layered');
+    // The owner chose the other scarf already.
+    expect(
+      (await decide(t.db, a.userId, { kind: 'choose', garmentId: navyScarf }))
+        .ok,
+    ).toBe(true);
+
+    const res = await a.post(`/outfits/${look}/love-and-choose`, {
+      returnTo: pageOf(a),
+    });
+    expect(res.statusCode).toBe(303);
+    expect(res.headers.location).toBe(`${pageOf(a)}?decided=love-skipped`);
+    expect(await outfitRow(look)).toMatchObject({ reaction: 'loved' });
+    const needs = await t.db
+      .select({
+        id: optionGroup.id,
+        status: optionGroup.status,
+        resolvedGarmentId: optionGroup.resolvedGarmentId,
+      })
+      .from(optionGroup)
+      .where(inArray(optionGroup.id, [coats, scarves]))
+      .orderBy(optionGroup.id);
+    expect(needs).toEqual([
+      { id: coats, status: 'resolved', resolvedGarmentId: coat },
+      // Left as the owner decided it.
+      { id: scarves, status: 'resolved', resolvedGarmentId: navyScarf },
+    ]);
+    const [rain] = await t.db
+      .select({ reason: garment.dismissedReason })
+      .from(garment)
+      .where(eq(garment.id, otherCoat));
+    expect(rain.reason).toBe('chose_another');
+    expect(t.logs.ops('outfit.reacted')).toContainEqual(
+      expect.objectContaining({
+        outfitId: look,
+        event: 'love-and-choose',
+        from: 'proposed',
+        to: 'loved',
+        chosen: [coat],
+        skipped: [scarf],
+      }),
+    );
+    // Loved already: a second tap is the stale 409, nothing written.
+    expect(
+      (await a.post(`/outfits/${look}/love-and-choose`, {})).statusCode,
+    ).toBe(409);
+
+    // The API twin answers what it chose and skipped, by name.
+    const boots = await a.need('Boots');
+    const boot = await a.pick(boots, 'Chelsea boots', 'footwear');
+    const second = await a.outfit([a.tee, a.jeans, boot], 'Booted');
+    const { token } = await deviceToken(t, { email: a.email });
+    const api = await t.api(token, {
+      method: 'POST',
+      url: `/api/v1/outfits/${second}/love-and-choose`,
+    });
+    expect(api.statusCode, api.body).toBe(200);
+    expect(api.json()).toEqual({
+      from: 'proposed',
+      to: 'loved',
+      complete: false,
+      chosen: [{ garmentId: boot, name: 'Chelsea boots', needId: boots }],
+      skipped: [],
+    });
+
+    // Eight, the same for any count of pieces: the session; the owner
+    // transaction's begin, lock and commit; the outfit locked with its
+    // pieces read; decideMany's read and write; the love.
+    const hats = await a.need('A hat');
+    const hat = await a.pick(hats, 'Wool hat', 'accessories');
+    const belts = await a.need('A belt');
+    const belt = await a.pick(belts, 'Woven belt', 'accessories');
+    const third = await a.outfit([a.tee, hat, belt], 'Hat and belt');
+    const recorded = await recordQueries(() =>
+      a.post(`/outfits/${third}/love-and-choose`, { returnTo: pageOf(a) }),
+    );
+    expect(recorded.statements).toBe(8);
+  });
+
+  it('Change this sends the note back: the agent hears `revise` with it', async () => {
+    const a = await account();
+    const look = await a.outfit([a.tee, a.jeans, a.shoes], 'Plain');
+    expect(
+      (await a.post(`/outfits/${look}/change`, { note: '   ' })).statusCode,
+    ).toBe(400);
+    expect((await a.post(`/outfits/${look}/change`, {})).statusCode).toBe(400);
+    const res = await a.post(`/outfits/${look}/change`, {
+      note: ' Warmer shoes, please ',
+      returnTo: pageOf(a),
+    });
+    expect(res.headers.location).toBe(`${pageOf(a)}?decided=change`);
+    expect(await outfitRow(look)).toMatchObject({
+      reaction: 'revise',
+      ownerNote: 'Warmer shoes, please',
+    });
+    expect(cardOf(await a.get(pageOf(a)), look)).toContain(
+      'You asked: Warmer shoes, please',
+    );
+    // Sent back already: the machine takes no second Change this.
+    expect(
+      (await a.post(`/outfits/${look}/change`, { note: 'Again' })).statusCode,
+    ).toBe(409);
+    const feedback = await a.call<{
+      outfits: { outfitId: number; reaction: string; ownerNote: string }[];
+    }>('get_suggestion_feedback');
+    expect(feedback.outfits).toContainEqual(
+      expect.objectContaining({
+        outfitId: look,
+        reaction: 'revise',
+        ownerNote: 'Warmer shoes, please',
+      }),
+    );
+
+    // The API twin: `change` with its note, a blank one a 400.
+    const other = await a.outfit([a.tee, a.shoes], 'Tee and shoes');
+    const { token } = await deviceToken(t, { email: a.email });
+    const reacted = (payload: Record<string, unknown>) =>
+      t.api(token, {
+        method: 'POST',
+        url: `/api/v1/outfits/${other}/reactions`,
+        payload,
+      });
+    expect((await reacted({ event: 'change', note: ' ' })).statusCode).toBe(
+      400,
+    );
+    const api = await reacted({ event: 'change', note: 'Brighter' });
+    expect(api.json()).toEqual({
+      from: 'proposed',
+      to: 'revise',
+      complete: true,
+    });
+  });
+
+  it('a need page says which of the session’s outfits hold each option', async () => {
+    const a = await account();
+    const coats = await a.need('A coat');
+    const coat = await a.pick(coats, 'Wool coat');
+    const rain = await a.pick(coats, 'Rain coat');
+    const one = await a.outfit([a.tee, a.jeans, coat], 'One');
+    const two = await a.outfit([a.tee, a.shoes, coat], 'Two');
+    const html = await a.get(`/wardrobe/wishlist/needs/${coats}`);
+    const option = (id: number) => {
+      const start = html.indexOf(`data-option="${id}"`);
+      const next = html.indexOf('data-option="', start + 1);
+      return html.slice(start, next === -1 ? undefined : next);
+    };
+    expect(option(coat)).toContain('In 2 of this session’s outfits');
+    expect(option(coat)).toContain(`href="${pageOf(a)}#agent-outfit-${one}"`);
+    expect(option(coat)).toContain(`#agent-outfit-${two}"`);
+    expect(option(rain)).not.toContain('data-in-session-outfits');
+  });
+
+  it('the session page reads its outfits in its own statement', async () => {
+    const a = await account();
+    await a.outfit([a.tee, a.jeans], 'One');
+    await a.outfit([a.tee, a.shoes], 'Two');
+    const recorded = await recordQueries(() =>
+      t.inject({
+        method: 'GET',
+        url: pageOf(a),
+        headers: { cookie: a.cookie },
+      }),
+    );
+    // The session (the cookie's read), then the page's one statement.
+    expect(recorded.statements).toBe(2);
+  });
+
+  describe('maintenance:delete-stale-proposals', () => {
+    const run = async (args: string[]) => {
+      const output = new PassThrough();
+      const errors = new PassThrough();
+      let stdout = '';
+      let stderr = '';
+      output.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
+      errors.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+      const status = await runDeleteStaleProposals({
+        args,
+        db: t.db,
+        output,
+        errors,
+        logger: t.logger,
+      });
+      return { status, stdout, stderr };
+    };
+
+    /** Withdraws `ids` as the agent did before #1387: the pieces alone, no cascade. */
+    const withdrawBare = (a: Account, ids: number[]) =>
+      asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({
+            dismissedAt: new Date(),
+            dismissedReason: 'withdrawn',
+            withdrawnByTokenId: a.tokenId,
+          })
+          .where(inArray(garment.id, ids)),
+      );
+
+    it('lists the stale proposals as a dry run, then deletes exactly them', async () => {
+      const a = await account();
+      const coats = await a.need('A coat');
+      const coat = await a.pick(coats, 'Wool coat');
+      const rain = await a.pick(coats, 'Rain coat');
+      const scarves = await a.need('A scarf');
+      const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
+      const stale = await a.outfit([a.tee, coat, rain], 'Stale');
+      const half = await a.outfit([a.tee, coat, scarf], 'Half gone');
+      const loved = await a.outfit([a.jeans, rain], 'Loved');
+      const own = await a.outfit([a.tee, a.jeans, a.shoes], 'Closet only');
+      await a.post(`/outfits/${loved}/love`, {});
+      await withdrawBare(a, [coat, rain]);
+      // Another owner's stale proposal: never this run's.
+      const b = await account();
+      const theirs = await b.pick(await b.need('A coat'), 'Their coat');
+      const theirStale = await b.outfit([b.tee, theirs], 'Theirs');
+      await withdrawBare(b, [theirs]);
+
+      const dry = await run([a.email]);
+      expect(dry.status).toBe(0);
+      expect(dry.stdout).toBe(
+        `${stale}\tStale\tsession ${a.session} (Office layers)\n` +
+          `1 stale proposals of user ${a.userId}; a dry run, nothing deleted. Run again with --apply to delete them.\n`,
+      );
+      expect(await outfitRow(stale)).toBeDefined();
+
+      const [before] = await t.db
+        .select({ revision: user.revision })
+        .from(user)
+        .where(eq(user.id, a.userId));
+      const applied = await run([a.email, '--apply']);
+      expect(applied.stdout).toContain(
+        `Deleted 1 of 1 stale proposals of user ${a.userId}.`,
+      );
+      expect(await outfitRow(stale)).toBeUndefined();
+      for (const kept of [half, loved, own, theirStale]) {
+        expect(await outfitRow(kept)).toBeDefined();
+      }
+      const tombstones = await t.db
+        .select({
+          resourceId: syncTombstone.resourceId,
+          revision: syncTombstone.revision,
+        })
+        .from(syncTombstone)
+        .where(
+          and(
+            eq(syncTombstone.ownerId, a.userId),
+            eq(syncTombstone.resource, 'outfit'),
+          ),
+        );
+      const [after] = await t.db
+        .select({ revision: user.revision })
+        .from(user)
+        .where(eq(user.id, a.userId));
+      expect(after.revision).toBe(before.revision + 1);
+      expect(tombstones).toEqual([
+        { resourceId: stale, revision: after.revision },
+      ]);
+      // Its pieces keep their own dismissal: the agent's "never again".
+      const [kept] = await t.db
+        .select({ reason: garment.dismissedReason })
+        .from(garment)
+        .where(eq(garment.id, coat));
+      expect(kept.reason).toBe('withdrawn');
+      expect(t.logs.ops('outfit.stale_proposals.deleted')).toContainEqual(
+        expect.objectContaining({
+          userId: a.userId,
+          surface: 'cli',
+          deleted: 1,
+          outfitIds: [stale],
+        }),
+      );
+      // Run again: nothing left to take.
+      expect((await run([a.email, '--apply'])).stdout).toContain(
+        'Deleted 0 of 0',
+      );
+    });
+
+    it('refuses an unknown address and a malformed call', async () => {
+      expect((await run(['nobody@example.com'])).status).toBe(1);
+      expect((await run([])).status).toBe(2);
+      expect((await run(['a@example.com', '--force'])).status).toBe(2);
+    });
+  });
+});
