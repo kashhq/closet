@@ -2104,6 +2104,12 @@ Why: main went red at ce2865c: opening the Not for me sheet moved or narrowed ev
 Decision: views/assets/main.css overrides the lock, unlayered: `html { overflow: visible; scrollbar-gutter: auto }`. A sheet changes nothing about the page's scroll in any browser.
 Consequence: the page behind an open sheet can scroll by wheel or touch on the backdrop (it stays inert to taps: sheets are modal dialogs; a sheet's own content does not chain). Layout specs comparing boxes across a sheet are proven only on Linux (the publisher).
 
+## 2026-12-16 — An option leads with its decision; a split subject can be compact (#1399)
+
+Why: at 390 px an agent's option showed photo, chips and Ask on the first screen and its price and This one on the second; the requests list read every state in one muted grey with no answer; Bought a different one named its need under nine fields; a card strip's ‹ sat over "Size to buy".
+Decision: `SuggestionSection` moves into the garment page's summary above the chips at every width, and `PageShell` `split` gains `subjectBelowLg: 'compact'` (main.css caps the subject's `data-subject-media` at 30svh below lg), a layout piece, no page `lg:`. Requests: a look per state, an answer's first line, an Ask on the list and its empty state. The form's title names the need, its banner first. A card size's step buttons sit high over the photo (`CARD_STEPS`).
+Consequence: a page whose body leads with a decision opts into `compact`; a new strip card must lead with media at least 8rem tall, or its steps land on text.
+
 ## 2026-12-16 — An OAuth reconnect keeps the feedback cursor (#1425)
 
 Why: a reconnect (idle grant, connector removed and re-added) minted a grant with `feedback_read_at` null, so `get_suggestion_feedback` re-told every past decision; "a rotated token hears everything" was meant for hand-made static tokens, and a reconnect is the same agent going on.

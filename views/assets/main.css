@@ -729,6 +729,13 @@ html {
     .page-shell[data-subject="lg"] > .page-aside {
       display: none;
     }
+    /* A compact subject (`subjectBelowLg: 'compact'`, an agent's option,
+       #1399): its media (the photo's frame, `data-subject-media`) gives way
+       to the body's lead, the price and the decision, on the first screen;
+       the photo stays whole inside (object-contain). */
+    .page-shell[data-subject="compact"] > .page-aside [data-subject-media] {
+      max-height: 30svh;
+    }
   }
 
   @media (min-width: 1024px) {

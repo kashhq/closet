@@ -132,7 +132,11 @@ export function GarmentPhotoView(props: {
   const polling = pending ? nextPoll(props, place) : undefined;
   return (
     <div id="garment-photo" {...polling}>
-      <figure class="relative rounded-box overflow-hidden bg-base-200 aspect-[4/5] w-full">
+      {/* data-subject-media: a compact split subject caps it (main.css). */}
+      <figure
+        class="relative rounded-box overflow-hidden bg-base-200 aspect-[4/5] w-full"
+        data-subject-media=""
+      >
         {/* The viewer swipes from the cutout to the photo it was cut from. */}
         <PhotoSet id="garment-photos" photos={viewerPhotos(garment, photo)} />
         <button
@@ -191,6 +195,7 @@ function NoPhoto(props: { category: string; tools: boolean }) {
     <div
       id="garment-photo"
       class="rounded-box bg-base-200 aspect-[4/5] w-full flex flex-col items-center justify-center gap-4 text-faint"
+      data-subject-media=""
     >
       <GarmentSilhouette
         category={props.category}

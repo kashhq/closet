@@ -172,6 +172,9 @@ export function GarmentPage(props: {
         actions: <GarmentMenu ctx={ctx} model={model} />,
       }}
       layout="split"
+      // An agent's option leads with its price and decision (#1399): the
+      // photo gives way so they are on a phone's first screen.
+      subjectBelowLg={model.suggestion ? 'compact' : 'first'}
       aside={
         // The mask editor (views/assets/page/mask-editor.ts) binds here, on
         // every visit (page-mount.ts), for whoever may change a photo: the
@@ -195,20 +198,21 @@ export function GarmentPage(props: {
         </>
       }
     >
-      <Summary model={model} />
+      <Summary model={model}>
+        {model.suggestion && (
+          <SuggestionSection
+            garment={garment}
+            suggestion={model.suggestion}
+            isOwner={model.canDelete}
+            canEdit={model.canEdit}
+            viewOwner={model.viewOwner}
+          />
+        )}
+      </Summary>
       {/* Anyone who sees the garment may ask about it, a grantee too (#1286). */}
       <AskAgent subject={{ kind: 'garment', id: garment.id }} label={title} />
       {model.canEdit && (
         <PublicSharePanel siteUrl={ctx.siteUrl} share={publicShareOf(model)} />
-      )}
-      {model.suggestion && (
-        <SuggestionSection
-          garment={garment}
-          suggestion={model.suggestion}
-          isOwner={model.canDelete}
-          canEdit={model.canEdit}
-          viewOwner={model.viewOwner}
-        />
       )}
       <Replacement model={model} />
       {/* A wishlist item is not in the closet: it has no condition, wears,
@@ -237,9 +241,17 @@ export function GarmentPage(props: {
 /**
  * Under the hero: where it is when not in the closet, the facts, the wear
  * line with the primary actions (the owner's; anyone else's actions
- * alone), and the property chips.
+ * alone), `children` (an agent's option: its price and the decision, above
+ * the chips, so a phone's first screen holds them, #1399), and the property
+ * chips.
  */
-function Summary({ model }: { model: GarmentPageModel }) {
+function Summary({
+  model,
+  children,
+}: {
+  model: GarmentPageModel;
+  children?: Child;
+}) {
   const { garment } = model;
   return (
     <section class="flex flex-col gap-4" aria-label={t('garment.SUMMARY')}>
@@ -261,6 +273,7 @@ function Summary({ model }: { model: GarmentPageModel }) {
       ) : (
         <PrimaryActions model={model} />
       )}
+      {children}
       <PropertyChips garment={garment} />
     </section>
   );

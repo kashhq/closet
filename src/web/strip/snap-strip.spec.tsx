@@ -88,3 +88,22 @@ describe('SnapStrip desktop modes', () => {
     expect(html).not.toContain('lg:grid');
   });
 });
+
+describe('SnapStrip step buttons', () => {
+  // #1399: a card's middle is its text, so a card size's steps sit high,
+  // over its photo; a tile's stay at the strip's middle.
+  it.each([
+    ['regular', 'top-1/2'],
+    ['small', 'top-1/2'],
+    ['page', 'top-24'],
+    ['peek', 'top-24'],
+    ['pair', 'top-24'],
+  ] as const)("places a %s strip's steps at %s", async (size, place) => {
+    const html = await renderToString(
+      <SnapStrip size={size} label="Options" listbox={false} desktop="strip" />,
+    );
+    const steps = html.match(/<button[^>]*data-snap-step[^>]*>/g) ?? [];
+    expect(steps).toHaveLength(2);
+    for (const step of steps) expect(step).toContain(` ${place} `);
+  });
+});

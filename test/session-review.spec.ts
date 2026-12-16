@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
 import { setWritesReachable } from './support/connectivity';
 import { expect, test } from './support/fixtures';
+import { SAME_ORIGIN } from './support/e2e-session';
 import { pageErrors } from './support/page-errors';
 
 /**
@@ -115,12 +116,14 @@ async function walk(
 test('a phone reviews the session start to finish, one need after another', async ({
   page,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = pageErrors(page);
   seedDemo();
   await signInAsDemo(page);
   const sessionPath = await openSession(page);
+  await besideTheReview(page);
+  await page.goto(sessionPath);
   await walk(page, sessionPath, false);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -351,3 +354,97 @@ test.describe('answering the agent’s questions', () => {
     expect(errors).toEqual([]);
   });
 });
+
+/**
+ * The screens beside the review (#1399), at 390 px, before the walk (the
+ * demo account's sign-ins are rate limited, so no test of their own): a
+ * card strip's step clear of the text, an option's price and decision on
+ * the first screen above the dock, and the requests list asking from its
+ * own button and previewing an answer on one line.
+ */
+async function besideTheReview(page: Page): Promise<void> {
+  await page.locator('main [data-standing="to-decide"] a').first().click();
+  // A card strip's step sits over the option's photo, clear of its text.
+  const next = page
+    .locator('.snap-strip-frame', { has: page.locator('[data-option]') })
+    .locator('[data-snap-step="1"]');
+  await expect(next).toBeVisible();
+  // Both boxes in one task: the page may still scroll between two reads.
+  const [step, photo] = await next.evaluate((button) => {
+    const card = button.parentElement!.querySelector('[data-option]')!;
+    return [button, card.firstElementChild!].map((el) => {
+      const box = el.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom };
+    });
+  });
+  expect(step.top).toBeGreaterThanOrEqual(photo.top);
+  expect(step.bottom).toBeLessThanOrEqual(photo.bottom);
+  const option = await page
+    .locator('[data-option]')
+    .first()
+    .getAttribute('data-option');
+  await page.goto(`/wardrobe/${option}`);
+  const dockTop = (await page.locator('.dock').boundingBox())!.y;
+  const decision = page.locator('[data-suggestion-actions]');
+  await expect(
+    decision.getByRole('button', { name: 'This one' }),
+  ).toBeVisible();
+  const decided = (await decision.boundingBox())!;
+  expect(decided.y + decided.height).toBeLessThanOrEqual(dockTop);
+  const price = (await page
+    .locator('[data-suggestion-state] [data-budget]')
+    .boundingBox())!;
+  expect(price.y + price.height).toBeLessThanOrEqual(dockTop);
+
+  await page.goto('/requests');
+  await page.getByRole('button', { name: 'Ask your agent' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Ask your agent' });
+  await sheet
+    .getByLabel('What should your agent do?')
+    .fill('Is the camel coat worth it over the navy one?');
+  await sheet.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(page).toHaveURL(/\/requests\/\d+$/);
+  const id = Number(/\/requests\/(\d+)$/.exec(page.url())![1]);
+  const minted = await page.request.post('/auth/tokens', {
+    data: { name: 'Review Claude', currentPassword: PASSWORD, writes: 'on' },
+    headers: SAME_ORIGIN,
+  });
+  const token = /closet_[A-Za-z0-9_-]{43}/.exec(await minted.text())![0];
+  const answered = await page.request.post('/mcp', {
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/json, text/event-stream',
+    },
+    data: {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'answer_agent_request',
+        arguments: {
+          id,
+          answer:
+            'The camel one: it goes with 50 outfits.\nThe navy one adds 12.',
+        },
+      },
+    },
+  });
+  expect(answered.ok()).toBe(true);
+  await page.goto('/requests');
+  const row = page.locator(`[data-request="${id}"]`);
+  await expect(row.locator('[data-request-status="answered"]')).toBeVisible();
+  const preview = row.locator('[data-request-preview]');
+  await expect(preview).toContainText(
+    'The camel one: it goes with 50 outfits.',
+  );
+  // One line: the answer's second line is clamped away.
+  const lineHeight = await preview.evaluate((el) =>
+    parseFloat(getComputedStyle(el).lineHeight),
+  );
+  expect((await preview.boundingBox())!.height).toBeLessThanOrEqual(
+    lineHeight + 1,
+  );
+  await expect(
+    page.getByRole('button', { name: 'Ask your agent' }),
+  ).toBeVisible();
+}

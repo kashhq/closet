@@ -14,8 +14,11 @@ import { requestUrl } from './urls';
  */
 
 /**
- * "Waiting for your agent", "<agent> is on it" (the token's badge), or
- * "Withdrawn"; an answered request shows its answer instead (AnswerView).
+ * Where a request stands, each state its own look (#1399): waiting is a
+ * quiet muted line, "<agent> is on it" the agent's badge in body text, an
+ * answer a success badge (there is something to read), a withdrawal a
+ * neutral badge. The request's page shows an answer itself (AnswerView);
+ * the list pairs this with AnswerPreview.
  */
 export function RequestStatusLine(props: {
   status: RequestStatus;
@@ -31,7 +34,7 @@ export function RequestStatusLine(props: {
     case 'claimed':
       return (
         <p
-          class="flex items-center gap-1 text-sm text-muted min-w-0"
+          class="flex items-center gap-1 text-sm min-w-0"
           data-request-status="claimed"
         >
           {props.claimedBy ? (
@@ -46,17 +49,30 @@ export function RequestStatusLine(props: {
       );
     case 'answered':
       return (
-        <p class="text-sm text-muted" data-request-status="answered">
-          {t('requests.status.ANSWERED')}
+        <p data-request-status="answered">
+          <span class="badge badge-soft badge-success badge-sm">
+            {t('requests.status.ANSWERED')}
+          </span>
         </p>
       );
     case 'withdrawn':
       return (
-        <p class="text-sm text-muted" data-request-status="withdrawn">
-          {t('requests.status.WITHDRAWN')}
+        <p data-request-status="withdrawn">
+          <span class="badge badge-ghost badge-sm">
+            {t('requests.status.WITHDRAWN')}
+          </span>
         </p>
       );
   }
+}
+
+/** The answer's first line, cut to one line, on the requests list (its page shows it whole). */
+export function AnswerPreview(props: { answer: string }) {
+  return (
+    <p class="text-sm truncate" data-request-preview="">
+      {props.answer.split('\n', 1)[0]}
+    </p>
+  );
 }
 
 /** The agent's answer, shown as it wrote it (escaped), with who answered. */

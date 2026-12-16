@@ -57,8 +57,8 @@ function pickName(pick: { name: string | null; category: string }): string {
 }
 
 /**
- * A suggestion's part of its garment page (#333; doc section 4 F), under
- * the summary: "From the agent" and where it stands, its need (a link to the
+ * A suggestion's part of its garment page (#333; doc section 4 F), in the
+ * summary above the chips (#1399: its decision on a phone's first screen): "From the agent" and where it stands, its need (a link to the
  * decision screen) and price against the need's budget, the agent's note, the
  * owner's decisions by state (open: **This one**; chosen: **Bought it**;
  * set aside: **Undo**, each the one primary), and the need's other

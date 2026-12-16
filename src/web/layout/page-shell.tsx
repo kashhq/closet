@@ -130,9 +130,12 @@ export type PageLayout =
        * The subject below lg: `first`, stacked above the body (the default:
        * the garment and outfit pages), or `hidden`, the page then the
        * narrow column a `single` page is (FormPage's: a form the phone
-       * reached from its subject's page shows only the fields, #1069).
+       * reached from its subject's page shows only the fields, #1069), or
+       * `compact`, first but its `data-subject-media` capped in height, so a
+       * decision the body leads with is on a phone's first screen (an
+       * agent's option, #1399).
        */
-      subjectBelowLg?: 'first' | 'hidden';
+      subjectBelowLg?: 'first' | 'hidden' | 'compact';
     }
   | {
       layout: 'panel';
@@ -233,11 +236,7 @@ export function PageShell(props: PageShellProps) {
       <main
         class={`page-shell ${layout === 'single' ? WIDTH_CLASS[props.width ?? 'narrow'] : FRAME_CLASS}`}
         data-layout={layout}
-        data-subject={
-          props.layout === 'split' && props.subjectBelowLg === 'hidden'
-            ? 'lg'
-            : undefined
-        }
+        data-subject={props.layout === 'split' ? subjectMark(props) : undefined}
         data-aside={asideBar(props) ? 'bar' : undefined}
       >
         {mainRegions(props, layout)}
@@ -246,6 +245,20 @@ export function PageShell(props: PageShellProps) {
       <Dock ctx={ctx} />
     </Layout>
   );
+}
+
+/** `<main>`'s `data-subject`, which main.css reads below lg. */
+function subjectMark(props: {
+  subjectBelowLg?: 'first' | 'hidden' | 'compact';
+}) {
+  switch (props.subjectBelowLg) {
+    case 'hidden':
+      return 'lg';
+    case 'compact':
+      return 'compact';
+    default:
+      return undefined;
+  }
 }
 
 /**

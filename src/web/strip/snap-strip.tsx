@@ -15,6 +15,16 @@ import { pageModule } from '../page-contract';
  * pieces, Ideas, Today, Goes-with's best outfits and an agent need's options.
  */
 
+/** Step buttons beside a tile: the strip's middle, the tile's photo. */
+const TILE_STEPS = 'top-1/2 -translate-y-1/2';
+/**
+ * Beside a card (an idea, a need's option, a best outfit), whose middle is
+ * its text (#1399: ‹ sat over "Size to buy"): high on the card, over its
+ * photo or collage, which every card leads with and which is taller than
+ * this at every width a card has.
+ */
+const CARD_STEPS = 'top-24';
+
 /**
  * An item's width and the strip's end spacers go together: each spacer is
  * half the strip less half an item and the strip's gap (`gap-3`, 0.75rem,
@@ -57,6 +67,7 @@ const SIZES = {
     ends: 'before:w-0 after:w-0 before:-mr-4 after:-ml-4 before:shrink-0 after:shrink-0',
     lgEnds:
       'lg:before:mr-0 lg:after:ml-0 lg:before:w-[calc(50%-10rem)] lg:after:w-[calc(50%-10rem)]',
+    steps: CARD_STEPS,
   },
   // The same card with the next one peeking in on a phone (Today's rows, a
   // An agent need's options), flush left: the first card cannot be centred there.
@@ -67,6 +78,7 @@ const SIZES = {
     ends: 'before:w-0 after:w-0 before:-mr-3 after:-ml-3 before:shrink-0 after:shrink-0',
     lgEnds:
       'lg:before:mr-0 lg:after:ml-0 lg:before:w-[calc(50%-9.75rem)] lg:after:w-[calc(50%-9.75rem)]',
+    steps: CARD_STEPS,
   },
   // Goes-with's best outfits: the next card peeks in on a phone (a single
   // one uses `page`, full width, with the same gap).
@@ -77,6 +89,7 @@ const SIZES = {
     ends: 'before:w-0 after:w-0 before:-mr-3 after:-ml-3 before:shrink-0 after:shrink-0',
     lgEnds:
       'lg:before:mr-0 lg:after:ml-0 lg:before:w-[calc(50%-9.75rem)] lg:after:w-[calc(50%-9.75rem)]',
+    steps: CARD_STEPS,
   },
 } as const satisfies Record<string, SizeClasses>;
 
@@ -87,6 +100,8 @@ interface SizeClasses {
   gap: string;
   ends: string;
   lgEnds?: string;
+  /** Where the step buttons sit down the strip (default: its middle). */
+  steps?: string;
 }
 
 export type SnapSize = keyof typeof SIZES;
@@ -252,6 +267,7 @@ export function SnapStrip(
 ) {
   const size = placed(props);
   const start = props.anchor === 'start';
+  const steps = size.steps ?? TILE_STEPS;
   const mode = modeOf(props);
   const desktop: ModeClasses = DESKTOP[mode];
   const classes = classList(
@@ -289,8 +305,8 @@ export function SnapStrip(
       {props.name !== undefined && (
         <input type="hidden" name={props.name} value={props.value ?? ''} />
       )}
-      <StepButton step={-1} label={props.label} start={start} />
-      <StepButton step={1} label={props.label} start={start} />
+      <StepButton step={-1} label={props.label} start={start} place={steps} />
+      <StepButton step={1} label={props.label} start={start} place={steps} />
     </div>
   );
 }
@@ -313,18 +329,25 @@ export function SnapStripsInit() {
  * `nextElementSibling`. Rendered disabled: nothing steps until the script
  * runs, and its `syncSteps` enables each where a step can go. Disabled is
  * `aria-disabled` (daisyUI's `btn-disabled` look), never the attribute,
- * which would drop a focused button's focus at an end (#469).
+ * which would drop a focused button's focus at an end (#469). `start`
+ * decides the edge they sit at, `place` how far down the strip (the size's
+ * `steps`: high over a card's photo, #1399).
  */
-function StepButton(props: { step: -1 | 1; label: string; start: boolean }) {
+function StepButton(props: {
+  step: -1 | 1;
+  label: string;
+  start: boolean;
+  place: string;
+}) {
   const previous = props.step < 0;
   // A start strip's choice sits at its left edge, so Previous there would
   // cover it (#1400): both buttons sit at the end, Previous before Next.
   const previousPlace = props.start ? 'right-10' : 'left-1';
-  const place = previous ? previousPlace : 'right-1';
+  const edge = previous ? previousPlace : 'right-1';
   return (
     <button
       type="button"
-      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute top-1/2 z-10 hidden -translate-y-1/2 fine:inline-flex ${place}`}
+      class={`btn btn-circle btn-sm aria-disabled:btn-disabled absolute z-10 hidden fine:inline-flex ${props.place} ${edge}`}
       data-snap-step={props.step}
       aria-disabled="true"
       aria-label={t(previous ? 'strip.PREVIOUS' : 'strip.NEXT', {

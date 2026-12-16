@@ -649,6 +649,11 @@ describe('the agent inbox', () => {
       expect(form.statusCode).toBe(200);
       const html = unescapeHtml(form.body);
       expect(html).toContain('id="garment-bought-for"');
+      // The title names the need and the banner comes first (#1399).
+      expect(html).toContain('Bought for “White sneakers”');
+      expect(html.indexOf('id="garment-bought-for"')).toBeLessThan(
+        html.indexOf('name="name"'),
+      );
       expect(html).toContain('name="forNeed" value="' + id + '"');
       expect(html).toContain('value="Veja"');
 

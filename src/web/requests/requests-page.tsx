@@ -15,7 +15,9 @@ import {
   sessionQuestionUrl,
   sessionUrl,
 } from '../wardrobe/urls';
+import { AskAgent } from './ask-sheet';
 import {
+  AnswerPreview,
   AnswerView,
   GotItForm,
   NoAgentLine,
@@ -51,44 +53,25 @@ export function RequestsPage(props: {
 }) {
   const { ctx, rows } = props;
   const today = todayIn(props.timeZone, props.now);
+  const title = t('requests.TITLE');
   return (
     <PageShell
       ctx={ctx}
       name="requests"
-      bar={{ title: t('requests.TITLE'), back: PROFILE_PATH }}
+      bar={{ title, back: PROFILE_PATH }}
       body={{ gap: 3 }}
     >
       {!props.connected && rows.some(waits) && <NoAgentLine />}
       {rows.length === 0 ? (
-        <EmptyState message={t('requests.EMPTY')}>{null}</EmptyState>
+        <EmptyState message={t('requests.EMPTY')}>
+          <AskAgent subject={null} label={title} />
+        </EmptyState>
       ) : (
-        <ul class="flex flex-col gap-2" data-requests="">
-          {rows.map((row) => (
-            <li>
-              <Card
-                as="a"
-                variant="content"
-                class="hover:bg-base-200 transition-colors"
-                bodyClass="p-3 gap-1"
-                href={requestUrl(row.id)}
-                data-request={String(row.id)}
-              >
-                <p class="text-sm font-medium line-clamp-2 break-words">
-                  {row.body}
-                </p>
-                <RequestStatusLine
-                  status={row.status}
-                  claimedBy={row.claimedBy}
-                />
-                <p class="text-xs text-muted">
-                  {t('requests.ASKED', {
-                    day: askedOn(row, props.timeZone, today),
-                  })}
-                </p>
-              </Card>
-            </li>
-          ))}
-        </ul>
+        <>
+          {/* The list's own way to ask (#1399), Today's sheet: no subject. */}
+          <AskAgent subject={null} label={title} />
+          <RequestList rows={rows} timeZone={props.timeZone} today={today} />
+        </>
       )}
       {props.before !== undefined && (
         <a href={olderRequestsUrl(props.before)} class="btn btn-ghost btn-sm">
@@ -96,6 +79,43 @@ export function RequestsPage(props: {
         </a>
       )}
     </PageShell>
+  );
+}
+
+/** Newest first; an answered request's card follows its status with the answer's first line. */
+function RequestList(props: {
+  rows: AgentRequestRow[];
+  timeZone: string;
+  today: IsoDate;
+}) {
+  return (
+    <ul class="flex flex-col gap-2" data-requests="">
+      {props.rows.map((row) => (
+        <li>
+          <Card
+            as="a"
+            variant="content"
+            class="hover:bg-base-200 transition-colors"
+            bodyClass="p-3 gap-1"
+            href={requestUrl(row.id)}
+            data-request={String(row.id)}
+          >
+            <p class="text-sm font-medium line-clamp-2 break-words">
+              {row.body}
+            </p>
+            <RequestStatusLine status={row.status} claimedBy={row.claimedBy} />
+            {row.status === 'answered' && row.answer !== null && (
+              <AnswerPreview answer={row.answer} />
+            )}
+            <p class="text-xs text-muted">
+              {t('requests.ASKED', {
+                day: askedOn(row, props.timeZone, props.today),
+              })}
+            </p>
+          </Card>
+        </li>
+      ))}
+    </ul>
   );
 }
 

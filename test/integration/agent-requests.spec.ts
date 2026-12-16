@@ -198,6 +198,10 @@ describe('the asker', () => {
     };
     const cardOf = (html: string) =>
       /<section[^>]*data-today-requests="(\d+)"[\s\S]*?<\/section>/.exec(html);
+    // Nothing asked yet: the empty state holds the list's Ask (#1399).
+    expect(await page('/requests')).toMatch(
+      /Nothing asked yet[\s\S]*?data-ask-agent="today"/,
+    );
     const tee = await createGarment(t, { name: 'Pages tee', cookie: a.cookie });
     const asks = await t.inject({
       method: 'POST',
@@ -266,6 +270,20 @@ describe('the asker', () => {
     expect(
       Array.from(list.matchAll(/data-request="(\d+)"/g), (m) => Number(m[1])),
     ).toEqual([gone, answered, claimed, open]);
+    // Each state its own look and an answer's first line (#1399), with an
+    // Ask on the list.
+    const rowOf = (id: number) =>
+      new RegExp(`data-request="${id}"[\\s\\S]*?</a>`).exec(list)![0];
+    expect(rowOf(answered)).toContain('badge-success');
+    expect(rowOf(answered)).toMatch(
+      /data-request-preview="">Three under \$40\.</,
+    );
+    expect(rowOf(gone)).toContain('data-request-status="withdrawn"');
+    expect(rowOf(claimed)).toContain('data-agent="Pages agent"');
+    for (const id of [gone, claimed, open]) {
+      expect(rowOf(id)).not.toContain('data-request-preview');
+    }
+    expect(list).toContain('data-ask-agent="today"');
   });
 
   // #1359's PR C: a session the agent opened for a request is listed on the
