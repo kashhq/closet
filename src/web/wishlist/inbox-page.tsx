@@ -1,14 +1,11 @@
 import { Card } from '../card';
 import type { Child } from 'hono/jsx';
-import type { OutfitCount } from '../../wardrobe/goes-with';
 import { needUndoIsOwners, pickUndoIsOwners } from '../../wardrobe/suggestions';
-import { unlocksText } from '../gallery/goes-with';
 import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
-import { CANDIDATE_GRID, OPTION_ROW, PAIR_GRID } from '../layout/columns';
+import { CANDIDATE_GRID, CARD_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
 import { EmptyState } from '../layout/parts';
-import { PostForm } from '../form';
 import { BoughtItLink } from './bought-it';
 import type { BrandSizeLookup } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
@@ -31,26 +28,18 @@ import {
 } from '../wardrobe/wardrobe-header';
 import {
   type Inbox,
-  type InboxGroup,
-  type InboxSession,
   type Need,
   type NewNeed,
   type AgentPick,
-  SESSION_TOP_NEEDS,
   type SetAsideRow,
-  sharedUnlocks,
 } from './inbox';
-import {
-  SessionAction,
-  SessionAsk,
-  SessionFacts,
-  SessionQuestions,
-} from './session-parts';
+import { ReviewProgress } from './review-list';
+import { SessionAction } from './session-parts';
+import { type InboxSession, sessionWaits } from './sessions';
 import {
   type DecisionToastState,
   DecisionToastView,
   FromAgent,
-  NeedFacts,
   NeedLink,
   PriceAgainstBudget,
   ProductPhoto,
@@ -64,6 +53,8 @@ export const INBOX_SEEN_PATH = `${WISHLIST_PATH}/seen`;
 const NEW_SLOT_ID = 'agent-new';
 /** Needs a "New from the agent" line names before "and N more". */
 const NEW_NAMED = 3;
+/** Your wishlist's heading: the sessions' jump link lands on it. */
+const OWN_ID = 'inbox-own';
 
 export interface InboxModel {
   inbox: Inbox;
@@ -80,20 +71,21 @@ const TO_WISHLIST = destinationParams({ to: 'wishlist' });
 
 /**
  * GET /wardrobe/wishlist, the Wishlist tab as the agent's inbox (#333;
- * docs/plans/2026-10-05-muse-suggestions.md, section 4 D; grouped by styling
- * session since #1359, docs/plans/2026-11-30-styling-sessions.md, section
- * 6.1), top to bottom: Ready to buy (chosen, not bought; global, each
- * badged with its session), a section per session (readInbox's
- * `bySession`: its facts, summary and questions, its top SESSION_TOP_NEEDS
- * need cards, what the agent is still looking for, its one move), the
- * owner's own wishlist, the set-aside list and what the agent withdrew
- * (#1358; global, badged), and Past sessions. One primary per card: Bought
- * it, the need's "Compare and choose", or a session's Done. One markup: a
- * phone's single column; from `lg` two sessions side by side (PAIR_GRID, so
- * two can be compared) and four product cards across. "New from the agent"
- * is never in this HTML (doc section 9): the owner's page asks for it as it
- * loads (INBOX_SEEN_PATH) and the answer fills its slot out of band. A tab
- * root (stale-while-revalidate): nothing here names the day.
+ * docs/plans/2026-10-05-muse-suggestions.md, section 4 D; a list of
+ * sessions since #1397, docs/plans/2026-12-15-session-review.md, section
+ * 4.4), top to bottom: Ready to buy (chosen, not bought; global, each
+ * badged with its session), a card per session (readInbox's `bySession`:
+ * where it stands and one move; its needs, questions and outfits are
+ * reviewed on its page), the owner's own wishlist, the set-aside list and
+ * what the agent withdrew (#1358; global, badged), and Past sessions. One
+ * primary per card: Bought it, a session's Review, or its Done. One
+ * markup: a phone's single column; from `lg` the cards as many as fit.
+ * Your wishlist is a tap away from the sessions' heading ("Your wishlist
+ * (3) ↓", an in-page link): on a phone it starts past Ready to buy and the
+ * cards, about 1,200 px down on the demo. "New from the agent" is never
+ * in this HTML (doc section 9): the owner's page asks for it as it loads
+ * (INBOX_SEEN_PATH) and the answer fills its slot out of band. A tab root
+ * (stale-while-revalidate): nothing here names the day.
  */
 export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
   const { ctx, model } = props;
@@ -174,7 +166,7 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
       {inbox.pastSessions > 0 && (
         <a
           href={wardrobeUrl(viewOwner, {}, SESSIONS_PATH)}
-          class="link link-hover text-sm text-muted self-start py-2"
+          class="link text-sm self-start py-2"
           data-past-sessions={String(inbox.pastSessions)}
         >
           {t('agent.session.PAST_LINK', { count: inbox.pastSessions })}
@@ -345,16 +337,33 @@ function SessionLink(props: { need: Need; viewOwner: number | undefined }) {
 }
 
 /**
- * A section per session (plan section 6.1), newest activity first; from
- * `lg` two to a row, so sessions are compared side by side. The "New from
- * the agent" slot sits above them.
+ * A card per open session that holds something (plan section 4.4), newest
+ * activity first: the session is reviewed on its own page, so the inbox
+ * says only where each stands. The "New from the agent" slot sits above
+ * them. CARD_GRID: a column on a phone, as many as fit from lg, each card
+ * its row's height.
  */
 function Sessions(props: { model: InboxModel; returnTo: string }) {
   const { model } = props;
   const { sessions } = model.inbox;
+  const own = model.inbox.own.length;
   if (sessions.length === 0) return null;
   return (
-    <div class="flex flex-col" data-inbox-section="sessions">
+    <section aria-labelledby="inbox-sessions" data-inbox-section="sessions">
+      <div class="flex items-baseline justify-between gap-3">
+        <SectionHeading
+          id="inbox-sessions"
+          text={t('agent.round.CARD_LABEL')}
+        />
+        {/* The owner's own wishlist sits past the cards: one tap there
+            rather than a scroll past every session on a phone. An in-page
+            anchor, which htmx leaves unboosted. */}
+        {own > 0 && (
+          <a href={`#${OWN_ID}`} class="link text-sm shrink-0" data-own-jump="">
+            {t('agent.OWN_JUMP', { count: own })}
+          </a>
+        )}
+      </div>
       {/* Filled out of band by the seen POST's answer, never in this HTML (doc section 9). */}
       {model.isOwner && (
         <div
@@ -364,166 +373,102 @@ function Sessions(props: { model: InboxModel; returnTo: string }) {
           hx-swap="none"
         ></div>
       )}
-      <div class={PAIR_GRID}>
+      <ul class={`${CARD_GRID} gap-3`}>
         {sessions.map((entry) => (
-          <SessionSection
+          <SessionCard
             entry={entry}
             viewOwner={model.viewOwner}
             isOwner={model.isOwner}
             returnTo={props.returnTo}
           />
         ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * One session's section: its title (a link to its page), the agent, what
- * it holds, the latest round's summary and questions, its top need cards
- * and "All N needs" past them, what the agent is still looking for, and
- * its one move (the owner's). A past session is here only while a need of
- * it is open again (inboxSessionsSql); its Undo is on its page.
- */
-function SessionSection(props: {
-  entry: InboxSession;
-  viewOwner: number | undefined;
-  isOwner: boolean;
-  returnTo: string;
-}) {
-  const { entry, viewOwner } = props;
-  const { session, groups } = entry;
-  const href = sessionUrl(session.id, viewOwner);
-  const headingId = `session-${session.id}`;
-  return (
-    <section
-      class="flex flex-col gap-3 min-w-0"
-      aria-labelledby={headingId}
-      data-session={String(session.id)}
-    >
-      <header class="flex flex-col gap-1.5">
-        <div class="flex items-start justify-between gap-3">
-          <h2 id={headingId} class="text-lg font-semibold break-words min-w-0">
-            <a href={href} class="link link-hover">
-              {session.title}
-            </a>
-          </h2>
-          {props.isOwner && session.state === 'open' && (
-            <SessionAction session={session} returnTo={props.returnTo} />
-          )}
-        </div>
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <FromAgent agent={session.agent} />
-          <SessionFacts session={session} linkOutfits={props.isOwner} />
-        </div>
-        {session.latestRound?.summary && (
-          <p class="text-sm break-words" data-session-summary="">
-            {session.latestRound.summary}
-          </p>
-        )}
-        <SessionQuestions questions={session.latestRound?.questions} />
-        {props.isOwner && <SessionAsk session={session} />}
-      </header>
-      {groups.length > 0 && (
-        <ul class="flex flex-col gap-4" data-session-needs="">
-          {groups.slice(0, SESSION_TOP_NEEDS).map((group) => (
-            <GroupCard group={group} viewOwner={viewOwner} />
-          ))}
-        </ul>
-      )}
-      {groups.length > SESSION_TOP_NEEDS && (
-        <a
-          href={href}
-          class="link link-hover text-sm self-start py-2"
-          data-session-all={String(groups.length)}
-        >
-          {t('agent.session.ALL_NEEDS', { count: groups.length })}
-        </a>
-      )}
-      <StillLooking
-        needs={entry.stillLooking}
-        isOwner={props.isOwner}
-        returnTo={props.returnTo}
-      />
+      </ul>
     </section>
   );
 }
 
 /**
- * A need: its name, budget and how many options, then each option's
- * photo (the link named for a screen reader: the card's title is the need) with
- * its price and, when the options differ, "Unlocks N". The card is one link to the
- * decision screen (stretched over it, its one primary); a thumb opens the
- * screen with that option centred.
+ * One session's card: its title (a link to its page), the agent, how far
+ * its review has come ("3 of 12 needs decided, 15 outfits to look at"),
+ * the latest round's one line, how many of its questions wait for an
+ * answer (the owner's), and one move. Review leads to the session's page
+ * while something there waits on the owner, or for anyone but the owner.
+ * An open session with nothing left to decide (its needs chosen or set
+ * aside, its outfits answered) offers Done instead: the one move the
+ * machine takes, and the inbox is the only place an open session is
+ * listed, so hiding it would leave it open with no way to close it. A
+ * past session is here only while a need of it is open again
+ * (inboxSessionsSql): Review, its Undo is on its page.
  */
-function GroupCard(props: {
-  group: InboxGroup;
+function SessionCard(props: {
+  entry: InboxSession;
   viewOwner: number | undefined;
+  isOwner: boolean;
+  returnTo: string;
 }) {
-  const { group, viewOwner } = props;
-  const { need, options } = group;
-  // The same count on every option decides nothing: said once, above them.
-  const shared = sharedUnlocks(options, group.unlocks);
+  const { entry, viewOwner, isOwner } = props;
+  const { session } = entry;
+  const href = sessionUrl(session.id, viewOwner);
+  const headingId = `session-${session.id}`;
+  const offersDone =
+    isOwner && session.state === 'open' && !sessionWaits(session.counts);
+  const questions = entry.openQuestions;
   return (
     <Card
       as="li"
       variant="content"
-      class="relative"
-      bodyClass="p-4 gap-3"
-      data-need={String(need.id)}
+      class="h-full"
+      bodyClass="p-4 gap-2"
+      aria-labelledby={headingId}
+      data-session={String(session.id)}
     >
-      <div class="min-w-0">
-        <h3 class="font-semibold break-words">{need.name}</h3>
-        <NeedFacts
-          budget={need.budget}
-          options={options.length}
-          unlocks={shared}
-        />
+      <div class="flex items-start justify-between gap-3">
+        <h3 id={headingId} class="font-semibold break-words min-w-0">
+          <a href={href} class="link link-hover">
+            {session.title}
+          </a>
+        </h3>
+        {questions > 0 && (
+          <span
+            class="badge badge-soft badge-primary badge-sm shrink-0"
+            data-open-questions={String(questions)}
+          >
+            {questions === 1
+              ? t('agent.session.QUESTIONS_ONE')
+              : t('agent.session.QUESTIONS', { count: questions })}
+          </span>
+        )}
       </div>
-      <ul class={OPTION_ROW}>
-        {options.map((pick) => (
-          <li>
-            <a
-              href={needUrl(need.id, viewOwner, '', { option: pick.id })}
-              class="relative z-10 flex flex-col gap-1 no-underline"
-              aria-label={itemName(pick)}
-              data-option={String(pick.id)}
-            >
-              <ProductPhoto photo={pick.photo} alt="" />
-              <PriceAgainstBudget
-                price={pick.price}
-                budget={need.budget}
-                class="text-xs"
-                compact
-              />
-              {!shared && <Unlocks count={group.unlocks?.get(pick.id)} />}
-            </a>
-          </li>
-        ))}
-      </ul>
-      {/* `static`: the theme's touch hit area makes a btn-sm its own
-            containing block (views/assets/main.css), which would shrink the
-            stretched ::after to the button. */}
-      <a
-        href={needUrl(need.id, viewOwner)}
-        class="btn btn-primary btn-sm static self-start after:absolute after:inset-0"
-      >
-        {t('agent.DECIDE')}
-      </a>
+      <FromAgent agent={session.agent} />
+      <ReviewProgress
+        decided={entry.needsDecided}
+        total={entry.needs}
+        outfitsWaiting={session.counts.outfitsWaiting}
+        outfitsHref={undefined}
+      />
+      {session.latestRound?.summary && (
+        <p
+          class="text-sm text-muted line-clamp-2 break-words"
+          data-session-summary=""
+        >
+          {session.latestRound.summary}
+        </p>
+      )}
+      <div class="mt-auto pt-1">
+        {offersDone ? (
+          <SessionAction session={session} returnTo={props.returnTo} />
+        ) : (
+          <a
+            href={href}
+            class="btn btn-primary btn-sm"
+            aria-label={t('agent.round.REVIEW_LABEL', { title: session.title })}
+            data-session-review=""
+          >
+            {t('agent.REVIEW')}
+          </a>
+        )}
+      </div>
     </Card>
-  );
-}
-
-/** "Unlocks 23 outfits": the owner's closet decides between options; nothing for a grantee. */
-export function Unlocks({ count }: { count: OutfitCount | undefined }) {
-  if (!count) return null;
-  return (
-    <span
-      class="text-xs text-muted"
-      data-unlocks={`${count.outfits}${count.capped ? '+' : ''}`}
-    >
-      {unlocksText(count)}
-    </span>
   );
 }
 
@@ -531,8 +476,8 @@ function OwnWishlist({ model }: { model: InboxModel }) {
   const { own, brandSizes } = model.inbox;
   if (own.length === 0) return null;
   return (
-    <section aria-labelledby="inbox-own">
-      <SectionHeading id="inbox-own" text={t('agent.OWN')} />
+    <section aria-labelledby={OWN_ID}>
+      <SectionHeading id={OWN_ID} text={t('agent.OWN')} />
       <ul class={CANDIDATE_GRID} id="wishlist" data-inbox-section="own">
         {own.map((item) => (
           <ProductCard
@@ -559,49 +504,6 @@ function OwnWishlist({ model }: { model: InboxModel }) {
               </span>
             )}
           </ProductCard>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/**
- * Needs the agent has no option for yet (owner decision on #333): one
- * compact line in their session's section, each with a one-tap "not now"
- * (Not for me on the need, reason not_now).
- */
-export function StillLooking(props: {
-  needs: readonly Need[];
-  isOwner: boolean;
-  returnTo: string;
-}) {
-  const { needs } = props;
-  if (needs.length === 0) return null;
-  return (
-    <section class="flex flex-col gap-2" data-inbox-section="still-looking">
-      <p class="text-sm text-muted px-1">{t('agent.STILL_LOOKING')}</p>
-      <ul class="flex flex-wrap gap-2">
-        {needs.map((need) => (
-          <li
-            class="badge badge-outline h-auto gap-1 py-1 pl-3 pr-1"
-            data-looking={String(need.id)}
-          >
-            <span>{need.name}</span>
-            {props.isOwner && (
-              <PostForm action={needUrl(need.id, undefined, '/dismiss')}>
-                <input type="hidden" name="returnTo" value={props.returnTo} />
-                <button
-                  type="submit"
-                  name="reason"
-                  value="not_now"
-                  class="btn btn-ghost btn-xs btn-circle"
-                  aria-label={t('agent.NOT_NOW_NEED', { need: need.name })}
-                >
-                  ×
-                </button>
-              </PostForm>
-            )}
-          </li>
         ))}
       </ul>
     </section>

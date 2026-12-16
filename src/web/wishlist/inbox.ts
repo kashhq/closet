@@ -40,11 +40,11 @@ import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
 import {
+  type InboxSession,
   inboxSessionsSql,
   pastSessionCountSql,
   type SessionDetail,
   sessionDetailSql,
-  type SessionSummary,
 } from './sessions';
 import {
   type AgentLabel,
@@ -65,9 +65,6 @@ import {
  * price either (`private`, #680: priceJsonPair). "Still wanted" is
  * wanted() and nothing else; every decision is decide()'s (decisions.ts).
  */
-
-/** Need cards a session's section of the inbox shows; the rest are on its page (plan section 6.1). */
-export const SESSION_TOP_NEEDS = 3;
 
 /** One of the agent's picks as a card shows it. */
 export interface AgentPick {
@@ -415,18 +412,6 @@ export type SetAsideRow =
   | { kind: 'need'; need: Need }
   | { kind: 'pick'; pick: AgentPick | OwnItem; need: Need | undefined };
 
-/**
- * A session's section of the inbox (plan section 6.1): the session, its
- * open needs with options (sorted as the inbox sorts them; the section
- * shows the first SESSION_TOP_NEEDS) and those the agent is still looking
- * for.
- */
-export interface InboxSession {
-  session: SessionSummary;
-  groups: InboxGroup[];
-  stillLooking: Need[];
-}
-
 export interface Inbox {
   /** Chosen, not yet bought: the need and its chosen pick. */
   readyToBuy: { need: Need; pick: AgentPick }[];
@@ -455,8 +440,8 @@ export interface Inbox {
    */
   sessionSetAside: Need[];
   /**
-   * The open needs by session, a section each (readInbox's `bySession`:
-   * the page's alone; empty otherwise), newest activity first.
+   * The sessions with something open, a card each (readInbox's
+   * `bySession`: the page's alone; empty otherwise), newest activity first.
    */
   sessions: InboxSession[];
   /** How many past sessions there are (`bySession`; 0 otherwise). */
@@ -533,8 +518,8 @@ function sortGroups(
  * #1395: agentOutfitsSql, folded into the same statement), with
  * `sessionAnswers` the owner's answers to its questions (#1396,
  * sessionAnswersSql, the same statement).
- * `bySession`: the open needs in a section per session, and how many past
- * sessions there are (the inbox page's; plan section 6.1), still in the
+ * `bySession`: a card per session with something open, and how many past
+ * sessions there are (the inbox page's; plan section 4.4), still in the
  * one statement.
  */
 export async function readInbox(
@@ -592,7 +577,9 @@ export async function readInbox(
       sessionDetail && sessionId !== undefined
         ? sessionDetailSql(ownerId, sessionId, reader)
         : undefined,
-    sessions: bySession ? inboxSessionsSql(ownerId, reader) : undefined,
+    sessions: bySession
+      ? inboxSessionsSql(ownerId, reader, isOwner)
+      : undefined,
     pastSessions: bySession ? pastSessionCountSql(ownerId) : undefined,
     // Outfits are their owner's alone: a grantee reads the session's counts only.
     outfits:
@@ -613,9 +600,7 @@ export async function readInbox(
   return {
     ...sections,
     needs: row.needs,
-    sessions: (row.sessions ?? []).map((session) =>
-      sessionSection(session, sections),
-    ),
+    sessions: row.sessions ?? [],
     pastSessions: row.pastSessions ?? 0,
     sharedWardrobes: (row.sharedWardrobes ?? []).map(toSharedWardrobe),
     brandSizes: row.brandSizes && brandSizeLookup(row.brandSizes),
@@ -624,18 +609,6 @@ export async function readInbox(
     session: row.session,
     outfits: row.outfits,
     answers: row.answers,
-  };
-}
-
-/** A session's section: its own needs of the inbox's sorted sections. */
-function sessionSection(
-  session: SessionSummary,
-  { groups, stillLooking }: Pick<Inbox, 'groups' | 'stillLooking'>,
-): InboxSession {
-  return {
-    session,
-    groups: groups.filter((group) => group.need.sessionId === session.id),
-    stillLooking: stillLooking.filter((need) => need.sessionId === session.id),
   };
 }
 

@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  agentRequest,
   agentRound,
   garment,
   optionGroup,
@@ -11,6 +12,7 @@ import {
 } from '../../src/db/schema';
 import { postedDestination } from '../../src/web/wardrobe/destination';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { readInbox } from '../../src/web/wishlist/inbox';
 import { transitionSession } from '../../src/web/wishlist/session-transitions';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import {
@@ -156,15 +158,13 @@ describe('the agent inbox', () => {
       own = await createWishlistItem(t, { name: 'My own scarf' });
     });
 
-    it('shows Ready to buy, the agent’s picks, your wishlist, still looking and set aside, in that order', async () => {
+    it('shows Ready to buy, a card per session, your wishlist and set aside, in that order', async () => {
       const res = await get('/wardrobe/wishlist');
       expect(res.statusCode).toBe(200);
       const html = unescapeHtml(res.body);
-      // Still looking is its session's, inside the sessions' sections.
       expect(sectionOrder(html)).toEqual([
         'ready',
         'sessions',
-        'still-looking',
         'own',
         'set-aside',
       ]);
@@ -174,16 +174,33 @@ describe('the agent inbox', () => {
           `data-ready="${chosen}"[\\s\\S]*Chelsea boots[\\s\\S]*/wardrobe/${chosen}/bought`,
         ),
       );
-      // The open need, its open options, never the one set aside.
-      expect(html).toContain(`data-need="${blazers}"`);
-      expect(html).toContain(`data-option="${navy}"`);
-      expect(html).not.toContain(`data-option="${asidePick}"`);
+      // The open need's session is a card leading to its page; the need,
+      // its options and what the agent is still looking for are reviewed
+      // there (#1397), so none of them is on the inbox.
+      const { sessionId } = await groupRow(blazers);
+      expect(html).toContain(`data-session="${sessionId}"`);
       expect(html).toContain(
-        `/wardrobe/wishlist/needs/${blazers}?option=${navy}`,
+        `href="/wardrobe/wishlist/sessions/${sessionId}" class="btn btn-primary btn-sm"`,
       );
-      // The own item, and the need with no option yet.
+      expect(html).not.toContain('data-need=');
+      expect(html).not.toContain(`data-option="${navy}"`);
+      expect(html).not.toContain('data-looking=');
+      expect(html).not.toContain('data-unlocks');
+      const lookingPage = unescapeHtml(
+        (
+          await get(
+            `/wardrobe/wishlist/sessions/${(await groupRow(looking)).sessionId}`,
+          )
+        ).body,
+      );
+      expect(lookingPage).toContain(
+        `data-need="${looking}" data-standing="looking"`,
+      );
+      expect(lookingPage).toContain(
+        `action="/wardrobe/wishlist/needs/${looking}/dismiss"`,
+      );
+      // The own item.
       expect(html).toContain(`data-own="${own}"`);
-      expect(html).toContain(`data-looking="${looking}"`);
       // Set aside: the need and the pick, each with Undo.
       expect(html).toContain('2 set aside');
       expect(html).toContain(`data-set-aside="need:${asideNeed}"`);
@@ -192,60 +209,11 @@ describe('the agent inbox', () => {
       expect(html).toContain(
         `action="/wardrobe/wishlist/needs/${asideNeed}/undo"`,
       );
-      // A chosen need is no option card, a need set aside neither.
-      expect(html).not.toContain(`data-need="${chosenNeed}"`);
-      expect(html).not.toContain(`data-need="${asideNeed}"`);
     });
 
-    it('says what each option unlocks once when they all unlock the same, on each when they differ', async () => {
-      // Shoes and a scarf: closet bottoms and tops make them differ.
-      const differ = await need('Something for autumn');
-      await pick('Suede loafers', differ, { category: 'footwear' });
-      await pick('Wool scarf', differ, { category: 'accessories' });
-      const same = await need('A second white tee');
-      await pick('White tee A', same);
-      await pick('White tee B', same);
-      const html = (await get('/wardrobe/wishlist')).body;
-      const chips = (card: string) =>
-        [...card.matchAll(/data-unlocks="(\d+)\+?"/g)].map((m) => Number(m[1]));
-      const sameCard = html.slice(
-        html.indexOf(`data-need="${same}"`),
-        html.indexOf('Compare and choose', html.indexOf(`data-need="${same}"`)),
-      );
-      expect(sameCard).toMatch(/data-unlocks-each="\d+\+?"/);
-      expect(chips(sameCard)).toEqual([]);
-      const differCard = html.slice(
-        html.indexOf(`data-need="${differ}"`),
-        html.indexOf(
-          'Compare and choose',
-          html.indexOf(`data-need="${differ}"`),
-        ),
-      );
-      expect(differCard).not.toContain('data-unlocks-each');
-      const counts = chips(differCard);
-      expect(counts).toHaveLength(2);
-      // Most unlocks first.
-      expect(counts[0]).toBeGreaterThan(counts[1]);
-      for (const id of [differ, same]) {
-        await decide(t.db, ownerId, {
-          kind: 'dismiss-group',
-          groupId: id,
-          reason: 'not_now',
-          note: null,
-        });
-      }
-    });
-
-    it('orders options by what they unlock over the agent’s rank, and needs by their best option', async () => {
+    it('sorts the needs of readInbox (the API’s list) by what their options unlock over the agent’s rank', async () => {
       // The closet's two bottoms and two pairs of shoes go with a top; a
       // pair of shoes has one top and two bottoms to go with.
-      const unlocksOf = (html: string, id: number) =>
-        Number(
-          new RegExp(
-            `data-option="${id}"[\\s\\S]*?data-unlocks="(\\d+)\\+?"`,
-          ).exec(html)?.[1],
-        );
-      // One session: needs are sorted within their session.
       const fridays = await openSession(t.db, ownerId);
       const mixed = await need('Something for Fridays', '100', fridays);
       const shoes = await pick('Desert boots', mixed, {
@@ -259,24 +227,24 @@ describe('the agent inbox', () => {
       const more = await need('A summer top', '100', fridays);
       await pick('Striped tee', more);
 
-      const html = (await get('/wardrobe/wishlist')).body;
-      const card = html.slice(html.indexOf(`data-need="${mixed}"`));
-      expect(unlocksOf(card, top)).toBeGreaterThan(unlocksOf(card, shoes));
+      const inbox = await readInbox(t.db, {
+        ownerId,
+        viewerId: ownerId,
+        role: 'OWN',
+      });
+      const group = (id: number) =>
+        inbox.groups.find((one) => one.need.id === id)!;
+      const unlocks = (needId: number, pickId: number) =>
+        group(needId).unlocks!.get(pickId)!.outfits;
       // The top first, though the agent ranks the shoes first.
-      expect(card.indexOf(`data-option="${top}"`)).toBeLessThan(
-        card.indexOf(`data-option="${shoes}"`),
-      );
-      const each = (id: number) =>
-        Number(
-          new RegExp(
-            `data-need="${id}"[\\s\\S]*?data-unlocks-each="(\\d+)\\+?"`,
-          ).exec(html)?.[1],
-        );
-      expect(each(more)).toBeGreaterThan(each(fewer));
+      expect(unlocks(mixed, top)).toBeGreaterThan(unlocks(mixed, shoes));
+      expect(group(mixed).options.map((option) => option.id)).toEqual([
+        top,
+        shoes,
+      ]);
       // The need whose option unlocks more first, though made after.
-      expect(html.indexOf(`data-need="${more}"`)).toBeLessThan(
-        html.indexOf(`data-need="${fewer}"`),
-      );
+      const order = inbox.groups.map((one) => one.need.id);
+      expect(order.indexOf(more)).toBeLessThan(order.indexOf(fewer));
       for (const id of [mixed, fewer, more]) {
         await decide(t.db, ownerId, {
           kind: 'dismiss-group',
@@ -287,12 +255,12 @@ describe('the agent inbox', () => {
       }
     });
 
-    it('is two statements: the session, and one for every section and the unlocks', async () => {
+    it('is two statements: the session, and one for every section, with no unlocks counted', async () => {
       const record = await recordQueries(() => get('/wardrobe/wishlist'));
       expect(record.statements).toBe(2);
     });
 
-    it('shows a session’s top three needs, and its page lists every need as a row', async () => {
+    it('gives a session one card with its progress and Review, and its page lists every need as a row', async () => {
       const session = await openSession(t.db, ownerId);
       const extra: number[] = [];
       for (let index = 0; index < 11; index += 1) {
@@ -300,27 +268,28 @@ describe('the agent inbox', () => {
         extra.push(id);
         await pick(`Extra pick ${index}`, id);
       }
-      const html = (await get('/wardrobe/wishlist')).body;
-      const section = html.slice(
-        html.indexOf(`data-session="${session}"`),
-        html.indexOf(
-          'data-session="',
-          html.indexOf(`data-session="${session}"`) + 1,
-        ),
-      );
-      expect(section.match(/data-need="/g)).toHaveLength(3);
-      expect(section).toContain('data-session-all="11"');
-      expect(section).toContain(
-        `href="/wardrobe/wishlist/sessions/${session}"`,
-      );
-      expect(html).not.toContain('/wardrobe/wishlist/more');
+      await decide(t.db, ownerId, {
+        kind: 'dismiss-group',
+        groupId: extra[0],
+        reason: 'not_now',
+        note: null,
+      });
+      const html = unescapeHtml((await get('/wardrobe/wishlist')).body);
+      const start = html.indexOf(`data-session="${session}"`);
+      const card = html.slice(start, html.indexOf('</li>', start));
+      // Where it stands, as its page says it, and the one way in.
+      expect(card).toContain('data-decided="1/11"');
+      expect(card).toContain('1 of 11 needs decided');
+      expect(card).toContain('data-session-review');
+      expect(card).not.toContain('data-session-move');
+      expect(card).not.toContain('data-need=');
 
       // A row is a line, not a card: the whole session on one page (#1393).
       const page = await get(`/wardrobe/wishlist/sessions/${session}`);
       expect(page.statusCode).toBe(200);
       expect(page.body.match(/data-need="/g)).toHaveLength(11);
-      expect(page.body).not.toContain('/more?page=');
-      for (const id of extra) {
+      expect(page.body).toContain('data-decided="1/11"');
+      for (const id of extra.slice(1)) {
         await decide(t.db, ownerId, {
           kind: 'dismiss-group',
           groupId: id,
@@ -343,15 +312,19 @@ describe('the agent inbox', () => {
       });
       const html = (await get(`/wardrobe/wishlist?ownerId=${ownerId}`, cookie))
         .body;
-      expect(html).toContain(`data-need="${blazers}"`);
+      const { sessionId: blazersSession } = await groupRow(blazers);
       expect(html).not.toContain('data-unlocks');
       expect(html).not.toContain('/undo"');
       expect(html).not.toContain('/wardrobe/wishlist/seen');
-      // The sessions read as the owner's, with no move and no Outfits link.
-      expect(html).toContain('data-session="');
+      // The sessions read as the owner's: Review, never a move, no Outfits
+      // link and no count of questions (an answer is the owner's).
+      expect(html).toContain(`data-session="${blazersSession}"`);
+      expect(html).toContain(
+        `href="/wardrobe/wishlist/sessions/${blazersSession}?ownerId=${ownerId}"`,
+      );
       expect(html).not.toContain('data-session-move');
       expect(html).not.toContain('data-session-outfits');
-      const { sessionId: blazersSession } = await groupRow(blazers);
+      expect(html).not.toContain('data-open-questions');
       const sessionPage = (
         await get(
           `/wardrobe/wishlist/sessions/${blazersSession}?ownerId=${ownerId}`,
@@ -1043,7 +1016,7 @@ describe('the agent inbox', () => {
   });
 
   describe('Today’s card, the warm list and the export', () => {
-    it('Today’s card counts the needs to decide and leads to the inbox', async () => {
+    it('Today’s needs line counts the needs to decide and leads to the inbox', async () => {
       const html = unescapeHtml((await get('/')).body);
       const [, count] = /data-agent-needs="(\d+)"/.exec(html) ?? [];
       expect(Number(count)).toBeGreaterThan(0);
@@ -1173,7 +1146,7 @@ describe('the agent inbox', () => {
   });
 
   // Styling sessions (#1359 PR B2; docs/plans/2026-11-30-styling-sessions.md,
-  // sections 6.1 to 6.5): the inbox in a section per session, a session's
+  // sections 6.1 to 6.5): the inbox's card per session (#1397), a session's
   // page, the past list, the moves' toast and its Undo, the warm list. The
   // moves' rows are styling-sessions.spec.ts's.
   // The review queue (#1393; docs/plans/2026-12-15-session-review.md,
@@ -1402,11 +1375,10 @@ describe('the agent inbox', () => {
 
     const sectionOf = (html: string, id: number) => {
       const start = html.indexOf(`data-session="${id}"`);
-      const next = html.indexOf('data-session="', start + 1);
-      return html.slice(start, next === -1 ? undefined : next);
+      return html.slice(start, html.indexOf('</li>', start));
     };
 
-    it('gives each session a section, newest activity first, with its facts, summary, questions and one move', async () => {
+    it('gives each session a card, newest activity first, with its progress, summary, open questions and one move', async () => {
       const html = unescapeHtml((await get('/wardrobe/wishlist')).body);
       const order = [busy, fresh, idle].sort(
         (a, b) =>
@@ -1414,24 +1386,58 @@ describe('the agent inbox', () => {
           html.indexOf(`data-session="${b}"`),
       );
       expect(order).toEqual([busy, idle, fresh]);
-      const busySection = sectionOf(html, busy);
-      expect(busySection).toContain('Autumn office layers');
-      expect(busySection).toContain('1 need');
-      expect(busySection).toContain('Three layers for the office');
-      expect(busySection).toContain('Do you wear wool?');
-      expect(busySection).toContain(`data-need="${busyNeed}"`);
-      expect(busySection).toContain(
-        `action="/wardrobe/wishlist/sessions/${busy}/set-aside"`,
+      const busyCard = sectionOf(html, busy);
+      expect(busyCard).toContain('Autumn office layers');
+      expect(busyCard).toContain('0 of 1 need decided');
+      expect(busyCard).toContain('Three layers for the office');
+      expect(busyCard).toContain('data-open-questions="1"');
+      expect(busyCard).toContain('1 question for you');
+      // Its needs and questions are its page's; Review leads there, and
+      // setting the whole session aside is its page's too.
+      expect(busyCard).not.toContain(`data-need="${busyNeed}"`);
+      expect(busyCard).not.toContain('Do you wear wool?');
+      expect(busyCard).toContain(
+        `href="/wardrobe/wishlist/sessions/${busy}" class="btn btn-primary btn-sm"`,
       );
-      expect(busySection).not.toContain('data-session-move="done"');
-      // Nothing waits: Done, never Set aside; its need is in Ready to buy,
+      expect(busyCard).not.toContain('data-session-move');
+      // Nothing waits: Done, never Review; its need is in Ready to buy,
       // badged with the session.
-      const idleSection = sectionOf(html, idle);
-      expect(idleSection).toContain('data-session-move="done"');
-      expect(idleSection).not.toContain('data-session-move="set-aside"');
+      const idleCard = sectionOf(html, idle);
+      expect(idleCard).toContain('data-session-move="done"');
+      expect(idleCard).not.toContain('data-session-review');
       expect(html.slice(html.indexOf('data-inbox-section="ready"'))).toContain(
         `data-session-link="${idle}"`,
       );
+    });
+
+    it('stops counting a question once the owner answers it, and again once that answer is withdrawn', async () => {
+      const [round] = await t.db
+        .select({ id: agentRound.id })
+        .from(agentRound)
+        .where(eq(agentRound.sessionId, busy));
+      const count = async () =>
+        sectionOf(
+          unescapeHtml((await get('/wardrobe/wishlist')).body),
+          busy,
+        ).match(/data-open-questions="(\d+)"/)?.[1] ?? '0';
+      expect(await count()).toBe('1');
+      const asked = await post('/requests', {
+        body: 'Yes, merino',
+        subjectKind: 'session',
+        subjectId: String(busy),
+        answersRound: String(round.id),
+        answersQuestion: '1',
+      });
+      expect(asked.statusCode).toBe(303);
+      expect(await count()).toBe('0');
+      const [answer] = await t.db
+        .select({ id: agentRequest.id })
+        .from(agentRequest)
+        .where(eq(agentRequest.answersRoundId, round.id));
+      expect((await post(`/requests/${answer.id}/withdraw`)).statusCode).toBe(
+        303,
+      );
+      expect(await count()).toBe('1');
     });
 
     it('Set aside lands with a toast whose Undo, an htmx post, opens the session again', async () => {

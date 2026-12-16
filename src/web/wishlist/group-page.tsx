@@ -1,8 +1,9 @@
 import { Card } from '../card';
-import type { BestOutfits } from '../../wardrobe/goes-with';
+import type { BestOutfits, OutfitCount } from '../../wardrobe/goes-with';
 import { needUndoIsOwners } from '../../wardrobe/suggestions';
 import { PhotoSet, viewerTrigger, enlargeLabel } from '../files/photo-viewer';
 import type { ClosetGarment } from '../gallery/queries';
+import { unlocksText } from '../gallery/goes-with';
 import { ideaName } from '../gallery/ideas';
 import { t } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
@@ -17,7 +18,6 @@ import { categoryLabel } from '../wardrobe/garment';
 import { garmentUrl, needUrl, sessionUrl, wardrobeUrl } from '../wardrobe/urls';
 import { BoughtItLink } from './bought-it';
 import { type AgentPick, type NeedDetail, sharedUnlocks } from './inbox';
-import { Unlocks } from './inbox-page';
 import { reviewList, reviewPlace } from './review';
 import { ReviewNeeds, ReviewSteps } from './review-list';
 import {
@@ -218,6 +218,19 @@ function BoughtDifferent({ needId }: { needId: number }) {
 }
 
 /** Where the need stands when it is not open: chosen, bought, set aside or withdrawn (with Undo). */
+/** "Unlocks 23 outfits": the owner's closet decides between options; nothing for a grantee. */
+function Unlocks({ count }: { count: OutfitCount | undefined }) {
+  if (!count) return null;
+  return (
+    <span
+      class="text-xs text-muted"
+      data-unlocks={`${count.outfits}${count.capped ? '+' : ''}`}
+    >
+      {unlocksText(count)}
+    </span>
+  );
+}
+
 function NeedState(props: {
   model: NeedPageModel;
   chosen: AgentPick | undefined;

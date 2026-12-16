@@ -213,7 +213,7 @@ describe('the asker', () => {
     const open = Number(/^\/requests\/(\d+)$/.exec(asks.headers.location!)![1]);
     const waiting = cardOf(await page('/'))!;
     expect(waiting[1]).toBe('1');
-    expect(waiting[0]).toContain('Waiting for your agent');
+    expect(waiting[0]).toContain('Sent');
     expect(waiting[0]).toContain('data-no-agent');
     const detail = await page(`/requests/${open}`);
     expect(detail).toContain(`href="/wardrobe/${tee}" class="link">Pages tee`);
@@ -233,11 +233,22 @@ describe('the asker', () => {
       kind: 'withdraw',
       id: gone,
     });
+    // A row a line (#1397): the question leading to its page, where the
+    // answer is read and Got it takes it off Today, and a word on where it
+    // stands.
     const card = cardOf(await page('/'))!;
     expect(card[1]).toBe('3');
-    expect(card[0]).toMatch(/data-agent="Pages agent"[\s\S]*is on it/);
-    expect(card[0]).toContain('Three under $40.');
-    expect(card[0]).toContain(`action="/requests/${answered}/seen"`);
+    expect(card[0]).toMatch(
+      new RegExp(
+        `data-request="${claimed}" data-request-status="claimed"[\\s\\S]*?In progress`,
+      ),
+    );
+    expect(card[0]).toMatch(
+      new RegExp(
+        `href="/requests/${answered}"[\\s\\S]*?Find me three cheaper options[\\s\\S]*?Answered`,
+      ),
+    );
+    expect(card[0]).not.toContain('Three under $40.');
     expect(card[0]).not.toContain('Never mind');
     expect(card[0]).not.toContain('data-no-agent');
 
@@ -248,7 +259,9 @@ describe('the asker', () => {
       headers: { cookie: a.cookie },
     });
     expect([seen.statusCode, seen.headers.location]).toEqual([303, '/']);
-    expect(cardOf(await page('/'))![0]).not.toContain('Three under $40.');
+    expect(cardOf(await page('/'))![0]).not.toContain(
+      `data-request="${answered}"`,
+    );
     const list = await page('/requests');
     expect(
       Array.from(list.matchAll(/data-request="(\d+)"/g), (m) => Number(m[1])),

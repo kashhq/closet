@@ -630,21 +630,67 @@ async function sessionsPage<T extends { id: number }>(
 }
 
 /**
- * The sessions the inbox gives a section each (plan section 6.1), as a
+ * A session as the inbox's card says it (#1397; docs/plans/2026-12-15-
+ * session-review.md section 4.4): the session, how far its review has come
+ * ("3 of 12 needs decided", the session page's ReviewProgress over the
+ * same rule: review.ts's reviewList) and how many of its latest round's
+ * questions still have no answer from the owner.
+ */
+export interface InboxSession {
+  session: SessionSummary;
+  /** Its needs but those the agent withdrew: the session page's list. */
+  needs: number;
+  /** Of them, settled by the owner's word: chosen, bought or set aside one by one. */
+  needsDecided: number;
+  /** Its latest round's questions with no answer standing; 0 for a grantee (an answer is its asker's). */
+  openQuestions: number;
+}
+
+/**
+ * The sessions the inbox gives a card each (plan section 4.4), as a
  * selectScalars column: the owner's open ones that hold something, and a
  * past one only while a need of it is open again (Returned reopens a
  * bought need where it was), newest activity first: its latest round's end
  * or its newest write, whichever is later. readInbox's `bySession`.
+ * `ownerReads`: the open questions are counted against the owner's
+ * answers, which a grantee never reads (their card counts none).
  */
 export function inboxSessionsSql(
   ownerId: number,
   reader: SessionReader,
-): SQL<SessionSummary[]> {
+  ownerReads: boolean,
+): SQL<InboxSession[]> {
   const sessionId = sql`${stylingSession.id}`;
-  return sql<SessionSummary[]>`(
-    select coalesce(json_agg(shown.session order by shown.active desc nulls last, shown.id desc), '[]')
+  const needs = (where: SQL) =>
+    sql`(select count(*)::int from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId} and ${where})`;
+  // A question stands answered while a request answering it is not withdrawn
+  // (sessionAnswersSql's rule, the session page's).
+  const openQuestions = ownerReads
+    ? sql`coalesce((
+        select cardinality(${agentRound.questions}) - (
+          select count(distinct ${agentRequest.answersQuestion})::int from ${agentRequest}
+          where ${agentRequest.ownerId} = ${ownerId}::int
+            and ${agentRequest.answersRoundId} = ${agentRound.id}
+            and ${agentRequest.status} <> 'withdrawn'
+        )
+        from ${agentRound}
+        where ${agentRound.sessionId} = ${sessionId}
+        order by ${agentRound.finishedAt} desc, ${agentRound.id} desc
+        limit 1
+      ), 0)`
+    : sql`0`;
+  return sql<InboxSession[]>`(
+    select coalesce(json_agg(json_build_object(
+      'session', shown.session,
+      'needs', shown.needs,
+      'needsDecided', shown.needs_decided,
+      'openQuestions', shown.open_questions
+    ) order by shown.active desc nulls last, shown.id desc), '[]')
     from (
       select ${sessionJsonSql(reader)} as session, ${stylingSession.id} as id,
+        ${needs(sql`${optionGroup.dismissedReason} is distinct from 'withdrawn'`)} as needs,
+        ${needs(sql`${optionGroup.status} <> 'open' and ${ownersWord(optionGroup.dismissedReason)}`)} as needs_decided,
+        ${openQuestions} as open_questions,
         greatest(
           (select max(${agentRound.finishedAt}) from ${agentRound} where ${agentRound.sessionId} = ${sessionId}),
           (select max(${optionGroup.createdAt}) from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId}),

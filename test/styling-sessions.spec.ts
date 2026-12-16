@@ -6,15 +6,16 @@ import { pageErrors } from './support/page-errors';
 import { expectTouchTargets } from './support/touch-targets';
 
 /**
- * The Wishlist inbox by styling session (#1359 PR B2; docs/plans/
- * 2026-11-30-styling-sessions.md, sections 6.1 and 6.3), as the installed
- * app on a phone: what only a real browser shows is the two sessions'
- * sections at 390 px, Set aside's native post landing with its toast, and
- * the toast's Undo (an htmx post answered with the page's own navigation)
- * bringing the session back. The sections, the moves' rows and the
- * statement counts are test/integration/agent-inbox.spec.ts's. And Today's
- * session card at its fullest (#1359 PR C, plan section 7): three rows still
- * leave the day's first row on the first screen.
+ * The Wishlist inbox as a list of styling sessions (#1397; docs/plans/
+ * 2026-12-15-session-review.md, section 4.4), as the installed app: what
+ * only a real browser shows is the cards stacked at 390 px and side by side
+ * at 1440 px, each its row's height, with nothing wider than the screen;
+ * Review leading to the session's page, whose Set aside lands with its
+ * toast, and the toast's Undo (an htmx post answered with the page's own
+ * navigation) bringing the session back. The cards' content, the moves'
+ * rows and the statement counts are test/integration/agent-inbox.spec.ts's.
+ * And Today's first screen (plan section 8): three session rows and three
+ * requests together still leave the day's first row on it.
  */
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -61,7 +62,7 @@ async function mintAgent(page: Page): Promise<string> {
   return token!;
 }
 
-test('two sessions at phone width: Set aside one, and the toast’s Undo brings it back', async ({
+test('the inbox’s session cards at 390 and 1440 px; Review, then the session’s Set aside and its toast’s Undo', async ({
   page,
 }) => {
   const errors = pageErrors(page);
@@ -101,7 +102,7 @@ test('two sessions at phone width: Set aside one, and the toast’s Undo brings 
   );
   await expect(office).toBeVisible();
   await expect(weekend).toBeVisible();
-  await expect(office).toContainText('Grey wool trousers');
+  await expect(office).toContainText('0 of 2 needs decided');
   // Stacked on the phone, the newest first; nothing wider than the screen.
   const [first, second] = [
     await weekend.boundingBox(),
@@ -113,25 +114,44 @@ test('two sessions at phone width: Set aside one, and the toast’s Undo brings 
   ).toBeLessThanOrEqual(390);
   await expectTouchTargets(page);
 
-  await weekend
-    .getByRole('button', { name: 'Set aside the session A weekend away' })
+  // A desktop window: the cards side by side, one row's height.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const [left, right] = [
+    await weekend.boundingBox(),
+    await office.boundingBox(),
+  ];
+  expect(left!.y).toBe(right!.y);
+  expect(left!.height).toBe(right!.height);
+  expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(1440);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await weekend.getByRole('link', { name: 'Review A weekend away' }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/wardrobe/wishlist/sessions/${sessions['A weekend away']}$`),
+  );
+  await expect(page.locator('[data-looking]')).toHaveCount(0);
+  await page
+    .getByRole('button', { name: 'Set aside the whole session' })
     .click();
   const toast = page.locator('#toast-host');
   await expect(toast).toContainText('Session set aside');
-  await expect(weekend).toHaveCount(0);
-  await expect(page.locator('[data-past-sessions="1"]')).toBeVisible();
-  // The flags are dropped once read: a reload says nothing again.
-  await expect(page).toHaveURL(/\/wardrobe\/wishlist$/);
+  await expect(
+    page.locator('[data-session-verdict="set_aside"]'),
+  ).toBeVisible();
 
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect(toast).toContainText('Session open again');
+  await expect(page.locator('[data-session-verdict]')).toHaveCount(0);
+  await page.goto('/wardrobe/wishlist');
   await expect(weekend).toBeVisible();
-  await expect(weekend).toContainText('A weekend bag');
   await expect(page.locator('[data-past-sessions]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('Today’s session card with three rows leaves the day’s first row on the first screen', async ({
+test('Today’s agent block with three session rows and three requests leaves the day’s first row on the first screen', async ({
   page,
 }) => {
   const errors = pageErrors(page);
@@ -156,11 +176,40 @@ test('Today’s session card with three rows leaves the day’s first row on the
     });
   }
 
+  // Three requests, long enough to be cut to their line.
+  for (const body of [
+    'What should I wear to the dinner on Friday with the in-laws, smart but not stiff?',
+    'Pack me for the weekend in the hills, two nights, rain likely on Saturday',
+    'Find me three cheaper options for the navy knit, under forty if you can',
+  ]) {
+    const asked = await page.request.post('/requests', {
+      form: { body },
+      headers: SAME_ORIGIN,
+    });
+    expect(asked.ok()).toBe(true);
+  }
+
   await page.goto('/');
-  const card = page.locator('[data-today-sessions="3"]');
-  await expect(card.locator('[data-today-session]')).toHaveCount(3);
-  // The height budget: the card at its fullest (TODAY_SESSIONS rows, long
-  // titles wrapping) still leaves the day's first row starting on the
+  const sessions = page.locator('[data-today-sessions="3"]');
+  await expect(sessions.locator('[data-today-session]')).toHaveCount(3);
+  const requests = page.locator('[data-today-requests="3"]');
+  await expect(requests.locator('[data-request]')).toHaveCount(3);
+  // Long titles and questions are cut, never wrapped: each line of a row
+  // is one line high, and a row about one control high (48 px and a hairline).
+  const lines = page.locator(
+    '[data-today-session] p.truncate, [data-request] span.truncate',
+  );
+  await expect(lines).toHaveCount(9);
+  for (const line of await lines.all()) {
+    expect((await line.boundingBox())!.height).toBeLessThanOrEqual(21);
+  }
+  for (const row of await page
+    .locator('[data-today-session], [data-request]')
+    .all()) {
+    expect((await row.boundingBox())!.height).toBeLessThanOrEqual(50);
+  }
+  // The height budget: the block at its fullest (TODAY_SESSIONS rows and
+  // TODAY_REQUESTS rows) still leaves the day's first row starting on the
   // first screen, where the phone opens.
   const firstRow = page.locator('[data-today-row]').first();
   await expect(firstRow).toBeVisible();

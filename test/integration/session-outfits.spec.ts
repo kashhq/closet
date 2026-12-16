@@ -185,7 +185,9 @@ describe('a session’s outfits', () => {
     );
     const today = await a.get('/');
     expect(today).toContain(`data-today-session="${a.session}"`);
-    expect(today).toContain('Office layers: 1 outfit');
+    expect(today).toContain(
+      'Office layers</p><p class="truncate text-xs text-muted">1 outfit',
+    );
 
     // Decide the rest: the coat need set aside, then the outfit holding it
     // needs a replacement too, and nothing waits on the owner.

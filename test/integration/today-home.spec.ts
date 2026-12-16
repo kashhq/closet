@@ -198,8 +198,8 @@ describe('Today', () => {
       expect(html).toMatch(
         /<nav class="dock"[^>]*><a class="dock-active" aria-current="page" href="\/">/,
       );
-      // Offline: the writes are guarded and the page says why.
-      expect(html).toContain('data-offline-note');
+      // Offline: the writes are guarded and the banner says why (below).
+      expect(html).toContain('Wearing an outfit needs a connection.');
       expect(html.match(/data-needs-network/g)!.length).toBeGreaterThanOrEqual(
         3,
       );
@@ -267,6 +267,20 @@ describe('Today', () => {
       const dressed = await recordQueries(() => get('/'));
       expect(dressed.statements).toBe(2);
       await clearToday();
+    });
+
+    // #1397: one offline notice, the app's banner saying Today's own part,
+    // never a second one in the page under it.
+    it('says offline in the banner alone, with what Today cannot do', async () => {
+      const html = unescapeHtml((await get('/')).body);
+      expect(html).toContain(
+        'data-text-offline="You are offline: this is Today from your last visit. Wearing an outfit needs a connection."',
+      );
+      expect(html.match(/from your last visit/g)).toHaveLength(1);
+      // Another page keeps the app's own line.
+      expect(unescapeHtml((await get('/outfits')).body)).toContain(
+        'data-text-offline="You are offline, showing saved data. Dimmed controls need a connection."',
+      );
     });
 
     // #333: the agent's needs waiting on the owner's choice are a card leading

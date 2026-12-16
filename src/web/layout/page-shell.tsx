@@ -1,5 +1,6 @@
 import type { Child } from 'hono/jsx';
 import type { ViewContext } from '../view-context';
+import type { Translated } from '../i18n';
 import { ActionBar, type ActionBarProps } from './action-bar';
 import { AppBar, type AppBarProps } from './app-bar';
 import { Dock } from './dock';
@@ -190,6 +191,12 @@ export type PageShellProps = PageLayout & {
   title?: string;
   /** The page's own link preview (og tags), passed to `Layout`. */
   meta?: PageMeta;
+  /**
+   * What offline means for this page, said by the app's connectivity banner
+   * in place of its generic line (AppStatus): the one offline notice, so
+   * the page never stacks its own under the banner (#1397, Today's).
+   */
+  offlineNote?: Translated;
   bar: Omit<AppBarProps, 'ctx'>;
   body?: PageBodyFrame;
   /**
@@ -216,7 +223,12 @@ export type PageShellProps = PageLayout & {
 export function PageShell(props: PageShellProps) {
   const { ctx, bar, layout = 'single' } = props;
   return (
-    <Layout ctx={ctx} title={documentTitle(props)} {...props.meta}>
+    <Layout
+      ctx={ctx}
+      title={documentTitle(props)}
+      offlineNote={props.offlineNote}
+      {...props.meta}
+    >
       <AppBar ctx={ctx} {...bar} />
       <main
         class={`page-shell ${layout === 'single' ? WIDTH_CLASS[props.width ?? 'narrow'] : FRAME_CLASS}`}

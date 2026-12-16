@@ -98,7 +98,8 @@ export function SessionPage(props: {
           </a>
         )}
         <ReviewProgress
-          list={list}
+          decided={list.decided}
+          total={list.needs.length}
           outfitsWaiting={session.counts.outfitsWaiting}
           outfitsHref={
             outfits.length > 0 ? `#${SESSION_OUTFITS_ID}` : undefined
@@ -157,7 +158,7 @@ export function SessionPage(props: {
               class="flex border-t border-base-300 pt-4"
               data-session-foot=""
             >
-              <SessionAction session={session} returnTo={self} whole />
+              <SessionAction session={session} returnTo={self} />
             </footer>
           )}
         </div>

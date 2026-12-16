@@ -53,7 +53,7 @@ test('an ask queued offline syncs on reconnect and shows on Today', async ({
   // itself (freshness.js), the card with it.
   const card = page.locator('[data-today-requests="1"]');
   await expect(card).toContainText('What should I wear to the dinner tonight?');
-  await expect(card).toContainText('Waiting for your agent');
+  await expect(card).toContainText('Sent');
   await expect(card.locator('[data-no-agent]')).toBeVisible();
   expect(errors).toEqual([]);
 });

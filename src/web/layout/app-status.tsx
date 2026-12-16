@@ -22,13 +22,25 @@ import { Icon } from './icon';
  * the outbox (#178): its records are the account's (`data-account`, the id
  * X-Page-Account sends), and a queued tap is dated in APP_TIMEZONE.
  */
-export function AppStatus({ ctx }: { ctx: ViewContext }) {
+export function AppStatus({
+  ctx,
+  offlineNote,
+}: {
+  ctx: ViewContext;
+  /**
+   * The page's own word on what offline means for it ("this is Today from
+   * your last visit; wearing an outfit needs a connection"), said by the
+   * banner in place of the generic line: one notice, never a second one in
+   * the page under the banner (#1397).
+   */
+  offlineNote?: string;
+}) {
   const signedIn = ctx.user !== undefined;
   return (
     <div
       id={APP_STATUS_ID}
       {...statusTextAttributes({
-        offline: t('OFFLINE_BANNER'),
+        offline: offlineNote ?? t('OFFLINE_BANNER'),
         reconnecting: t('RECONNECTING'),
         'back-online': t('BACK_ONLINE'),
         'update-available': t('UPDATE_AVAILABLE'),

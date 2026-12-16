@@ -170,9 +170,11 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         role: access.role,
         switcher: true,
         bySession: true,
+        // A card per session, no option on it: Unlocks is the need page's (#1397).
+        unlocks: false,
       });
       logger.debug(
-        `Inbox of wardrobe ${access.ownerId}: ${inbox.sessions.length} sessions, ${inbox.groups.length} needs with options, ${inbox.counted} options counted in ${inbox.searchMs.toFixed(0)}ms`,
+        `Inbox of wardrobe ${access.ownerId}: ${inbox.sessions.length} sessions, ${inbox.groups.length} needs with options, ${inbox.own.length} own items`,
       );
       return renderPage(
         reply,
