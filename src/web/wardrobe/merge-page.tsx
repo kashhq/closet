@@ -95,7 +95,9 @@ function CandidateList(props: {
 }) {
   return (
     <section class="flex flex-col gap-2">
-      <h2 class="font-medium">{props.heading}</h2>
+      {/* first-letter: a custom category is stored lower case (as the
+          garment page's capitalize), a sentence heading keeps its case. */}
+      <h2 class="font-medium first-letter:uppercase">{props.heading}</h2>
       <ul class="flex flex-col gap-2">
         {props.candidates.map((candidate) => (
           <li>

@@ -46,6 +46,7 @@ import {
   SESSION_WRITABLE,
 } from './sessions';
 import { ownersWord } from './owners-word';
+import { needSettledBySql } from './queries';
 
 /**
  * The writers of suggestions and option groups (the agent, #333). decideMany
@@ -198,8 +199,7 @@ export function subjectsReadSql(
 ): SQL<SubjectRead[]> {
   const garmentOf = sql`(select ${garment.suggestionGroupId} from ${garment}
     where ${garment.id} = subject.garment_id and ${eq(garment.ownerId, ownerId)})`;
-  const resolvedBy = sql`(select ${optionGroup.id} from ${optionGroup}
-    where ${optionGroup.resolvedGarmentId} = subject.garment_id and ${eq(optionGroup.ownerId, ownerId)})`;
+  const resolvedBy = needSettledBySql(sql`subject.garment_id`, ownerId);
   const nameTaken = withClashes
     ? sql`exists (${sameNameNeedSql(
         ownerId,

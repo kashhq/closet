@@ -39,6 +39,7 @@ import { ownerTransaction } from '../auth/queries';
 import type { SignablePhotoRef } from '../files/image-url';
 import type { StoredPhoto } from '../files/image-variant';
 import { photoRefJson } from '../files/queries';
+import { handOverPublicShare } from '../share/queries';
 import { TEXT_MAX } from './garment-input';
 import { privateColumns } from './private-fields';
 import { deleteGarment, replacePhotoRow } from './queries';
@@ -107,7 +108,6 @@ const MERGE_COLUMNS = {
   awayNote: garment.awayNote,
   replacesGarmentId: garment.replacesGarmentId,
   photoId: garment.photoId,
-  shareableId: garment.shareableId,
   ...privateColumns('OWN'),
   name: garment.name,
   brand: garment.brand,
@@ -185,15 +185,16 @@ async function writeMerge(
   const { photoId, ...fields } = mergedFields(keep, drop, photo);
   const takesPhoto = photoId !== null && photoId !== keep.photoId;
   // The duplicate lets go of what moves to the kept row first: its public
-  // link (garment_shareable_id_unique) and, when the kept garment takes
-  // it, its photo (garment_photo_id_unique). A photo it keeps goes with
-  // it below.
-  await tx
-    .update(garment)
-    .set(
-      takesPhoto ? { photoId: null, shareableId: null } : { shareableId: null },
-    )
-    .where(eq(garment.id, drop.id));
+  // link, through the link's writer (garment_shareable_id_unique), and,
+  // when the kept garment takes it, its photo (garment_photo_id_unique).
+  // A photo it keeps goes with it below.
+  await handOverPublicShare(tx, ownerId, drop.id, keep.id);
+  if (takesPhoto) {
+    await tx
+      .update(garment)
+      .set({ photoId: null })
+      .where(eq(garment.id, drop.id));
+  }
   await tx.update(garment).set(fields).where(eq(garment.id, keep.id));
   const unlink: StoredPhoto[] = [];
   if (takesPhoto) {

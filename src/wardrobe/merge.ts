@@ -58,7 +58,6 @@ export interface MergeableGarment {
   awayNote: string | null;
   replacesGarmentId: number | null;
   photoId: number | null;
-  shareableId: string | null;
 }
 
 /** Whose photo the kept garment shows when both have one. */
@@ -127,7 +126,6 @@ export type MergedFields<G extends Record<FilledField, unknown>> = Pick<
     | 'awayNote'
     | 'replacesGarmentId'
     | 'photoId'
-    | 'shareableId'
   >;
 
 /**
@@ -144,9 +142,9 @@ export type MergedFields<G extends Record<FilledField, unknown>> = Pick<
  *   together;
  * - what it replaces: the kept garment's, else the duplicate's; never the
  *   duplicate (gone) or itself (garment_replaces_garment_id_check);
- * - the photo: `photo` names whose when both have one, else whichever has;
- * - the public link: the kept garment's, else the duplicate's, so a link
- *   given out for either still opens the merged garment.
+ * - the photo: `photo` names whose when both have one, else whichever has.
+ * The public link is its own writer's (handOverPublicShare,
+ * src/web/share/queries.ts): the kept garment's, else the duplicate's.
  */
 export function mergedFields<
   G extends MergeableGarment & Record<FilledField, unknown>,
@@ -174,7 +172,6 @@ export function mergedFields<
     awayNote: away.awayNote,
     replacesGarmentId: replaces ?? null,
     photoId: shownPhoto(keep, drop, photo),
-    shareableId: keep.shareableId ?? drop.shareableId,
   };
 }
 

@@ -17,6 +17,7 @@ import type {
 import { OWNER_LOCK_TIMEOUT_MS } from '../../db/owner-lock';
 import { privateColumns } from '../wardrobe/private-fields';
 import { ownersWord } from './owners-word';
+import { needSettledBySql } from './queries';
 
 /**
  * What the owner decided about the agent's work since the agent last
@@ -170,17 +171,23 @@ function boughtForAgent(ownerId: number): SQL {
   )!;
 }
 
-/** The need a bought garment was for (over `garment`): the pick's own, else the need it settled. */
-const boughtNeedId = sql<number | null>`coalesce(${garment.suggestionGroupId}, (
-  select ${optionGroup.id} from ${optionGroup}
-  where ${eq(optionGroup.resolvedGarmentId, garment.id)}
-))`;
+/**
+ * The need a bought garment was for (over `garment`): the pick's own, else
+ * the need it settled (the first, when a merge left it several).
+ */
+function boughtNeedId(ownerId: number): SQL<number | null> {
+  return sql<
+    number | null
+  >`coalesce(${garment.suggestionGroupId}, ${needSettledBySql(sql`${garment.id}`, ownerId)})`;
+}
 
 /** That need's session (over `garment`); null for a lone legacy suggestion. */
-const boughtSessionId = sql<number | null>`(
-  select ${optionGroup.sessionId} from ${optionGroup}
-  where ${optionGroup.id} = ${boughtNeedId}
-)`;
+function boughtSessionId(ownerId: number): SQL<number | null> {
+  return sql<number | null>`(
+    select ${optionGroup.sessionId} from ${optionGroup}
+    where ${optionGroup.id} = ${boughtNeedId(ownerId)}
+  )`;
+}
 
 /** A read's session filter on `session`: none for an unscoped read. */
 function inSession(session: SQL, sessionId: number | null): SQL | undefined {
@@ -259,10 +266,10 @@ function purchasesSql(
   return sql<Purchase[]>`(
     select coalesce(json_agg(json_build_object(
       'garmentId', ${garment.id},
-      'sessionId', ${boughtSessionId},
+      'sessionId', ${boughtSessionId(ownerId)},
       'name', ${garment.name},
       'sourceUrl', ${garment.sourceUrl},
-      'needId', ${boughtNeedId},
+      'needId', ${boughtNeedId(ownerId)},
       'different', ${garment.suggestedAt} is null,
       'pricePaid', ${privateColumns('OWN').price}::text,
       'boughtOn', ${garment.acquiredOn}::text,
@@ -272,7 +279,7 @@ function purchasesSql(
     where ${and(
       boughtForAgent(ownerId),
       after(since, sql`${garment.boughtAt}`),
-      inSession(boughtSessionId, sessionId),
+      inSession(boughtSessionId(ownerId), sessionId),
     )}
   )`;
 }
@@ -317,7 +324,7 @@ function wearsSql(
   return sql<BoughtWears[]>`(
     select coalesce(json_agg(json_build_object(
       'garmentId', ${garment.id},
-      'sessionId', ${boughtSessionId},
+      'sessionId', ${boughtSessionId(ownerId)},
       'name', ${garment.name},
       'status', ${garment.status},
       'boughtOn', ${garment.acquiredOn}::text,
@@ -325,7 +332,7 @@ function wearsSql(
       'lastWorn', (select max(${garmentWear.day})::text from ${garmentWear} where ${eq(garmentWear.garmentId, garment.id)})
     ) order by ${garment.id}), '[]')
     from ${garment}
-    where ${and(boughtForAgent(ownerId), inSession(boughtSessionId, sessionId))}
+    where ${and(boughtForAgent(ownerId), inSession(boughtSessionId(ownerId), sessionId))}
   )`;
 }
 

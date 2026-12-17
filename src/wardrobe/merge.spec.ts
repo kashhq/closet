@@ -28,7 +28,6 @@ function row(id: number, fields: Partial<Row> = {}): Row {
     awayNote: null,
     replacesGarmentId: null,
     photoId: null,
-    shareableId: null,
     ...fields,
   };
 }
@@ -147,19 +146,6 @@ describe('mergedFields', () => {
     expect(mergedFields(row(1), drop, 'keep').photoId).toBe(20);
     expect(mergedFields(keep, row(2), 'drop').photoId).toBe(10);
     expect(mergedFields(row(1), row(2), 'drop').photoId).toBeNull();
-  });
-
-  it('keeps the kept public link, else takes the duplicate’s', () => {
-    expect(
-      mergedFields(row(1), row(2, { shareableId: 'b' }), 'keep').shareableId,
-    ).toBe('b');
-    expect(
-      mergedFields(
-        row(1, { shareableId: 'a' }),
-        row(2, { shareableId: 'b' }),
-        'keep',
-      ).shareableId,
-    ).toBe('a');
   });
 });
 

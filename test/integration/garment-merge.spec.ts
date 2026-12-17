@@ -10,6 +10,7 @@ import {
   garmentRepair,
   garmentWear,
   generatorAvoid,
+  optionGroup,
   outfit,
   outfitCalendar,
   outfitRule,
@@ -20,7 +21,9 @@ import {
   user,
 } from '../../src/db/schema';
 import { mergeGarmentRows } from '../../src/web/wardrobe/merge';
+import { WISHLIST_PATH } from '../../src/web/wardrobe/urls';
 import { setWoreToday, wearCountsByGarment } from '../../src/web/wears/queries';
+import { decide } from '../../src/web/wishlist/decisions';
 import { failCutout, fakeRunner, halfMask, storedCutout } from './cutouts';
 import {
   createGarment,
@@ -34,6 +37,8 @@ import {
 import { deviceToken } from './api';
 import { asFixture, createTestApp, type TestApp } from './harness';
 import { interleave } from './interleave';
+import { createAccessToken, tool } from './mcp';
+import { openSession } from './styling-session';
 
 /**
  * Merging a duplicate garment into another (#1439; src/web/wardrobe/merge.ts,
@@ -435,6 +440,79 @@ describe('merging a duplicate garment', () => {
       anonymous: true,
     });
     expect(page.statusCode).toBe(200);
+
+    // Both shared: the kept garment's link stays, the duplicate's goes.
+    const both = await pair('Shared shirt');
+    const links = await Promise.all(
+      [both.keep, both.drop].map(async (id) => {
+        await t.inject({ method: 'POST', url: `/wardrobe/${id}/share` });
+        return (await garmentRow(t, id))?.shareableId;
+      }),
+    );
+    await merged(both.drop, both.keep);
+    expect((await garmentRow(t, both.keep))?.shareableId).toBe(links[0]);
+    const gone = await t.inject({
+      method: 'GET',
+      url: `/share?shareableId=${links[1]}&type=garment`,
+      anonymous: true,
+    });
+    expect(gone.statusCode).toBe(404);
+  });
+
+  it('leaves the kept garment the resolution of both needs each settled, and every reader of them answers', async () => {
+    const token = await createAccessToken(t, { name: 'Merge stylist' });
+    const sessionId = await openSession(t.db, ownerId);
+    const need = async (name: string) =>
+      (
+        await t.db
+          .insert(optionGroup)
+          .values({ ownerId, name, sessionId })
+          .returning({ id: optionGroup.id })
+      )[0].id;
+    const { keep, drop } = await pair('Settled shirt');
+    const first = await need('A winter coat');
+    const second = await need('A rain coat');
+    // "Bought a different one" on each, the duplicate settling the second.
+    for (const [groupId, garmentId] of [
+      [first, keep],
+      [second, drop],
+    ]) {
+      expect(
+        await decide(t.db, ownerId, { kind: 'bought', groupId, garmentId }),
+      ).toMatchObject({ ok: true });
+    }
+
+    await merged(drop, keep);
+
+    const settled = await t.db
+      .select({ id: optionGroup.id })
+      .from(optionGroup)
+      .where(eq(optionGroup.resolvedGarmentId, keep))
+      .orderBy(optionGroup.id);
+    expect(settled.map((row) => row.id)).toEqual([first, second]);
+    // Each need reports its own resolution; the purchase, the first need.
+    const feedback = await tool<{
+      needs: { needId: number; garment: { id: number } | null }[];
+      purchases: { garmentId: number; needId: number | null }[];
+    }>(t, token, 'get_suggestion_feedback', { all: true });
+    expect(
+      feedback.needs
+        .filter((one) => one.needId === first || one.needId === second)
+        .map((one) => [one.needId, one.garment?.id]),
+    ).toEqual([
+      [first, keep],
+      [second, keep],
+    ]);
+    expect(
+      feedback.purchases.filter((one) => one.garmentId === keep),
+    ).toMatchObject([{ needId: first }]);
+    await tool(t, token, 'list_suggestions');
+    const inbox = await t.inject({ method: 'GET', url: WISHLIST_PATH });
+    expect(inbox.statusCode).toBe(200);
+    // A decision on the garment alone finds its group the same way.
+    expect(
+      await decide(t.db, ownerId, { kind: 'bought', garmentId: keep }),
+    ).toMatchObject({ ok: true, groupId: first });
   });
 
   it('refuses after the owner check: an unknown and another wardrobe’s garment are one 404, itself a 400, a wishlist item or another category a 409, nothing written', async () => {
