@@ -294,7 +294,7 @@ describe('weather', () => {
       ]);
       expect(t.logs.messages('info', 'OutboundFetch')).toEqual([
         expect.stringMatching(
-          /^Fetched json from 127\.0\.0\.2 over http\/1\.1: \d+ bytes/,
+          /^Fetched json from 127\.0\.0\.1 over http\/1\.1: \d+ bytes/,
         ),
       ]);
       const text = t.logs.text();

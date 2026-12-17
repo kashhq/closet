@@ -31,6 +31,7 @@ import {
 import { interleave } from './interleave';
 import {
   html,
+  INTRANET_IP,
   jpeg,
   type LinkSites,
   productShot,
@@ -1053,6 +1054,7 @@ describe('the MCP endpoint', () => {
       });
       expect(answer.isError).toBe(true);
       expect(answer.value.error).not.toMatch(/127\.0\.0\.1|intranet/);
+      expect(answer.value.error).not.toContain(INTRANET_IP);
     });
 
     it('add_garment_from_link names a shop that blocks it first, so the agent picks another (#347)', async () => {

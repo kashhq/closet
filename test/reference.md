@@ -21,12 +21,14 @@ Moved out of `AGENTS.md` (#723) so the auto-loaded doc keeps only invariants, go
                        multipart.ts, pwa-env.ts (PWA_ENV: the PWA's config with a throwaway VAPID pair),
                        household-today.ts (householdToday: the server's "today" for Playwright),
                        log-capture.ts (LogCapture, captureLogs: the app's log lines as records),
-                       weather-stub.ts (Open-Meteo's stand-in on 127.0.0.2: the seed's weather,
+                       stand-in-internet.ts (standInInternet: the policy that admits a stand-in server's
+                       127.0.0.1 port alone, the one way every stub below listens),
+                       weather-stub.ts (Open-Meteo's stand-in on 127.0.0.1: the seed's weather,
                        forecast and archive),
                        h2-wire.ts (a hostile HTTP/2 server writing frames by hand: header floods,
                        cut bodies, lying lengths; outbound-fetch.spec.ts), tls-certificate.ts (a throwaway
                        self-signed certificate the fetcher trusts only through its `tls` option),
-                       jmap-stub.ts (Fastmail's JMAP stand-in on 127.0.0.2 as `jmap.test`: session, inbox
+                       jmap-stub.ts (Fastmail's JMAP stand-in on 127.0.0.1 as `jmap.test`: session, inbox
                        query, Email/get; createTestApp's `orderMail`, required with ORDER_MAIL_JMAP_TOKEN;
                        test-server.ts starts it when the token is set),
                        order-mail-shop.ts (the forwarded order email and the shop its links reach:

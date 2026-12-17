@@ -34,6 +34,7 @@ import {
 import {
   html,
   INTRANET_HOST,
+  INTRANET_IP,
   jpeg,
   type LinkSites,
   productShot,
@@ -856,6 +857,7 @@ describe('adding a garment from a link', () => {
         expect(body).toContain(`value="${link()}"`);
         // Where a name pointed is never told.
         expect(res.body).not.toContain('127.0.0.1');
+        expect(res.body).not.toContain(INTRANET_IP);
         expect(res.body).not.toContain('10.1.2.3');
         expect(await storedOriginals()).toEqual(before);
       },

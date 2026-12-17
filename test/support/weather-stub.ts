@@ -1,17 +1,16 @@
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import type { AppOptions } from '../../src/app';
 import { daysBetween, todayIn } from '../../src/calendar-date';
 import { forecastDayOf, weatherFor } from '../../src/seed/weather';
 import { REFERENCE_ANCHOR } from '../../src/seed/simulate';
 import type { DayForecast } from '../../src/weather/forecast';
+import { STAND_IN_IP, standInInternet } from './stand-in-internet';
 
 /**
  * A stand-in for Open-Meteo, so no spec, CI run or screenshot ever calls the
- * real service (#14). An HTTP server on the loopback alias 127.0.0.2 (Linux
- * routes all of 127/8 to lo; macOS needs `sudo ifconfig lo0 alias
- * 127.0.0.2`), admitted by an address policy for that one address, like the
- * link import's shop (test/integration/link-sites.ts). Hand `options` to
+ * real service (#14). An HTTP server on 127.0.0.1, admitted by an address
+ * policy for that address on its port alone (stand-in-internet.ts), like
+ * the link import's shop (test/integration/link-sites.ts). Hand `options` to
  * createTestApp (`weather`) or createApp (the e2e test server,
  * test/support/test-server.ts).
  *
@@ -34,7 +33,6 @@ import type { DayForecast } from '../../src/weather/forecast';
  */
 export const STUB_WEATHER_NOW = new Date(`${REFERENCE_ANCHOR}T16:00:00Z`);
 
-const STUB_IP = '127.0.0.2';
 // Whose simulated weather it serves: Theo's, for every location.
 const WEATHER_KEY = 'demo';
 
@@ -230,7 +228,7 @@ export async function startWeatherStub(): Promise<WeatherStub> {
     },
   };
   const server: Server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', `http://${STUB_IP}`);
+    const url = new URL(req.url ?? '/', `http://${STAND_IN_IP}`);
     hits.push(`${url.pathname}${url.search}`);
     const json = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
@@ -247,12 +245,9 @@ export async function startWeatherStub(): Promise<WeatherStub> {
     if (held) held.push(respond);
     else respond();
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, STUB_IP, resolve);
-  });
-  const { port } = server.address() as AddressInfo;
-  const base = `http://${STUB_IP}:${port}`;
+  const internet = standInInternet();
+  const port = await internet.listen(server);
+  const base = `http://${STAND_IN_IP}:${port}`;
   return {
     options: {
       endpoints: {
@@ -260,12 +255,7 @@ export async function startWeatherStub(): Promise<WeatherStub> {
         geocoding: `${base}/v1/search`,
         archive: `${base}/v1/archive`,
       },
-      fetch: {
-        destinations: {
-          allowsAddress: (address) => address === STUB_IP,
-          allowsPort: () => true,
-        },
-      },
+      fetch: { destinations: internet.destinations },
     },
     hits,
     fail(value) {

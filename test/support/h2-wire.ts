@@ -1,5 +1,5 @@
-import type { AddressInfo } from 'node:net';
 import { createServer, type TLSSocket } from 'node:tls';
+import type { StandInInternet } from './stand-in-internet';
 import type { TestCertificate } from './tls-certificate';
 
 /**
@@ -106,7 +106,7 @@ export interface HostileH2Server {
 }
 
 export async function listenHostileH2(
-  host: string,
+  internet: StandInInternet,
   certificate: TestCertificate,
   answer: (exchange: H2Exchange) => void,
 ): Promise<HostileH2Server> {
@@ -147,12 +147,9 @@ export async function listenHostileH2(
       });
     },
   );
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, host, resolve);
-  });
+  const port = await internet.listen(server);
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     get connections() {
       return connections;
     },

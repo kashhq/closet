@@ -12,26 +12,23 @@ import {
   type Http2Session,
 } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
-import type { AddressInfo } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import sharp from 'sharp';
 import type { AppOptions } from '../../src/app';
-import { isPublicAddress } from '../../src/web/security/public-address';
-import type {
-  DestinationPolicy,
-  ResolvedAddress,
-} from '../../src/web/security/outbound-fetch';
+import type { ResolvedAddress } from '../../src/web/security/outbound-fetch';
+import { STAND_IN_IP, standInInternet } from '../support/stand-in-internet';
 import { selfSignedCertificate } from '../support/tls-certificate';
 
 /**
  * A shop on the "internet" for the link import's specs, the way
- * outbound-fetch.spec.ts builds one: an HTTP server on the loopback alias
- * 127.0.0.2 (Linux routes all of 127/8 to lo; macOS needs
- * `sudo ifconfig lo0 alias 127.0.0.2`), reached as `shop.test` through a
- * scripted resolver (and as `www.shop.test`, the same server) and a
- * destination policy that admits that one address on any port. Everything else keeps the production rules: `intranet.test`
- * resolves to 127.0.0.1 and must be refused, like any private address; an
- * unknown name does not resolve. Hand `outboundFetch` to createTestApp.
+ * outbound-fetch.spec.ts builds one: an HTTP server on 127.0.0.1, reached
+ * as `shop.test` through a scripted resolver (and as `www.shop.test`, the
+ * same server) and a destination policy that admits 127.0.0.1 on this
+ * shop's ports alone (test/support/stand-in-internet.ts). Everything else
+ * keeps the production rules: `intranet.test` resolves to a private address
+ * and must be refused (not 127.0.0.1, which on the shop's own port the
+ * policy admits); an unknown name does not resolve. Hand `outboundFetch`
+ * to createTestApp.
  *
  * The same pages are served over TLS too (`secureUrl`), with a throwaway
  * certificate for both names that the fetcher trusts only through
@@ -44,18 +41,13 @@ const SHOP_HOST = 'shop.test';
 /** The same shop under `www.`, for a redirect from it to the apex (#347). */
 export const WWW_SHOP_HOST = 'www.shop.test';
 export const INTRANET_HOST = 'intranet.test';
-const PUBLIC_IP = '127.0.0.2';
-const PRIVATE_IP = '127.0.0.1';
-
-const TEST_INTERNET: DestinationPolicy = {
-  allowsAddress: (address) => address === PUBLIC_IP || isPublicAddress(address),
-  allowsPort: () => true,
-};
+/** Where `intranet.test` points: a private address no policy admits. */
+export const INTRANET_IP = '10.0.0.1';
 
 const NAMES: Record<string, string> = {
-  [SHOP_HOST]: PUBLIC_IP,
-  [WWW_SHOP_HOST]: PUBLIC_IP,
-  [INTRANET_HOST]: PRIVATE_IP,
+  [SHOP_HOST]: STAND_IN_IP,
+  [WWW_SHOP_HOST]: STAND_IN_IP,
+  [INTRANET_HOST]: INTRANET_IP,
 };
 
 function resolve(hostname: string): Promise<ResolvedAddress[]> {
@@ -121,15 +113,6 @@ export interface LinkSites {
   /** Every request, in order, with its Host, SNI and ALPN. */
   requests: SiteRequest[];
   close(): Promise<void>;
-}
-
-function listenOnPublicIp(server: Server | Http2SecureServer): Promise<number> {
-  return new Promise((done, fail) => {
-    server.once('error', fail);
-    server.listen(0, PUBLIC_IP, () =>
-      done((server.address() as AddressInfo).port),
-    );
-  });
 }
 
 function closeServer(server: Server): Promise<void> {
@@ -217,14 +200,15 @@ export async function startLinkSites({
     sessions.add(session);
     session.once('close', () => sessions.delete(session));
   });
+  const internet = standInInternet({ publicInternet: true });
   const [port, securePort] = await Promise.all([
-    listenOnPublicIp(server),
-    listenOnPublicIp(secureServer),
+    internet.listen(server),
+    internet.listen(secureServer),
   ]);
   return {
     outboundFetch: {
       resolve,
-      destinations: TEST_INTERNET,
+      destinations: internet.destinations,
       tls: { ca: [certificate.cert] },
     },
     url: (path, host = SHOP_HOST) => `http://${host}:${port}${path}`,
