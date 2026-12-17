@@ -137,6 +137,7 @@ export const outfitTools = [
     async run({ id }, ctx) {
       const { outfit, photographed, bare } = await requireOutfitPreview(
         ctx.db,
+        ctx.webLogger,
         actorOf(ctx),
         id,
       );

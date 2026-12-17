@@ -1,4 +1,6 @@
 import type { Db } from '../../db/client';
+import type { Logger } from '../../logger';
+import { publicPhotos } from '../files/references';
 import { inOutfitOrderByCategory } from '../../wardrobe/generator';
 import type { SignablePhotoRef } from '../files/image-url';
 import type { IsoDate } from '../../calendar-date';
@@ -86,10 +88,14 @@ export type PhotographedGarment = OutfitGarment & { photo: SignablePhotoRef };
  * The actor's outfit for get_outfit_preview: its garments top to toe (the
  * collage's order), split into those with a photo and those without. An
  * outfit none of whose garments has a photo has nothing to draw. The photo
- * refs are the outfit queries' own, never a selfie's (photo-ref-guard.spec.ts).
+ * refs are the outfit queries' own, never a selfie's (photo-ref-guard.spec.ts),
+ * but a picture leaving the app is still checked as get_garment_photo's is
+ * (publicPhoto, one statement for all pieces): a garment pointing at a
+ * selfie's file is bare, with a warn line.
  */
 export async function requireOutfitPreview(
   db: Db,
+  logger: Logger,
   actor: Actor,
   id: number,
 ): Promise<{
@@ -99,14 +105,27 @@ export async function requireOutfitPreview(
 }> {
   const outfit = await requireOutfit(db, actor, id);
   const ordered = inOutfitOrderByCategory(outfit.garments);
-  const photographed = ordered.filter(
+  const candidates = ordered.filter(
     (garment): garment is PhotographedGarment => garment.photo !== null,
   );
+  const open = await publicPhotos(
+    db,
+    candidates.map(({ photo }) => photo.fileName),
+  );
+  const photographed = candidates.filter(({ id: garmentId, photo }) => {
+    if (open.has(photo.fileName)) return true;
+    logger.warn(
+      `Refused a selfie as garment ${garmentId}'s photo in wardrobe ${actor.userId}`,
+    );
+    return false;
+  });
   if (photographed.length === 0) throw new NotFound('outfitPhotos');
   return {
     outfit,
     photographed,
-    bare: ordered.filter((garment) => garment.photo === null),
+    bare: ordered.filter(
+      (garment) => !photographed.some(({ id: kept }) => kept === garment.id),
+    ),
   };
 }
 

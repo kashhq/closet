@@ -189,6 +189,28 @@ describe('MCP garment photos and tagging', () => {
         expect(t.logs.messages('warn', 'Web')).toContainEqual(
           `Refused a selfie as garment ${tee}'s photo in wardrobe ${t.owner.id}`,
         );
+
+        // Nor does an outfit's preview draw it: the piece is listed as
+        // photo-less, beside one that has a photo.
+        const mixed = await tool<{ id: number }>(t, token, 'create_outfit', {
+          garmentIds: [tee, photographed],
+          name: 'Mirror and photo',
+        });
+        const res = await mcpRequest(t, token, 'tools/call', {
+          name: 'get_outfit_preview',
+          arguments: { id: mixed.id },
+        });
+        const [about] = res.json<{
+          result: { content: ToolContent[] };
+        }>().result.content;
+        const answered = JSON.parse(about.text!) as {
+          pieces: { id: number }[];
+          withoutPhoto: { id: number }[];
+        };
+        expect(answered.pieces.map((piece) => piece.id)).toEqual([
+          photographed,
+        ]);
+        expect(answered.withoutPhoto.map((piece) => piece.id)).toEqual([tee]);
       } finally {
         await asFixture(t.db, (tx) =>
           tx.update(garment).set({ photoId: null }).where(eq(garment.id, tee)),
