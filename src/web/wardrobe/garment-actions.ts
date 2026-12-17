@@ -40,6 +40,12 @@ import {
   updateGarmentFields,
   updateGarmentProperties,
 } from './queries';
+import {
+  fetchLinkPhoto,
+  type LinkImportDeps,
+  LinkImportError,
+  linkImportRefusal,
+} from './link-import/import';
 import { addRepair, deleteRepair, type NewRepair } from './repairs';
 import { setGarmentStatus, type StatusOutcome } from './status';
 import {
@@ -47,8 +53,10 @@ import {
   createGarment,
   createGarmentOnce,
   createGarmentWithPendingPhoto,
+  discardPendingPhoto,
   removeGarment,
   replacePhoto,
+  replacePhotoWithPending,
   type RotateDirection,
   rotateGarmentPhoto,
   type SwappedCutout,
@@ -77,6 +85,7 @@ type Db = WardrobeDeps['db'];
 
 const CREATED = 'garment.created';
 const STATUS_CHANGED = 'garment.status.changed';
+const PHOTO_REPLACED = 'garment.photo.replaced';
 
 /** What a new garment's line says besides the garment: where it went and what it was for. */
 interface CreatedNote {
@@ -579,6 +588,82 @@ export async function replaceGarmentPhoto(
     wardrobe.access.ownerId,
     parts,
   );
+  logOp(deps.logger, actor, PHOTO_REPLACED, {
+    garmentId: garment.id,
+    ownerId: wardrobe.access.ownerId,
+    from: 'upload',
+  });
+  return { ...wardrobe, cutoutStatus };
+}
+
+/**
+ * A garment's photo replaced by the image at `photoUrl` (MCP's
+ * update_garment, #1440): fetched through the link import's outbound path
+ * as the actor's pending photo (fetchLinkPhoto), then claimed and swapped
+ * in (replacePhotoWithPending), its cutout queued as any new photo's. The
+ * caller has counted the fetch against its link-import budget. A refused
+ * fetch is linkImportRefusal's 400 or 422, and a swap that fails discards
+ * the fetched photo: either way the garment keeps the photo it had.
+ */
+export async function replaceGarmentPhotoFromLink(
+  deps: WardrobeDeps & Pick<LinkImportDeps, 'fetcher'>,
+  actor: Actor,
+  address: GarmentAddress,
+  photoUrl: string,
+): Promise<AuthorizedWardrobe & { cutoutStatus: SwappedCutout }> {
+  const { garment, ...wardrobe } = await requireGarment(
+    deps.db,
+    actor,
+    address,
+    'manage',
+  );
+  const { userId } = actor;
+  const { ownerId } = wardrobe.access;
+  let fileName: string;
+  try {
+    fileName = await fetchLinkPhoto(deps, photoUrl, userId);
+  } catch (error) {
+    if (!(error instanceof LinkImportError)) throw error;
+    deps.logger.warn(
+      `Garment ${garment.id} photo link by user ${userId} refused (${error.reason})`,
+    );
+    throw linkImportRefusal(error);
+  }
+  // A failed discard is logged (reconciliation removes the photo a day
+  // later); the refusal is still the answer.
+  const discard = () =>
+    discardPendingPhoto(deps, fileName, { userId, ownerId }).catch(
+      (discardError: unknown) => {
+        deps.logger.error(
+          { err: discardError },
+          `Pending photo ${fileName} of user ${userId} not discarded after a refused swap`,
+        );
+      },
+    );
+  let cutoutStatus: SwappedCutout | undefined;
+  try {
+    cutoutStatus = await replacePhotoWithPending(
+      deps,
+      garment.id,
+      ownerId,
+      userId,
+      fileName,
+    );
+  } catch (error) {
+    await discard();
+    throw error;
+  }
+  if (cutoutStatus === undefined) {
+    // Evicted between the fetch and the swap (the same user's imports
+    // meanwhile): nothing was written, and a retry fetches it again.
+    await discard();
+    throw new HttpError(409, t('refusal.garment.photoChanged'));
+  }
+  logOp(deps.logger, actor, PHOTO_REPLACED, {
+    garmentId: garment.id,
+    ownerId,
+    from: 'link',
+  });
   return { ...wardrobe, cutoutStatus };
 }
 

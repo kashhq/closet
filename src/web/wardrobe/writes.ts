@@ -8,7 +8,11 @@ import type { Db, Queryable } from '../../db/client';
 import { createOnce } from '../../db/create-once';
 import { HttpError } from '../errors';
 import { t } from '../i18n';
-import { parseStoredName, unkeyedPhoto } from '../files/image-variant';
+import {
+  parseStoredName,
+  type StoredPhoto,
+  unkeyedPhoto,
+} from '../files/image-variant';
 import {
   draftsHeld,
   MAX_DRAFTS_PER_USER,
@@ -647,25 +651,90 @@ async function swapPhoto(
       return replacePhotoRow(tx, id, photoId, locked.photoId);
     },
   );
+  await afterSwap(deps, id, photo.fileName, cutout, replaced);
+  return cutout;
+}
+
+/**
+ * swapPhoto for a pending photo (keepPendingPhoto; an agent's photo link,
+ * #1440): in one transaction the pending row is taken (`userId`'s own, as
+ * createGarmentWithPendingPhoto takes it), the `file` row inserted for the
+ * wardrobe's owner and queued for its cutout, the garment pointed at it
+ * and the replaced photo's row deleted; then the queue is woken and the
+ * replaced bytes unlinked after the commit. Undefined, writing nothing,
+ * when the name cannot be claimed (not `userId`'s pending photo, its bytes
+ * gone, a `file` row already); a garment gone meanwhile is the 404 and
+ * rolls the take back. No bytes are deleted here either way: the caller
+ * that stored them discards them (discardPendingPhoto).
+ */
+export async function replacePhotoWithPending(
+  deps: WardrobeDeps,
+  id: number,
+  ownerId: number,
+  userId: number,
+  fileName: string,
+): Promise<SwappedCutout | undefined> {
+  // Bytes checked before the transaction, as createGarmentWithPendingPhoto
+  // does (storage I/O never runs under the name's lock).
+  const photo = await deps.photos.pendingPhotoRow(fileName, ownerId);
+  const cutout = requestedCutout(deps.cutouts);
+  const swapped =
+    photo &&
+    (await deps.db.transaction(async (tx) => {
+      // The accounts and the name first (lockOwnersAndPhotoName), then the
+      // garment's lock, the order every garment write takes them in.
+      if (!(await lockOwnersAndPhotoName(tx, [ownerId, userId], fileName))) {
+        return undefined;
+      }
+      if (!(await takePendingPhoto(tx, fileName, { userId, ownerId }))) {
+        return undefined;
+      }
+      const photoId = await insertPhotoRow(tx, {
+        ...photo,
+        ...initialCutoutState(cutout),
+      });
+      const locked = await lockGarment(tx, id, ownerId);
+      if (!locked) throw garmentNotFound();
+      return {
+        replaced: await replacePhotoRow(tx, id, photoId, locked.photoId),
+      };
+    }));
+  if (!swapped) {
+    deps.logger.warn(
+      `Pending photo ${fileName} could not be claimed by user ${userId} for garment ${id}`,
+    );
+    return undefined;
+  }
+  await afterSwap(deps, id, fileName, cutout, swapped.replaced);
+  return cutout;
+}
+
+/** A committed swap's wake and unlink (swapPhoto, replacePhotoWithPending). */
+async function afterSwap(
+  deps: WardrobeDeps,
+  id: number,
+  fileName: string,
+  cutout: SwappedCutout,
+  replaced: StoredPhoto | null,
+): Promise<void> {
   if (cutout === 'pending') {
     deps.logger.info(
-      `Garment ${id} photo ${photo.fileName} queued for background removal`,
+      `Garment ${id} photo ${fileName} queued for background removal`,
     );
     deps.cutouts.wake();
   } else if (cutout === 'none') {
     deps.logger.info(
-      `Garment ${id} photo ${photo.fileName} kept as taken: background removal is off`,
+      `Garment ${id} photo ${fileName} kept as taken: background removal is off`,
     );
   }
   if (replaced) {
     await deps.photos.deleteVariants(replaced);
     deps.logger.info(
-      `Garment ${id} photo replaced: ${replaced.fileName} -> ${photo.fileName}`,
+      `Garment ${id} photo replaced: ${replaced.fileName} -> ${fileName}`,
     );
   } else {
-    deps.logger.info(`Garment ${id} photo added: ${photo.fileName}`);
+    deps.logger.info(`Garment ${id} photo added: ${fileName}`);
   }
-  return cutout;
 }
 
 /**

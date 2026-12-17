@@ -37,8 +37,8 @@ import {
   type SetAsideRow,
 } from '../../wishlist/inbox';
 import { actorOf, defineTool, type ToolContext } from '../tool';
-import { priceInput, rowId } from './common';
-import { addGarmentFromLink } from './link-import';
+import { fetchedLinkInput, priceInput, rowId } from './common';
+import { addGarmentFromLink, LinkOverrideInput } from './link-import';
 import { sessionIdInput, sessionScopeInput } from './sessions';
 
 /** What the write actions take (#712): the tool's database and the Web logger its op line goes to. */
@@ -373,9 +373,9 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest a product for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Give price (the listed one) and size (get_sizes has the owner's size per brand) when you know them better than the page. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Give price (the listed one) and size (get_sizes has the owner's size per brand) when you know them better than the page; \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before") and \`photoUrl\` another photo than the page's first. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
     input: z.object({
-      url: z.url({ protocol: /^https?$/ }).max(2048),
+      url: fetchedLinkInput(),
       groupId: rowId().describe('The need, from create_option_group.'),
       sessionId: sessionIdInput(),
       note: z
@@ -411,6 +411,7 @@ export const suggestionTools = [
       name: z.string().max(NAME_MAX).optional(),
       category: z.string().max(CATEGORY_MAX).optional(),
       type: z.string().max(40).optional(),
+      ...LinkOverrideInput,
     }),
     writes: true,
     idempotent: false,
@@ -420,11 +421,13 @@ export const suggestionTools = [
       // call spends neither.
       const actor = actorOf(ctx);
       const { sessionId } = args;
+      // The product is the link the garment keeps: a sourceUrl over `url`.
+      const product = args.sourceUrl ?? args.url;
       await checkSuggestionRoom(
         ctx.db,
         actor,
         args.groupId,
-        args.url,
+        product,
         sessionId,
       );
       if (!(await ctx.allowLinkImport())) {
@@ -447,6 +450,8 @@ export const suggestionTools = [
           type: args.type,
           size: args.size,
           price: args.price?.toFixed(2),
+          sourceUrl: args.sourceUrl,
+          photoUrl: args.photoUrl,
         },
         {
           // In the garment's transaction, judged again under the owner
@@ -458,7 +463,7 @@ export const suggestionTools = [
               actor,
               garmentId,
               provenance,
-              args.url,
+              product,
               sessionId,
             ),
         },

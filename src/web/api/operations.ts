@@ -532,7 +532,11 @@ const AGENT = { agentRound: true } as const;
 
 /** Every MCP tool with `writes: true`, by name (src/web/mcp/tools/). */
 export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
-  update_garment: { api: 'updateGarment', attribution: EDITS },
+  // Its photoUrl (#1440) is the photo upload's change, by a link.
+  update_garment: {
+    api: ['updateGarment', 'replaceGarmentPhoto'],
+    attribution: EDITS,
+  },
   add_garment_copy: { api: 'addGarmentCopies', attribution: EDITS },
   add_garment_from_link: {
     api: 'importGarmentFromLink',

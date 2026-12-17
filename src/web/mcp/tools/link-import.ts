@@ -1,7 +1,10 @@
 import { HttpError } from '../../errors';
 import { joinCopy, t } from '../../i18n';
 import type { FieldErrors } from '../../auth/validation';
-import type { GarmentField } from '../../wardrobe/garment-input';
+import {
+  type GarmentField,
+  SOURCE_URL_MAX,
+} from '../../wardrobe/garment-input';
 import {
   type LinkOverrides,
   type LinkSaved,
@@ -10,6 +13,25 @@ import {
 } from '../../wardrobe/link-import/save';
 import type { WardrobeAccess } from '../../sharing/access';
 import { originOf, type ToolContext } from '../tool';
+import { fetchedLinkInput } from './common';
+
+/**
+ * add_garment_from_link's and suggest_garment's overrides of the link
+ * import's product link and photo (#1440; LinkOverrides).
+ */
+export const LinkOverrideInput = {
+  sourceUrl: fetchedLinkInput()
+    .max(SOURCE_URL_MAX)
+    .optional()
+    .describe(
+      'The product link to keep instead of `url` (an absolute http(s) URL, never blank): e.g. `url` is an image link and this the product page.',
+    ),
+  photoUrl: fetchedLinkInput()
+    .optional()
+    .describe(
+      "A link to an image (not a page) to keep as the photo instead of the page's first.",
+    ),
+};
 
 /**
  * A garment form readGarmentForm refused, as a tool's 400: each field with
