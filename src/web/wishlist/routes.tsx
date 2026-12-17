@@ -1,7 +1,7 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import type { FastifyReply } from 'fastify';
-import { todayIn } from '../../calendar-date';
+import { type IsoDate, todayIn } from '../../calendar-date';
 import { reviewablePurchase } from '../housekeeping/proposal-actions';
 import type { ProposedPurchase } from '../housekeeping/queries';
 import { proposalUrl } from '../housekeeping/urls';
@@ -31,6 +31,30 @@ const BoughtQuery = Type.Object({
   ...OwnerQuery.properties,
   proposal: Type.Optional(RowId),
 });
+
+/**
+ * The form's first values: today and the listing as the price paid in its
+ * currency ("Bought it" needs `manage`, which has `private`), or what an
+ * agent's bought proposal said (#1384), its archive of the replaced
+ * garment ticked only where the box is offered.
+ */
+function prefilled(
+  { listedPrice, currency }: Pick<GarmentDetail, 'listedPrice' | 'currency'>,
+  proposed: ProposedPurchase | undefined,
+  archivable: boolean,
+  today: IsoDate,
+): BoughtModel['values'] {
+  const price =
+    proposed?.pricePaid != null
+      ? { amount: proposed.pricePaid, currency: proposed.paidCurrency }
+      : { amount: listedPrice, currency };
+  return {
+    acquiredOn: proposed?.boughtOn ?? today,
+    pricePaid: price.amount ?? '',
+    paidCurrency: price.currency ?? '',
+    archiveReplaced: archivable && proposed?.archiveReplaced === true,
+  };
+}
 
 /**
  * "Bought it" (#18, plan section 11; the Wishlist tab itself is the agent's
@@ -107,26 +131,16 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           302,
         );
       }
-      // "Bought it" needs `manage`, which has `private`: the listing,
-      // prefilled as the price paid in its currency, unless the agent
-      // proposed a price.
-      const { listedPrice, currency } = garment;
       const replaced = await archivable(garment, authorized);
-      const price =
-        proposed?.pricePaid != null
-          ? { amount: proposed.pricePaid, currency: proposed.paidCurrency }
-          : { amount: listedPrice, currency };
       return renderBought(reply, {
         garment,
         viewOwner,
-        values: {
-          acquiredOn:
-            proposed?.boughtOn ?? todayIn(config.timeZone, new Date()),
-          pricePaid: price.amount ?? '',
-          paidCurrency: price.currency ?? '',
-          archiveReplaced:
-            replaced !== undefined && proposed?.archiveReplaced === true,
-        },
+        values: prefilled(
+          garment,
+          proposed,
+          replaced !== undefined,
+          todayIn(config.timeZone, new Date()),
+        ),
         archivable: replaced,
         proposal,
       });
