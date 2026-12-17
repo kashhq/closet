@@ -2287,6 +2287,7 @@ Consequence: 0085's `ON DELETE SET NULL` writes a synced row without the owner-l
 Why: #1442: a round of 15 options was 15 calls, and the link-import budget (10 a minute) cut it mid-way, leaving the agent to work out what had landed.
 Decision: (owner, on #1442) the budget stays; `suggest_garment` takes `options`, up to `OPTIONS_PER_CALL` (one window of `MCP_LINK_IMPORT_LIMIT`), rather than a second tool (owner rule 2026-12-16: stretch a tool before adding one). Not a zod union: a top-level `anyOf` is no object schema and clients refuse it, so the one object's fields are optional and a refinement asks for one product or `options`. Each option runs the one-product path in its own transaction, answered by index (`created`, `existing`, `refused`, `rate_limited`); an option already an open pick of its need is `existing` before any fetch (`openPickOrRoom`, reading `SuggestedProduct.groupId`), so the retry after `retryAfterSeconds` completes the round. The one-product form still refuses a product suggested before.
 Consequence: `ToolContext.allowLinkImport` answers the window's remaining seconds (`LinkImportTurn`), and `spendLinkImport`'s 429 carries them.
+
 ## 2026-12-17 — The MCP instructions: a task-to-tool map, Closet the source of truth
 
 Why: #1449: the owner's agent asked for features Closet already had (a decision queue, tracked feedback, collages, gap reasons) and kept its own copy of the profile, because `INSTRUCTIONS` described only the round step by step.
@@ -2298,3 +2299,9 @@ Consequence: `instructions.spec.ts` fails on any snake_case word in them that is
 Why: #1452 shows #1441's regular ("was") price; #1441 lets it equal the listed price (no check), so #1443's refresh can move the listing up without a message.
 Decision: `isOnSale` (`src/wardrobe/money.ts`, in cents) is the one test: above is a sale, equal or none is not. `ListedPrice` (`src/web/wardrobe/listed-price.tsx`) is the one rendering of a listing, its regular price in `<s>` with a hidden "was"; the garment page and `PriceAgainstBudget` (every option card) use it. Rating and review count are not private (#680 names only prices and notes): a VIEW grantee sees them on the need page, never a price. No "price as of" label until the owner decides #1443.
 Consequence: a new place that shows a listed price renders `ListedPrice`, never `priceLabel` alone, or a sale reads as full price there; the one exception is an agent outfit's to-buy badge and line (`agent-cards.tsx`), a word on a tile with no room for two prices.
+
+## 2026-12-17 — get_styling_context: one composed read with what is missing
+
+Why: #1450: a round began with about 8 reads, and an agent facing empty fields kept its own copy of the profile, which drifted from Closet's.
+Decision: one read tool (the only new one, #1449's rule) composing the tools' own reads and answer builders, refactored only to expose them; the capsules' to-buy pieces come from `capsuleToBuySql` correlated per capsule (`capsuleOverviewSql`), not a get_capsule per capsule. The feedback is read with its `until`, never acknowledged. `missing` names empty fields with a question each. `ownerId` reaches only the closet and capsules, as the composed tools scope it. No deltas, no photos.
+Consequence: 10 statements (13 is its tools' sum less their token reads); the demo persona's answer stays under 64,000 bytes (`mcp-styling-context.spec.ts`), and a tool whose answer changes changes the context's with it.

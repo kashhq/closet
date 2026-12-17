@@ -307,13 +307,11 @@ describe('the MCP endpoint', () => {
       expect(result.serverInfo.name).toBe('Closet');
       expect(result.instructions).toContain('nothing deletes');
       // The requests step opens (#1287); then the styling workflow (#269;
-      // the agent's since #337): feedback first, and the owner buys.
+      // the agent's since #337): its context first (#1450), and the owner buys.
       expect(result.instructions).toMatch(
         /^Requests first: call list_agent_requests first/,
       );
-      expect(result.instructions).toContain(
-        'start every conversation with get_suggestion_feedback',
-      );
+      expect(result.instructions).toContain('start with get_styling_context');
       expect(result.instructions).toContain('never buy');
     });
 
@@ -350,6 +348,7 @@ describe('the MCP endpoint', () => {
           'get_outfit_preview',
           'get_sizes',
           'get_style_profile',
+          'get_styling_context',
           'get_suggestion_feedback',
           'get_today',
           'get_trip',

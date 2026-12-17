@@ -12,7 +12,14 @@ import {
   type CapsuleRecord,
   capsuleViewRecord,
 } from '../../capsules/capsule-resource';
-import { listCapsules } from '../../capsules/queries';
+import {
+  type CapsuleOverview,
+  listCapsules,
+  type ToBuyMember,
+} from '../../capsules/queries';
+import { spendOf } from '../../../wardrobe/money';
+import type { WardrobeRole } from '../../sharing/access';
+import { seesPrivate } from '../../wardrobe/private-fields';
 import { CAPSULE_NAME_MAX } from '../../capsules/validation';
 import { type Projection, project } from '../../api/resource';
 import { GRID_PAGE_SIZE } from '../../wardrobe/grid-page-size';
@@ -43,6 +50,38 @@ export const CAPSULE_FOR_MCP = {
   toBuy: 'own',
   toSpend: 'keep',
 } as const satisfies Projection<CapsuleRecord>;
+
+/** A member to buy as get_capsule and get_styling_context answer it: its listing only where the reader sees prices. */
+function toBuyOut(member: Omit<ToBuyMember, 'photo'>) {
+  return {
+    id: member.id,
+    name: member.name,
+    category: member.category,
+    ...(member.listedPrice !== undefined && {
+      listedPrice: member.listedPrice,
+      currency: member.currency,
+    }),
+  };
+}
+
+/**
+ * get_styling_context's capsules (capsuleOverviewSql): list_capsules' count
+ * with get_capsule's notes, toBuy and toSpend (no toSpend where the reader
+ * sees no prices), never the garments.
+ */
+export function capsulesOverviewOut(
+  capsules: readonly CapsuleOverview[],
+  role: WardrobeRole,
+) {
+  return capsules.map((capsule) => ({
+    id: capsule.id,
+    name: capsule.name,
+    notes: capsule.notes,
+    count: capsule.count,
+    toBuy: capsule.toBuy.map(toBuyOut),
+    ...(seesPrivate(role) && { toSpend: spendOf(capsule.toBuy) }),
+  }));
+}
 
 export const capsuleTools = [
   defineTool({
@@ -93,15 +132,7 @@ export const capsuleTools = [
       const record = capsuleViewRecord(capsule, access.role);
       return project(record, Capsule, CAPSULE_FOR_MCP, {
         agent: agentNameOf(capsule.agent) ?? null,
-        toBuy: capsule.toBuy.map((member) => ({
-          id: member.id,
-          name: member.name,
-          category: member.category,
-          ...(member.listedPrice !== undefined && {
-            listedPrice: member.listedPrice,
-            currency: member.currency,
-          }),
-        })),
+        toBuy: capsule.toBuy.map(toBuyOut),
         garments: page.garments.map((garment) =>
           summaryForAgent(garment, ctx.cutouts.enabled),
         ),

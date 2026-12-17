@@ -1,11 +1,49 @@
 import * as z from 'zod';
-import { selectScalars } from '../../../db/select-scalars';
+import { type ScalarValues, selectScalars } from '../../../db/select-scalars';
 import { templateDays, weeklyRhythm } from '../../../wardrobe/week';
 import { avoidedPairsByNameSql } from '../../gallery/queries';
 import { garmentNamesOf, matcherLabel, ruleSentence } from '../../style/labels';
 import { readOutfitRule, styleProfileParts } from '../../style/queries';
 import { inTemplateOrder, weekTemplateSql } from '../../week-plan/template';
 import { defineTool } from '../tool';
+
+/**
+ * get_style_profile's reads as scalar subqueries, for one statement with a
+ * caller's own parts: get_style_profile alone, get_styling_context with
+ * the rest of the owner's context (tools/styling-context.ts).
+ */
+export function styleProfileColumns(userId: number) {
+  return {
+    ...styleProfileParts(userId),
+    template: weekTemplateSql(userId),
+    avoided: avoidedPairsByNameSql(userId),
+  };
+}
+
+/** get_style_profile's answer from its read (styleProfileColumns). */
+export function styleProfileOut(
+  read: ScalarValues<ReturnType<typeof styleProfileColumns>>,
+) {
+  const template = inTemplateOrder(read.template);
+  return {
+    profile: read.profile,
+    week: {
+      template: templateDays(template),
+      rhythm: weeklyRhythm(template),
+    },
+    outfitRules: read.rules.map((listed) => {
+      const rule = readOutfitRule(listed.rule);
+      const garmentName = garmentNamesOf(listed.garments);
+      return {
+        kind: rule.kind,
+        a: matcherLabel(rule.a, garmentName),
+        b: matcherLabel(rule.b, garmentName),
+        sentence: ruleSentence(rule, garmentName),
+      };
+    }),
+    avoidedPairs: read.avoided,
+  };
+}
 
 /**
  * The owner's style profile, week and outfit rules (#34, #16, #21): the
@@ -22,30 +60,9 @@ export const styleTools = [
     writes: false,
     async run(_args, ctx) {
       // One statement (#172; it was two).
-      const read = await selectScalars(ctx.db, {
-        ...styleProfileParts(ctx.userId),
-        template: weekTemplateSql(ctx.userId),
-        avoided: avoidedPairsByNameSql(ctx.userId),
-      });
-      const template = inTemplateOrder(read.template);
-      return {
-        profile: read.profile,
-        week: {
-          template: templateDays(template),
-          rhythm: weeklyRhythm(template),
-        },
-        outfitRules: read.rules.map((listed) => {
-          const rule = readOutfitRule(listed.rule);
-          const garmentName = garmentNamesOf(listed.garments);
-          return {
-            kind: rule.kind,
-            a: matcherLabel(rule.a, garmentName),
-            b: matcherLabel(rule.b, garmentName),
-            sentence: ruleSentence(rule, garmentName),
-          };
-        }),
-        avoidedPairs: read.avoided,
-      };
+      return styleProfileOut(
+        await selectScalars(ctx.db, styleProfileColumns(ctx.userId)),
+      );
     },
   }),
 ];

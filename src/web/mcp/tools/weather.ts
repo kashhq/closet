@@ -11,9 +11,13 @@ import {
 import { HttpError } from '../../errors';
 import { rainGearFor } from '../../weather/queries';
 import { type MatchGarment, weatherNeeds } from '../../../weather/match';
-import { userWeather, type UserWeather } from '../../weather/service';
+import {
+  userWeather,
+  type UserWeather,
+  type WeatherService,
+} from '../../weather/service';
 import { dayWeather, needsWithGear } from '../../weather/weather-resource';
-import { defineTool } from '../tool';
+import { defineTool, type ToolContext } from '../tool';
 import { isoDate, occasionInput } from './common';
 
 /**
@@ -67,6 +71,69 @@ export function weatherOfDays(
   };
 }
 
+/**
+ * get_weather's answer for the days `first` to `last` (within the
+ * forecast: the caller checks), each with what it asks of an `occasion`'s
+ * outfit: the user's weather in one read (a cold forecast fetched and
+ * cached), then the rain gear. get_styling_context's weather too.
+ */
+export async function forecastOut(
+  ctx: ToolContext,
+  service: WeatherService,
+  {
+    now,
+    today,
+    first,
+    last,
+    occasion,
+  }: {
+    now: Date;
+    today: IsoDate;
+    first: IsoDate;
+    last: IsoDate;
+    occasion: Occasion;
+  },
+) {
+  const { settings, active, cached } = await userWeather(
+    ctx.db,
+    service,
+    ctx.userId,
+    now,
+  );
+  if (!active) {
+    return {
+      location: null,
+      note: 'No location set: the user sets a home city (or uses their location) in the app, under Profile, Weather.',
+    };
+  }
+  const location = { name: active.name, source: active.source };
+  if (!cached) {
+    return {
+      location,
+      forecast: null,
+      note: 'The forecast is not available right now; try again later.',
+    };
+  }
+  const asked = cached.forecast.days.filter(
+    (day) => day.day >= first && day.day <= last,
+  );
+  const rainGear = await rainGearFor(
+    ctx.db,
+    ctx.userId,
+    asked.map((day) => weatherNeeds(day, occasion, settings.offset)),
+  );
+  return {
+    today,
+    location,
+    unit: settings.unit,
+    temperatureOffsetC: settings.offset,
+    fetchedAt: cached.fetchedAt.toISOString(),
+    days: asked.map((day) =>
+      dayWeather(day, needsWithGear(day, occasion, settings.offset, rainGear)),
+    ),
+  };
+}
+
 export const weatherTools = [
   defineTool({
     name: 'get_weather',
@@ -99,47 +166,7 @@ export const weatherTools = [
           t('refusal.weather.daysFromTo', { from: today, to: horizon(today) }),
         );
       }
-      const { settings, active, cached } = await userWeather(
-        ctx.db,
-        service,
-        ctx.userId,
-        now,
-      );
-      if (!active) {
-        return {
-          location: null,
-          note: 'No location set: the user sets a home city (or uses their location) in the app, under Profile, Weather.',
-        };
-      }
-      const location = { name: active.name, source: active.source };
-      if (!cached) {
-        return {
-          location,
-          forecast: null,
-          note: 'The forecast is not available right now; try again later.',
-        };
-      }
-      const asked = cached.forecast.days.filter(
-        (day) => day.day >= first && day.day <= last,
-      );
-      const rainGear = await rainGearFor(
-        ctx.db,
-        ctx.userId,
-        asked.map((day) => weatherNeeds(day, occasion, settings.offset)),
-      );
-      return {
-        today,
-        location,
-        unit: settings.unit,
-        temperatureOffsetC: settings.offset,
-        fetchedAt: cached.fetchedAt.toISOString(),
-        days: asked.map((day) =>
-          dayWeather(
-            day,
-            needsWithGear(day, occasion, settings.offset, rainGear),
-          ),
-        ),
-      };
+      return forecastOut(ctx, service, { now, today, first, last, occasion });
     },
   }),
 ];

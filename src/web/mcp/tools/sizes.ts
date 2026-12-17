@@ -2,11 +2,28 @@ import * as z from 'zod';
 import { inUnit, MEASUREMENTS } from '../../../wardrobe/measurements';
 import { BRAND_MAX } from '../../wardrobe/garment-input';
 import {
+  type BodyMeasurements,
+  type BrandSize,
   brandSizeFor,
   brandSizesOf,
   findMeasurements,
 } from '../../sizes/queries';
 import { defineTool } from '../tool';
+
+/** get_sizes' answer: get_styling_context's sizes too (tools/styling-context.ts). */
+export function sizesOut(
+  { unit, lengths }: BodyMeasurements,
+  brands: readonly BrandSize[],
+) {
+  return {
+    unit,
+    measurements: MEASUREMENTS.flatMap((name) => {
+      const cm = lengths[name];
+      return cm === null ? [] : [{ name, cm, value: inUnit(cm, unit) }];
+    }),
+    brands: brands.map(({ brand, size, note }) => ({ brand, size, note })),
+  };
+}
 
 /**
  * Sizes as data (#24; plan section 16): the caller's own measurements and
@@ -37,15 +54,7 @@ export const sizeTools = [
               row ? [row] : [],
             ),
       ]);
-      const { unit, lengths } = measurements;
-      return {
-        unit,
-        measurements: MEASUREMENTS.flatMap((name) => {
-          const cm = lengths[name];
-          return cm === null ? [] : [{ name, cm, value: inUnit(cm, unit) }];
-        }),
-        brands: brands.map(({ brand, size, note }) => ({ brand, size, note })),
-      };
+      return sizesOut(measurements, brands);
     },
   }),
 ];
