@@ -362,8 +362,9 @@ export function ProfilePage(props: ProfileProps) {
       bar={{
         title: t('PROFILE'),
         // Not settings (SETTINGS_ROWS): what the user asked their agent
-        // (#1286) and what it proposes (#1384; Today shows the pending ones
-        // with its PR B). In the bar, since a row would break the two screens.
+        // (#1286) and what it proposes (#1384). Today shows only what still
+        // waits; these lists keep the decided ones too. In the bar, since a
+        // row would break the two screens.
         actions: (
           <>
             <a href={HOUSEKEEPING_PATH} class="btn btn-ghost btn-sm">
