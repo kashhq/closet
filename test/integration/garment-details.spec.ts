@@ -1,8 +1,14 @@
-import { eq } from 'drizzle-orm';
+import { eq, type SQL } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { garment, optionGroup, wardrobeShare } from '../../src/db/schema';
 import { markSuggestion } from '../../src/web/wishlist/decisions';
-import { createTestApp, type TestApp, unescapeHtml, userIdOf } from './harness';
+import {
+  asFixture,
+  createTestApp,
+  type TestApp,
+  unescapeHtml,
+  userIdOf,
+} from './harness';
 import { expectNativePostForms, expectNoRawI18nKeys } from './pages';
 import { openSession } from './styling-session';
 
@@ -11,8 +17,9 @@ import { openSession } from './styling-session';
  * form edits every one and posts `details=1`, a form cached before it
  * leaves them alone, the garment page shows the details, a sale's regular
  * price is struck through beside the listed one wherever it shows (only
- * when above it), an option card shows its rating, and a VIEW grantee
- * reads no price at all (#680).
+ * when above it), the day the listing was read follows it (#1467), an
+ * option card shows its rating, and a VIEW grantee reads no price at all
+ * (#680).
  */
 
 /** Everything "More details" posts for a closet garment. */
@@ -36,6 +43,9 @@ const JACKET = {
   reviewCount: '1203',
 };
 
+/** When a listing was read: Mar 4, 2026 in New York, Mar 5 in UTC. */
+const CHECKED_AT = new Date('2026-03-05T02:00:00Z');
+
 describe('garment details on the page and the form', () => {
   let t: TestApp;
 
@@ -51,6 +61,11 @@ describe('garment details on the page and the form', () => {
     return Number(/^\/wardrobe\/(\d+)/.exec(String(res.headers.location))![1]);
   };
   const struck = (html: string) => html.match(/data-regular-price/g) ?? [];
+  /** Dates a listing's read, as update_garment or a link import would. */
+  const checkedAt = (where: SQL, at: Date | null) =>
+    asFixture(t.db, (tx) =>
+      tx.update(garment).set({ priceCheckedAt: at }).where(where),
+    );
 
   beforeAll(async () => {
     t = await createTestApp();
@@ -226,6 +241,22 @@ describe('garment details on the page and the form', () => {
     expect(struck(full.body)).toHaveLength(0);
   });
 
+  it("dates the listed price by the household's day it was read, and says nothing when never", async () => {
+    // 02:00 UTC is still the evening before in New York (#1467).
+    expect(t.timeZone).toBe('America/New_York');
+    const id = await create(JACKET);
+    await checkedAt(eq(garment.id, id), CHECKED_AT);
+    const html = unescapeHtml((await get(`/wardrobe/${id}`)).body);
+    expect(html).toMatch(
+      /€149\.00<\/s> <span[^>]*data-price-checked[^>]*>as of <time datetime="2026-03-04"[^>]*>Mar 4, 2026<\/time><\/span>/,
+    );
+
+    await checkedAt(eq(garment.id, id), null);
+    const never = await get(`/wardrobe/${id}`);
+    expect(never.body).toContain('€99.00');
+    expect(never.body).not.toContain('data-price-checked');
+  });
+
   describe('an option of a need', () => {
     let needId: number;
     let ownerId: number;
@@ -267,13 +298,19 @@ describe('garment details on the page and the form', () => {
       await option('Full price', '99.00');
     });
 
-    it('shows the sale and the rating on the need page', async () => {
+    it('shows the sale, the day it was read and the rating on the need page', async () => {
+      await checkedAt(eq(garment.name, 'On sale'), CHECKED_AT);
+      await checkedAt(eq(garment.name, 'Full price'), null);
       const res = await get(`/wardrobe/wishlist/needs/${needId}`);
       expect(res.statusCode).toBe(200);
       expectNoRawI18nKeys(res);
       const html = unescapeHtml(res.body);
       expect(struck(html)).toHaveLength(1);
       expect(html).toMatch(/\$99\.00 <s[^>]*>.*\$149\.00<\/s>/);
+      expect(html.match(/data-price-checked/g)).toHaveLength(1);
+      expect(html).toMatch(
+        /\$149\.00<\/s> <span[^>]*data-price-checked[^>]*>as of <time datetime="2026-03-04"/,
+      );
       expect(html).toContain('4.7 out of 5 · 1,203 reviews');
     });
 
@@ -300,6 +337,7 @@ describe('garment details on the page and the form', () => {
       expect(need).not.toContain('$99.00');
       expect(need).not.toContain('$149.00');
       expect(struck(need)).toHaveLength(0);
+      expect(need).not.toContain('data-price-checked');
 
       const own = await create(JACKET);
       const page = await get(`/wardrobe/${own}?ownerId=${ownerId}`, cookie);
@@ -311,6 +349,7 @@ describe('garment details on the page and the form', () => {
       }
       expect(html).not.toContain('>Listed price<');
       expect(struck(html)).toHaveLength(0);
+      expect(html).not.toContain('data-price-checked');
     });
   });
 });

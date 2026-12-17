@@ -50,6 +50,7 @@ export const PLACEHOLDER_KINDS = {
   'validation.FABRIC_WEIGHT_RANGE': { min: 'data', max: 'data', unit: 'copy' },
   'validation.QUANTITY_RANGE': { max: 'data' },
   'validation.REGULAR_BELOW_LISTED': { listed: 'data' },
+  PRICE_AS_OF: { day: 'data' },
   'refusal.createGarment.misplaced': { fields: 'data', destination: 'data' },
   'refusal.createGarment.suggestionNeeds': { fields: 'data' },
   'errorPage.OPEN_SECTION': { section: 'copy' },

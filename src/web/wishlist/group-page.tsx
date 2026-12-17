@@ -15,6 +15,7 @@ import { BrandSizeNote } from '../sizes/views';
 import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
+import { priceCheckedOn } from '../wardrobe/listed-price';
 import { garmentUrl, needUrl, sessionUrl, wardrobeUrl } from '../wardrobe/urls';
 import { BoughtItLink } from './bought-it';
 import { type AgentPick, type NeedDetail, sharedUnlocks } from './inbox';
@@ -176,6 +177,7 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
                 }
                 self={self}
                 showUnlocks={!shared}
+                timeZone={ctx.timeZone}
               />
             ))}
           </SnapStrip>
@@ -290,6 +292,7 @@ function OptionCard(props: {
   selected: boolean;
   self: string;
   showUnlocks: boolean;
+  timeZone: string;
 }) {
   const { model, pick, chosen, self } = props;
   const { need, judged, brandSizes } = model.detail;
@@ -342,6 +345,7 @@ function OptionCard(props: {
         listedPrice={pick.listedPrice}
         regularPrice={pick.regularPrice}
         currency={pick.currency}
+        checkedOn={priceCheckedOn(pick.priceCheckedAt, props.timeZone)}
         budget={need.budget}
       />
       <OptionRating rating={pick.rating} reviewCount={pick.reviewCount} />

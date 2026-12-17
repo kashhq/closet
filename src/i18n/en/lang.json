@@ -932,6 +932,7 @@
   "REGULAR_PRICE": "Regular price",
   "REGULAR_PRICE_PLACEHOLDER": "Before a sale",
   "REGULAR_PRICE_WAS": "was",
+  "PRICE_AS_OF": "as of {day}",
   "CURRENCY": "Currency",
   "CURRENCY_PLACEHOLDER": "USD",
   "PAID_CURRENCY": "Paid in",

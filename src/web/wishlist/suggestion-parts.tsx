@@ -1,3 +1,4 @@
+import type { IsoDate } from '../../calendar-date';
 import type { OutfitCount } from '../../wardrobe/goes-with';
 import {
   budgetFit,
@@ -302,6 +303,8 @@ export function PriceAgainstBudget(props: {
   listedPrice?: string | null;
   regularPrice?: string | null;
   currency?: string | null;
+  /** "as of <day>" after the price (ListedPrice); the need page's option card passes it. */
+  checkedOn?: IsoDate | null;
   budget: string | null;
   class?: string;
   compact?: boolean;
@@ -316,6 +319,7 @@ export function PriceAgainstBudget(props: {
         listedPrice={price}
         regularPrice={props.regularPrice}
         currency={currency}
+        checkedOn={props.checkedOn}
         class="font-medium"
       />
       {said && (
