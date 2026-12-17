@@ -24,9 +24,8 @@ import {
   type LinkImport,
   type LinkImportDeps,
   LinkImportError,
-  REFUSALS,
+  linkImportRefusal,
   reasonLed,
-  reasonLedMessage,
 } from './import';
 import type { ExtractionConfidence } from './extract';
 import { importedForm } from './prefill';
@@ -46,6 +45,13 @@ export interface LinkOverrides {
   /** The listed price, '149.00' (the form's own field: it validates it). */
   price?: string;
   notes?: string;
+  /**
+   * The product link stored instead of `url` (an import from an image link
+   * that records the product page, #1440); the form's own field validates it.
+   */
+  sourceUrl?: string;
+  /** An image to keep as the photo instead of the page's first (importLink). */
+  photoUrl?: string;
 }
 
 export interface LinkSaveOptions {
@@ -102,22 +108,26 @@ export async function saveGarmentFromLink(
   const { logger } = deps;
   let imported: LinkImport;
   try {
-    imported = await importLink(deps, overrides.url, userId);
+    imported = await importLink(
+      deps,
+      overrides.url,
+      userId,
+      overrides.photoUrl,
+    );
   } catch (error) {
     if (!(error instanceof LinkImportError)) throw error;
     logger.warn(
-      `Link import by user ${userId} (${surface}) refused (${error.reason})`,
+      `Link import by user ${userId} (${surface}) refused (${error.reason}, the ${error.of})`,
     );
-    const { status } = REFUSALS[error.reason];
-    throw new HttpError(
-      status < 500 ? status : 422,
-      reasonLedMessage(error.reason),
-    );
+    throw linkImportRefusal(error);
   }
   if (unreadWithoutName(imported, overrides)) {
     // A title-only read prefills nothing but the link, so saving would be a
     // bare field refusal: say what happened and what to send, and save nothing
-    // (no photo was fetched for it).
+    // (the page's photos were not fetched for it; a photoUrl's is discarded).
+    if (imported.photo) {
+      await discardPendingPhoto(deps, imported.photo, { userId, ownerId });
+    }
     logger.warn(
       `Link import by user ${userId} (${surface}) read only a title: nothing saved without a name`,
     );
@@ -251,6 +261,7 @@ function withOverrides(
     size: overrides.size ?? values.size,
     price: overrides.price ?? values.price,
     notes: overrides.notes ?? values.notes,
+    sourceUrl: overrides.sourceUrl ?? values.sourceUrl,
     replaces:
       overrides.replacesGarmentId === undefined
         ? values.replaces

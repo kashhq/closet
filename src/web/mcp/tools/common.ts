@@ -55,6 +55,13 @@ export function readPageCursor(
     : readGridCursor(before);
 }
 
+/**
+ * A link the server fetches (add_garment_from_link's and suggest_garment's
+ * `url` and `photoUrl`, update_garment's `photoUrl`, save_inspiration's
+ * `url`): one absolute http(s) URL; the outbound fetcher refuses the rest.
+ */
+export const fetchedLinkInput = () => z.url({ protocol: /^https?$/ }).max(2048);
+
 /** A calendar day, 'YYYY-MM-DD' (a real date, like the routes' IsoDateSchema). */
 export const isoDate = () => z.iso.date();
 

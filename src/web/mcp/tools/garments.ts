@@ -46,6 +46,7 @@ import {
   CARE_NOTE_MAX,
   NAME_MAX,
   SIZE_MAX,
+  SOURCE_URL_MAX,
   TEXT_MAX,
 } from '../../wardrobe/garment-input';
 import { type WearSummary, wearCountsByGarment } from '../../wears/queries';
@@ -60,6 +61,7 @@ import {
 import type { GrantedAccess } from '../../sharing/access';
 import {
   centsPriceInput,
+  fetchedLinkInput,
   isoDate,
   ownerIdInput,
   pageCursorInput,
@@ -71,10 +73,18 @@ import {
   garmentPhotoIn,
   searchGarments,
 } from '../../wardrobe/garment-access';
-import { addGarmentCopies, editGarment } from '../../wardrobe/garment-actions';
+import {
+  addGarmentCopies,
+  editGarment,
+  replaceGarmentPhotoFromLink,
+} from '../../wardrobe/garment-actions';
 import { searchFilters } from '../../wardrobe/garment-search';
 import { readGarmentEdit } from '../../wardrobe/garment-changes';
-import { addGarmentFromLink, refusedForm } from './link-import';
+import {
+  addGarmentFromLink,
+  LinkOverrideInput,
+  refusedForm,
+} from './link-import';
 
 /**
  * The garment resources as an agent reads them (#711): the API's records
@@ -243,6 +253,10 @@ const OwnFieldInput = {
   acquiredOn: property(
     isoDate(),
     'When it was bought or received, YYYY-MM-DD.',
+  ),
+  sourceUrl: property(
+    z.string().max(SOURCE_URL_MAX),
+    'The product link, an absolute http(s) URL (keep it here, not in notes).',
   ),
 };
 
@@ -431,7 +445,7 @@ export const garmentTools = [
     name: 'update_garment',
     title: 'Update a garment',
     description:
-      "WRITES: changes a garment's own fields (name, category, colours, size, brand, notes, price, acquiredOn), its properties, care label and condition, with the garment form's rules; anything not given stays as stored, and null clears a field (category: never). The condition note stays as stored unless given, is kept only while the condition is a problem (good clears it), and null clears it. A refused value (a blank category, a bad date) changes nothing. A value for a property the garment's role does not have (a sleeve on shoes), and a stored one a new category's role does not have, are not kept and are named in `ignored`; clearing one (null, false) is not. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
+      "WRITES: changes a garment's own fields (name, category, colours, size, brand, notes, price, acquiredOn, sourceUrl: its product link), its properties, care label and condition, with the garment form's rules; anything not given stays as stored, and null clears a field (category: never). The condition note stays as stored unless given, is kept only while the condition is a problem (good clears it), and null clears it. A refused value (a blank category, a bad date, a sourceUrl that is not an http(s) link) changes nothing. A value for a property the garment's role does not have (a sleeve on shoes), and a stored one a new category's role does not have, are not kept and are named in `ignored`; clearing one (null, false) is not. `photoUrl` replaces the garment's photo with the image at that link (fetched as add_garment_from_link fetches, rate limited with it: 10 a minute; the background removal follows): it is fetched after the other changes are saved, so a refused photo link (its reason first, as add_garment_from_link's) answers an error with those changes kept and the photo as it was. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
     input: z.object({
       id: rowId(),
       ownerId: ownerIdInput,
@@ -449,15 +463,23 @@ export const garmentTools = [
         .describe(
           'What is wrong: kept only while the condition is needs_repair or replace_soon. Absent keeps the stored note; null clears it.',
         ),
+      photoUrl: fetchedLinkInput()
+        .optional()
+        .describe(
+          'A link to an image (not a page) to replace the photo with, e.g. the product photo of what the owner has.',
+        ),
     }),
     writes: true,
     idempotent: true,
-    async run({ id, ownerId, ...changes }, ctx) {
+    openWorld: true,
+    async run({ id, ownerId, photoUrl, ...changes }, ctx) {
       const { price } = changes;
+      const actor = actorOf(ctx);
+      const address = { id, ownerId, unseen: 'wardrobe' } as const;
       const { access, garment, edit } = await editGarment(
         { db: ctx.db, logger: ctx.webLogger },
-        actorOf(ctx),
-        { id, ownerId, unseen: 'wardrobe' },
+        actor,
+        address,
         (stored) => {
           const read = readGarmentEdit(
             stored.garment,
@@ -473,9 +495,31 @@ export const garmentTools = [
         },
       );
       const { fields, ignored } = edit;
-      // Every written value is stored as given, so the answer is the
-      // garment read before with them, not a second read (#372).
-      const saved: GarmentDetail = { ...garment, ...fields };
+      if (photoUrl === undefined) {
+        // Every written value is stored as given, so the answer is the
+        // garment read before with them, not a second read (#372).
+        const saved: GarmentDetail = { ...garment, ...fields };
+        return { garment: await garmentForAgent(ctx, saved, access), ignored };
+      }
+      // After the fields (a refused one fetches nothing), and the budget
+      // only once editGarment has authorized the garment.
+      if (!(await ctx.allowLinkImport())) {
+        throw new HttpError(429, t('refusal.rateLimit.linkImport'));
+      }
+      await replaceGarmentPhotoFromLink(
+        {
+          db: ctx.db,
+          photos: ctx.photos,
+          logger: ctx.webLogger,
+          cutouts: ctx.cutouts,
+          fetcher: ctx.fetcher,
+        },
+        actor,
+        address,
+        photoUrl,
+      );
+      // Read again: the answer's photoMissingSince is the new photo's.
+      const saved = await garmentIn(ctx.db, access, id);
       return {
         garment: await garmentForAgent(ctx, saved, access),
         ignored,
@@ -546,9 +590,9 @@ export const garmentTools = [
     name: 'add_garment_from_link',
     title: 'Add a garment from a product link',
     description:
-      "WRITES: fetches a product page (or an image link), extracts the name, brand, colours, category, type, materials, price and first photo as the app's link import does, and saves the garment (the photo's background removal follows). Lands on the wishlist unless `destination` is `closet`: a product link is usually something being considered, and the owner moves it to the closet with \"Bought it\" in the app. Say `closet` only for something already owned. Give `category` when the page does not make it clear; any field given overrides the extraction. Saved to the closet, the answer's `lookalikes` are closet garments that look like the same product (same category, type and colours, no other brand): if there are any, ask the owner whether it is another copy of one; if so they delete the new garment in the app, and add_garment_copy counts the copy. The answer's `confidence` says how much the page gave: `product` (structured product data), `page` (a title and photo only) or `title-only` (nothing readable, so only the link was kept: the name and the rest are yours to give, or take another retailer's link). Needs your own wardrobe or a MANAGE share. Rate limited: 10 imports a minute. A refused fetch names its reason first: `blocked-by-site` is a shop that refuses automated fetches (it will again; take the product from another retailer), `http-status` a page that answered an error. A product you suggest to the owner for a need is suggest_garment's, not this tool's.",
+      "WRITES: fetches a product page (or an image link), extracts the name, brand, colours, category, type, materials, price and first photo as the app's link import does, and saves the garment (the photo's background removal follows). Lands on the wishlist unless `destination` is `closet`: a product link is usually something being considered, and the owner moves it to the closet with \"Bought it\" in the app. Say `closet` only for something already owned. Give `category` when the page does not make it clear; any field given overrides the extraction, `sourceUrl` the product link kept (`url` by default) and `photoUrl` the photo (the page's first by default). Saved to the closet, the answer's `lookalikes` are closet garments that look like the same product (same category, type and colours, no other brand): if there are any, ask the owner whether it is another copy of one; if so they delete the new garment in the app, and add_garment_copy counts the copy. The answer's `confidence` says how much the page gave: `product` (structured product data), `page` (a title and photo only) or `title-only` (nothing readable, so only the link was kept: the name and the rest are yours to give, or take another retailer's link). Needs your own wardrobe or a MANAGE share. Rate limited: 10 imports a minute. A refused fetch names its reason first: `blocked-by-site` is a shop that refuses automated fetches (it will again; take the product from another retailer), `http-status` a page that answered an error. A product you suggest to the owner for a need is suggest_garment's, not this tool's.",
     input: z.object({
-      url: z.url({ protocol: /^https?$/ }).max(2048),
+      url: fetchedLinkInput(),
       ownerId: ownerIdInput,
       destination: z
         .enum(['wishlist', 'closet'])
@@ -564,6 +608,7 @@ export const garmentTools = [
       type: z.string().max(40).optional(),
       size: z.string().max(SIZE_MAX).optional(),
       notes: z.string().max(TEXT_MAX).optional(),
+      ...LinkOverrideInput,
     }),
     writes: true,
     idempotent: false,
