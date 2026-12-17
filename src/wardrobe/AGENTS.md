@@ -60,6 +60,8 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        Wishlist, suggestions.md
                        review-queue.ts: where a decision on a session's need leads
                        (nextWaitingNeed, #1393). See suggestions.md
+                       merge.ts: which fields a merged garment keeps
+                       (mergedFields, mergeRefusal, #1439). See Wardrobe, merge.md
 ```
 
 ## Gotchas

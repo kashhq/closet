@@ -23,6 +23,7 @@ import {
   SLEEVES,
   WARMTHS,
 } from '../../wardrobe/properties';
+import { PHOTO_CHOICES } from '../../wardrobe/merge';
 import { ENTRY_STATUSES, type EntryStatus } from '../../wardrobe/status';
 import { refusedBody } from '../api/refused-body';
 import { literals, Nullable } from '../api/resource';
@@ -376,6 +377,22 @@ export const ConditionInput = Type.Object(
 );
 
 /** POST /garments/{id}/copies: how many more identical copies. */
+export const MergeInput = Type.Object(
+  {
+    into: CloneType(RowId, {
+      description:
+        'The garment to keep, in the same wardrobe and category: the one addressed merges into it and is deleted',
+    }),
+    photo: Type.Optional(
+      literals(PHOTO_CHOICES, {
+        description:
+          "Whose photo the kept garment shows when both have one: the kept one's (`keep`, unless sent) or the merged one's (`drop`)",
+      }),
+    ),
+  },
+  { title: 'GarmentMergeInput' },
+);
+
 export const CopiesInput = Type.Union([
   Type.Object(
     {

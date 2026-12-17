@@ -29,6 +29,8 @@ export const OPERATIONS = [
   'setGarmentCondition',
   'cloneGarment',
   'addGarmentCopies',
+  // #1439: merging a duplicate into another garment.
+  'mergeGarment',
   'tagGarment',
   'bulkUpdateGarments',
   // #192c: the photo, the repair log and the link import.
@@ -307,6 +309,7 @@ export const PAGE_WRITES: Readonly<
   'POST /wardrobe/:id/share/stop': { api: 'stopSharingGarment' },
   'POST /wardrobe/:id/clone': { api: 'cloneGarment' },
   'POST /wardrobe/:id/copies': { api: 'addGarmentCopies' },
+  'POST /wardrobe/:id/merge': { api: 'mergeGarment' },
   'POST /wardrobe/:id/condition': { api: 'setGarmentCondition' },
   'POST /wardrobe/:id/repairs': { api: 'logGarmentRepair' },
   'POST /wardrobe/:id/repairs/:repairId/delete': {
