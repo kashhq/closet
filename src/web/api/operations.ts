@@ -182,6 +182,8 @@ export const OPERATIONS = [
   'dismissHousekeepingProposal',
   // #1384 PR C1: the owner's review of a merge proposal's pair.
   'mergeHousekeepingPair',
+  // #1384 PR C2: the owner's confirm of a bought proposal's purchase.
+  'buyHousekeepingProposal',
   // #196b: the changes feed (a native client's sync; no page twin).
   'listChanges',
 ] as const;
@@ -440,6 +442,7 @@ export const PAGE_WRITES: Readonly<
   'POST /housekeeping/:id/confirm': { api: 'confirmHousekeepingProposal' },
   'POST /housekeeping/:id/dismiss': { api: 'dismissHousekeepingProposal' },
   'POST /housekeeping/:id/merges/:item': { api: 'mergeHousekeepingPair' },
+  'POST /housekeeping/:id/bought': { api: 'buyHousekeepingProposal' },
 
   // The wishlist (the agent's inbox).
   'POST /wardrobe/:id/choose': { api: 'decideWishlistPick' },

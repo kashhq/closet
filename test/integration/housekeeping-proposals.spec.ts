@@ -6,6 +6,7 @@ import {
   PROPOSAL_EXPIRY_DAYS,
   REPROPOSE_BLOCK_DAYS,
 } from '../../src/wardrobe/housekeeping';
+import { addDays } from '../../src/calendar-date';
 import { lockOwner } from '../../src/web/auth/queries';
 import { HttpError } from '../../src/web/errors';
 import {
@@ -168,7 +169,7 @@ describe('the agent proposes', () => {
     ).toEqual([id]);
   });
 
-  it('refuses another’s garment as unknown, the archived and the wishlist, repeats, a bought and an empty reason, writing nothing', async () => {
+  it('refuses another’s garment as unknown, the archived and the wishlist, repeats, a bought without its purchase and an empty reason, writing nothing', async () => {
     const o = await owner('hk-refuse@example.com');
     const stranger = await owner('hk-refuse-other@example.com');
     const theirs = await stranger.garment('Their coat');
@@ -194,9 +195,7 @@ describe('the agent proposes', () => {
       action: 'bought',
       reason: 'Bought it',
     });
-    expect(errorOf(bought)).toBe(
-      'Bought proposals are not available yet: propose archives or merges',
-    );
+    expect(errorOf(bought)).toContain('Give purchase');
     expect((await api(o, 'GET', '')).json<{ data: [] }>().data).toEqual([]);
   });
 
@@ -734,5 +733,281 @@ describe('merge proposals', () => {
     );
     expect(step.statusCode).toBe(404);
     expect(await statusOf(p.drop)).toBe('closet');
+  });
+});
+
+/**
+ * Bought proposals (#1384 C2): the agent proposes a wishlist item bought
+ * with the purchase it heard of; the owner confirms on "Bought it"'s own
+ * form, prefilled from it, which runs the purchase as the owner inside the
+ * proposal's transaction (confirmPurchase over purchaseIn).
+ */
+describe('bought proposals', () => {
+  interface Bought {
+    garmentId: number;
+    pricePaid?: number;
+    paidCurrency?: string;
+    boughtOn?: string;
+    archiveReplaced?: boolean;
+  }
+
+  const proposeBought = (who: Owner, purchase: Bought) =>
+    callTool(t, who.agent, 'propose_housekeeping', {
+      action: 'bought',
+      reason: 'You said you bought it',
+      purchase,
+    });
+
+  async function proposedBought(who: Owner, purchase: Bought): Promise<number> {
+    const answer = await proposeBought(who, purchase);
+    expect(answer.isError, JSON.stringify(answer.value)).toBe(false);
+    return (answer.value as { id: number }).id;
+  }
+
+  const wish = (
+    who: Owner,
+    name: string,
+    extra: { replaces?: number; listedPrice?: string } = {},
+  ) => createWishlistItem(t, { name, cookie: who.cookie, ...extra });
+
+  const page = (who: Owner, url: string) =>
+    t.inject({ url, headers: { cookie: who.cookie } });
+
+  const buy =
+    (who: Owner, id: number) =>
+    (db: Parameters<typeof transitionProposal>[0]['db']) =>
+      transitionProposal(
+        { db, logger: t.logger },
+        { userId: who.id, surface: 'page' },
+        { kind: 'buy', id, purchase: {}, today: t.today() },
+      );
+
+  it('refuses another’s item as unknown, a closet garment, an archive of nothing replaced, other fields beside it, and an item waiting or kept', async () => {
+    const o = await owner('hk-bought-refuse@example.com');
+    const stranger = await owner('hk-bought-refuse-other@example.com');
+    const theirs = await wish(stranger, 'Their scarf');
+    const closet = await o.garment('Closet tee');
+    const item = await wish(o, 'Navy blazer');
+
+    expect(errorOf(await proposeBought(o, { garmentId: theirs }))).toBe(
+      'Garment not found',
+    );
+    expect(errorOf(await proposeBought(o, { garmentId: closet }))).toBe(
+      `Closet tee (${closet}) is not on the wishlist`,
+    );
+    expect(
+      errorOf(
+        await proposeBought(o, { garmentId: item, archiveReplaced: true }),
+      ),
+    ).toBe(
+      `Navy blazer (${item}) replaces no garment in the closet: leave archiveReplaced out`,
+    );
+    const mixed = await callTool(t, o.agent, 'propose_housekeeping', {
+      action: 'bought',
+      reason: 'Mixed',
+      garmentIds: [item],
+      purchase: { garmentId: item },
+    });
+    expect(errorOf(mixed)).toContain('bought takes purchase, not garmentIds');
+
+    const id = await proposedBought(o, { garmentId: item });
+    expect(errorOf(await proposeBought(o, { garmentId: item }))).toBe(
+      `Navy blazer (${item}) is already in a proposal waiting for the owner`,
+    );
+    expect((await form(o, `/housekeeping/${id}/dismiss`, [])).statusCode).toBe(
+      303,
+    );
+    expect(errorOf(await proposeBought(o, { garmentId: item }))).toBe(
+      `The owner kept Navy blazer (${item}) in the last ${REPROPOSE_BLOCK_DAYS} days: do not propose it again yet`,
+    );
+    expect(await statusOf(item)).toBe('wishlist');
+  });
+
+  it('confirms on Bought it’s form, prefilled, with the price the owner corrected; archives what it replaces; once; the feedback tells it', async () => {
+    const o = await owner('hk-bought-page@example.com');
+    const old = await o.garment('Old blazer');
+    const item = await wish(o, 'New blazer', {
+      replaces: old,
+      listedPrice: '120',
+    });
+    const day = addDays(t.today(), -2);
+    const id = await proposedBought(o, {
+      garmentId: item,
+      pricePaid: 99.5,
+      paidCurrency: 'EUR',
+      boughtOn: day,
+      archiveReplaced: true,
+    });
+
+    const proposal = unescapeHtml((await page(o, `/housekeeping/${id}`)).body);
+    expect(proposal).toContain('€99.50');
+    expect(proposal).toContain('Archives Old blazer, which it replaces');
+    expect(proposal).toContain(
+      `href="/wardrobe/${item}/bought?proposal=${id}"`,
+    );
+
+    const step = await page(o, `/wardrobe/${item}/bought?proposal=${id}`);
+    expect(step.statusCode).toBe(200);
+    expect(step.body).toContain(`action="/housekeeping/${id}/bought"`);
+    expect(step.body).toContain('value="99.50"');
+    expect(step.body).toContain('value="EUR"');
+    expect(step.body).toContain(`value="${day}"`);
+    expect(step.body).toMatch(/name="archiveReplaced"[^>]*checked/);
+
+    const confirmed = await form(o, `/housekeeping/${id}/bought`, [
+      ['acquiredOn', day],
+      ['pricePaid', '89'],
+      ['paidCurrency', 'EUR'],
+      ['archiveReplaced', '1'],
+    ]);
+    expect(confirmed.statusCode, confirmed.body).toBe(303);
+    expect(confirmed.headers.location).toBe(`/wardrobe/${item}?bought=1`);
+    expect(await garmentRow(t, item)).toMatchObject({
+      status: 'closet',
+      pricePaid: '89.00',
+      paidCurrency: 'EUR',
+      acquiredOn: day,
+    });
+    expect(await statusOf(old)).toBe('archived');
+
+    // A double tap: nothing more, back on the proposal; the form too.
+    const again = await form(o, `/housekeeping/${id}/bought`, [
+      ['pricePaid', '1'],
+    ]);
+    expect(again.headers.location).toBe(`/housekeeping/${id}`);
+    expect((await garmentRow(t, item))?.pricePaid).toBe('89.00');
+    const late = await page(o, `/wardrobe/${item}/bought?proposal=${id}`);
+    expect(late.headers.location).toBe(`/housekeeping/${id}`);
+    expect((await api(o, 'GET', `/${id}`)).json()).toMatchObject({
+      action: 'bought',
+      status: 'confirmed',
+      items: [
+        {
+          garmentId: item,
+          decision: 'done',
+          purchase: { pricePaid: '99.50', paidCurrency: 'EUR', boughtOn: day },
+        },
+      ],
+    });
+    const told = (await feedbackOf(o)).find((p) => p.proposalId === id);
+    expect(told).toMatchObject({
+      status: 'confirmed',
+      items: [{ garmentId: item, outcome: 'done' }],
+    });
+  });
+
+  it('confirms over the API with the proposal’s purchase, today without a day; refuses the archive confirm on it and a buy of an archive', async () => {
+    const o = await owner('hk-bought-api@example.com');
+    const item = await wish(o, 'Api boots', { listedPrice: '60' });
+    const id = await proposedBought(o, { garmentId: item, pricePaid: 55 });
+    const confirm = await api(o, 'POST', `/${id}/confirm`, {
+      garmentIds: [item],
+    });
+    expect(confirm.statusCode).toBe(409);
+    expect(confirm.json<{ detail: string }>().detail).toBe(
+      'Confirm a purchase with its day and price',
+    );
+    const archiveId = await proposed(o, [await o.garment('Archive me')]);
+    const wrong = await api(o, 'POST', `/${archiveId}/bought`, {});
+    expect(wrong.statusCode).toBe(409);
+    expect(wrong.json<{ detail: string }>().detail).toBe(
+      'This proposal marks nothing bought',
+    );
+
+    const bought = await api(o, 'POST', `/${id}/bought`, {});
+    expect(bought.json()).toEqual({
+      id,
+      status: 'confirmed',
+      changed: true,
+      bought: item,
+    });
+    expect(await garmentRow(t, item)).toMatchObject({
+      status: 'closet',
+      pricePaid: '55.00',
+      paidCurrency: 'USD',
+      acquiredOn: t.today(),
+    });
+    const second = await api(o, 'POST', `/${id}/bought`, {});
+    expect(second.json()).toEqual({ id, status: 'confirmed', changed: false });
+  });
+
+  it('records an item bought meanwhile as off the wishlist (409); one deleted meanwhile is the garment’s 404, the proposal left waiting', async () => {
+    const o = await owner('hk-bought-meanwhile@example.com');
+    const item = await wish(o, 'Bought elsewhere');
+    const id = await proposedBought(o, { garmentId: item, pricePaid: 30 });
+    const own = await form(o, `/wardrobe/${item}/bought`, [
+      ['acquiredOn', t.today()],
+      ['pricePaid', '10'],
+    ]);
+    expect(own.statusCode).toBe(303);
+    const proposal = unescapeHtml((await page(o, `/housekeeping/${id}`)).body);
+    expect(proposal).toContain('No longer on the wishlist');
+    expect(proposal).not.toContain('Review and buy');
+
+    const late = await api(o, 'POST', `/${id}/bought`, {});
+    expect(late.statusCode).toBe(409);
+    expect(late.json<{ detail: string }>().detail).toBe(
+      'This is no longer on the wishlist.',
+    );
+    expect((await api(o, 'GET', `/${id}`)).json()).toMatchObject({
+      status: 'confirmed',
+      items: [{ garmentId: item, decision: 'not_in_closet' }],
+    });
+    expect((await garmentRow(t, item))?.pricePaid).toBe('10.00');
+    const told = (await feedbackOf(o)).find((p) => p.proposalId === id);
+    expect(told?.items).toEqual([
+      expect.objectContaining({ garmentId: item, outcome: 'not_in_closet' }),
+    ]);
+
+    const gone = await wish(o, 'Deleted meanwhile');
+    const goneId = await proposedBought(o, { garmentId: gone });
+    await asFixture(t.db, (tx) => deleteGarment(tx, gone, o.id));
+    const missing = await api(o, 'POST', `/${goneId}/bought`, {});
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json<{ detail: string }>().detail).toBe('Garment not found');
+    expect((await api(o, 'GET', `/${goneId}`)).json()).toMatchObject({
+      status: 'pending',
+      items: [],
+    });
+  });
+
+  it('two confirms of one proposal buy once', async () => {
+    const o = await owner('hk-bought-twice@example.com');
+    const item = await wish(o, 'Twice bought');
+    const id = await proposedBought(o, { garmentId: item, pricePaid: 12 });
+    const [first, second] = await interleave(t.db, buy(o, id), () =>
+      buy(o, id)(t.db),
+    );
+    expect(first).toEqual({
+      id,
+      status: 'confirmed',
+      changed: true,
+      bought: item,
+    });
+    expect(second).toEqual({ id, status: 'confirmed', changed: false });
+    expect(await statusOf(item)).toBe('closet');
+  });
+
+  it('is another user’s proposal’s 404 on the page, the form and the API, buying nothing; another item’s form is its 404', async () => {
+    const o = await owner('hk-bought-theirs@example.com');
+    const stranger = await owner('hk-bought-theirs-other@example.com');
+    const item = await wish(o, 'Mine to buy');
+    const other = await wish(o, 'Not proposed');
+    const id = await proposedBought(o, { garmentId: item });
+    expect((await page(stranger, `/housekeeping/${id}`)).statusCode).toBe(404);
+    expect(
+      (await page(stranger, `/wardrobe/${item}/bought?proposal=${id}`))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await form(stranger, `/housekeeping/${id}/bought`, [])).statusCode,
+    ).toBe(404);
+    expect((await api(stranger, 'POST', `/${id}/bought`, {})).statusCode).toBe(
+      404,
+    );
+    expect(
+      (await page(o, `/wardrobe/${other}/bought?proposal=${id}`)).statusCode,
+    ).toBe(404);
+    expect(await statusOf(item)).toBe('wishlist');
   });
 });

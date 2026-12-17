@@ -2952,7 +2952,7 @@ export const agentRequest = pgTable(
 
 // The agent's housekeeping proposal (#1384; src/wardrobe/housekeeping.ts):
 // garments of the owner's closet it proposes to archive or to merge into
-// another (or, PR C2, wishlist items to mark bought), confirmed or
+// another (or a wishlist item to mark bought), confirmed or
 // dismissed by the owner. **Not synced**: the
 // owner decides online, and no device holds a copy; its writers still run
 // in ownerTransaction, which serializes an owner's proposals (the pending
@@ -3037,7 +3037,7 @@ export const housekeepingProposal = pgTable(
 // `action` is the proposal's, through the composite key, so the check
 // holds `into_garment_id` to it: required for a merge, forbidden for an
 // archive. `decision` is written by a confirm (a merge's pair: by the
-// owner's review). A `bought` item (PR C2) is a wishlist item with the
+// owner's review). A `bought` item (#1384 PR C2) is a wishlist item with the
 // purchase the agent proposes: its price paid in its currency, the day,
 // and whether the garment it replaces is archived too; null on any other.
 export const housekeepingProposalItem = pgTable(

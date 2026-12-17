@@ -2,8 +2,8 @@ import type { MergeRefusal } from './merge';
 
 /**
  * Housekeeping proposals (#1384): the agent proposes archiving garments of
- * its owner's closet, or merging duplicates (and, with PR C2, marking
- * wishlist items bought); the owner confirms or dismisses on the phone. Stored as housekeeping_proposal and
+ * its owner's closet, merging duplicates, or marking a wishlist item
+ * bought; the owner confirms or dismisses on the phone. Stored as housekeeping_proposal and
  * its items (check constraints list HOUSEKEEPING_ACTIONS, PROPOSAL_STATUSES
  * and ITEM_DECISIONS), inserted `pending` by propose_housekeeping and moved
  * afterwards only by transitionProposal (src/web/housekeeping/
@@ -11,7 +11,7 @@ import type { MergeRefusal } from './merge';
  * UPDATE, asks proposalMove and writes what it answers. Pure.
  *
  *   event    who        from                       to
- *   confirm  the owner  pending, not expired       confirmed (the ticked garments archived)
+ *   confirm  the owner  pending, not expired       confirmed (the ticked garments archived; a bought's item bought)
  *   dismiss  the owner  pending, not expired       dismissed (with an optional reason)
  *
  * A merge proposal is confirmed pair by pair: each pair the owner merges
@@ -31,8 +31,8 @@ import type { MergeRefusal } from './merge';
 
 /**
  * What a proposal asks: archive garments, merge duplicates into the
- * garment each names, or mark wishlist items bought (stored from PR C2;
- * the tool answers it "not yet" until then).
+ * garment each names, or mark one wishlist item bought with its purchase
+ * (the owner confirms it on "Bought it"'s form, prefilled).
  */
 export const HOUSEKEEPING_ACTIONS = ['archive', 'merge', 'bought'] as const;
 export type HousekeepingAction = (typeof HOUSEKEEPING_ACTIONS)[number];
@@ -46,8 +46,10 @@ export type ProposalReading = ProposalStatus | 'expired';
 
 /**
  * What became of one garment of a confirmed proposal: archived (`done`),
- * left by the owner (`unticked`), or no longer in the closet when confirmed
- * (`not_in_closet`: archived by the owner meanwhile). A merge's pair the
+ * left by the owner (`unticked`), or no longer where the proposal found it
+ * when confirmed (`not_in_closet`: archived by the owner meanwhile; for a
+ * bought, bought already or otherwise off the wishlist, and `done` is the
+ * item bought). A merge's pair the
  * owner reviewed and the merge rule refused says why (`refused_*`,
  * MERGE_REFUSED_DECISION); one merged has no item left (it cascades with
  * the duplicate), so the proposal's outcome keeps it (MergedPair) and the

@@ -7,6 +7,7 @@ import {
   housekeepingProposal,
   housekeepingProposalItem,
 } from '../../db/schema';
+import type { IsoDate } from '../../calendar-date';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
 import { privateColumns } from '../wardrobe/private-fields';
@@ -39,6 +40,27 @@ const readingSql = sql<ProposalReading>`case when ${expiredSql} then 'expired' e
 /** A pending proposal still waiting on the owner. */
 const livePendingSql = sql`(${housekeepingProposal.status} = 'pending' and not ${expiredSql})`;
 
+/**
+ * A bought proposal's purchase as the agent proposed it (#1384 PR C2; the
+ * item's columns): the price paid in its currency (none: not said), the
+ * day (none: the day the owner confirms), and whether the garment the item
+ * replaces is archived too. The owner's confirm may change each.
+ */
+export interface ProposedPurchase {
+  pricePaid: string | null;
+  paidCurrency: string | null;
+  boughtOn: IsoDate | null;
+  archiveReplaced: boolean;
+}
+
+/** The item's purchase as a json object, null on an item of another action (price_paid as text: '49.90', never 49.9). */
+const purchaseJsonSql = sql`case when ${housekeepingProposalItem.action} = 'bought' then json_build_object(
+  'pricePaid', ${housekeepingProposalItem.pricePaid}::text,
+  'paidCurrency', ${housekeepingProposalItem.paidCurrency},
+  'boughtOn', ${housekeepingProposalItem.boughtOn},
+  'archiveReplaced', ${housekeepingProposalItem.archiveReplaced}
+) end`;
+
 /** One garment of a proposal as the page and the API read it: live, with the garment as it is now. */
 export interface ProposalItemRow {
   /** The item's place in the agent's order, its address (a merge's `/merges/:item`). */
@@ -52,6 +74,19 @@ export interface ProposalItemRow {
   intoGarmentId: number | null;
   /** A merge: the garment kept, as it is now (its item goes with it). */
   into: { name: string | null; category: string } | null;
+  /**
+   * A bought item: the purchase proposed, and the closet garment the item
+   * replaces as it is now (null without one).
+   */
+  purchase:
+    | (ProposedPurchase & {
+        replaces: {
+          name: string | null;
+          category: string;
+          status: GarmentStatus;
+        } | null;
+      })
+    | null;
   decision: ItemDecision | null;
 }
 
@@ -86,6 +121,11 @@ const itemsSql = sql<ProposalItemRow[]>`(
       select json_build_object('name', kept.name, 'category', kept.category)
       from ${garment} kept where kept.id = ${housekeepingProposalItem.intoGarmentId}
     ),
+    'purchase', (${purchaseJsonSql})::jsonb || jsonb_build_object('replaces', (
+      select json_build_object('name', replaced.name, 'category', replaced.category, 'status', replaced.status)
+      from ${garment} replaced
+      where replaced.id = ${garment.replacesGarmentId} and replaced.owner_id = ${garment.ownerId}
+    )),
     'decision', ${housekeepingProposalItem.decision}
   ) order by ${housekeepingProposalItem.position}), '[]')
   from ${housekeepingProposalItem}
@@ -280,6 +320,8 @@ export interface ProposeChecks {
     status: GarmentStatus;
     category: string;
     notes: string | null;
+    /** A wishlist item's replaced garment's status, null without one (a bought's `archiveReplaced`). */
+    replacesStatus: GarmentStatus | null;
   })[];
   /** The owner's proposals still waiting on them. */
   pending: number;
@@ -327,7 +369,10 @@ export async function proposeChecks(
   const blockStart = sql`now() - make_interval(days => ${REPROPOSE_BLOCK_DAYS}::int)`;
   return selectScalars(tx, {
     garments: sql<ProposeChecks['garments']>`(
-      select coalesce(json_agg(json_build_object('id', ${garment.id}, 'name', ${garment.name}, 'status', ${garment.status}, 'category', ${garment.category}, 'notes', ${privateColumns('OWN').notes}) order by ${garment.id}), '[]')
+      select coalesce(json_agg(json_build_object('id', ${garment.id}, 'name', ${garment.name}, 'status', ${garment.status}, 'category', ${garment.category}, 'notes', ${privateColumns('OWN').notes}, 'replacesStatus', (
+        select replaced.status from ${garment} replaced
+        where replaced.id = ${garment.replacesGarmentId} and replaced.owner_id = ${ownerId}
+      )) order by ${garment.id}), '[]')
       from ${garment}
       where ${garment.id} = any(${sql.param([...ids])}::int[]) and ${eq(garment.ownerId, ownerId)}
     )`,
@@ -346,10 +391,11 @@ export async function proposeChecks(
   });
 }
 
-/** One item of a new proposal: an archive's garment, or a merge's pair. */
+/** One item of a new proposal: an archive's garment, a merge's pair, or a bought's wishlist item and its purchase. */
 export interface NewItem {
   garmentId: number;
   intoGarmentId: number | null;
+  purchase?: ProposedPurchase;
 }
 
 /** Inserts a pending proposal and its items, in the agent's order; answers its id. */
@@ -379,6 +425,12 @@ export async function insertProposal(
       position,
       garmentId: item.garmentId,
       intoGarmentId: item.intoGarmentId,
+      ...(item.purchase && {
+        pricePaid: item.purchase.pricePaid,
+        paidCurrency: item.purchase.paidCurrency,
+        boughtOn: item.purchase.boughtOn,
+        archiveReplaced: item.purchase.archiveReplaced,
+      }),
     })),
   );
   return row.id;
@@ -390,6 +442,8 @@ export interface LockedProposal extends ProposalState {
   tokenId: number | null;
   /** Its items' garments now (a deleted one has left with its item). */
   garmentIds: number[];
+  /** A bought's purchase as proposed (its one item's); null on another action, or once its item has gone. */
+  purchase: ProposedPurchase | null;
 }
 
 /**
@@ -414,6 +468,11 @@ export async function lockProposal(
         select ${housekeepingProposalItem.garmentId} from ${housekeepingProposalItem}
         where ${housekeepingProposalItem.proposalId} = ${housekeepingProposal.id}
         order by ${housekeepingProposalItem.position}
+      )`,
+      purchase: sql<ProposedPurchase | null>`(
+        select ${purchaseJsonSql} from ${housekeepingProposalItem}
+        where ${housekeepingProposalItem.proposalId} = ${housekeepingProposal.id}
+        order by ${housekeepingProposalItem.position} limit 1
       )`,
     })
     .from(housekeepingProposal)
@@ -448,6 +507,24 @@ export async function writeConfirm(
     end
     where ${eq(housekeepingProposalItem.proposalId, id)}`);
   await decide(tx, id, { status: 'confirmed', outcome });
+}
+
+/**
+ * A bought proposal's confirm (#1384 PR C2): its item's decision (bought,
+ * or no longer on the wishlist: `not_in_closet`, the item no longer where
+ * the proposal found it) and the proposal confirmed, guarded as
+ * writeConfirm's.
+ */
+export async function writeBoughtDecided(
+  tx: Queryable,
+  id: number,
+  decision: Extract<ItemDecision, 'done' | 'not_in_closet'>,
+): Promise<void> {
+  await tx
+    .update(housekeepingProposalItem)
+    .set({ decision })
+    .where(eq(housekeepingProposalItem.proposalId, id));
+  await decide(tx, id, { status: 'confirmed' });
 }
 
 /** A dismissal's write, guarded as writeConfirm's. */

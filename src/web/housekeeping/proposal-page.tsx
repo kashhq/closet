@@ -1,6 +1,7 @@
 import { type IsoDate, todayIn } from '../../calendar-date';
 import {
   DISMISS_REASON_MAX,
+  type HousekeepingAction,
   type ItemDecision,
   type MergedPair,
   type ProposalReading,
@@ -15,7 +16,8 @@ import { t, type Translated } from '../i18n';
 import { PageShell } from '../layout/page-shell';
 import { EmptyState, GarmentThumb } from '../layout/parts';
 import type { ViewContext } from '../view-context';
-import { categoryLabel } from '../wardrobe/garment';
+import { categoryLabel, priceLabel } from '../wardrobe/garment';
+import { BoughtItLink } from '../wishlist/bought-it';
 import { garmentUrl, mergeUrl, wardrobeUrl } from '../wardrobe/urls';
 import type { ProposalItemRow, ProposalRow } from './queries';
 import { HOUSEKEEPING_PATH, olderProposalsUrl, proposalUrl } from './urls';
@@ -28,7 +30,10 @@ import { HOUSEKEEPING_PATH, olderProposalsUrl, proposalUrl } from './urls';
  * pending and still in the closet), Archive ticked and Dismiss with an
  * optional word; once decided, what became of each. A merge proposal
  * lists its pairs instead, each with Review, the merge's own confirm step
- * for that pair (merge-page.tsx), and the pairs merged so far. Every write
+ * for that pair (merge-page.tsx), and the pairs merged so far. A bought
+ * proposal shows its wishlist item and the purchase proposed, with
+ * "Review and buy", "Bought it"'s own form prefilled from it (bought-page.tsx,
+ * `?proposal=`), which posts to the proposal. Every write
  * is a native post, disabled offline (PostForm's data-needs-network). The
  * owner's alone (proposal-actions.ts).
  */
@@ -47,6 +52,12 @@ const STATUS_BADGE: Readonly<Record<ProposalReading, string>> = {
   expired: QUIET_BADGE,
   confirmed: QUIET_BADGE,
   dismissed: QUIET_BADGE,
+};
+
+const TITLE: Readonly<Record<HousekeepingAction, () => Translated>> = {
+  archive: () => t('housekeeping.ONE_TITLE'),
+  merge: () => t('housekeeping.MERGE_TITLE'),
+  bought: () => t('housekeeping.BOUGHT_TITLE'),
 };
 
 const DECISION_WORD: Readonly<Record<ItemDecision, () => Translated>> = {
@@ -69,8 +80,23 @@ function StatusBadge({ status }: { status: ProposalReading }) {
   );
 }
 
-/** "Archive 3 garments" or "Merge 2 duplicates", the list row's summary: what the agent proposed. */
+/** A bought's decisions in its own words: the item bought, or no longer on the wishlist. */
+const BOUGHT_DECISION_WORD: Partial<
+  Readonly<Record<ItemDecision, () => Translated>>
+> = {
+  done: () => t('housekeeping.item.BOUGHT'),
+  not_in_closet: () => t('housekeeping.item.NOT_ON_WISHLIST'),
+};
+
+function decisionWord(row: ProposalRow, decision: ItemDecision): Translated {
+  const bought =
+    row.action === 'bought' ? BOUGHT_DECISION_WORD[decision] : undefined;
+  return (bought ?? DECISION_WORD[decision])();
+}
+
+/** "Archive 3 garments", "Merge 2 duplicates" or "Mark 1 item bought", the list row's summary: what the agent proposed. */
 function countWords(row: ProposalRow): Translated {
+  if (row.action === 'bought') return t('housekeeping.BOUGHT_COUNT_ONE');
   if (row.action === 'merge') {
     const count = row.items.length + mergedPairs(row).length;
     return count === 1
@@ -163,15 +189,12 @@ export function ProposalPage(props: {
 }) {
   const { row } = props;
   const today = todayIn(props.timeZone, props.now);
-  const merge = row.action === 'merge';
   return (
     <PageShell
       ctx={props.ctx}
       name="housekeeping-proposal"
       bar={{
-        title: merge
-          ? t('housekeeping.MERGE_TITLE')
-          : t('housekeeping.ONE_TITLE'),
+        title: TITLE[row.action](),
         back: HOUSEKEEPING_PATH,
       }}
       body={{ gap: 4 }}
@@ -196,22 +219,102 @@ export function ProposalPage(props: {
             {row.dismissReason}
           </p>
         )}
-        <ProposalItems row={row} />
+        <ProposalItems row={row} today={today} />
       </Card>
     </PageShell>
   );
 }
 
-/** A merge's pairs; an archive's forms while pending, else what became of each garment. */
-function ProposalItems({ row }: { row: ProposalRow }) {
+/**
+ * A merge's pairs; a bought's item and purchase; an archive's forms while
+ * pending, else what became of each garment.
+ */
+function ProposalItems({ row, today }: { row: ProposalRow; today: IsoDate }) {
   if (row.action === 'merge') return <MergePairs row={row} />;
+  if (row.action === 'bought')
+    return <BoughtProposal row={row} today={today} />;
   if (row.status === 'pending') return <PendingForms row={row} />;
   return (
     <ul class="flex flex-col divide-y divide-base-300">
       {row.items.map((item) => (
-        <DecidedItem item={item} />
+        <LinkedItem row={row} item={item} />
       ))}
     </ul>
+  );
+}
+
+/**
+ * A bought proposal: its wishlist item and the purchase proposed; while
+ * pending, "Review and buy" ("Bought it"'s form, prefilled, which the
+ * owner may correct) when the item is still on the wishlist, and Dismiss.
+ * Its item gone (deleted) leaves only Dismiss.
+ */
+function BoughtProposal({ row, today }: { row: ProposalRow; today: IsoDate }) {
+  const [item] = row.items;
+  const purchase = row.status === 'pending' ? item?.purchase : null;
+  return (
+    <>
+      {item && (
+        <ul class="flex flex-col divide-y divide-base-300">
+          <LinkedItem row={row} item={item} />
+        </ul>
+      )}
+      {item && purchase && (
+        <>
+          <PurchaseLines purchase={purchase} today={today} />
+          {item.garmentStatus === 'wishlist' ? (
+            <BoughtItLink
+              href={garmentUrl(item.garmentId, undefined, '/bought', {
+                proposal: row.id,
+              })}
+              class="btn btn-primary self-start min-h-11"
+              noteClass="text-sm"
+            >
+              {t('housekeeping.BOUGHT_REVIEW')}
+            </BoughtItLink>
+          ) : (
+            <p class="text-sm text-muted">
+              {t('housekeeping.item.NOT_ON_WISHLIST')}
+            </p>
+          )}
+        </>
+      )}
+      {row.status === 'pending' && <DismissForm row={row} />}
+    </>
+  );
+}
+
+/** What the agent proposed: the price and the day, and the replaced garment's archive when asked. */
+function PurchaseLines(props: {
+  purchase: NonNullable<ProposalItemRow['purchase']>;
+  today: IsoDate;
+}) {
+  const { purchase } = props;
+  const day = purchase.boughtOn
+    ? relativeDay(purchase.boughtOn, props.today)
+    : t('housekeeping.BOUGHT_DAY_UNSAID');
+  const replaced = purchase.archiveReplaced ? purchase.replaces : null;
+  return (
+    <div class="flex flex-col gap-1 text-sm" data-proposed-purchase="">
+      <p>
+        {purchase.pricePaid === null
+          ? t('housekeeping.BOUGHT_ON', { day })
+          : t('housekeeping.BOUGHT_FOR', {
+              price: priceLabel(
+                purchase.pricePaid,
+                purchase.paidCurrency ?? undefined,
+              ),
+              day,
+            })}
+      </p>
+      {replaced && (
+        <p data-archive-replaced="">
+          {t('housekeeping.BOUGHT_ARCHIVES', {
+            name: replaced.name ?? categoryLabel(replaced.category),
+          })}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -384,8 +487,14 @@ function PendingItem({ item }: { item: ProposalItemRow }) {
   );
 }
 
-/** A garment of a decided or expired proposal, linked, with what became of it. */
-function DecidedItem({ item }: { item: ProposalItemRow }) {
+/** A garment of a decided or expired proposal (a bought's item at any time), linked, with what became of it once decided. */
+function LinkedItem({
+  row,
+  item,
+}: {
+  row: ProposalRow;
+  item: ProposalItemRow;
+}) {
   return (
     <li
       class="flex items-center gap-3 py-2"
@@ -401,7 +510,7 @@ function DecidedItem({ item }: { item: ProposalItemRow }) {
       </a>
       {item.decision !== null && (
         <span class={`badge badge-sm shrink-0 ${QUIET_BADGE}`}>
-          {DECISION_WORD[item.decision]()}
+          {decisionWord(row, item.decision)}
         </span>
       )}
     </li>
