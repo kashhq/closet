@@ -192,6 +192,8 @@ interface SeedIds {
   garmentShareableId: string;
   /** The first item of his wishlist (the merino replacing T21). */
   wishlistId: number;
+  /** A need he decided (his agent's, seeded by src/seed/agent.ts). */
+  decidedNeedId: number;
   /** The outfit worn most often, and its garments. */
   outfitId: number;
   outfitGarmentIds: number[];
@@ -892,6 +894,21 @@ async function findSeedIds(
       .limit(1),
     'wishlist item',
   );
+  const decidedNeed = one(
+    await db
+      .select({ id: s.optionGroup.id })
+      .from(s.optionGroup)
+      .where(
+        and(
+          eq(s.optionGroup.ownerId, theoId),
+          eq(s.optionGroup.status, 'resolved'),
+          isNotNull(s.optionGroup.resolvedGarmentId),
+        ),
+      )
+      .orderBy(asc(s.optionGroup.id))
+      .limit(1),
+    'decided need',
+  );
   const wornCount = sql<number>`count(*)`;
   const outfit = one(
     await db
@@ -1014,6 +1031,7 @@ async function findSeedIds(
     },
     garmentShareableId: await shareOf('garment', repaired.garmentId),
     wishlistId: wish.id,
+    decidedNeedId: decidedNeed.id,
     outfitId: outfit.id,
     outfitGarmentIds: slots.flatMap((slot) =>
       slot.garmentId === null ? [] : [slot.garmentId],

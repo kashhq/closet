@@ -45,7 +45,10 @@ function GarmentLink(props: {
 }) {
   const { garment } = props;
   return (
-    <a href={garmentUrl(garment.id, undefined)} class="link link-hover">
+    <a
+      href={garmentUrl(garment.id, undefined)}
+      class="link link-hover pointer-coarse:inline-block pointer-coarse:leading-11"
+    >
       {garment.name ?? categoryLabel(garment.category)}
     </a>
   );
