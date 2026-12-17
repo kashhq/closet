@@ -15,6 +15,7 @@ import {
   INSPIRATION_MAX_PIECES,
   type InspirationDetail,
   listInspirations,
+  type ListedInspiration,
   wishlisted,
 } from '../../inspiration/queries';
 import { LOOK_PAGE_SIZE } from '../../inspiration/page-size';
@@ -151,6 +152,17 @@ function lookRecreation(ctx: ToolContext, id: number) {
   );
 }
 
+/** A saved look as list_inspiration and get_styling_context list it: never the photo. */
+export function lookSummaryOut(look: ListedInspiration) {
+  return {
+    id: look.id,
+    title: look.title,
+    sourceUrl: look.sourceUrl,
+    hasPhoto: look.photo !== null,
+    pieceCount: look.pieceCount,
+  };
+}
+
 export const inspirationTools = [
   defineTool({
     name: 'list_inspiration',
@@ -176,16 +188,7 @@ export const inspirationTools = [
         before,
         limit,
       });
-      return {
-        looks: looks.map((look) => ({
-          id: look.id,
-          title: look.title,
-          sourceUrl: look.sourceUrl,
-          hasPhoto: look.photo !== null,
-          pieceCount: look.pieceCount,
-        })),
-        next,
-      };
+      return { looks: looks.map(lookSummaryOut), next };
     },
   }),
 

@@ -273,6 +273,43 @@ function wardrobeGarmentOut(
 }
 
 /**
+ * get_wardrobe's read: the garments of `scope` (no page limit) and, on the
+ * caller's own wardrobe, every garment's wears in one grouped read (none
+ * for a grantee). get_styling_context reads its closet through it too.
+ */
+export async function readWardrobe(
+  ctx: ToolContext,
+  access: GrantedAccess,
+  scope: 'closet' | 'owned',
+) {
+  const { garments } = await garmentSummaries(ctx.db, access, {
+    scope,
+    needsWash: false,
+    attention: false,
+  });
+  const wears = access.isOwner
+    ? await wearCountsByGarment(ctx.db, access.ownerId)
+    : undefined;
+  return { garments, wears };
+}
+
+/** get_wardrobe's answer from its read (readWardrobe). */
+export function wardrobeOut({
+  garments,
+  wears,
+}: Awaited<ReturnType<typeof readWardrobe>>) {
+  return {
+    total: garments.length,
+    garments: garments.map((garment) =>
+      wardrobeGarmentOut(
+        garment,
+        wears && (wears.get(garment.id) ?? { worn: 0, lastWorn: null }),
+      ),
+    ),
+  };
+}
+
+/**
  * A new garment as add_garment_from_link and create_garment answer it, and
  * on a closet save the garment form's duplicate check (#20) after the
  * fact: a tool call has no form to ask on before saving.
@@ -494,24 +531,9 @@ export const garmentTools = [
     writes: false,
     async run({ ownerId, includeArchived }, ctx) {
       const access = await wardrobeFor(ctx, ownerId, 'view');
-      const { garments } = await garmentSummaries(ctx.db, access, {
-        scope: includeArchived ? 'owned' : 'closet',
-        needsWash: false,
-        attention: false,
-      });
-      // The owner's wears in one grouped read; none for a grantee.
-      const wears = access.isOwner
-        ? await wearCountsByGarment(ctx.db, access.ownerId)
-        : undefined;
-      return {
-        total: garments.length,
-        garments: garments.map((garment) =>
-          wardrobeGarmentOut(
-            garment,
-            wears && (wears.get(garment.id) ?? { worn: 0, lastWorn: null }),
-          ),
-        ),
-      };
+      return wardrobeOut(
+        await readWardrobe(ctx, access, includeArchived ? 'owned' : 'closet'),
+      );
     },
   }),
 

@@ -2293,3 +2293,9 @@ Consequence: `ToolContext.allowLinkImport` answers the window's remaining second
 Why: #1449: the owner's agent asked for features Closet already had (a decision queue, tracked feedback, collages, gap reasons) and kept its own copy of the profile, because `INSTRUCTIONS` described only the round step by step.
 Decision: the instructions (`src/web/mcp/instructions.ts`) add a task-to-tool map, the source-of-truth rule (read the profile, sizes and fields from Closet every conversation, ask when empty, keep no copy, details in fields) and the feedback rule (a reason changes the next round, one example), paid for by cutting what the tool descriptions already say: 5266 bytes before, 4957 after. Every sentence must change what the agent does: the text loads on every connect.
 Consequence: `instructions.spec.ts` fails on any snake_case word in them that is not a registered tool or a listed value, so a renamed tool fails the unit tier until the text follows.
+
+## 2026-12-17 — get_styling_context: one composed read with what is missing
+
+Why: #1450: a round began with about 8 reads, and an agent facing empty fields kept its own copy of the profile, which drifted from Closet's.
+Decision: one read tool (the only new one, #1449's rule) composing the tools' own reads and answer builders, refactored only to expose them; the capsules' to-buy pieces come from `capsuleToBuySql` correlated per capsule (`capsuleOverviewSql`), not a get_capsule per capsule. The feedback is read with its `until`, never acknowledged. `missing` names empty fields with a question each. `ownerId` reaches only the closet and capsules, as the composed tools scope it. No deltas, no photos.
+Consequence: 10 statements (13 is its tools' sum less their token reads); the demo persona's answer stays under 64,000 bytes (`mcp-styling-context.spec.ts`), and a tool whose answer changes changes the context's with it.

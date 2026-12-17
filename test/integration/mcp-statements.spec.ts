@@ -476,6 +476,13 @@ describe('MCP statements per tool (#172)', () => {
     ['list_shared_wardrobes', () => ({}), 2],
     ['compare_with_shared_wardrobe', () => ({ ownerId: ids.dana }), 4],
     ['get_style_profile', () => ({}), 2], // 3
+    // get_styling_context (#1450): the parts' reads in parallel: one
+    // statement of scalars (the profile, brand sizes, capsules with their
+    // pieces to buy, the agent's outfits), the measurements, the closet and
+    // its wears, the open sessions, the inbox, the feedback, the looks and
+    // the weather. At most the sum of the tools it composes, each less its
+    // token read (21 - 8 = 13).
+    ['get_styling_context', () => ({}), 10],
     ['get_sizes', () => ({}), 3],
     // The agent's (#337). The closet, as a plan's gap view read it.
     ['get_closet_coverage', () => ({ targets: [{ category: 'tops' }] }), 2],
@@ -733,6 +740,7 @@ describe('MCP statements per tool (#172)', () => {
         mark_washed: { garmentIds: [danaGarment] },
         laundry_status: {},
         compare_with_shared_wardrobe: {},
+        get_styling_context: {},
       } satisfies Record<string, Record<string, unknown>>;
       expect(Object.keys(shared).sort()).toEqual(
         mcpTools({ weather: true })

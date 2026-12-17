@@ -185,10 +185,12 @@ type ToBuyJson = Omit<ToBuyMember, 'photo'> & {
  * second filter here: an add pairs only a piece offered to style, judged
  * after the owner lock's wait (changeMembership), and a decision that
  * turns one down takes it out of every capsule under the same lock
- * (decisionWrites). Its listing only for a reader with `private`.
+ * (decisionWrites). Its listing only for a reader with `private`. Given
+ * the `capsule.id` column, it is correlated with an outer capsule row
+ * (capsuleOverviewSql).
  */
 function capsuleToBuySql(
-  capsuleId: number,
+  capsuleId: number | typeof capsule.id,
   ownerId: number,
   role: WardrobeRole,
 ): SQL<ToBuyJson[]> {
@@ -240,6 +242,49 @@ export async function readCapsuleView(
       photo: plinthPhoto(member.photo),
     })),
   };
+}
+
+/** A capsule as get_styling_context reads it (capsuleOverviewSql). */
+export interface CapsuleOverview extends CapsuleDetail {
+  /** Members in the closet. */
+  count: number;
+  /** Every member to buy, newest first (its photo is read but not typed: no reader shows it). */
+  toBuy: Omit<ToBuyMember, 'photo'>[];
+}
+
+/**
+ * Every capsule of the wardrobe by name, each with its notes, its count of
+ * members in the closet (the list's card count) and its members to buy
+ * (capsuleToBuySql, correlated), as one scalar subquery: what
+ * list_capsules and get_capsule tell of each, read with the agent's other
+ * context in one statement (get_styling_context,
+ * src/web/mcp/tools/styling-context.ts). Listings only for a reader with
+ * `private`, as everywhere.
+ */
+export function capsuleOverviewSql(
+  ownerId: number,
+  role: WardrobeRole,
+): SQL<CapsuleOverview[]> {
+  return sql<CapsuleOverview[]>`(
+    select coalesce(
+      json_agg(
+        json_build_object(
+          'id', ${capsule.id},
+          'name', ${capsule.name},
+          'notes', ${capsule.notes},
+          'count', (
+            select count(*)::int from ${garment}
+            where ${and(inCapsule(capsule.id), inCloset())}
+          ),
+          'toBuy', ${capsuleToBuySql(capsule.id, ownerId, role)}
+        )
+        order by ${sql.join(byName, sql`, `)}
+      ),
+      '[]'
+    )
+    from ${capsule}
+    where ${eq(capsule.ownerId, ownerId)}
+  )`;
 }
 
 /** A capsule as the changes feed carries it (capsulesByIds). */

@@ -13,6 +13,7 @@ import { sessionTools } from './sessions';
 import { sharingTools } from './sharing';
 import { sizeTools } from './sizes';
 import { styleTools } from './style';
+import { stylingContextTools } from './styling-context';
 import { suggestionTools } from './suggestions';
 import { todayTools } from './today';
 import { tripTools } from './trips';
@@ -37,11 +38,15 @@ import { weekPlanTools } from './week-plan';
  * tools/outfits.ts's get_outfit_preview. "Ask your agent" (#681) is tools/requests.ts's
  * list_agent_requests, claim_agent_request and answer_agent_request. Sizes (#24) are tools/sizes.ts's
  * get_sizes, read only. Saved looks (#22d) are tools/inspiration.ts's.
+ * get_styling_context (#1450, tools/styling-context.ts) composes the
+ * reads a styling round starts from.
  */
 export function mcpTools(options: {
   weather: boolean;
 }): readonly ClosetTool<z.ZodObject>[] {
   return [
+    // First: where a styling round starts (#1450).
+    ...stylingContextTools,
     ...garmentTools,
     ...capsuleTools,
     ...outfitTools,

@@ -13,7 +13,7 @@ import {
 } from '../../../wardrobe/suggestions';
 import { describeError } from '../../errors';
 import { proposeOutfitTo } from '../../outfits/outfit-actions';
-import { agentOutfitsSql } from '../../outfits/proposals';
+import { type AgentOutfit, agentOutfitsSql } from '../../outfits/proposals';
 import { OUTFIT_GARMENTS_MAX, OUTFIT_NAME_MAX } from '../../outfits/queries';
 import { MCP_LINK_IMPORT_LIMIT } from '../../security/rate-limit';
 import type { Actor } from '../../sharing/access';
@@ -435,6 +435,66 @@ async function suggestOneOption(ctx: ToolContext, option: SuggestOption) {
   };
 }
 
+/**
+ * list_suggestions' answer from the inbox's read (readInbox) and the
+ * Outfits tab's agent outfits (agentOutfitsSql): get_styling_context's
+ * suggestions too (tools/styling-context.ts).
+ */
+export function suggestionsOut(
+  inbox: Awaited<ReturnType<typeof readInbox>>,
+  outfits: readonly AgentOutfit[],
+) {
+  return {
+    needs: inbox.groups.map(({ need, options, unlocks }) => ({
+      ...inboxNeedOut(need),
+      options: options.map((pick) => pickOut(pick, unlocks)),
+    })),
+    readyToBuy: inbox.readyToBuy.map(({ need, pick }) => ({
+      need: inboxNeedOut(need),
+      chosen: pickOut(pick),
+    })),
+    stillLooking: inbox.stillLooking.map(inboxNeedOut),
+    setAside: setAsideOut(inbox.setAside),
+    withdrawn: withdrawnOut(inbox.withdrawn),
+    sessionSetAside: inbox.sessionSetAside.map(inboxNeedOut),
+    outfits: outfits.map((outfit) => ({
+      id: outfit.id,
+      sessionId: outfit.sessionId,
+      name: outfit.name,
+      note: outfit.note,
+      reaction: outfit.reaction,
+      reason: outfit.dismissedReason,
+      ownerNote: outfit.ownerNote,
+      pieces: outfit.pieces.map((piece) => ({
+        id: piece.id,
+        name: piece.name,
+        status: piece.status,
+        setAside: piece.setAside,
+      })),
+    })),
+  };
+}
+
+/**
+ * get_suggestion_feedback's read, a pure one: the token's cursor is only
+ * read (finish_round moves it). get_styling_context reads it too.
+ */
+export async function readAgentFeedback(
+  ctx: ToolContext,
+  { all, sessionId }: { all: boolean; sessionId: number | null },
+) {
+  const feedback = await readSuggestionFeedback(ctx.db, {
+    ownerId: ctx.userId,
+    tokenId: ctx.tokenId,
+    all,
+    sessionId,
+  });
+  ctx.webLogger.debug(
+    `Suggestion feedback read by user ${ctx.userId} (MCP, token ${ctx.tokenId}${all ? ', all' : ''}${sessionId === null ? '' : `, session ${sessionId}`}): ${feedback.needs.length} needs, ${feedback.picksSetAside.length} set aside, ${feedback.purchases.length} purchases, ${feedback.outfits.length} outfits`,
+  );
+  return feedback;
+}
+
 export const suggestionTools = [
   defineTool({
     name: 'list_suggestions',
@@ -455,35 +515,7 @@ export const suggestionTools = [
           outfits: agentOutfitsSql(ctx.userId, sessionId),
         }),
       ]);
-      return {
-        needs: inbox.groups.map(({ need, options, unlocks }) => ({
-          ...inboxNeedOut(need),
-          options: options.map((pick) => pickOut(pick, unlocks)),
-        })),
-        readyToBuy: inbox.readyToBuy.map(({ need, pick }) => ({
-          need: inboxNeedOut(need),
-          chosen: pickOut(pick),
-        })),
-        stillLooking: inbox.stillLooking.map(inboxNeedOut),
-        setAside: setAsideOut(inbox.setAside),
-        withdrawn: withdrawnOut(inbox.withdrawn),
-        sessionSetAside: inbox.sessionSetAside.map(inboxNeedOut),
-        outfits: read.outfits.map((outfit) => ({
-          id: outfit.id,
-          sessionId: outfit.sessionId,
-          name: outfit.name,
-          note: outfit.note,
-          reaction: outfit.reaction,
-          reason: outfit.dismissedReason,
-          ownerNote: outfit.ownerNote,
-          pieces: outfit.pieces.map((piece) => ({
-            id: piece.id,
-            name: piece.name,
-            status: piece.status,
-            setAside: piece.setAside,
-          })),
-        })),
-      };
+      return suggestionsOut(inbox, read.outfits);
     },
   }),
 
@@ -503,16 +535,10 @@ export const suggestionTools = [
     // A2's finish_round takes `until`), so a lost answer is told again.
     writes: false,
     async run({ all, sessionId }, ctx) {
-      const feedback = await readSuggestionFeedback(ctx.db, {
-        ownerId: ctx.userId,
-        tokenId: ctx.tokenId,
+      return readAgentFeedback(ctx, {
         all: all ?? false,
         sessionId: sessionId ?? null,
       });
-      ctx.webLogger.debug(
-        `Suggestion feedback read by user ${ctx.userId} (MCP, token ${ctx.tokenId}${all ? ', all' : ''}${sessionId === undefined ? '' : `, session ${sessionId}`}): ${feedback.needs.length} needs, ${feedback.picksSetAside.length} set aside, ${feedback.purchases.length} purchases, ${feedback.outfits.length} outfits`,
-      );
-      return feedback;
     },
   }),
 
