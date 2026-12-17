@@ -408,7 +408,7 @@ describe('adding a garment from a link', () => {
     it('keeps a price in another currency as the listing, in that currency (#1441)', async () => {
       const res = await importLink(sites.url('/products/sek'));
       expect(res.statusCode).toBe(200);
-      expect(res.body).toMatch(/name="listedPrice"[^>]*value="1299"/);
+      expect(res.body).toMatch(/name="listedPrice"[^>]*value="1299.00"/);
       expect(res.body).toMatch(/name="currency"[^>]*value="SEK"/);
       expect(res.body).toContain(text('linkImport.NO_PHOTO'));
     });

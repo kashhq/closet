@@ -559,6 +559,30 @@ export function formValues(body: GarmentBody): GarmentFormValues {
 }
 
 /**
+ * An edit's refused form (formValues(body)) with what the post never
+ * carried taken from the stored garment instead: a form cached before the
+ * prices (#1441) or the details (#1452) posts none of them, its save would
+ * have left them as stored, and the re-render, which posts them all, must
+ * not turn that into clearing them. Details go with their marker; each
+ * price with its own field.
+ */
+export function withStoredUnposted(
+  values: GarmentFormValues,
+  body: GarmentBody,
+  stored: GarmentFormValues,
+): GarmentFormValues {
+  const prices = { ...values.prices };
+  for (const name of Object.keys(prices) as (keyof PriceFormValues)[]) {
+    if (body[name] === undefined) prices[name] = stored.prices[name];
+  }
+  return {
+    ...values,
+    prices,
+    details: body.details === '1' ? values.details : stored.details,
+  };
+}
+
+/**
  * What the garment form posts when it shows `values` (formValues'
  * inverse), every marker set: for a writer that has form values but no
  * browser, so its garment goes through readGarmentForm like any other

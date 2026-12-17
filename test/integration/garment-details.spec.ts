@@ -154,6 +154,50 @@ describe('garment details on the page and the form', () => {
     });
   });
 
+  it('keeps the stored details through a refused save of a form cached before them', async () => {
+    const id = await create(JACKET);
+    const cached = {
+      name: 'Field jacket',
+      category: '',
+      props: '1',
+      product: '1',
+      sourceUrl: JACKET.sourceUrl,
+      pricePaid: '89.50',
+      paidCurrency: 'EUR',
+    };
+    const refused = await post(`/wardrobe/${id}`, cached);
+    expect(refused.statusCode).toBe(400);
+    const html = unescapeHtml(refused.body);
+    expect(html).toMatch(/name="retailer"[^>]*value="Shop Example"/);
+    expect(html).toMatch(/name="listedPrice"[^>]*value="99.00"/);
+    // The corrected re-render posts as the form now does, details marker and all.
+    const fields = {
+      ...cached,
+      category: 'outerwear',
+      details: '1',
+      listedPrice: '99.00',
+      regularPrice: '149.00',
+      currency: 'EUR',
+      retailer: 'Shop Example',
+      styleCode: 'FJ-2210',
+      colorName: 'Olive drab',
+      sizeFit: 'runs_large',
+      rating: '4.70',
+      reviewCount: '1203',
+    };
+    const fixed = await post(`/wardrobe/${id}`, fields);
+    expect(fixed.statusCode).toBe(302);
+    expect(await row(id)).toMatchObject({
+      retailer: 'Shop Example',
+      styleCode: 'FJ-2210',
+      colorName: 'Olive drab',
+      sizeFit: 'runs_large',
+      rating: '4.70',
+      reviewCount: 1203,
+      listedPrice: '99.00',
+    });
+  });
+
   it('shows the details on the garment page, and strikes the regular price only above the listed one', async () => {
     const sale = await get(`/wardrobe/${await create(JACKET)}`);
     expect(sale.statusCode).toBe(200);

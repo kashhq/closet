@@ -3,6 +3,7 @@ import {
   QUANTITY_MAX,
   WASH_AFTER_CHOICES,
 } from '../../wardrobe/availability';
+import { fromCents, toCents } from '../../wardrobe/money';
 import { CONDITIONS, SIZE_FITS } from '../../wardrobe/properties';
 import type { FieldErrors } from '../auth/validation';
 import { t } from '../i18n';
@@ -513,6 +514,11 @@ function MoreDetails(props: {
   );
 }
 
+/** A well-formed price at two decimals ('139.5' as '139.50'); anything else as typed. */
+function twoDecimals(price: string): string {
+  return /^\d+(\.\d+)?$/.test(price) ? fromCents(toCents(price)) : price;
+}
+
 /**
  * The prices (#1441, #1452), each with its currency (blank is the
  * household's, readCurrency): the listing (the listed price, its regular
@@ -532,7 +538,7 @@ function PriceFields({ model }: { model: GarmentFormModel }) {
     <TextField
       name={name}
       label={label}
-      value={prices[name]}
+      value={twoDecimals(prices[name])}
       maxlength={PRICE_INPUT_MAX}
       placeholder={placeholder}
       inputmode="decimal"
