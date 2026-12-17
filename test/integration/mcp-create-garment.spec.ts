@@ -1,4 +1,3 @@
-import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { garment } from '../../src/db/schema';
 import { t as text } from '../../src/web/i18n';
@@ -526,14 +525,5 @@ describe('MCP: create_garment and the garment details (#1441)', () => {
       expect(read).not.toHaveProperty('pricePaid');
       expect(read).toHaveProperty('retailer');
     });
-  });
-
-  // The expand step of 0084: nothing writes the old column (#1453 drops it).
-  it('never writes garment.price', async () => {
-    const rows = await t.db
-      .select({ price: garment.price })
-      .from(garment)
-      .where(eq(garment.ownerId, t.owner.id));
-    expect(rows.every((row) => row.price === null)).toBe(true);
   });
 });

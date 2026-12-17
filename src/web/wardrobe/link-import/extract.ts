@@ -536,7 +536,7 @@ const MAX_PRICE_CENTS = 10n ** 10n - 1n;
  * A positive amount as a plain decimal string: 29, "29.00", "$1,299.00",
  * "USD 120", "29,99" (a decimal comma). Null for anything else: 0 (a page's
  * "no price"), negatives, ranges ("10 - 20"), exponents, two numbers, and
- * what `numeric(10, 2)` (order_item.price, garment.price) would refuse or
+ * what `numeric(10, 2)` (order_item.price, garment.listed_price) would refuse or
  * store as 0.00 once Postgres rounds it to cents (#693).
  */
 export function parsePrice(value: Json | undefined): string | null {

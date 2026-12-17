@@ -160,7 +160,6 @@ describe('garment product link and prices', () => {
       expect(await row(id)).toMatchObject({
         pricePaid: '24.90',
         paidCurrency: 'USD',
-        price: null,
       });
     });
 
