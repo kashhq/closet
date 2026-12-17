@@ -60,7 +60,7 @@ import { RepairLogSection } from './repair-log';
 import type { RepairLog } from './repairs';
 import { BoughtItLink } from '../wishlist/bought-it';
 import { fabricWeightLabel, valueLabel } from './labels';
-import { ListedPrice } from './listed-price';
+import { ListedPrice, priceCheckedOn } from './listed-price';
 import type { GarmentDetail } from './queries';
 import { mergeUrl } from './merge-page';
 import {
@@ -239,7 +239,7 @@ export function GarmentPage(props: {
         garmentId={garment.id}
         partners={model.styling.avoided}
       />
-      <GarmentDetails garment={garment} />
+      <GarmentDetails garment={garment} timeZone={ctx.timeZone} />
       <Care model={model} />
     </PageShell>
   );
@@ -682,12 +682,19 @@ function PropertyChips({ garment }: { garment: GarmentDetail }) {
  * product link. Nothing when none is set. The care notes are the care
  * label's (CareLabelSection).
  */
-function GarmentDetails({ garment }: { garment: GarmentDetail }) {
+function GarmentDetails({
+  garment,
+  timeZone,
+}: {
+  garment: GarmentDetail;
+  timeZone: string;
+}) {
   // Absent for a VIEW grantee (`private`, #680): none of these rows shows.
   const {
     listedPrice,
     regularPrice,
     currency,
+    priceCheckedAt,
     pricePaid,
     paidCurrency,
     notes,
@@ -718,6 +725,7 @@ function GarmentDetails({ garment }: { garment: GarmentDetail }) {
           listedPrice={listedPrice}
           regularPrice={regularPrice}
           currency={currency}
+          checkedOn={priceCheckedOn(priceCheckedAt, timeZone)}
         />
       </Detail>
     ),

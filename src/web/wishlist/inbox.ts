@@ -76,6 +76,8 @@ export interface AgentPick {
   listedPrice?: string | null;
   regularPrice?: string | null;
   currency?: string | null;
+  /** When the listing was read, an ISO timestamp (json_build_object); null when never. */
+  priceCheckedAt?: string | null;
   /** Its rating at the shop, out of 5 ('4.70'), and how many reviews it rests on; not private. */
   rating: string | null;
   reviewCount: number | null;

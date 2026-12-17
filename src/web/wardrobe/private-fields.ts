@@ -87,15 +87,16 @@ export function privateColumnsWhere(reads: SQL<boolean>): {
 }
 
 /**
- * The listing (listed and regular price, their currency) as
- * `json_build_object` pairs with a trailing comma, or nothing without
+ * The listing (listed and regular price, their currency, when it was read)
+ * as `json_build_object` pairs with a trailing comma, or nothing without
  * `private`, so the keys are absent: written before another pair,
  * `json_build_object('id', …, ${listingJsonPairs(role)} 'sourceUrl', …)`.
- * A wishlist item's or an option's price (the inbox's picks and own items).
+ * A wishlist item's or an option's price (the inbox's picks and own items,
+ * a capsule's pieces to buy). `priceCheckedAt` arrives as an ISO string.
  */
 export function listingJsonPairs(role: WardrobeRole): SQL {
   return seesPrivate(role)
-    ? sql`'listedPrice', ${garment.listedPrice}::text, 'regularPrice', ${garment.regularPrice}::text, 'currency', ${garment.currency},`
+    ? sql`'listedPrice', ${garment.listedPrice}::text, 'regularPrice', ${garment.regularPrice}::text, 'currency', ${garment.currency}, 'priceCheckedAt', ${garment.priceCheckedAt},`
     : sql``;
 }
 
