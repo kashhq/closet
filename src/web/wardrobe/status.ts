@@ -72,7 +72,8 @@ export function offeredToStyle(): SQL {
 /**
  * Owned now or once (the closet and the archive), never a wishlist item:
  * the grid's "Include archived", the filter modal's choices, what an outfit
- * slot, a capsule membership or a wash may name.
+ * slot or a wash may name; a capsule membership too, or a wishlist item
+ * offeredToStyle (a piece to buy, #1454: changeMembership).
  */
 export function ownedGarment(): SQL {
   return ne(garment.status, 'wishlist');

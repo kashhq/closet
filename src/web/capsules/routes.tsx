@@ -21,7 +21,7 @@ import { CapsuleFormPage, type CapsuleFormModel } from './form-page';
 import { CapsulesPage } from './list-page';
 import {
   capsuleAddress,
-  capsuleIn,
+  capsuleViewIn,
   createOwnCapsule,
   deleteOwnCapsule,
   renameCapsule,
@@ -41,6 +41,8 @@ import {
   readCapsuleForm,
 } from './validation';
 import { garmentAddress } from '../wardrobe/garment-access';
+import { seesPrivate } from '../wardrobe/private-fields';
+import { spendOf } from '../../wardrobe/money';
 
 /** One capsule's route: its page, its rename and its delete. */
 const CAPSULE_ROUTE = '/capsules/:id';
@@ -175,7 +177,7 @@ export const capsuleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       // they read.
       const filters = { ...CLOSET_FILTERS, capsule: request.params.id };
       const [capsule, page, count] = await Promise.all([
-        capsuleIn(db, access, request.params.id),
+        capsuleViewIn(db, actorOf(request), access, request.params.id),
         gridPage(db, access, filters),
         gridCount(db, access, filters),
       ]);
@@ -186,6 +188,9 @@ export const capsuleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           ctx={viewContext(reply)}
           model={{
             capsule,
+            toSpend: seesPrivate(access.role)
+              ? spendOf(capsule.toBuy)
+              : undefined,
             page,
             count,
             viewOwner,

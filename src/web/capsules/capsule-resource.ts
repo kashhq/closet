@@ -1,8 +1,17 @@
 import { type Static, Type } from '@sinclair/typebox';
 import { asResource, ListOf, withoutNulls } from '../api/resource';
 import { imageUrl } from '../files/image-url';
+import { spendOf } from '../../wardrobe/money';
 import { RowId } from '../schemas';
-import type { CapsuleCard, CapsuleDetail, SyncedCapsuleRow } from './queries';
+import type { WardrobeRole } from '../sharing/access';
+import { seesPrivate } from '../wardrobe/private-fields';
+import { AgentResource, toAgentResource } from '../write-origin';
+import type {
+  CapsuleCard,
+  CapsuleDetail,
+  CapsuleView,
+  SyncedCapsuleRow,
+} from './queries';
 import { CAPSULE_NAME_MAX, CAPSULE_NOTES_MAX } from './validation';
 
 /**
@@ -71,29 +80,107 @@ export function toCapsuleListItem(card: CapsuleCard): CapsuleListItem {
   return asResource(CapsuleListItem, capsuleListRecord(card));
 }
 
+const CapsuleToBuy = Type.Object(
+  {
+    id: Type.Integer(),
+    name: Type.Optional(Type.String()),
+    category: Type.String(),
+    /** Signed, relative, immutable: from the cutout when it shows. */
+    thumbUrl: Type.Optional(Type.String()),
+    listedPrice: Type.Optional(
+      Type.String({
+        description:
+          'Its listed price in `currency`; absent without one, and always on a VIEW share',
+      }),
+    ),
+    currency: Type.Optional(Type.String({ description: 'ISO 4217' })),
+  },
+  {
+    title: 'CapsuleToBuy',
+    description:
+      'A member still on the wishlist: to buy. "Bought it" makes it a closet member',
+  },
+);
+
+const CapsuleSpend = Type.Object(
+  {
+    totals: Type.Array(
+      Type.Object({ currency: Type.String(), amount: Type.String() }),
+      {
+        description:
+          'The listed prices summed per currency, never summed across currencies',
+      },
+    ),
+    unpriced: Type.Integer({
+      minimum: 0,
+      description: 'Members to buy without a listed price, in no total',
+    }),
+  },
+  {
+    title: 'CapsuleSpend',
+    description:
+      'What is still to spend on its members to buy (GET only; absent on a VIEW share, which sees no prices)',
+  },
+);
+
 export const Capsule = Type.Object(
   {
     id: Type.Integer(),
     name: Type.String(),
     notes: Type.Optional(Type.String()),
+    agent: Type.Optional(AgentResource),
+    toBuy: Type.Optional(
+      Type.Array(CapsuleToBuy, {
+        description:
+          'Its members to buy, newest first (every one; GET only: absent from a write’s answer)',
+      }),
+    ),
+    toSpend: Type.Optional(CapsuleSpend),
   },
   {
     title: 'Capsule',
     description:
-      'A named subset of the closet. Its garments: GET /garments?capsuleId={id} (with the same `ownerId`)',
+      'A named subset of the wardrobe. Its closet garments: GET /garments?capsuleId={id} (with the same `ownerId`); its pieces to buy: `toBuy`',
   },
 );
 
-/** One capsule, nulls kept: the API's Capsule, what get_capsule projects. */
+/** One capsule, nulls kept: the API's Capsule after a write (no members read). */
 export function capsuleRecord(capsule: CapsuleDetail) {
   return { id: capsule.id, name: capsule.name, notes: capsule.notes };
 }
-export type CapsuleRecord = ReturnType<typeof capsuleRecord>;
+
+/**
+ * One capsule as read (readCapsuleView), nulls kept: the API's Capsule,
+ * what get_capsule projects. `toSpend` only for a reader who sees prices.
+ */
+export function capsuleViewRecord(capsule: CapsuleView, role: WardrobeRole) {
+  return {
+    ...capsuleRecord(capsule),
+    agent: toAgentResource(capsule.agent),
+    toBuy: capsule.toBuy.map((member) => ({
+      id: member.id,
+      name: member.name,
+      category: member.category,
+      thumbUrl: member.photo && imageUrl(member.photo, 'thumb'),
+      listedPrice: member.listedPrice,
+      currency: member.currency,
+    })),
+    toSpend: seesPrivate(role) ? spendOf(capsule.toBuy) : undefined,
+  };
+}
+export type CapsuleRecord = ReturnType<typeof capsuleViewRecord>;
 
 export function toCapsuleResource(
   capsule: CapsuleDetail,
 ): Static<typeof Capsule> {
   return asResource(Capsule, capsuleRecord(capsule));
+}
+
+export function toCapsuleViewResource(
+  capsule: CapsuleView,
+  role: WardrobeRole,
+): Static<typeof Capsule> {
+  return asResource(Capsule, capsuleViewRecord(capsule, role));
 }
 
 /**
@@ -109,19 +196,20 @@ export const SyncedCapsule = Type.Object(
     notes: Type.Optional(Type.String()),
     garmentIds: Type.Array(Type.Integer(), {
       description:
-        'Every member by id, archived ones included (the capsule views leave those out)',
+        'Every member by id, archived ones included (the capsule views leave those out), and wishlist items: to buy',
     }),
+    agent: Type.Optional(AgentResource),
   },
   {
     title: 'SyncedCapsule',
-    description: 'A named subset of the closet, with its members',
+    description: 'A named subset of the wardrobe, with its members',
   },
 );
 
 export function toSyncedCapsule(
   capsule: SyncedCapsuleRow,
 ): Static<typeof SyncedCapsule> {
-  return withoutNulls(capsule);
+  return withoutNulls({ ...capsule, agent: toAgentResource(capsule.agent) });
 }
 
 const capsuleInputFields = {

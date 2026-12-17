@@ -1,3 +1,5 @@
+import type { Spend } from '../../wardrobe/money';
+import { AgentBadge } from '../agent-badge';
 import { ideasUrl } from '../gallery/urls';
 import { t } from '../i18n';
 import { PageShell } from '../layout/page-shell';
@@ -10,13 +12,19 @@ import {
   EMPTY_SEARCH,
   GarmentGrid,
   GarmentTiles,
+  Tile,
   // eslint-disable-next-line closet/no-foreign-page-import -- a capsule shows the wardrobe grid; GarmentGrid and GarmentTiles move to a shared view piece (#718)
 } from '../wardrobe/wardrobe-page';
-import { garmentCountLabel } from '../wardrobe/garment';
-import type { CapsuleDetail } from './queries';
+import { garmentCountLabel, priceLabel } from '../wardrobe/garment';
+import type { CapsuleView, ToBuyMember } from './queries';
+
+/** The to-buy tiles a page draws (#1454); the total still covers every one. */
+export const TO_BUY_SHOWN = 48;
 
 export interface CapsulePageModel {
-  capsule: CapsuleDetail;
+  capsule: CapsuleView;
+  /** What is still to spend on its members to buy; undefined for a VIEW grantee (no prices). */
+  toSpend: Spend | undefined;
   /** The first page of its members in the closet (inCloset), newest first. */
   page: GridPage;
   count: number;
@@ -88,11 +96,12 @@ export function CapsulePage(props: {
           {capsule.notes}
         </p>
       )}
-      <p class="text-sm text-muted mb-4 px-2">
+      <p class="text-sm text-muted mb-4 px-2 flex items-center gap-2">
         {garmentCountLabel(model.count)}
+        <AgentBadge agent={capsule.agent} />
       </p>
       <CapsuleActions model={model} />
-      {model.page.tiles.length === 0 ? (
+      {model.page.tiles.length === 0 && capsule.toBuy.length === 0 ? (
         <EmptyState message={t('CAPSULE_EMPTY')}>
           {model.canEdit && (
             <a href={pickerUrl(model)} class="btn btn-primary btn-sm">
@@ -111,8 +120,80 @@ export function CapsulePage(props: {
           />
         </GarmentGrid>
       )}
+      <ToBuy model={model} />
     </PageShell>
   );
+}
+
+/**
+ * The capsule's members to buy (#1454): wishlist items the owner still
+ * wants, apart from the closet's tiles, each linking to its page (where
+ * "Bought it" makes it a closet member), with its listed price and the
+ * total still to spend per currency, never summed across. No prices for a
+ * VIEW grantee (#680). At most TO_BUY_SHOWN tiles.
+ */
+function ToBuy({ model }: { model: CapsulePageModel }) {
+  const { toBuy } = model.capsule;
+  if (toBuy.length === 0) return null;
+  const shown = toBuy.slice(0, TO_BUY_SHOWN);
+  return (
+    <section id="capsule-to-buy" class="mt-8 px-2">
+      <h2 class="text-base font-semibold">
+        {t('CAPSULE_TO_BUY', { count: toBuy.length })}
+      </h2>
+      {model.toSpend && <SpendLine spend={model.toSpend} />}
+      <GarmentGrid id="capsule-to-buy-grid">
+        {shown.map((member, index) => (
+          <div class="min-w-0" data-to-buy={String(member.id)}>
+            <Tile
+              tile={toBuyTile(member)}
+              viewOwner={model.viewOwner}
+              eager={index < 4 && model.page.tiles.length === 0}
+            />
+            {member.listedPrice && (
+              <p class="text-xs text-muted" data-price="">
+                {priceLabel(member.listedPrice, member.currency ?? undefined)}
+              </p>
+            )}
+          </div>
+        ))}
+      </GarmentGrid>
+      {toBuy.length > shown.length && (
+        <p class="text-sm text-muted mt-3">
+          {t('CAPSULE_TO_BUY_MORE', { count: toBuy.length - shown.length })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function SpendLine({ spend }: { spend: Spend }) {
+  const totals = spend.totals
+    .map(({ amount, currency }) => priceLabel(amount, currency))
+    .join(' · ');
+  return (
+    <p class="text-sm text-muted mb-3" data-to-spend="">
+      {totals && t('CAPSULE_TO_SPEND', { totals })}
+      {totals && spend.unpriced > 0 && ' · '}
+      {spend.unpriced === 1
+        ? t('CAPSULE_UNPRICED_ONE')
+        : spend.unpriced > 1 &&
+          t('CAPSULE_UNPRICED', { count: spend.unpriced })}
+    </p>
+  );
+}
+
+/** A member to buy as the grid's tile (its "To buy" mark from the status). */
+function toBuyTile(member: ToBuyMember) {
+  return {
+    id: member.id,
+    name: member.name,
+    category: member.category,
+    status: 'wishlist' as const,
+    photo: member.photo,
+    quantity: member.quantity,
+    condition: member.condition,
+  };
 }
 
 function pickerUrl({ capsule, viewOwner }: CapsulePageModel): string {

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addDays } from '../../src/calendar-date';
 import {
   agentRequest,
+  capsule,
   garment,
   outfit,
   outfitCalendar,
@@ -16,7 +17,6 @@ import {
 import { WEEKDAYS } from '../../src/wardrobe/week';
 import { MCP_WRITES, type Stamped } from '../../src/web/api/operations';
 import { deleteAccount } from '../../src/web/auth/account';
-import { createCapsule } from '../../src/web/capsules/queries';
 import { createTrip } from '../../src/web/trips/queries';
 import { deviceToken } from './api';
 import { createGarment } from './garments';
@@ -116,6 +116,11 @@ describe('agent writes carry their token (#682)', () => {
           .select({ id: agentRequest.answeredByTokenId })
           .from(agentRequest)
           .where(or(...ids.map((id) => eq(agentRequest.id, id)))),
+      capsule: () =>
+        t.db
+          .select({ id: capsule.addedByTokenId })
+          .from(capsule)
+          .where(or(...ids.map((id) => eq(capsule.id, id)))),
     }[kind]();
     expect(rows).toHaveLength(ids.length);
     return rows.map((row) => row.id);
@@ -152,6 +157,16 @@ describe('agent writes carry their token (#682)', () => {
   };
 
   const STAMPING: Record<string, () => Promise<Written>> = {
+    // A capsule it names that does not exist is created, the agent's (#1454).
+    async set_capsule_membership() {
+      const { capsuleId } = await tool<{ capsuleId: number }>(
+        t,
+        token,
+        'set_capsule_membership',
+        { capsuleName: 'Office', add: [g.top1, g.bottom1] },
+      );
+      return { capsule: [capsuleId] };
+    },
     async claim_agent_request() {
       const id = await askAgent();
       await tool(t, token, 'claim_agent_request', { id });
@@ -285,15 +300,6 @@ describe('agent writes carry their token (#682)', () => {
       });
       await tool(t, token, 'update_need', { needId: need.id, budget: 80 });
     },
-    async set_capsule_membership() {
-      const id = await asFixture(t.db, (tx) =>
-        createCapsule(tx, t.owner.id, { name: 'Office', notes: null }),
-      );
-      await tool(t, token, 'set_capsule_membership', {
-        id,
-        add: [g.top1, g.bottom1],
-      });
-    },
   };
 
   /** A saved outfit of the owner's, through the API as the person. */
@@ -417,6 +423,7 @@ describe('agent writes carry their token (#682)', () => {
       t.db.$count(garment, isNotNull(garment.addedByTokenId)),
       t.db.$count(agentRequest, isNotNull(agentRequest.claimedByTokenId)),
       t.db.$count(agentRequest, isNotNull(agentRequest.answeredByTokenId)),
+      t.db.$count(capsule, isNotNull(capsule.addedByTokenId)),
     ]);
     return counts.reduce((a, b) => a + b, 0);
   }

@@ -2276,6 +2276,12 @@ Consequence: one input shape, `GarmentDetailsInput` (`src/web/mcp/tools/garment-
 **Decision:** the state is legitimate and the merge does not refuse it. Going from a garment to its need is `needSettledBySql` (`src/web/wishlist/queries.ts`): the first decided need, then the lowest id. Each need's own decision still names the garment in `needs`; the purchase names the first need.
 **Consequence:** no reader may assume `resolved_garment_id` is unique (there is no unique index); a scoped feedback read lists such a purchase under its first need's session only.
 
+## 2026-12-17 — Capsules hold pieces to buy; the agent creates a capsule by name (0085)
+
+Why: #1454: the agent plans a capsule as owned pieces plus pieces to buy, and a wishlist item and the garment it becomes are one row, so membership survives "Bought it" with no code; but `changeMembership` paired owned garments only, and no tool could create a capsule.
+Decision: (plan check on #1457) an add pairs an owned garment or a wishlist item `offeredToStyle()`; MANAGE may add them; every closet read keeps `inCloset`, and only `readCapsuleView` shows them (`toBuy`, `toSpend` per currency, never summed; no price for VIEW). A decision turning a piece down (a pick dismissed, withdrawn or chose_another; the picks of a need dismissed, set aside with its session or withdrawn) deletes its memberships in its own `writeAll` statement (`leftCapsulesWrite`); Undo does not restore them (owner call). The add's insert judges `offeredToStyle()` itself, in the statement after the owner lock (the lock statement's snapshot predates its wait, so an add queued behind a dismissal paired the piece, and the dismissal's Undo showed it again); the to-buy read filters only `onWishlist()`, no writer leaving an orphan. `set_capsule_membership`'s `capsuleName` (trimmed, inner spaces kept) reuses a name in any case or creates the capsule, stamped `capsule.added_by_token_id`, in one owner transaction; creating stays the owner's.
+Consequence: 0085's `ON DELETE SET NULL` writes a synced row without the owner-lock mark, safe only because tokens are revoked (`revoked_at`), never deleted: the cascade runs only in an account's deletion, which the sync triggers let pass. A writer that deletes token rows must revisit it. "Build an outfit" from a capsule's pieces to buy is #1458.
+
 ## 2026-12-17 — A round of suggestions in one call: suggest_garment's `options`
 
 Why: #1442: a round of 15 options was 15 calls, and the link-import budget (10 a minute) cut it mid-way, leaving the agent to work out what had landed.

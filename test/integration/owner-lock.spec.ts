@@ -1183,10 +1183,15 @@ describe('the owner lock', () => {
         occasion: 'all-day',
         chooser: BY_PERSON,
       });
-      const capsuleId = await createCapsule(t.db, t.owner.id, {
-        name: `Cascade ${day}`,
-        notes: null,
-      });
+      const capsuleId = await createCapsule(
+        t.db,
+        t.owner.id,
+        {
+          name: `Cascade ${day}`,
+          notes: null,
+        },
+        BY_PERSON,
+      );
       if (capsuleId === 'name-taken') throw new Error('capsule name taken');
       await changeMembership(t.db, t.owner.id, {
         add: { capsuleIds: [capsuleId], garmentIds: [doomed] },

@@ -1,7 +1,9 @@
-import { and, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
 import {
+  capsule,
+  capsuleGarment,
   garment,
   optionGroup,
   outfitSlot,
@@ -427,8 +429,9 @@ function byKey<T>(
  * The judged decisions as update statements, for one statement of
  * data-modifying CTEs (writeAll): the groups' changes, one update per
  * distinct change; the dismissals, one per reason, note and withdrawing
- * token (a choice's chose_another siblings, a need's withdrawn picks); and
- * every restore in one. So the count of updates never grows with the
+ * token (a choice's chose_another siblings, a need's withdrawn picks);
+ * every restore in one; and the capsule memberships the decisions end
+ * (leftCapsulesWrite). So the count of updates never grows with the
  * count of needs, only with how many kinds of change they take.
  */
 export function decisionWrites(
@@ -498,7 +501,61 @@ export function decisionWrites(
         .getSQL(),
     );
   }
+  const leaving = leftCapsulesWrite(tx, ownerId, judged);
+  if (leaving) writes.push(leaving);
   return writes;
+}
+
+/**
+ * A piece the owner turned down leaves every capsule (#1454: a capsule
+ * never shows a piece set aside): each garment a decision dismisses
+ * (Not for me, a choice's chose_another siblings, a withdrawal), and the
+ * still-wanted picks of each need it dismisses, which take no dismissal
+ * of their own (Not this need right now, a session's Set aside: the need
+ * hides them). Only wishlist items: an owned garment never leaves. In the
+ * decision's own statement, under its owner lock, so the decision and the
+ * leaving are one. An Undo does not bring the membership back (owner
+ * decision on #1457): the owner adds the piece again.
+ */
+function leftCapsulesWrite(
+  tx: Queryable,
+  ownerId: number,
+  judged: readonly Judged[],
+): SQL | undefined {
+  const garmentIds = judged.flatMap(({ outcome }) =>
+    outcome.dismiss.map((d) => d.garmentId),
+  );
+  const groupIds = judged.flatMap(({ groupId, outcome }) =>
+    outcome.group?.status === 'dismissed' && groupId !== null ? [groupId] : [],
+  );
+  if (garmentIds.length === 0 && groupIds.length === 0) return undefined;
+  const turnedDown = or(
+    garmentIds.length > 0 ? inArray(garment.id, garmentIds) : undefined,
+    groupIds.length > 0
+      ? inArray(garment.suggestionGroupId, groupIds)
+      : undefined,
+  );
+  return tx
+    .delete(capsuleGarment)
+    .where(
+      and(
+        inArray(
+          capsuleGarment.capsuleId,
+          tx
+            .select({ id: capsule.id })
+            .from(capsule)
+            .where(eq(capsule.ownerId, ownerId)),
+        ),
+        inArray(
+          capsuleGarment.garmentId,
+          tx
+            .select({ id: garment.id })
+            .from(garment)
+            .where(and(eq(garment.ownerId, ownerId), onWishlist(), turnedDown)),
+        ),
+      ),
+    )
+    .getSQL();
 }
 
 /**
