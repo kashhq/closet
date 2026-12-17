@@ -209,6 +209,17 @@ export interface TestApp {
   owner: TestUser;
   inject: (options: TestInjectOptions) => Promise<LightMyRequestResponse>;
   /**
+   * Fails unless `response` has `status`, naming what the app logged at warn
+   * and above since `since` (`t.logs.records.length` read before the
+   * request): a 500's cause sits in t.logs, which a bare status assertion
+   * never prints (#1455).
+   */
+  expectStatus: (
+    response: LightMyRequestResponse,
+    status: number,
+    since: number,
+  ) => void;
+  /**
    * A JSON API request as a native client sends it (test/integration/
    * api.ts): `token`, if any, as `Authorization: Bearer`, and no session
    * cookie and no Origin unless the request's own headers add them.
@@ -463,6 +474,13 @@ export async function createTestApp(
     orderMail,
     owner,
     inject,
+    expectStatus: (response, status, since) => {
+      if (response.statusCode !== status) {
+        throw new Error(
+          `expected status ${status}, got ${response.statusCode}; ${logs.describeFrom(since, 'warn')}`,
+        );
+      }
+    },
     api,
     db,
     database: dbConfig(config),

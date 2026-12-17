@@ -1,5 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createDb,
   type Db,
@@ -111,6 +111,7 @@ describe('database timeouts', () => {
         conditionNote: 'Behind a stuck write',
       },
     } as const;
+    const logged = t.logs.records.length;
     const started = performance.now();
     const timed = async (request: Parameters<TestApp['inject']>[0]) => {
       const answer = await t.inject(request);
@@ -124,7 +125,7 @@ describe('database timeouts', () => {
     await holder;
 
     for (const { answer, waited } of answers) {
-      expect(answer.statusCode).toBe(503);
+      t.expectStatus(answer, 503, logged);
       expect(answer.body).toContain(translate('WARDROBE_BUSY'));
       expect(waited).toBeGreaterThanOrEqual(OWNER_LOCK_TIMEOUT_MS - 50);
       // The timeout, not the statement's 15 s or the holder's release.
@@ -145,6 +146,25 @@ describe('database timeouts', () => {
     // Once the holder is gone the same write goes through.
     const retried = await t.inject(outfitPost);
     expect(retried.statusCode, retried.body).toBe(302);
+  });
+
+  // The capture step of #1455: a status mismatch must name the server's
+  // logged error, since a bare "got 500" says nothing of the cause.
+  it("names the server's logged error when a request answers another status than expected", async () => {
+    vi.spyOn(t.db, 'transaction').mockRejectedValueOnce(
+      new Error('stubbed failure 1455'),
+    );
+    const logged = t.logs.records.length;
+    const answer = await t.inject({
+      method: 'POST',
+      url: '/outfits',
+      payload: { name: 'Stubbed', category: 'shirt', garmentId: '1' },
+    });
+    expect(answer.statusCode).toBe(500);
+    expect(() => t.expectStatus(answer, 503, logged)).toThrow(
+      /expected status 503, got 500;[\s\S]*POST \/outfits -> 500[\s\S]*stubbed failure 1455/,
+    );
+    t.expectStatus(answer, 500, logged);
   });
 
   it('answers a writer whose owner is gone with a 404, never an unlocked write', async () => {
