@@ -48,3 +48,42 @@ export function isOnSale(
 ): boolean {
   return regularPrice != null && toCents(regularPrice) > toCents(listedPrice);
 }
+
+/** What is still to spend on a list of pieces to buy (spendOf). */
+export interface Spend {
+  /** One sum per currency, never converted or summed across: the household's first, then by code. */
+  totals: { currency: string; amount: string }[];
+  /** Pieces with no listed price, counted apart, never as zero in a total. */
+  unpriced: number;
+}
+
+/**
+ * The listed prices of `pieces` summed per currency (a capsule's members
+ * to buy, #1454), each once per copy: the listed price is a piece's, and
+ * `quantity` is the copies to buy (never below 1: the column's check, the
+ * form reading a blank as one). A price without its currency is the
+ * household's, as everywhere. Only for a reader who sees prices.
+ */
+export function spendOf(
+  pieces: readonly {
+    listedPrice?: string | null;
+    currency?: string | null;
+    quantity: number;
+  }[],
+): Spend {
+  const cents = new Map<string, number>();
+  let unpriced = 0;
+  for (const { listedPrice, currency, quantity } of pieces) {
+    if (listedPrice === null || listedPrice === undefined) {
+      unpriced += 1;
+      continue;
+    }
+    const code = currency ?? HOUSEHOLD_CURRENCY;
+    cents.set(code, (cents.get(code) ?? 0) + toCents(listedPrice) * quantity);
+  }
+  const rank = (code: string) => (code === HOUSEHOLD_CURRENCY ? '' : code);
+  const totals = [...cents]
+    .sort(([a], [b]) => rank(a).localeCompare(rank(b)))
+    .map(([currency, amount]) => ({ currency, amount: fromCents(amount) }));
+  return { totals, unpriced };
+}

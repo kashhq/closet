@@ -215,7 +215,12 @@ export async function seedPersona(
         }
       }
       for (const capsule of persona.capsules) {
-        const capsuleId = await createCapsule(tx, userId, capsule.fields);
+        const capsuleId = await createCapsule(
+          tx,
+          userId,
+          capsule.fields,
+          BY_PERSON,
+        );
         // The bible's names are checked unique (persona.ts): unreachable.
         if (capsuleId === 'name-taken') {
           throw new Error(`Capsule "${capsule.fields.name}" twice`);

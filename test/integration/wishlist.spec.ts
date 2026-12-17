@@ -184,23 +184,39 @@ describe('the wishlist', () => {
       }
       // The closet card counts the closet: the merino and the jeans.
       expect((await get('/capsules')).body).toContain('2 garments');
-      // The picker's post and the garment page's toggles cannot add one.
+      // The picker's post and the garment page's toggles add an item as a
+      // piece to buy (#1454): a member, never counted or tiled as owned.
       await post(`/capsules/${capsuleId}/garments`, {
         ids: [merino, charcoal],
         shown: [merino, charcoal],
       });
-      // The item is the wardrobe's, so the toggles find it (200, not a
-      // 404) and change nothing.
       const toggled = await post(`/wardrobe/${beanie}/capsules`, {
         capsuleIds: [capsuleId],
         shown: [capsuleId],
       });
       expect(toggled.statusCode).toBe(200);
-      const members = await t.db
-        .select({ garmentId: capsuleGarment.garmentId })
-        .from(capsuleGarment)
-        .where(eq(capsuleGarment.capsuleId, capsuleId));
-      expect(members.map((m) => m.garmentId)).toEqual([merino]);
+      const members = async () =>
+        (
+          await t.db
+            .select({ garmentId: capsuleGarment.garmentId })
+            .from(capsuleGarment)
+            .where(eq(capsuleGarment.capsuleId, capsuleId))
+            .orderBy(capsuleGarment.garmentId)
+        ).map((m) => m.garmentId);
+      expect(await members()).toEqual(
+        [merino, charcoal, beanie].sort((a, b) => a - b),
+      );
+      expect((await get('/capsules')).body).not.toContain('Charcoal merino');
+      const page = (await get(`/capsules/${capsuleId}`)).body;
+      expect(page).toContain('1 garment');
+      const [tiles, toBuy] = page.split('id="capsule-to-buy"');
+      expect(tiles).not.toContain('Charcoal merino');
+      expect(toBuy).toContain('Charcoal merino');
+      expect(toBuy).toContain('Wool beanie');
+      await post(`/capsules/${capsuleId}/garments`, {
+        shown: [charcoal, beanie],
+      });
+      expect(await members()).toEqual([merino]);
     });
 
     it('laundry, the wash counts and tagging', async () => {
@@ -415,13 +431,13 @@ describe('the wishlist', () => {
   });
 
   describe('its page', () => {
-    it('offers Bought it, not archive, wears or capsules, and says what it replaces', async () => {
+    it('offers Bought it and its capsules (to buy), not archive or wears, and says what it replaces', async () => {
       const page = unescapeHtml((await get(`/wardrobe/${charcoal}`)).body);
       expect(page).toContain(`href="/wardrobe/${charcoal}/bought"`);
       expect(page).toContain(`href="/wardrobe/${merino}"`);
       expect(page).not.toContain(`/wardrobe/${charcoal}/archive`);
       expect(page).not.toContain('id="garment-wear"');
-      expect(page).not.toContain(`/wardrobe/${charcoal}/capsules`);
+      expect(page).toContain(`/wardrobe/${charcoal}/capsules`);
       expect(page).not.toContain(`/wardrobe/${charcoal}/condition`);
       expect(page).toContain('href="/wardrobe/wishlist"');
     });

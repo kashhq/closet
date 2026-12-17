@@ -36,6 +36,7 @@ import {
   photoPick,
 } from '../page-contract';
 import type { ViewContext } from '../view-context';
+import { inCapsulesRow } from './garment-context';
 import {
   type WearPanel,
   WearSection,
@@ -220,11 +221,12 @@ export function GarmentPage(props: {
         <PublicSharePanel siteUrl={ctx.siteUrl} share={publicShareOf(model)} />
       )}
       <Replacement model={model} />
-      {/* A wishlist item is not in the closet: it has no condition, wears,
-            capsules or outfits until "Bought it" (the route reads none);
-            what it has is how it would go with the closet. */}
+      {/* A wishlist item is not in the closet: it has no condition, wears
+            or outfits until "Bought it" (the route reads none); what it
+            has is how it would go with the closet, and the capsules it is
+            to buy for (#1454) until set aside. */}
       <GoesWithSection goesWith={model.goesWith} />
-      {garment.status !== 'wishlist' && (
+      {inCapsulesRow(garment) && (
         <GarmentCapsules
           garmentId={garment.id}
           capsules={model.capsules}

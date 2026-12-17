@@ -7260,9 +7260,75 @@
           }
         }
       },
+      "CapsuleToBuy": {
+        "title": "CapsuleToBuy",
+        "description": "A member still on the wishlist: to buy. \"Bought it\" makes it a closet member",
+        "type": "object",
+        "required": [
+          "id",
+          "category"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "thumbUrl": {
+            "type": "string"
+          },
+          "listedPrice": {
+            "description": "Its listed price in `currency`; absent without one, and always on a VIEW share",
+            "type": "string"
+          },
+          "currency": {
+            "description": "ISO 4217",
+            "type": "string"
+          }
+        }
+      },
+      "CapsuleSpend": {
+        "title": "CapsuleSpend",
+        "description": "What is still to spend on its members to buy (GET only; absent on a VIEW share, which sees no prices)",
+        "type": "object",
+        "required": [
+          "totals",
+          "unpriced"
+        ],
+        "properties": {
+          "totals": {
+            "description": "The listed prices summed per currency, never summed across currencies",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "currency",
+                "amount"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "unpriced": {
+            "minimum": 0,
+            "description": "Members to buy without a listed price, in no total",
+            "type": "integer"
+          }
+        }
+      },
       "Capsule": {
         "title": "Capsule",
-        "description": "A named subset of the closet. Its garments: GET /garments?capsuleId={id} (with the same `ownerId`)",
+        "description": "A named subset of the wardrobe. Its closet garments: GET /garments?capsuleId={id} (with the same `ownerId`); its pieces to buy: `toBuy`",
         "type": "object",
         "required": [
           "id",
@@ -7277,6 +7343,19 @@
           },
           "notes": {
             "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "toBuy": {
+            "description": "Its members to buy, newest first (every one; GET only: absent from a write’s answer)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapsuleToBuy"
+            }
+          },
+          "toSpend": {
+            "$ref": "#/components/schemas/CapsuleSpend"
           }
         }
       },
@@ -10474,7 +10553,7 @@
       },
       "SyncedCapsule": {
         "title": "SyncedCapsule",
-        "description": "A named subset of the closet, with its members",
+        "description": "A named subset of the wardrobe, with its members",
         "type": "object",
         "required": [
           "id",
@@ -10492,11 +10571,14 @@
             "type": "string"
           },
           "garmentIds": {
-            "description": "Every member by id, archived ones included (the capsule views leave those out)",
+            "description": "Every member by id, archived ones included (the capsule views leave those out), and wishlist items: to buy",
             "type": "array",
             "items": {
               "type": "integer"
             }
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
           }
         }
       },
@@ -17003,7 +17085,7 @@
         "tags": [
           "capsules"
         ],
-        "description": "Its name and notes. Its garments: GET /garments?capsuleId={id}. A capsule outside the wardrobe is a 404 like an unknown id.",
+        "description": "Its name, notes, the agent that made it, and its members to buy (wishlist items, with `toSpend` per currency; no prices on a VIEW share). Its closet garments: GET /garments?capsuleId={id}. A capsule outside the wardrobe is a 404 like an unknown id.",
         "parameters": [
           {
             "schema": {
@@ -17029,7 +17111,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A named subset of the closet. Its garments: GET /garments?capsuleId={id} (with the same `ownerId`)",
+            "description": "A named subset of the wardrobe. Its closet garments: GET /garments?capsuleId={id} (with the same `ownerId`); its pieces to buy: `toBuy`",
             "content": {
               "application/json": {
                 "schema": {
@@ -17103,7 +17185,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A named subset of the closet. Its garments: GET /garments?capsuleId={id} (with the same `ownerId`)",
+            "description": "A named subset of the wardrobe. Its closet garments: GET /garments?capsuleId={id} (with the same `ownerId`); its pieces to buy: `toBuy`",
             "content": {
               "application/json": {
                 "schema": {

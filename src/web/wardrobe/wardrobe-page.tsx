@@ -712,7 +712,7 @@ function tileName(tile: GarmentTile): string {
  * over the corners, and one line of name under it. The name is the link's
  * text, so the photo's alt is empty rather than said twice.
  */
-function Tile(props: {
+export function Tile(props: {
   tile: GarmentTile;
   viewOwner: number | undefined;
   eager: boolean;

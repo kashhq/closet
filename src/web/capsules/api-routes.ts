@@ -22,6 +22,7 @@ import {
   createOwnCapsuleOnce,
   deleteOwnCapsule,
   renameCapsule,
+  readCapsule,
   requireCapsule,
   setCapsuleMembers,
   setGarmentCapsules,
@@ -38,6 +39,7 @@ import {
   POINTER_OF_CAPSULE_FIELD,
   toCapsuleListItem,
   toCapsuleResource,
+  toCapsuleViewResource,
 } from './capsule-resource';
 import { listCapsules } from './queries';
 import { CapsuleParams, nameTaken, readCapsuleForm } from './validation';
@@ -123,20 +125,19 @@ export const capsuleApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: ['capsules'],
         summary: 'One capsule',
         description:
-          'Its name and notes. Its garments: GET /garments?capsuleId={id}. A capsule outside the wardrobe is a 404 like an unknown id.',
+          'Its name, notes, the agent that made it, and its members to buy (wishlist items, with `toSpend` per currency; no prices on a VIEW share). Its closet garments: GET /garments?capsuleId={id}. A capsule outside the wardrobe is a 404 like an unknown id.',
         params: CapsuleParams,
         querystring: CapsuleQuery,
         response: apiResponses({ 200: Capsule }),
       },
     },
     async (request) => {
-      const { capsule } = await requireCapsule(
+      const { access, capsule } = await readCapsule(
         db,
         actorOf(request),
         capsuleAddress(request),
-        'view',
       );
-      return toCapsuleResource(capsule);
+      return toCapsuleViewResource(capsule, access.role);
     },
   );
 

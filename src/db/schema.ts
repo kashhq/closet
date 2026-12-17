@@ -1992,6 +1992,12 @@ export const capsule = pgTable(
     // per owner whatever the case (capsule_owner_id_lower_name_unique).
     name: text('name').notNull(),
     notes: text('notes'),
+    // The owner's agent token that made it (#1454: set_capsule_membership's
+    // capsuleName, src/web/write-origin.ts); null for the person's. A real
+    // foreign key: only the owner's own tokens create, so the token goes
+    // only with the account, whose cascade the sync triggers let pass
+    // (docs/decisions.md 2026-12-17).
+    addedByTokenId: integer('added_by_token_id'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -2000,6 +2006,14 @@ export const capsule = pgTable(
     clientId: clientId(),
   },
   (table) => [
+    index('capsule_added_by_token_id_index').on(table.addedByTokenId),
+    foreignKey({
+      name: 'capsule_added_by_token_id_foreign',
+      columns: [table.addedByTokenId],
+      foreignColumns: [personalAccessToken.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
     // The sync feed's keyset (#196b), by owner and revision.
     index('capsule_owner_id_revision_index').on(table.ownerId, table.revision),
     unique('capsule_owner_id_client_id_unique').on(

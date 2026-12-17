@@ -507,7 +507,8 @@ export type Stamped =
   | 'tripOutfit'
   | 'garment'
   | 'requestClaim'
-  | 'requestAnswer';
+  | 'requestAnswer'
+  | 'capsule';
 
 /**
  * What a writing tool leaves of the agent: the rows it stamps (each with a
@@ -576,7 +577,11 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     attribution: { none: "a saved look is the owner's own library" },
   },
   set_inspiration_pieces: { api: 'setLookPieces', attribution: EDITS },
-  set_capsule_membership: { api: 'changeCapsuleMembers', attribution: EDITS },
+  // A capsule it creates by name (capsuleName, #1454) carries the token.
+  set_capsule_membership: {
+    api: 'changeCapsuleMembers',
+    attribution: { stamps: ['capsule'] },
+  },
   plan_trip_outfit: {
     api: 'addTripOutfit',
     attribution: { stamps: ['tripOutfit', 'outfit'] },

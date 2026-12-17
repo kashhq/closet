@@ -157,8 +157,8 @@ export const FEED: Readonly<Record<SyncResource, FeedEntry>> = {
     name: 'capsule',
     shared: true,
     schema: SyncedCapsule,
-    read: async (db, ids) =>
-      (await capsulesByIds(db, ids)).map((row) => ({
+    read: async (db, ids, viewerId) =>
+      (await capsulesByIds(db, ids, viewerId)).map((row) => ({
         id: row.id,
         data: toSyncedCapsule(row),
       })),
