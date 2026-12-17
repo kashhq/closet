@@ -412,6 +412,8 @@ describe('MCP statements per tool (#172)', () => {
     ],
     ['list_outfits', () => ({}), 2],
     ['get_outfit', () => ({ id: ids.outfit }), 2],
+    // get_outfit's read; the thumbs are files, not statements.
+    ['get_outfit_preview', () => ({ id: ids.outfit }), 2],
     [
       'create_outfit',
       () => ({ garmentIds: ids.outfitGarments, name: 'Statements' }),
