@@ -189,6 +189,28 @@ describe('MCP garment photos and tagging', () => {
         expect(t.logs.messages('warn', 'Web')).toContainEqual(
           `Refused a selfie as garment ${tee}'s photo in wardrobe ${t.owner.id}`,
         );
+
+        // Nor does an outfit's preview draw it: the piece is listed as
+        // photo-less, beside one that has a photo.
+        const mixed = await tool<{ id: number }>(t, token, 'create_outfit', {
+          garmentIds: [tee, photographed],
+          name: 'Mirror and photo',
+        });
+        const res = await mcpRequest(t, token, 'tools/call', {
+          name: 'get_outfit_preview',
+          arguments: { id: mixed.id },
+        });
+        const [about] = res.json<{
+          result: { content: ToolContent[] };
+        }>().result.content;
+        const answered = JSON.parse(about.text!) as {
+          pieces: { id: number }[];
+          withoutPhoto: { id: number }[];
+        };
+        expect(answered.pieces.map((piece) => piece.id)).toEqual([
+          photographed,
+        ]);
+        expect(answered.withoutPhoto.map((piece) => piece.id)).toEqual([tee]);
       } finally {
         await asFixture(t.db, (tx) =>
           tx.update(garment).set({ photoId: null }).where(eq(garment.id, tee)),
@@ -219,6 +241,102 @@ describe('MCP garment photos and tagging', () => {
       expect(
         tools.find((listed) => listed.name === 'get_garment_photo')?.annotations
           .readOnlyHint,
+      ).toBe(true);
+    });
+  });
+
+  describe('get_outfit_preview', () => {
+    let trousers: number;
+    let mixed: number;
+    let photoless: number;
+
+    const preview = async (callerToken: string, id: number) => {
+      const res = await mcpRequest(t, callerToken, 'tools/call', {
+        name: 'get_outfit_preview',
+        arguments: { id },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<{
+        result: { content: ToolContent[]; isError?: boolean };
+      }>().result;
+    };
+
+    beforeAll(async () => {
+      trousers = await createGarment(t, {
+        name: 'Photographed trousers',
+        category: 'bottoms',
+      });
+      await uploadPhoto(t, trousers, await jpegPhoto(800, 1200));
+      const outfit = (name: string, garmentIds: number[]) =>
+        tool<{ id: number }>(t, token, 'create_outfit', { garmentIds, name });
+      // Listed bottom first: the preview reads top to toe.
+      mixed = (await outfit('Mixed', [trousers, bare, photographed])).id;
+      photoless = (await outfit('Photoless', [bare])).id;
+    });
+
+    it('answers one picture of the photographed pieces, top to toe, naming the rest', async () => {
+      const result = await preview(token, mixed);
+      expect(result.isError).toBeUndefined();
+      const [about, image] = result.content;
+      expect(JSON.parse(about.text!)).toEqual({
+        id: mixed,
+        name: 'Mixed',
+        pieces: [
+          { id: photographed, name: 'Photographed tee', category: 'tops' },
+          { id: trousers, name: 'Photographed trousers', category: 'bottoms' },
+        ],
+        withoutPhoto: [{ id: bare, name: 'No photo yet', category: 'tops' }],
+        notShown: [],
+      });
+      expect(image).toMatchObject({ type: 'image', mimeType: 'image/webp' });
+      const { format, width, height } = await sharp(
+        Buffer.from(image.data!, 'base64'),
+      ).metadata();
+      expect(format).toBe('webp');
+      // Two pieces: two columns, one row of 300px cells.
+      expect([width, height]).toEqual([636, 324]);
+    });
+
+    it('refuses an outfit none of whose garments has a photo', async () => {
+      expect(
+        await callTool(t, token, 'get_outfit_preview', { id: photoless }),
+      ).toEqual({ isError: true, value: { error: 'Outfit has no photos' } });
+    });
+
+    it("refuses another user's outfit like get_outfit, a shared wardrobe's included", async () => {
+      const refused = {
+        isError: true,
+        value: { error: 'Outfit not found' },
+      };
+      expect(
+        await callTool(t, stranger.token, 'get_outfit_preview', { id: mixed }),
+      ).toEqual(refused);
+      expect(
+        await callTool(t, viewer.token, 'get_outfit_preview', { id: mixed }),
+      ).toEqual(refused);
+      expect(
+        await callTool(t, token, 'get_outfit_preview', { id: 2_000_000 }),
+      ).toEqual(refused);
+    });
+
+    it('is logged with its tool, never the image bytes, and listed read-only', async () => {
+      const data = (await preview(token, mixed)).content[1].data!;
+      expect(t.logs.messages('info', 'Mcp')).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `^MCP get_outfit_preview by user ${t.owner.id} \\(token \\d+\\): ok `,
+          ),
+        ),
+      );
+      expect(JSON.stringify(t.logs.records)).not.toContain(data.slice(0, 64));
+      const { tools } = (await mcpRequest(t, token, 'tools/list')).json<{
+        result: {
+          tools: { name: string; annotations: { readOnlyHint: boolean } }[];
+        };
+      }>().result;
+      expect(
+        tools.find((listed) => listed.name === 'get_outfit_preview')
+          ?.annotations.readOnlyHint,
       ).toBe(true);
     });
   });
