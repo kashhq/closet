@@ -1,4 +1,3 @@
-import * as z from 'zod';
 import { HttpError } from '../../errors';
 import { joinCopy, t } from '../../i18n';
 import type { FieldErrors } from '../../auth/validation';
@@ -21,12 +20,11 @@ import { fetchedLinkInput } from './common';
  * import's product link and photo (#1440; LinkOverrides).
  */
 export const LinkOverrideInput = {
-  sourceUrl: z
-    .string()
+  sourceUrl: fetchedLinkInput()
     .max(SOURCE_URL_MAX)
     .optional()
     .describe(
-      'The product link to keep instead of `url`: e.g. `url` is an image link and this the product page.',
+      'The product link to keep instead of `url` (an absolute http(s) URL, never blank): e.g. `url` is an image link and this the product page.',
     ),
   photoUrl: fetchedLinkInput()
     .optional()

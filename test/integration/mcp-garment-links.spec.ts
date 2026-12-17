@@ -1,18 +1,20 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { pendingPhoto } from '../../src/db/schema';
+import { eq } from 'drizzle-orm';
+import { garment, pendingPhoto } from '../../src/db/schema';
 import { t as text } from '../../src/web/i18n';
 import { acceptInvite, createInvite } from '../../src/web/sharing/queries';
 import {
   createGarment,
+  createWishlistItem,
   garmentRow,
   jpegPhoto,
   photoFileName,
   photoRow,
   uploadPhoto,
 } from './garments';
-import { createTestApp, type TestApp, userIdOf } from './harness';
+import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
 import {
   html,
   jpeg,
@@ -20,7 +22,7 @@ import {
   productShot,
   startLinkSites,
 } from './link-sites';
-import { callTool, createAccessToken, tool } from './mcp';
+import { callTool, createAccessToken, startSession, tool } from './mcp';
 
 /**
  * #1440: update_garment sets a garment's product link (`sourceUrl`) and
@@ -181,5 +183,60 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       name: 'Heavyweight Pocket Tee',
       photo: { cutoutStatus: 'pending' },
     });
+  });
+
+  it.each(['', '   '])(
+    'refuses a blank sourceUrl override (%j) on both import tools before anything is fetched',
+    async (blank) => {
+      const session = await startSession(t, token);
+      const need = await tool<{ id: number }>(t, token, 'create_option_group', {
+        sessionId: session,
+        name: `A blank-link tee ${blank.length}`,
+      });
+      const fetched = sites.hits.length;
+      const suggested = await callTool(t, token, 'suggest_garment', {
+        sessionId: session,
+        groupId: need.id,
+        url: sites.url('/products/tee'),
+        sourceUrl: blank,
+      });
+      expect(suggested.isError).toBe(true);
+      const added = await callTool(t, token, 'add_garment_from_link', {
+        url: sites.url('/products/tee'),
+        sourceUrl: blank,
+      });
+      expect(added.isError).toBe(true);
+      expect(sites.hits.length).toBe(fetched);
+    },
+  );
+
+  it('does not re-suggest a set-aside product through a sourceUrl override', async () => {
+    const link = sites.url('/products/set-aside-tee');
+    const own = await createWishlistItem(t, {
+      name: 'Set-aside tee',
+      category: 'tops',
+      sourceUrl: link,
+    });
+    await asFixture(t.db, (tx) =>
+      tx
+        .update(garment)
+        .set({ dismissedAt: new Date(), dismissedReason: 'style' })
+        .where(eq(garment.id, own)),
+    );
+    const session = await startSession(t, token);
+    const need = await tool<{ id: number }>(t, token, 'create_option_group', {
+      sessionId: session,
+      name: 'A set-aside tee',
+    });
+    const fetched = sites.hits.length;
+    const refused = await callTool(t, token, 'suggest_garment', {
+      sessionId: session,
+      groupId: need.id,
+      url: sites.url('/products/tee'),
+      sourceUrl: link,
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.value.error).toContain(`garment ${own}`);
+    expect(sites.hits.length).toBe(fetched);
   });
 });
