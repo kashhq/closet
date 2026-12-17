@@ -84,6 +84,7 @@ Each area's detail lives in an `AGENTS.md` beside its code, with `CLAUDE.md` a s
 | Today | `src/web/today/AGENTS.md` |
 | Weekly auto-plan | `src/web/week-plan/AGENTS.md` |
 | Agent requests | `src/web/requests/AGENTS.md` |
+| Housekeeping proposals | `src/web/housekeeping/AGENTS.md` |
 | Web Push | `src/push/AGENTS.md` |
 | MCP server | `src/web/mcp/AGENTS.md` |
 | OAuth for /mcp | `src/web/oauth/AGENTS.md` |

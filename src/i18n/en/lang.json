@@ -361,7 +361,8 @@
       "wishlistItem": "Not on your wishlist",
       "inspiration": "Look not found",
       "inspirationPiece": "Piece not found",
-      "page": "There is no page at this address"
+      "page": "There is no page at this address",
+      "housekeepingProposal": "Proposal not found"
     },
     "status": {
       "archive": "Only a garment in the closet can be archived",
@@ -484,6 +485,23 @@
     },
     "sharing": {
       "compareWithShared": "Compare with a wardrobe shared with you"
+    },
+    "housekeeping": {
+      "confirmed": "Already confirmed",
+      "dismissed": "Already dismissed",
+      "expired": "This proposal expired",
+      "mergeNotYet": "Merge proposals are not available yet: propose archives only",
+      "reasonBlank": "The reason is empty",
+      "reasonTooLong": "The reason is longer than {max} characters",
+      "count": "Name 1 to {max} garments",
+      "repeated": "A garment is named twice",
+      "garment": "{name} ({id})",
+      "garmentUnnamed": "garment {id}",
+      "notInCloset": "{garment} is not in the closet",
+      "pending": "{garment} is already in a proposal waiting for the owner",
+      "declined": "The owner kept {garment} in the last {days} days: do not propose it again yet",
+      "tooMany": "{max} proposals are waiting for the owner: wait for their decisions",
+      "noneTicked": "Tick at least one garment, or dismiss the proposal"
     }
   },
   "WARDROBE_SHARING": "Wardrobe sharing",
@@ -2157,5 +2175,32 @@
     "TOKEN_INVALID_TARGET": "The resource is not this server's MCP endpoint.",
     "TOKEN_INVALID_GRANT": "The grant is invalid, expired or revoked: connect again.",
     "TOKEN_FULL": "Agent Access is full: revoke a connection in Closet, then connect again."
+  },
+  "housekeeping": {
+    "TITLE": "Your agent’s proposals",
+    "ONE_TITLE": "Archive proposal",
+    "SHORT": "Proposals",
+    "EMPTY": "Your agent has proposed nothing yet.",
+    "OLDER": "Older proposals",
+    "COUNT": "Archive {count} garments",
+    "COUNT_ONE": "Archive 1 garment",
+    "HINT": "Untick any you want to keep.",
+    "CONFIRM": "Archive ticked",
+    "DISMISS": "Dismiss",
+    "DISMISS_LABEL": "Why not? (optional)",
+    "DISMISS_REASON": "You said:",
+    "PROPOSED": "Proposed {day}",
+    "status": {
+      "PENDING": "Waiting for you",
+      "EXPIRED": "Expired",
+      "CONFIRMED": "Confirmed",
+      "DISMISSED": "Dismissed"
+    },
+    "item": {
+      "DONE": "Archived",
+      "UNTICKED": "Kept",
+      "NOT_IN_CLOSET": "Not in the closet"
+    },
+    "DISMISSED_TOAST": "Proposal dismissed"
   }
 }

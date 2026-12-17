@@ -72,6 +72,16 @@ import {
   type RequestStatus,
 } from '../wardrobe/agent-requests';
 import {
+  DISMISS_REASON_MAX,
+  HOUSEKEEPING_ACTIONS,
+  type HousekeepingAction,
+  ITEM_DECISIONS,
+  type ItemDecision,
+  PROPOSAL_REASON_MAX,
+  PROPOSAL_STATUSES,
+  type ProposalStatus,
+} from '../wardrobe/housekeeping';
+import {
   LOOK_REACTIONS,
   type LookReaction,
   SET_ASIDE_FROM,
@@ -2935,6 +2945,156 @@ export const agentRequest = pgTable(
     check(
       'agent_request_state_check',
       sql`(${table.status} <> 'claimed' or ${table.claimedAt} is not null) and (${table.status} <> 'answered' or (${table.answer} is not null and ${table.answeredAt} is not null)) and (${table.status} <> 'withdrawn' or ${table.withdrawnAt} is not null) and (${table.answerSeenAt} is null or ${table.status} = 'answered')`,
+    ),
+  ],
+);
+
+// The agent's housekeeping proposal (#1384; src/wardrobe/housekeeping.ts):
+// garments of the owner's closet it proposes to archive (or, PR C, to merge
+// into another), confirmed or dismissed by the owner. **Not synced**: the
+// owner decides online, and no device holds a copy; its writers still run
+// in ownerTransaction, which serializes an owner's proposals (the pending
+// cap, a garment in two) and a confirm with the archive it writes. Moved
+// only by transitionProposal (src/web/housekeeping/proposal-actions.ts).
+// `token_id` is the proposing agent's, set null with it as agent_round's.
+// `outcome` is what a confirm did, kept whole once garments its items
+// named are deleted (their items cascade away).
+export const housekeepingProposal = pgTable(
+  'housekeeping_proposal',
+  {
+    id: serial('id').primaryKey(),
+    ownerId: integer('owner_id').notNull(),
+    tokenId: integer('token_id'),
+    action: text('action').$type<HousekeepingAction>().notNull(),
+    reason: text('reason').notNull(),
+    status: text('status').$type<ProposalStatus>().default('pending').notNull(),
+    dismissReason: text('dismiss_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    outcome: jsonb('outcome').$type<ProposalOutcome>(),
+  },
+  (table) => [
+    // An owner's proposals by status and age (the pending cap, the
+    // feedback), and the owner_id foreign key's index.
+    index('housekeeping_proposal_owner_id_status_created_at_index').on(
+      table.ownerId,
+      table.status,
+      table.createdAt,
+    ),
+    foreignKey({
+      name: 'housekeeping_proposal_owner_id_foreign',
+      columns: [table.ownerId],
+      foreignColumns: [user.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+    index('housekeeping_proposal_token_id_index').on(table.tokenId),
+    foreignKey({
+      name: 'housekeeping_proposal_token_id_foreign',
+      columns: [table.tokenId],
+      foreignColumns: [personalAccessToken.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
+    // The target of the items' key (proposal_id, action): an item knows
+    // its proposal's action, which its own check needs.
+    unique('housekeeping_proposal_id_action_unique').on(table.id, table.action),
+    check(
+      'housekeeping_proposal_action_check',
+      sql`${table.action} in (${sqlList(HOUSEKEEPING_ACTIONS)})`,
+    ),
+    check(
+      'housekeeping_proposal_status_check',
+      sql`${table.status} in (${sqlList(PROPOSAL_STATUSES)})`,
+    ),
+    check(
+      'housekeeping_proposal_reason_check',
+      sql`length(trim(${table.reason})) > 0 and char_length(${table.reason}) <= ${sql.raw(String(PROPOSAL_REASON_MAX))}`,
+    ),
+    check(
+      'housekeeping_proposal_dismiss_reason_check',
+      sql`${table.dismissReason} is null or (${table.status} = 'dismissed' and length(trim(${table.dismissReason})) > 0 and char_length(${table.dismissReason}) <= ${sql.raw(String(DISMISS_REASON_MAX))})`,
+    ),
+    // Each state carries its stamps: decided once it left pending, an
+    // outcome only from a confirm.
+    check(
+      'housekeeping_proposal_state_check',
+      sql`(${table.status} = 'pending') = (${table.decidedAt} is null) and (${table.outcome} is null or ${table.status} = 'confirmed')`,
+    ),
+  ],
+);
+
+/** What a confirm did (housekeeping_proposal.outcome): garments archived, left unticked, no longer in the closet. */
+export interface ProposalOutcome {
+  archived: number;
+  unticked: number;
+  notInCloset: number;
+}
+
+// One garment of a housekeeping proposal, in the agent's order. The
+// garment (and a merge's `into_garment_id`) is the owner's, which the
+// proposing statement checks. Deleting either deletes the item: a
+// deliberate exception to merge.md's repoint rule (decisions 2026-12-17),
+// as a proposal about a garment merged away has nothing left to ask.
+// `action` is the proposal's, through the composite key, so the check
+// holds `into_garment_id` to it: required for a merge, forbidden for an
+// archive. `decision` is written by a confirm.
+export const housekeepingProposalItem = pgTable(
+  'housekeeping_proposal_item',
+  {
+    proposalId: integer('proposal_id').notNull(),
+    action: text('action').$type<HousekeepingAction>().notNull(),
+    position: smallint('position').notNull(),
+    garmentId: integer('garment_id').notNull(),
+    intoGarmentId: integer('into_garment_id'),
+    decision: text('decision').$type<ItemDecision>(),
+  },
+  (table) => [
+    // Also the index of the proposal foreign key.
+    primaryKey({
+      name: 'housekeeping_proposal_item_pkey',
+      columns: [table.proposalId, table.position],
+    }),
+    unique('housekeeping_proposal_item_proposal_id_garment_id_unique').on(
+      table.proposalId,
+      table.garmentId,
+    ),
+    foreignKey({
+      name: 'housekeeping_proposal_item_proposal_foreign',
+      columns: [table.proposalId, table.action],
+      foreignColumns: [housekeepingProposal.id, housekeepingProposal.action],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+    // A garment's proposals (the pending and re-propose checks) and the
+    // garment_id foreign key's index.
+    index('housekeeping_proposal_item_garment_id_index').on(table.garmentId),
+    foreignKey({
+      name: 'housekeeping_proposal_item_garment_id_foreign',
+      columns: [table.garmentId],
+      foreignColumns: [garment.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+    index('housekeeping_proposal_item_into_garment_id_index').on(
+      table.intoGarmentId,
+    ),
+    foreignKey({
+      name: 'housekeeping_proposal_item_into_garment_id_foreign',
+      columns: [table.intoGarmentId],
+      foreignColumns: [garment.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+    check(
+      'housekeeping_proposal_item_into_check',
+      sql`(${table.action} = 'merge') = (${table.intoGarmentId} is not null) and ${table.intoGarmentId} is distinct from ${table.garmentId}`,
+    ),
+    check(
+      'housekeeping_proposal_item_decision_check',
+      sql`${table.decision} is null or ${table.decision} in (${sqlList(ITEM_DECISIONS)})`,
     ),
   ],
 );

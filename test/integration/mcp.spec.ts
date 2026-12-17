@@ -368,6 +368,7 @@ describe('the MCP endpoint', () => {
           'mark_worn',
           'pick_outfit',
           'plan_week',
+          'propose_housekeeping',
           'plan_trip_outfit',
           'schedule_outfit',
           'search_garments',

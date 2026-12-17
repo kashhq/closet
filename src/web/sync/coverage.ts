@@ -88,6 +88,12 @@ export const READ_COVERAGE: readonly CoverageRow[] = [
     feed: ['agentRequest', 'garment', 'trip'],
   },
   {
+    what: "Your agent's housekeeping proposals",
+    reads: ['listHousekeepingProposals', 'getHousekeepingProposal'],
+    onlineOnly:
+      'not synced: confirmed or dismissed online only, read live with their garments now (#1384)',
+  },
+  {
     what: 'Today',
     reads: ['getToday'],
     onlineOnly:

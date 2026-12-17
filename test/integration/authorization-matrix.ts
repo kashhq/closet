@@ -21,6 +21,7 @@ import {
   weekPlan,
 } from '../../src/db/schema';
 import type { SuggestionDecision } from '../../src/wardrobe/suggestions';
+import { insertProposal } from '../../src/web/housekeeping/queries';
 import { transitionRequest } from '../../src/web/requests/request-actions';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
@@ -236,6 +237,12 @@ export interface Fixture {
   agentRequestBody: string;
   /** One of the owner's requests answered by their agent, not seen yet (Got it, #1286). */
   answeredRequestId: number;
+  /**
+   * A pending housekeeping proposal of the owner's agent to archive the
+   * fixture's garment (#1384), and its reason.
+   */
+  housekeepingProposalId: number;
+  housekeepingReason: string;
   /** An open invite link to the owner's wardrobe, not yet accepted, and its token (a bearer secret). */
   inviteShareId: number;
   inviteToken: string;
@@ -399,6 +406,9 @@ const TABLES = [
   'agent_request',
   // A styling session's moves (#1359): Done writes the session alone.
   'styling_session',
+  // The agent's housekeeping proposals (#1384): a dismiss writes the proposal alone.
+  'housekeeping_proposal',
+  'housekeeping_proposal_item',
 ];
 
 /** The page, or the route's /api/v1 twin (Route.api) with a device token. */
@@ -991,6 +1001,16 @@ export function describeMatrix(
           answer: `Answer ${tag}`,
         },
       );
+      // Inserted as stored, past the pending cap the agent's tool keeps
+      // (every fixture proposes for the same owner).
+      const housekeepingReason = `Tidy ${tag}`;
+      const housekeepingProposalId = await insertProposal(t.db, {
+        ownerId: t.owner.id,
+        tokenId: await answeringToken(),
+        action: 'archive',
+        reason: housekeepingReason,
+        items: [{ garmentId, intoGarmentId: null }],
+      });
       const inviteToken = await createInviteLink('VIEW');
       const garmentShare = await setPublicShare(
         t.db,
@@ -1051,6 +1071,8 @@ export function describeMatrix(
         agentRequestId,
         agentRequestBody,
         answeredRequestId,
+        housekeepingProposalId,
+        housekeepingReason,
         inviteShareId,
         inviteToken,
         photo,

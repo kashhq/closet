@@ -610,6 +610,13 @@
       "when": 1797519655444,
       "tag": "0086_drop-garment-price",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797530736886,
+      "tag": "0087_housekeeping-proposals",
+      "breakpoints": true
     }
   ]
 }

@@ -214,6 +214,15 @@ describe('MCP statements per tool (#172)', () => {
       .orderBy(asc(garment.id))
       .limit(2);
     [ids.other, ids.copies] = closet.map((row) => row.id);
+    // The newest closet garments, which no other case names: a proposal
+    // each call (a garment in a pending proposal is refused).
+    const proposable = await t.db
+      .select({ id: garment.id })
+      .from(garment)
+      .where(and(eq(garment.ownerId, ids.theo), eq(garment.status, 'closet')))
+      .orderBy(desc(garment.id))
+      .limit(2);
+    proposalPool.push(...proposable.map((row) => row.id));
     const [wished] = await t.db
       .select({ id: garment.id })
       .from(garment)
@@ -309,6 +318,8 @@ describe('MCP statements per tool (#172)', () => {
    * call (an answer repeated is refused: "Already answered").
    */
   const answerPool: number[] = [];
+  /** A closet garment per propose_housekeeping call (#1384). */
+  const proposalPool: number[] = [];
   async function seedRequests() {
     const asker = { userId: ids.theo, surface: 'page' } as const;
     const ask = async (
@@ -491,6 +502,17 @@ describe('MCP statements per tool (#172)', () => {
     ['list_suggestions', () => ({ sessionId: ids.session }), 3],
     // Every list and the cursor's move in one statement.
     ['get_suggestion_feedback', () => ({}), 2],
+    // Housekeeping (#1384): begin, owner lock, the checks in one, the
+    // proposal and its items, commit.
+    [
+      'propose_housekeeping',
+      () => ({
+        action: 'archive',
+        reason: 'Statements',
+        garmentIds: [proposalPool.shift()!],
+      }),
+      7,
+    ],
     // Styling sessions (#1359): begin, owner lock, then the open twin, the
     // prune of abandoned empty sessions, the cap, the request and the
     // insert in one, commit. The lock is its own statement so the prune

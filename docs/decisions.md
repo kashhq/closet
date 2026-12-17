@@ -2311,3 +2311,9 @@ Consequence: 10 statements (13 is its tools' sum less their token reads); the de
 Why: #1453: 0084 (#1441) copied `garment.price` into `listed_price` and `price_paid` and nothing has read or written it since; production ran 973e928 (0084 included) before this shipped.
 Decision: 0086 drops the column and `garment_price_check`; the export's omitted `price`, the guard's `price` and the "never writes garment.price" spec go with it.
 Consequence: rolling back past 0086 (or 0084) is the pre-migration dump; `docs/operations.md`'s 0084 down steps are gone, so the 2026-12-17 entry's rollback pointer now means the dump.
+
+## 2026-12-17 — Housekeeping proposals: not synced, and their items cascade past a merge
+
+Why: #1384 PR A: the agent proposes archiving garments and the owner confirms or dismisses on the phone; the plan (owner-approved) settled the storage.
+Decision: `housekeeping_proposal` and its items (0087) are **not synced**: no trigger, feed resource or outbox kind, confirm and dismiss online only (`data-needs-network`). Their writers still run in `ownerTransaction`, which serializes the pending cap and a confirm with the owner's own archive or delete. An item's `garment_id` and `into_garment_id` cascade on delete: **the one exception to merge.md's repoint rule**, since a proposal about a garment merged away has nothing left to ask; a confirm's `outcome` keeps the counts. Both actions (`archive`, `merge`) are in the check now so PR C needs no migration for them; `merge` answers "not available yet" until then. A garment the owner kept (its proposal dismissed, or unticked on a confirm) may not be proposed again for 30 days; a pending one past 14 days reads `expired` by the clock.
+Consequence: the confirm's archive is `archiveGarmentsIn` inside the proposal's transaction and logs select mode's one `garments.archived` line; PR C's merge decisions may widen `housekeeping_proposal_item_decision_check` (a migration of its own).

@@ -6,6 +6,7 @@ import {
   agentRequest,
   capsule,
   garment,
+  housekeepingProposal,
   outfit,
   outfitCalendar,
   personalAccessToken,
@@ -116,6 +117,11 @@ describe('agent writes carry their token (#682)', () => {
           .select({ id: agentRequest.answeredByTokenId })
           .from(agentRequest)
           .where(or(...ids.map((id) => eq(agentRequest.id, id)))),
+      housekeepingProposal: () =>
+        t.db
+          .select({ id: housekeepingProposal.tokenId })
+          .from(housekeepingProposal)
+          .where(or(...ids.map((id) => eq(housekeepingProposal.id, id)))),
       capsule: () =>
         t.db
           .select({ id: capsule.addedByTokenId })
@@ -177,6 +183,21 @@ describe('agent writes carry their token (#682)', () => {
       await tool(t, token, 'claim_agent_request', { id });
       await tool(t, token, 'answer_agent_request', { id, answer: 'Done' });
       return { requestAnswer: [id] };
+    },
+    // A proposal, never a garment: the garment stays in the closet (#1384).
+    async propose_housekeeping() {
+      const garmentId = await createGarment(t, { name: 'Tired tee' });
+      const { id } = await tool<{ id: number }>(
+        t,
+        token,
+        'propose_housekeeping',
+        {
+          action: 'archive',
+          reason: 'Not worn in a year',
+          garmentIds: [garmentId],
+        },
+      );
+      return { housekeepingProposal: [id] };
     },
     async create_outfit() {
       const made = await tool<{ id: number }>(t, token, 'create_outfit', {

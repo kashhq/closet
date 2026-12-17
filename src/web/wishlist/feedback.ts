@@ -16,6 +16,10 @@ import type {
 } from '../../wardrobe/suggestions';
 import { OWNER_LOCK_TIMEOUT_MS } from '../../db/owner-lock';
 import { privateColumns } from '../wardrobe/private-fields';
+import {
+  type HousekeepingFeedback,
+  housekeepingFeedbackSql,
+} from '../housekeeping/queries';
 import { ownersWord } from './owners-word';
 import { needSettledBySql } from './queries';
 
@@ -34,8 +38,11 @@ import { needSettledBySql } from './queries';
  * - never a withdrawal (#1358), the agent's own act, nor a session's Set
  *   aside (#1359), "not this batch": neither is the owner's word
  *   (ownersWord); the agent reads a session's verdict from list_sessions;
- * - and every bought suggestion's wears, whatever the cursor: the signal
- *   that grows.
+ * - every bought suggestion's wears, whatever the cursor: the signal
+ *   that grows;
+ * - and a housekeeping proposal decided or expired (#1384,
+ *   housekeepingFeedbackSql): confirmed with each garment archived, kept
+ *   or gone from the closet, or dismissed with the owner's word.
  *
  * **The cursor** is the calling token's `feedback_read_at`: null before
  * its first call, so a new token (the agent's rotated one) hears everything;
@@ -145,6 +152,12 @@ export type SuggestionFeedback = {
   purchases: Purchase[];
   outfits: OutfitReaction[];
   wears: BoughtWears[];
+  /**
+   * The agent's housekeeping proposals (#1384) the owner decided, or that
+   * expired: each garment's outcome and the owner's word on a dismissal.
+   * Of no session, so a read scoped to one answers none.
+   */
+  housekeeping: HousekeepingFeedback[];
 };
 
 /**
@@ -380,7 +393,8 @@ export async function readSuggestionFeedback(
       ${picksSetAsideSql(ownerId, since, sessionId)} as "picksSetAside",
       ${purchasesSql(ownerId, since, sessionId)} as purchases,
       ${outfitsSql(ownerId, since, sessionId)} as outfits,
-      ${wearsSql(ownerId, sessionId)} as wears`);
+      ${wearsSql(ownerId, sessionId)} as wears,
+      ${sessionId === null ? housekeepingFeedbackSql(ownerId, since) : sql`'[]'::json`} as housekeeping`);
   return rows[0];
 }
 

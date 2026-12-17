@@ -35,7 +35,14 @@ import { PlanWeekForm } from '../week-plan/views';
 import { AskAgent } from '../requests/ask-sheet';
 import { TodayRequestsSection } from '../requests/today-card';
 import type { FirstRun, IdeasRow, PlannedRow, TodayModel } from './today';
-import { TODAY_PATH, todayIdeasUrl, WEAR_THIS_PATH, WORE_FLAG } from './urls';
+import {
+  ARCHIVED_FLAG,
+  DISMISSED_FLAG,
+  TODAY_PATH,
+  todayIdeasUrl,
+  WEAR_THIS_PATH,
+  WORE_FLAG,
+} from './urls';
 
 /**
  * Today (#15; docs/plans/2026-09-26-redesign.md, "Today"): the day's date,
@@ -69,6 +76,11 @@ export function TodayPage(props: {
   now: Date;
   /** After "Wear this" (WORE_FLAG): the entry it wore. */
   wore?: number;
+  /**
+   * After a housekeeping proposal's decision (#1384): how many garments
+   * its confirm archived (ARCHIVED_FLAG), or that it was dismissed.
+   */
+  proposal?: { archived: number } | 'dismissed';
 }) {
   const { ctx, model } = props;
   const firstRun = model.firstRun ?? null;
@@ -102,7 +114,8 @@ export function TodayPage(props: {
           {wore !== undefined && (
             <SavedToast id="wore-toast" text={t('wear.status.WORN')} />
           )}
-          <StripFlags names={[WORE_FLAG]} />
+          {props.proposal && <ProposalToast decided={props.proposal} />}
+          <StripFlags names={[WORE_FLAG, ARCHIVED_FLAG, DISMISSED_FLAG]} />
         </>
       }
     >
@@ -211,6 +224,24 @@ function FirstRunCard({ stage }: { stage: FirstRun }) {
       </button>
     </Card>
   );
+}
+
+/** A housekeeping proposal's decision said on landing (#1384): the archive's count, as select mode's. */
+function ProposalToast(props: { decided: { archived: number } | 'dismissed' }) {
+  const { decided } = props;
+  if (decided === 'dismissed') {
+    return (
+      <SavedToast
+        id="proposal-toast"
+        text={t('housekeeping.DISMISSED_TOAST')}
+      />
+    );
+  }
+  const text =
+    decided.archived === 1
+      ? t('BULK_ARCHIVED_ONE')
+      : t('BULK_ARCHIVED', { count: decided.archived });
+  return <SavedToast id="proposal-toast" text={text} />;
 }
 
 /**

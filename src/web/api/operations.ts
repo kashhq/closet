@@ -174,6 +174,12 @@ export const OPERATIONS = [
   'getAgentRequest',
   'withdrawAgentRequest',
   'markAgentRequestSeen',
+  // #1384 PR A: housekeeping proposals, the owner's side, the twins of the
+  // pages (PAGE_WRITES); proposing is MCP_WRITES' agentOnly.
+  'listHousekeepingProposals',
+  'getHousekeepingProposal',
+  'confirmHousekeepingProposal',
+  'dismissHousekeepingProposal',
   // #196b: the changes feed (a native client's sync; no page twin).
   'listChanges',
 ] as const;
@@ -429,6 +435,8 @@ export const PAGE_WRITES: Readonly<
   'POST /requests': { api: 'createAgentRequest' },
   'POST /requests/:id/withdraw': { api: 'withdrawAgentRequest' },
   'POST /requests/:id/seen': { api: 'markAgentRequestSeen' },
+  'POST /housekeeping/:id/confirm': { api: 'confirmHousekeepingProposal' },
+  'POST /housekeeping/:id/dismiss': { api: 'dismissHousekeepingProposal' },
 
   // The wishlist (the agent's inbox).
   'POST /wardrobe/:id/choose': { api: 'decideWishlistPick' },
@@ -490,6 +498,11 @@ const AGENT_ROUND = {
     'the agent’s suggestion round: what the agent proposes carries its token, and the owner decides it in the inbox',
 } as const;
 
+const HOUSEKEEPING = {
+  agentOnly:
+    "the agent's proposal; the owner confirms or dismisses it on the proposal's page",
+} as const;
+
 const AGENT_REQUEST = {
   agentOnly: "an agent's side; the owner's app never claims",
 } as const;
@@ -499,7 +512,8 @@ const AGENT_REQUEST = {
  * src/web/write-origin.ts): `outfit` (outfit.proposed_by_token_id),
  * `calendarEntry` (outfit_calendar planned_by 'agent' + its token),
  * `tripOutfit`, `garment` (garment.suggested_by_token_id), `requestClaim`
- * and `requestAnswer` (agent_request.claimed_by_token_id, answered_by_token_id).
+ * and `requestAnswer` (agent_request.claimed_by_token_id, answered_by_token_id),
+ * `housekeepingProposal` (housekeeping_proposal.token_id, #1384).
  */
 export type Stamped =
   | 'outfit'
@@ -508,6 +522,7 @@ export type Stamped =
   | 'garment'
   | 'requestClaim'
   | 'requestAnswer'
+  | 'housekeepingProposal'
   | 'capsule';
 
 /**
@@ -604,5 +619,9 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
   answer_agent_request: {
     ...AGENT_REQUEST,
     attribution: { stamps: ['requestAnswer'] },
+  },
+  propose_housekeeping: {
+    ...HOUSEKEEPING,
+    attribution: { stamps: ['housekeepingProposal'] },
   },
 };

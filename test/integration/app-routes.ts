@@ -131,6 +131,8 @@ export const ADDRESS: Fixture = {
   agentRequestId: 121,
   agentRequestBody: 'Ask',
   answeredRequestId: 122,
+  housekeepingProposalId: 123,
+  housekeepingReason: 'Tidy',
   inviteShareId: 119,
   inviteToken: 'invite-token',
   photo: Buffer.alloc(0),

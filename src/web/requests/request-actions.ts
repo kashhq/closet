@@ -8,12 +8,12 @@ import {
   requestMove,
   type RequestStatus,
   type RequestSubject,
-  storedText,
 } from '../../wardrobe/agent-requests';
 import type { Queryable } from '../../db/client';
 import { ownerTransaction } from '../auth/queries';
+import { checkedText, type TextRule } from '../checked-text';
 import { HttpError } from '../errors';
-import { t, type StringKey, type Translated } from '../i18n';
+import { t, type StringKey } from '../i18n';
 import { type ActionDeps, logOp } from '../op-log';
 import { NotFound, type Resource } from '../refusals';
 import type { Actor } from '../sharing/access';
@@ -260,13 +260,6 @@ function patchFor(
   }
 }
 
-/** A text's limit and its refusals' words (checkedText). */
-interface TextRule {
-  max: number;
-  blank: () => Translated;
-  tooLong: () => Translated;
-}
-
 const BODY_RULE: TextRule = {
   max: REQUEST_BODY_MAX,
   blank: () => t('refusal.agentRequest.bodyBlank'),
@@ -280,19 +273,6 @@ const ANSWER_RULE: TextRule = {
   tooLong: () =>
     t('refusal.agentRequest.answerTooLong', { max: REQUEST_ANSWER_MAX }),
 };
-
-/**
- * The body or answer as stored (storedText), 1..max code points, as
- * agent_request_body_check and _answer_check count: the one check of
- * either, on every surface, before the write, so a bad one is a 400, never
- * the constraint's 500. The route schemas only bound what is sent.
- */
-function checkedText(raw: string, rule: TextRule): string {
-  const text = storedText(raw);
-  if (text.length === 0) throw new HttpError(400, rule.blank());
-  if ([...text].length > rule.max) throw new HttpError(400, rule.tooLong());
-  return text;
-}
 
 function subjectLabel(subject: RequestSubject | null): string {
   return subject ? `${subject.kind} ${subject.id}` : 'nothing';

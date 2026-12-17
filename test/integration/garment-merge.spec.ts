@@ -10,6 +10,7 @@ import {
   garmentRepair,
   garmentWear,
   generatorAvoid,
+  housekeepingProposalItem,
   optionGroup,
   outfit,
   outfitCalendar,
@@ -20,6 +21,7 @@ import {
   tripGarmentPacked,
   user,
 } from '../../src/db/schema';
+import { insertProposal } from '../../src/web/housekeeping/queries';
 import { mergeGarmentRows } from '../../src/web/wardrobe/merge';
 import { WISHLIST_PATH } from '../../src/web/wardrobe/urls';
 import { setWoreToday, wearCountsByGarment } from '../../src/web/wears/queries';
@@ -37,7 +39,7 @@ import {
 import { deviceToken } from './api';
 import { asFixture, createTestApp, type TestApp } from './harness';
 import { interleave } from './interleave';
-import { createAccessToken, tool } from './mcp';
+import { createAccessToken, mintToken, tool } from './mcp';
 import { openSession } from './styling-session';
 
 /**
@@ -423,6 +425,31 @@ describe('merging a duplicate garment', () => {
     await setReplaces(second.drop, second.keep);
     await merged(second.drop, second.keep);
     expect((await garmentRow(t, second.keep))?.replacesGarmentId).toBeNull();
+  });
+
+  // The one table naming a garment that repoint leaves to its cascade
+  // (merge.md, docs/decisions.md 2026-12-17): a proposal about the
+  // duplicate has nothing left to ask once it is merged away.
+  it('drops a housekeeping proposal’s item for the duplicate and keeps the kept garment’s', async () => {
+    const { keep, drop } = await pair('Proposed tee');
+    const token = await mintToken(t, ownerId, 'Merge housekeeping');
+    if (!token.created) throw new Error('No token');
+    const proposalId = await insertProposal(t.db, {
+      ownerId,
+      tokenId: token.id,
+      action: 'archive',
+      reason: 'Both idle',
+      items: [
+        { garmentId: drop, intoGarmentId: null },
+        { garmentId: keep, intoGarmentId: null },
+      ],
+    });
+    await merged(drop, keep);
+    const items = await t.db
+      .select({ garmentId: housekeepingProposalItem.garmentId })
+      .from(housekeepingProposalItem)
+      .where(eq(housekeepingProposalItem.proposalId, proposalId));
+    expect(items).toEqual([{ garmentId: keep }]);
   });
 
   async function setReplaces(id: number, replaces: number) {

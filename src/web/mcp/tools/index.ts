@@ -5,6 +5,7 @@ import { capsuleTools } from './capsules';
 import { coverageTools } from './coverage';
 import { galleryTools } from './gallery';
 import { garmentTools } from './garments';
+import { housekeepingTools } from './housekeeping';
 import { insightTools } from './insights';
 import { inspirationTools } from './inspiration';
 import { outfitTools } from './outfits';
@@ -38,7 +39,8 @@ import { weekPlanTools } from './week-plan';
  * tools/outfits.ts's get_outfit_preview. "Ask your agent" (#681) is tools/requests.ts's
  * list_agent_requests, claim_agent_request and answer_agent_request. Sizes (#24) are tools/sizes.ts's
  * get_sizes, read only. Saved looks (#22d) are tools/inspiration.ts's.
- * get_styling_context (#1450, tools/styling-context.ts) composes the
+ * Housekeeping proposals (#1384) are tools/housekeeping.ts's
+ * propose_housekeeping. get_styling_context (#1450, tools/styling-context.ts) composes the
  * reads a styling round starts from.
  */
 export function mcpTools(options: {
@@ -65,5 +67,6 @@ export function mcpTools(options: {
     ...sessionTools,
     ...suggestionTools,
     ...requestTools,
+    ...housekeepingTools,
   ];
 }
