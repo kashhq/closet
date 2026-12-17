@@ -130,7 +130,7 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
       body={{ gap: 5 }}
       overlays={<DecisionToastView toast={model.toast} returnTo={self} />}
     >
-      <header class="flex flex-col gap-2">
+      <header class="flex flex-col gap-2 pointer-coarse:gap-3">
         <div class="flex flex-wrap items-center gap-2">
           <FromAgent agent={need.agent} />
           <NeedState model={model} chosen={chosen} />
@@ -389,7 +389,7 @@ function OptionActions(props: {
   const { model, pick, chosen, self } = props;
   const { need } = model.detail;
   return (
-    <div class="flex flex-col gap-2 pt-1">
+    <div class="flex flex-col gap-2 pointer-coarse:gap-3 pt-1">
       {model.isOwner && !chosen && (
         <ChooseForm action={garmentUrl(pick.id, undefined, '/choose')} />
       )}
@@ -400,7 +400,7 @@ function OptionActions(props: {
         />
       )}
       {chosen && model.isOwner && <BoughtDifferent needId={need.id} />}
-      <div class="flex flex-wrap items-start gap-1">
+      <div class="flex flex-wrap items-start gap-1 pointer-coarse:gap-y-2.5">
         {pick.sourceUrl && (
           <a
             href={pick.sourceUrl}

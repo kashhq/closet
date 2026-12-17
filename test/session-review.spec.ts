@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { setWritesReachable } from './support/connectivity';
 import { expect, test } from './support/fixtures';
 import { SAME_ORIGIN } from './support/e2e-session';
 import { pageErrors } from './support/page-errors';
+import { expectTouchTargets } from './support/touch-targets';
 
 /**
  * The review queue (#1393; docs/plans/2026-12-15-session-review.md,
@@ -164,6 +165,7 @@ test('a desktop reviews it with the session’s list beside each need', async ({
 });
 
 test('a phone loves an outfit and chooses its pieces from the session page', async ({
+  browser,
   page,
 }) => {
   test.setTimeout(60_000);
@@ -200,6 +202,7 @@ test('a phone loves an outfit and chooses its pieces from the session page', asy
   await expect(page.locator('[data-review-progress]')).not.toContainText(
     '1 of 12 needs decided',
   );
+  await expectNeedAndGarmentTapTargets(browser, page);
   expect(errors).toEqual([]);
 });
 
@@ -447,4 +450,61 @@ async function besideTheReview(page: Page): Promise<void> {
   await expect(
     page.getByRole('button', { name: 'Ask your agent' }),
   ).toBeVisible();
+}
+
+/**
+ * Tap targets (#1463): on a decided need's page Previous, View product and
+ * Bought a different one, and on the garment page behind its pick the
+ * Pairs with links, each take a 44 px fingertip (tapMisses). It runs in a
+ * touch context holding the signed-in session's own cookies: this file
+ * spends the demo account's sign-in budget (SIGN_IN_ACCOUNT_LIMIT, 5 a
+ * minute), so it never signs in again.
+ */
+async function expectNeedAndGarmentTapTargets(
+  browser: Browser,
+  page: Page,
+): Promise<void> {
+  const context = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    storageState: await page.context().storageState(),
+  });
+  const phone = await context.newPage();
+  await phone.goto('/wardrobe/wishlist');
+  await phone
+    .locator('a[href^="/wardrobe/wishlist/sessions/"]')
+    .first()
+    .click();
+  await phone.locator('main [data-standing="to-decide"] a').first().click();
+  const decide = async (): Promise<string> => {
+    await expect(phone).toHaveURL(/\/wardrobe\/wishlist\/needs\/\d+/);
+    const needPath = new URL(phone.url()).pathname;
+    await phone
+      .locator('[data-option]')
+      .filter({ has: phone.locator('[data-agent-pick]') })
+      .getByRole('button', { name: 'This one' })
+      .click();
+    await expect(phone).not.toHaveURL(needPath);
+    return needPath;
+  };
+  await decide();
+  await phone.goto(await decide());
+  for (const name of [/Previous/, /View product/, 'Bought a different one']) {
+    await expect(phone.getByRole('link', { name })).toBeVisible();
+  }
+  await shot(phone, 'need');
+  await expectTouchTargets(phone, '[data-review-steps] a, main a.btn');
+
+  await phone.getByRole('link', { name: 'Details' }).first().click();
+  await expect(phone.locator('[data-goes-with-role] a').first()).toBeVisible();
+  await shot(phone, 'garment');
+  await expectTouchTargets(phone, '[data-goes-with-role] a');
+  await context.close();
+}
+
+/** Screenshots for a PR when SHOT_PREFIX is set; nothing otherwise. */
+async function shot(page: Page, name: string): Promise<void> {
+  const prefix = process.env.SHOT_PREFIX;
+  if (prefix) await page.screenshot({ path: `${prefix}-${name}.png` });
 }
