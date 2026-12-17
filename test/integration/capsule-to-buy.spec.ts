@@ -335,11 +335,11 @@ describe('capsules: pieces to buy', () => {
       expect(await setMembers({ id: capsuleId, add: [item] })).toMatchObject({
         added: 0,
       });
-      // A membership left behind (the race below) leaves through a remove.
+      // A remove takes any of the wardrobe's garments: a set-aside piece's
+      // membership (a fixture, which no writer leaves) still goes.
       await asFixture(t.db, (tx) =>
         tx.insert(capsuleGarment).values({ capsuleId, garmentId: item }),
       );
-      expect((await readCapsule(capsuleId)).toBuy).toEqual([]);
       expect(await setMembers({ id: capsuleId, remove: [item] })).toMatchObject(
         {
           removed: 1,
@@ -347,7 +347,7 @@ describe('capsules: pieces to buy', () => {
       );
     });
 
-    it('never shows a piece an add paired after its need was dismissed under it', async () => {
+    it('never pairs a piece whose need was dismissed while the add waited, nor brings it back with Undo', async () => {
       const needId = await need('A belt bag');
       const item = await option(needId, 'Belt bag');
       const { capsuleId } = await setMembers({
@@ -370,13 +370,15 @@ describe('capsules: pieces to buy', () => {
             add: { capsuleIds: [capsuleId], garmentIds: [item] },
           }),
       );
-      // The add judged the need open in the snapshot it took before the
-      // owner lock's wait, and paired the piece: the to-buy read hides it.
-      expect(added.added).toBe(1);
-      expect(await members(capsuleId)).toContain(item);
+      // The add waited on the owner lock while the need was dismissed; its
+      // insert judges the piece after the wait, as a piece set aside: skipped.
+      expect(added).toMatchObject({ added: 0 });
+      expect(await members(capsuleId)).not.toContain(item);
+      expect(
+        (await post(`/wardrobe/wishlist/needs/${needId}/undo`)).statusCode,
+      ).toBe(303);
+      expect(await members(capsuleId)).not.toContain(item);
       expect((await readCapsule(capsuleId)).toBuy).toEqual([]);
-      const page = await get(`/capsules/${capsuleId}`);
-      expect(page.body).not.toContain(`data-to-buy="${item}"`);
     });
   });
 
@@ -557,6 +559,61 @@ describe('capsules: pieces to buy', () => {
       const html = unescapeHtml((await get(`/capsules/${mixed}`)).body);
       expect(html).toContain(
         'Still to spend: $30.00 · €25.00 · 1 without a price',
+      );
+    });
+
+    it('counts a listed price once per copy, a quantity left out as one', async () => {
+      const wish = {
+        destination: 'wishlist',
+        category: 'tops',
+        listedPrice: 20,
+      };
+      const ids = await Promise.all(
+        [
+          { name: 'Three white tees', quantity: 3 },
+          { name: 'One grey tee' },
+        ].map(
+          async (args) =>
+            (
+              await tool<{ garment: { id: number } }>(
+                t,
+                token,
+                'create_garment',
+                {
+                  ...wish,
+                  ...args,
+                },
+              )
+            ).garment.id,
+        ),
+      );
+      // The form's rule: no quantity is one copy, and zero is refused.
+      expect(
+        (
+          await callTool(t, token, 'create_garment', {
+            ...wish,
+            name: 'No tee',
+            quantity: 0,
+          })
+        ).isError,
+      ).toBe(true);
+      const { capsuleId: tees } = await setMembers({
+        capsuleName: 'Tees',
+        add: ids,
+      });
+      const spend = { totals: [{ currency: 'USD', amount: '80.00' }] };
+      expect((await readCapsule(tees)).toSpend).toEqual({
+        ...spend,
+        unpriced: 0,
+      });
+      const device = await deviceToken(t);
+      const api = await t.api(device.token, {
+        method: 'GET',
+        url: `/api/v1/capsules/${tees}`,
+      });
+      expect(api.json()).toMatchObject({ toSpend: spend });
+      expect(unescapeHtml((await get(`/capsules/${tees}`)).body)).toContain(
+        'Still to spend: $80.00',
       );
     });
 

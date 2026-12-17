@@ -143,7 +143,7 @@ function laundryOf(row: {
  * Whether the garment page shows its capsules row: owned, or a wishlist
  * item not set aside, which a capsule may hold to buy (#1454). One under a
  * need set aside shows it too, and its toggles change nothing
- * (changeMembership's `pairable`).
+ * (changeMembership's insert pairs only a piece offered to style).
  */
 export function inCapsulesRow(
   garment: Pick<GarmentDetail, 'status' | 'dismissedAt'>,

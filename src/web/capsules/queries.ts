@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import type { Db, Queryable } from '../../db/client';
 import {
   OWNER_LOCKED,
@@ -22,7 +22,12 @@ import type { PlinthPhoto } from '../files/image-url';
 import { plinthPhoto, plinthPhotoJson } from '../files/queries';
 import type { WardrobeRole } from '../sharing/access';
 import { listingJsonPairs } from '../wardrobe/private-fields';
-import { inCloset, offeredToStyle, ownedGarment } from '../wardrobe/status';
+import {
+  inCloset,
+  offeredToStyle,
+  onWishlist,
+  ownedGarment,
+} from '../wardrobe/status';
 import {
   type AgentLabel,
   agentLabelSql,
@@ -176,12 +181,11 @@ type ToBuyJson = Omit<ToBuyMember, 'photo'> & {
 
 /**
  * The capsule's members to buy (#1454) as a scalar subquery, newest first:
- * every member still on the wishlist and offered to style (wanted, not
- * under a need set aside). A decision takes a piece it turns down out of
- * every capsule (decisionWrites), and this filter is the second guard: a
- * membership written by an add that waited on the owner lock while the
- * need was dismissed (lockMembersSql's snapshot predates the wait) is
- * never shown. Its listing only for a reader with `private`.
+ * every member still on the wishlist. Each is offered to style without a
+ * second filter here: an add pairs only a piece offered to style, judged
+ * after the owner lock's wait (changeMembership), and a decision that
+ * turns one down takes it out of every capsule under the same lock
+ * (decisionWrites). Its listing only for a reader with `private`.
  */
 function capsuleToBuySql(
   capsuleId: number,
@@ -200,7 +204,7 @@ function capsuleToBuySql(
     ) order by ${garment.id} desc), '[]')
     from ${garment}
     left join ${file} on ${eq(file.id, garment.photoId)}
-    where ${and(eq(garment.ownerId, ownerId), inCapsule(capsuleId), offeredToStyle())}
+    where ${and(eq(garment.ownerId, ownerId), inCapsule(capsuleId), onWishlist())}
   )`;
 }
 
@@ -610,7 +614,10 @@ export interface MembershipChange {
  * wardrobe's garment. An add takes owned garments (an archived one keeps
  * its membership and may still be listed) and wishlist items still offered
  * to style, members to buy (#1454); a piece set aside or withdrawn is
- * dropped, as a decision takes it out (decisionWrites). A remove takes any
+ * dropped, as a decision takes it out (decisionWrites). The insert judges
+ * that itself, in the statement after the owner lock: lockMembers' own
+ * snapshot predates the lock's wait, so it would pair a piece whose need
+ * a decision holding the lock dismissed (src/db/AGENTS.md). A remove takes any
  * of the wardrobe's garments, so a hidden member can still leave. Both
  * sides are locked FOR SHARE, so a capsule or
  * garment deleted meanwhile waits for this to commit rather than failing a
@@ -635,7 +642,7 @@ export function changeMembership(
 }> {
   return db.transaction(async (tx) => {
     const sets = [change.add, change.remove].flatMap((set) => set ?? []);
-    const { capsules, garments, pairable } = await lockMembers(
+    const { capsules, garments } = await lockMembers(
       tx,
       ownerId,
       sets.flatMap((set) => set.capsuleIds),
@@ -652,7 +659,7 @@ export function changeMembership(
       garmentIds: [...new Set(set?.garmentIds)].filter((id) => takes.has(id)),
     });
     const remove = owned(change.remove, garments);
-    const add = owned(change.add, pairable);
+    const add = owned(change.add, garments);
     let removed = 0;
     if (remove.capsuleIds.length > 0 && remove.garmentIds.length > 0) {
       removed = (
@@ -672,10 +679,18 @@ export function changeMembership(
       added = (
         await tx
           .insert(capsuleGarment)
-          .values(
-            add.capsuleIds.flatMap((capsuleId) =>
-              add.garmentIds.map((garmentId) => ({ capsuleId, garmentId })),
-            ),
+          .select(
+            tx
+              .select({ capsuleId: capsule.id, garmentId: garment.id })
+              .from(capsule)
+              .crossJoin(garment)
+              .where(
+                and(
+                  inArray(capsule.id, add.capsuleIds),
+                  inArray(garment.id, add.garmentIds),
+                  or(ownedGarment(), offeredToStyle()),
+                ),
+              ),
           )
           .onConflictDoNothing()
           .returning({ capsuleId: capsuleGarment.capsuleId })
@@ -687,11 +702,10 @@ export function changeMembership(
 
 /**
  * Which of `capsuleIds` are capsules of `ownerId`'s wardrobe, and which of
- * `garmentIds` its garments (`garments`, any status) and of those the ones
- * an add may pair (`pairable`: owned now or once, or a wishlist item
- * offered to style, #1454; read in the snapshot from before the owner
- * lock's wait, so the to-buy read filters again: capsuleToBuySql),
- * all locked FOR SHARE, in one statement (#172: it was one per side).
+ * `garmentIds` its garments (`garments`, any status), all locked FOR
+ * SHARE, in one statement (#172: it was one per side). Ownership only:
+ * whether an add may pair a garment is the insert's to judge, after the
+ * wait (changeMembership).
  * The owner lock first (src/db/owner-lock.ts), then capsules, then
  * garments, each in id order, as every multi-row
  * garment locker takes them (pickedGarments), so two lockers never
@@ -702,25 +716,16 @@ async function lockMembers(
   ownerId: number,
   capsuleIds: number[],
   garmentIds: number[],
-): Promise<{
-  capsules: Set<number>;
-  garments: Set<number>;
-  pairable: Set<number>;
-}> {
+): Promise<{ capsules: Set<number>; garments: Set<number> }> {
   if (capsuleIds.length === 0 && garmentIds.length === 0) {
-    return { capsules: new Set(), garments: new Set(), pairable: new Set() };
+    return { capsules: new Set(), garments: new Set() };
   }
   const { rows } = await tx.execute<{
     capsules: number[];
     garments: number[];
-    pairable: number[];
   }>(lockMembersSql(tx, ownerId, capsuleIds, garmentIds));
   const [row] = rows;
-  return {
-    capsules: new Set(row.capsules),
-    garments: new Set(row.garments),
-    pairable: new Set(row.pairable),
-  };
+  return { capsules: new Set(row.capsules), garments: new Set(row.garments) };
 }
 
 /** lockMembers' statement, exported for owner-lock.spec.ts, which EXPLAINs it. */
@@ -749,7 +754,7 @@ export function lockMembersSql(
       for share
     ),
     garments as (
-      select ${garment.id} as id, (${ownedGarment()} or ${offeredToStyle()}) as pairable from ${garment}
+      select ${garment.id} as id from ${garment}
       where ${garment.ownerId} = ${ownerId} and ${among(sql`${garment.id}`, garmentIds)}
         and ${OWNER_LOCKED}
       order by ${garment.id}
@@ -757,6 +762,5 @@ export function lockMembersSql(
     )
     select
       (select coalesce(json_agg(id), '[]') from capsules) as capsules,
-      (select coalesce(json_agg(id), '[]') from garments) as garments,
-      (select coalesce(json_agg(id) filter (where pairable), '[]') from garments) as pairable`;
+      (select coalesce(json_agg(id), '[]') from garments) as garments`;
 }
