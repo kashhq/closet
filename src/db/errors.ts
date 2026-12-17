@@ -1,9 +1,11 @@
 import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { causeChain, driverError } from '../driver-error';
-import type { UniqueConstraint } from './schema';
+import type { ForeignKeyConstraint, UniqueConstraint } from './schema';
 
 /** Postgres' SQLSTATE for unique_violation. */
 const UNIQUE_VIOLATION = '23505';
+/** foreign_key_violation. */
+const FOREIGN_KEY_VIOLATION = '23503';
 /** lock_not_available: a lock wait ran past lock_timeout (or NOWAIT). */
 const LOCK_NOT_AVAILABLE = '55P03';
 /**
@@ -28,6 +30,19 @@ export function isUniqueViolation(
 ): boolean {
   const pg = driverError(error);
   return pg?.code === UNIQUE_VIOLATION && pg.constraint === constraint;
+}
+
+/**
+ * Whether `error` is Postgres refusing a write on foreign key `constraint`:
+ * its parent row went while the writer waited (ForeignKeyConstraint). Any
+ * other key's violation answers false, for the caller to rethrow.
+ */
+export function isForeignKeyViolation(
+  error: unknown,
+  constraint: ForeignKeyConstraint,
+): boolean {
+  const pg = driverError(error);
+  return pg?.code === FOREIGN_KEY_VIOLATION && pg.constraint === constraint;
 }
 
 /** Whether `error` is a lock wait that ran past the transaction's lock_timeout. */

@@ -2117,6 +2117,48 @@
           }
         }
       },
+      "GarmentMergeInput": {
+        "title": "GarmentMergeInput",
+        "type": "object",
+        "required": [
+          "into"
+        ],
+        "properties": {
+          "into": {
+            "description": "The garment to keep, in the same wardrobe and category: the one addressed merges into it and is deleted",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "type": "integer"
+          },
+          "photo": {
+            "description": "Whose photo the kept garment shows when both have one: the kept one's (`keep`, unless sent) or the merged one's (`drop`)",
+            "type": "string",
+            "enum": [
+              "keep",
+              "drop"
+            ]
+          }
+        }
+      },
+      "GarmentMerged": {
+        "title": "GarmentMerged",
+        "description": "Merged",
+        "type": "object",
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "properties": {
+          "id": {
+            "description": "The garment kept",
+            "type": "integer"
+          },
+          "deleted": {
+            "description": "The garment merged into it, gone",
+            "type": "integer"
+          }
+        }
+      },
       "GarmentTagsInput": {
         "title": "GarmentTagsInput",
         "type": "object",
@@ -12380,6 +12422,81 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GarmentQuantity"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/garments/{id}/merge": {
+      "post": {
+        "operationId": "mergeGarment",
+        "summary": "Merges a duplicate garment into another and deletes it",
+        "tags": [
+          "garments"
+        ],
+        "description": "The owner only: a share, MANAGE included, is a 403. The addressed garment is the duplicate; `into` is kept. Its outfits, wears, repairs, capsules, packing, looks, rules and needs move to the kept garment, which keeps its own fields and takes the duplicate's where it has none (notes are joined, the larger quantity, the later wash). `into` not in the wardrobe is a 404; itself a 400; a wishlist item on either side, two categories or notes too long to join a 409. Not idempotent: a retry finds the duplicate gone, a 404.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GarmentMergeInput"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "description": "A wardrobe shared with you (its owner's id); absent, your own"
+          },
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Merged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GarmentMerged"
                 }
               }
             }

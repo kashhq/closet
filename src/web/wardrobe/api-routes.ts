@@ -41,6 +41,7 @@ import {
   editGarment,
   garmentToMend,
   logRepair,
+  mergeGarments,
   putGarmentStatus,
   removeRepair,
   replaceGarmentPhoto,
@@ -63,6 +64,7 @@ import {
   GarmentQuery,
   ignoredPaths,
   LinkImportInput,
+  MergeInput,
   NewGarment,
   OwnerId,
   PhotoUpload,
@@ -91,6 +93,7 @@ import {
   Garment,
   GarmentCondition,
   GarmentImported,
+  GarmentMerged,
   GarmentListItem,
   GarmentPhotoResource,
   GarmentPhotoSaved,
@@ -609,6 +612,32 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         request.body?.copies ?? 1,
       );
       return { quantity: to };
+    },
+  );
+
+  app.post(
+    `${GARMENT_PATH}/merge`,
+    {
+      schema: {
+        operationId: 'mergeGarment',
+        tags: ['garments'],
+        summary: 'Merges a duplicate garment into another and deletes it',
+        description:
+          "The owner only: a share, MANAGE included, is a 403. The addressed garment is the duplicate; `into` is kept. Its outfits, wears, repairs, capsules, packing, looks, rules and needs move to the kept garment, which keeps its own fields and takes the duplicate's where it has none (notes are joined, the larger quantity, the later wash). `into` not in the wardrobe is a 404; itself a 400; a wishlist item on either side, two categories or notes too long to join a 409. Not idempotent: a retry finds the duplicate gone, a 404.",
+        params: GarmentParams,
+        querystring: GarmentQuery,
+        body: MergeInput,
+        response: apiResponses({ 200: GarmentMerged }),
+      },
+    },
+    async (request) => {
+      const { into, photo = 'keep' } = request.body;
+      const { id } = request.params;
+      await mergeGarments(deps, actorOf(request), garmentAddress(request), {
+        into,
+        photo,
+      });
+      return { id: into, deleted: id };
     },
   );
 

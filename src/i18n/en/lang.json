@@ -1569,6 +1569,28 @@
     "TOO_MANY": "That would be more than {max} copies, the most a garment holds",
     "NOT_IN_CLOSET": "Only a garment in the closet has copies to add"
   },
+  "merge": {
+    "MENU": "Merge into…",
+    "PICK_TITLE": "Merge into…",
+    "PICK_INTRO": "Choose the garment to keep. {name} merges into it and is removed.",
+    "PICK_ALIKE": "Looks like the same",
+    "PICK_OTHERS": "Others of this kind",
+    "PICK_NONE": "No other {category} to merge into.",
+    "ARCHIVED": "Archived",
+    "CONFIRM_TITLE": "Merge garments",
+    "CONFIRM_INTRO": "{drop} is removed. Its outfits, wears, capsules and trips move to {keep}, which keeps its own details and takes what it lacks from {drop}.",
+    "REMOVED": "Removed",
+    "KEPT": "Kept",
+    "REACH": "Moves: {outfits} outfits, {days} days worn, {capsules} capsules.",
+    "PHOTO": "Photo to keep",
+    "PHOTO_OF": "{name}'s photo",
+    "SUBMIT": "Merge",
+    "MERGED": "Garments merged",
+    "REFUSED_WISHLIST": "Only garments you own merge: buy or remove a wishlist item instead",
+    "REFUSED_CATEGORY": "Only garments of one category merge: change one's category first",
+    "REFUSED_NOTES": "Their notes together are too long: shorten one first",
+    "REFUSED_ITSELF": "A garment cannot merge into itself"
+  },
   "goesWith": {
     "TITLE": "Goes with my closet",
     "COUNT": "Makes {count} outfits with your closet",

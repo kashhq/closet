@@ -195,7 +195,11 @@ describe('API statements per route', () => {
       {
         app: () => t,
         token: () => token,
-        setup: async () => ({ id: await garment(t, 'Counted', 'tops') }),
+        // A merge (#1439) needs the garment it keeps beside the one it merges.
+        setup: async (given?: 'pair') => ({
+          id: await garment(t, 'Counted', 'tops'),
+          keep: given ? await garment(t, 'Kept', 'tops') : undefined,
+        }),
       },
       [
         { page: 'POST /wardrobe', status: 302, body: counted },
@@ -228,6 +232,12 @@ describe('API statements per route', () => {
           json: { name: 'Twin' },
         },
         { page: 'POST /wardrobe/:id/copies', json: { copies: 1 } },
+        {
+          page: 'POST /wardrobe/:id/merge',
+          given: 'pair',
+          form: (s) => ({ into: String(s.keep) }),
+          json: (s) => ({ into: s.keep }),
+        },
         // The tagging card's answer reads the garment again; the API's
         // does not.
         {

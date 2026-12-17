@@ -1,10 +1,16 @@
 import type { MultipartFile } from '@fastify/multipart';
 import { type CutoutOutcome, recordCutoutEvent } from '../../cutout/queries';
 import { QUANTITY_MAX } from '../../wardrobe/availability';
+import {
+  type MergeRefusal,
+  mergeRefusal,
+  type PhotoChoice,
+} from '../../wardrobe/merge';
 import type { GarmentStatus } from '../../wardrobe/status';
 import type { Queryable } from '../../db/client';
 import type { WriteOrigin } from '../write-origin';
 import type { GarmentDetail } from './queries';
+import { mergeGarmentRows } from './merge';
 import { HttpError } from '../errors';
 import type { EditedCutout } from '../files/photos';
 import { t } from '../i18n';
@@ -15,11 +21,16 @@ import type { Actor, AuthorizedWardrobe } from '../sharing/access';
 import {
   type AuthorizedGarment,
   type GarmentAddress,
+  garmentIn,
   garmentNotFound,
   garmentWardrobe,
   requireGarment,
 } from './garment-access';
-import type { ConditionFields, GarmentFields } from './garment-input';
+import {
+  type ConditionFields,
+  type GarmentFields,
+  TEXT_MAX,
+} from './garment-input';
 import { type BulkChange, readTags, type TagBody } from './grid-schemas';
 import { addCopies } from './lookalikes';
 import {
@@ -792,4 +803,124 @@ export async function removeRepair(
     garmentId: address.id,
     repairId,
   });
+}
+
+/** What the duplicate's page asked: the garment to keep, and whose photo when both have one. */
+export interface MergeRequest {
+  into: number;
+  photo: PhotoChoice;
+}
+
+const MERGE_REFUSED = {
+  wishlist: 'merge.REFUSED_WISHLIST',
+  category: 'merge.REFUSED_CATEGORY',
+  'notes-too-long': 'merge.REFUSED_NOTES',
+} as const satisfies Record<MergeRefusal, string>;
+
+/**
+ * The 409 of a merge the rule refuses (mergeRefusal), the same before the
+ * tap (the confirm step) and after it.
+ */
+export function mergeRefused(
+  address: GarmentAddress,
+  into: number,
+  reason: MergeRefusal,
+): HttpError {
+  return new HttpError(409, t(MERGE_REFUSED[reason]), {
+    logDetail: `merge of garment ${address.id} into ${into}: ${reason}`,
+  });
+}
+
+/**
+ * The duplicate the picker starts from: the owner's own (`'own'`), and owned
+ * (a wishlist item is bought or removed, never merged: 409).
+ */
+export async function mergeSource(
+  db: Db,
+  actor: Actor,
+  address: GarmentAddress,
+): Promise<AuthorizedGarment> {
+  const owned = await requireGarment(db, actor, address, 'own');
+  if (owned.garment.status === 'wishlist') {
+    throw new HttpError(409, t(MERGE_REFUSED.wishlist), {
+      logDetail: `merge of garment ${address.id}: it is on the wishlist`,
+    });
+  }
+  return owned;
+}
+
+/**
+ * The garment the merge keeps, judged before the tap for the confirm step
+ * (#1439): the owner's own (`'own'`, so a grantee is refused before any
+ * garment is read), `into` in the same wardrobe (else the 404 of an unknown
+ * id, whoever's it is), never the duplicate itself (400), and what
+ * mergeRefusal refuses (409). The post judges all of it again under the
+ * lock.
+ */
+export async function mergePair(
+  db: Db,
+  actor: Actor,
+  address: GarmentAddress,
+  into: number,
+): Promise<AuthorizedGarment & { keep: GarmentDetail }> {
+  const owned = await mergeSource(db, actor, address);
+  if (into === address.id) throw mergeIntoItself(address);
+  const keep = await garmentIn(db, owned.access, into);
+  const refusal = mergeRefusal(keep, owned.garment, TEXT_MAX);
+  if (refusal) throw mergeRefused(address, into, refusal);
+  return { ...owned, keep };
+}
+
+function mergeIntoItself(address: GarmentAddress): HttpError {
+  return new HttpError(400, t('merge.REFUSED_ITSELF'), {
+    logDetail: `garment ${address.id} merged into itself`,
+  });
+}
+
+/**
+ * Merges the owner's garment at `address` (the duplicate) into `into` in
+ * the same wardrobe (mergeGarmentRows, one transaction under the owner
+ * lock): every reference moves to the kept garment, the kept one keeps its
+ * own fields and takes the duplicate's where it has none, and the
+ * duplicate is deleted. Owner only (a grantee's 403 or 404 comes before
+ * anything else is judged); the photos whose rows went are unlinked after
+ * commit, as a delete's are. A replay of an outbox write queued for the
+ * duplicate finds it gone: the 404 of a deleted garment.
+ */
+export async function mergeGarments(
+  deps: WardrobeDeps,
+  actor: Actor,
+  address: GarmentAddress,
+  request: MergeRequest,
+): Promise<AuthorizedWardrobe> {
+  const wardrobe = await garmentWardrobe(deps.db, actor, address, 'own');
+  const { into } = request;
+  if (into === address.id) throw mergeIntoItself(address);
+  const ownerId = wardrobe.access.ownerId;
+  const merged = await mergeGarmentRows(
+    deps.db,
+    ownerId,
+    into,
+    address.id,
+    request.photo,
+  );
+  if (!merged.ok) {
+    if (merged.reason === 'not-found') {
+      throw new NotFound('garment', {
+        logDetail: `merge of garment ${address.id} into ${into}: either is not in wardrobe ${ownerId}`,
+      });
+    }
+    throw mergeRefused(address, into, merged.reason);
+  }
+  // Only after commit: an unlink cannot be rolled back.
+  for (const photo of merged.unlink) await deps.photos.deleteVariants(photo);
+  logOp(deps.logger, actor, 'garment.merged', {
+    garmentId: into,
+    mergedId: address.id,
+    ownerId,
+    photo: merged.photo,
+    photosDeleted: merged.unlink.length,
+    ...merged.moved,
+  });
+  return wardrobe;
 }

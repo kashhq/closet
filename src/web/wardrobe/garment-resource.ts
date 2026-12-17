@@ -540,6 +540,14 @@ export const GarmentQuantity = Type.Object(
   { title: 'GarmentQuantity', description: 'Its copies now' },
 );
 
+export const GarmentMerged = Type.Object(
+  {
+    id: Type.Integer({ description: 'The garment kept' }),
+    deleted: Type.Integer({ description: 'The garment merged into it, gone' }),
+  },
+  { title: 'GarmentMerged', description: 'Merged' },
+);
+
 export const GarmentTagged = Type.Object(
   {
     /** The properties the tap changed, a new type's presets included. */
