@@ -14,8 +14,9 @@ import { expectTouchTargets } from './support/touch-targets';
  * toast, and the toast's Undo (an htmx post answered with the page's own
  * navigation) bringing the session back. The cards' content, the moves'
  * rows and the statement counts are test/integration/agent-inbox.spec.ts's.
- * And Today's first screen (plan section 8): three session rows and three
- * requests together still leave the day's first row on it.
+ * And Today's first screen (plan section 8): three session rows, a
+ * housekeeping line (#1384) and three requests together still leave the
+ * day's first row on it.
  */
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -151,7 +152,7 @@ test('the inbox’s session cards at 390 and 1440 px; Review, then the session�
   expect(errors).toEqual([]);
 });
 
-test('Today’s agent block with three session rows and three requests leaves the day’s first row on the first screen', async ({
+test('Today’s agent block with three session rows, a housekeeping line and three requests leaves the day’s first row on the first screen', async ({
   page,
 }) => {
   const errors = pageErrors(page);
@@ -176,6 +177,16 @@ test('Today’s agent block with three session rows and three requests leaves th
     });
   }
 
+  // A housekeeping proposal: its line sits between the sessions and the requests.
+  await callTool(page, token, 'propose_housekeeping', {
+    action: 'archive',
+    reason: 'Not worn in a year',
+    garmentIds: [
+      await createGarment(page, 'Old fleece'),
+      await createGarment(page, 'Faded hoodie'),
+    ],
+  });
+
   // Three requests, long enough to be cut to their line.
   for (const body of [
     'What should I wear to the dinner on Friday with the in-laws, smart but not stiff?',
@@ -194,6 +205,10 @@ test('Today’s agent block with three session rows and three requests leaves th
   await expect(sessions.locator('[data-today-session]')).toHaveCount(3);
   const requests = page.locator('[data-today-requests="3"]');
   await expect(requests.locator('[data-request]')).toHaveCount(3);
+  const housekeeping = page.locator('[data-today-housekeeping="1"]');
+  await expect(housekeeping).toContainText(
+    'Your agent suggests archiving 2 garments',
+  );
   // Long titles and questions are cut, never wrapped: each line of a row
   // is one line high, and a row about one control high (48 px and a hairline).
   const lines = page.locator(
@@ -204,12 +219,12 @@ test('Today’s agent block with three session rows and three requests leaves th
     expect((await line.boundingBox())!.height).toBeLessThanOrEqual(21);
   }
   for (const row of await page
-    .locator('[data-today-session], [data-request]')
+    .locator('[data-today-session], [data-today-housekeeping], [data-request]')
     .all()) {
     expect((await row.boundingBox())!.height).toBeLessThanOrEqual(50);
   }
-  // The height budget: the block at its fullest (TODAY_SESSIONS rows and
-  // TODAY_REQUESTS rows) still leaves the day's first row starting on the
+  // The height budget: the block at its fullest (TODAY_SESSIONS rows, the
+  // housekeeping line and TODAY_REQUESTS rows) still leaves the day's first row starting on the
   // first screen, where the phone opens.
   const firstRow = page.locator('[data-today-row]').first();
   await expect(firstRow).toBeVisible();
