@@ -59,6 +59,7 @@ import { RepairLogSection } from './repair-log';
 import type { RepairLog } from './repairs';
 import { BoughtItLink } from '../wishlist/bought-it';
 import { fabricWeightLabel, valueLabel } from './labels';
+import { ListedPrice } from './listed-price';
 import type { GarmentDetail } from './queries';
 import { mergeUrl } from './merge-page';
 import {
@@ -673,22 +674,49 @@ function PropertyChips({ garment }: { garment: GarmentDetail }) {
 
 /**
  * The rest, a plain list: what the facts line leaves out (colours, the
- * listed price and the price paid, each in its currency, when it was
- * acquired, notes) and the product link. Nothing when none is set. The care
- * notes are the care label's (CareLabelSection).
+ * maker's colour name, how the sizes run, the retailer and style code, the
+ * listed price (a sale's regular price struck through beside it) and the
+ * price paid, each in its currency, when it was acquired, notes) and the
+ * product link. Nothing when none is set. The care notes are the care
+ * label's (CareLabelSection).
  */
 function GarmentDetails({ garment }: { garment: GarmentDetail }) {
   // Absent for a VIEW grantee (`private`, #680): none of these rows shows.
-  const { listedPrice, currency, pricePaid, paidCurrency, notes } = garment;
+  const {
+    listedPrice,
+    regularPrice,
+    currency,
+    pricePaid,
+    paidCurrency,
+    notes,
+  } = garment;
   const rows = [
     garment.colors && (
       <Detail label={t('COLOR')}>
         <span class="capitalize">{garment.colors.join(', ')}</span>
       </Detail>
     ),
+    garment.colorName && (
+      <Detail label={t('COLOR_NAME')}>{garment.colorName}</Detail>
+    ),
+    garment.sizeFit && (
+      <Detail label={t('SIZE_FIT')}>
+        {valueLabel('sizeFit', garment.sizeFit)}
+      </Detail>
+    ),
+    garment.retailer && (
+      <Detail label={t('RETAILER')}>{garment.retailer}</Detail>
+    ),
+    garment.styleCode && (
+      <Detail label={t('STYLE_CODE')}>{garment.styleCode}</Detail>
+    ),
     listedPrice && currency && (
       <Detail label={t('LISTED_PRICE')}>
-        {priceLabel(listedPrice, currency)}
+        <ListedPrice
+          listedPrice={listedPrice}
+          regularPrice={regularPrice}
+          currency={currency}
+        />
       </Detail>
     ),
     pricePaid && paidCurrency && (
@@ -741,7 +769,10 @@ function Detail(props: { label: string; block?: boolean; children: Child }) {
       }
     >
       <dt class="text-muted">{props.label}</dt>
-      <dd class={props.block ? '' : 'text-right'}>{props.children}</dd>
+      {/* min-w-0: a long retailer or style code wraps rather than widening the page. */}
+      <dd class={props.block ? '' : 'text-right min-w-0 break-words'}>
+        {props.children}
+      </dd>
     </div>
   );
 }

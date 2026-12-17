@@ -317,10 +317,12 @@ describe('garment product link and prices', () => {
       expect(unescapeHtml(res.body)).toMatch(
         /name="sourceUrl"[^>]*value="https:\/\/www\.uniqlo\.com[^"]*"/,
       );
-      // A closet garment's form edits its price paid; the rest go back hidden.
+      // A closet garment's form edits its price paid and its listing.
       expect(res.body).toMatch(/name="pricePaid"[^>]*value="24.90"/);
-      expect(res.body).toMatch(/type="hidden" name="paidCurrency" value="USD"/);
-      expect(res.body).toMatch(/type="hidden" name="listedPrice" value=""/);
+      expect(res.body).toMatch(
+        /type="text"[^>]*name="paidCurrency" value="USD"/,
+      );
+      expect(res.body).toMatch(/type="text"[^>]*name="listedPrice" value=""/);
     });
 
     it('shows the price paid in its currency and a "View product" link that opens a new tab', async () => {

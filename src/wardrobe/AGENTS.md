@@ -38,8 +38,8 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        look-reaction.ts: an agent outfit's reaction machine
                        (lookReactionTransition, pure; first the plans' looks, #290). See Outfits
                        agent-requests.ts: requestMove, pure. See Agent requests
-                       money.ts: prices in cents (toCents, fromCents): insights' costs and
-                       a need's budget fit
+                       money.ts: prices in cents (toCents, fromCents): insights' costs,
+                       a need's budget fit and a listing's sale (isOnSale)
                        week.ts: the week template (weekdays, their occasions, the derived
                        rhythm) and planned_by; week-planner.ts: "Plan my week" and the
                        re-plan's judgement (planWeek, replanWeek), pure. See Weekly auto-plan

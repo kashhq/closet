@@ -76,6 +76,9 @@ export interface AgentPick {
   listedPrice?: string | null;
   regularPrice?: string | null;
   currency?: string | null;
+  /** Its rating at the shop, out of 5 ('4.70'), and how many reviews it rests on; not private. */
+  rating: string | null;
+  reviewCount: number | null;
   sourceUrl: string | null;
   photo: SignablePhotoRef | null;
   /** The agent's place for it among the need's options, 1 its pick; null: unranked. */
@@ -200,6 +203,8 @@ const pickJson = (
   'brand', ${garment.brand},
   'category', ${garment.category},
   ${listingJsonPairs(role)}
+  'rating', ${garment.rating}::text,
+  'reviewCount', ${garment.reviewCount},
   'sourceUrl', ${garment.sourceUrl},
   'photo', ${photoRefJson},
   'rank', ${garment.suggestionRank},

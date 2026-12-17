@@ -94,6 +94,7 @@ export function SuggestionSection(props: {
       {garment.status === 'wishlist' && (
         <PriceAgainstBudget
           listedPrice={props.garment.listedPrice}
+          regularPrice={props.garment.regularPrice}
           currency={props.garment.currency}
           budget={need?.budget ?? null}
         />

@@ -312,6 +312,7 @@ export function ReadyToBuy(props: {
             {pick.brand && <span>{pick.brand}</span>}
             <PriceAgainstBudget
               listedPrice={pick.listedPrice}
+              regularPrice={pick.regularPrice}
               currency={pick.currency}
               budget={need.budget}
               class="text-xs text-base-content"
@@ -494,6 +495,7 @@ function OwnWishlist({ model }: { model: InboxModel }) {
               .join(' · ')}
             <PriceAgainstBudget
               listedPrice={item.listedPrice}
+              regularPrice={item.regularPrice}
               currency={item.currency}
               budget={null}
               class="text-xs text-base-content"

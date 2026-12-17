@@ -19,6 +19,7 @@ import {
 } from '../write-origin';
 import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
 import { priceLabel } from '../wardrobe/garment';
+import { ListedPrice } from '../wardrobe/listed-price';
 import { garmentUrl, needUrl, sessionUrl } from '../wardrobe/urls';
 import { outfitUrl } from '../outfits/urls';
 import { lenientRowId } from '../schemas';
@@ -290,14 +291,16 @@ export function UndoForm(props: {
 }
 
 /**
- * "$280 · Within budget": the listed price, in its currency, against the
- * need's budget (budgetFit: a price in another currency is not judged);
- * nothing when unpriced. `compact` (a thumb's line) says only "Over
- * budget", the exception worth a word in a small space.
+ * "$280 · Within budget": the listed price, in its currency (on a sale the
+ * regular price struck through beside it, ListedPrice), against the need's
+ * budget (budgetFit: a price in another currency is not judged); nothing
+ * when unpriced. `compact` (a thumb's line) says only "Over budget", the
+ * exception worth a word in a small space.
  */
 export function PriceAgainstBudget(props: {
-  /** Both absent for a reader without `private` (#680): nothing shows. */
+  /** All absent for a reader without `private` (#680): nothing shows. */
   listedPrice?: string | null;
+  regularPrice?: string | null;
   currency?: string | null;
   budget: string | null;
   class?: string;
@@ -309,13 +312,48 @@ export function PriceAgainstBudget(props: {
   const said = props.compact ? fit === 'over' : fit !== 'unknown';
   return (
     <p class={props.class ?? 'text-sm'} data-budget={fit}>
-      <span class="font-medium">{priceLabel(price, currency)}</span>
+      <ListedPrice
+        listedPrice={price}
+        regularPrice={props.regularPrice}
+        currency={currency}
+        class="font-medium"
+      />
       {said && (
         <span class={fit === 'over' ? 'text-warning' : 'text-success'}>
           {' · '}
           {t(fit === 'over' ? 'agent.OVER_BUDGET' : 'agent.WITHIN_BUDGET')}
         </span>
       )}
+    </p>
+  );
+}
+
+const REVIEW_COUNT_FORMAT = new Intl.NumberFormat('en-US');
+
+/**
+ * "4.7 out of 5 · 1,203 reviews": an option's rating at its shop and how
+ * many reviews it rests on (#1452), either alone when the other is
+ * unknown; nothing with neither. Not private (#680): a grantee reads it.
+ */
+export function OptionRating(props: {
+  /** numeric(3, 2) as text ('4.70'). */
+  rating: string | null;
+  reviewCount: number | null;
+}) {
+  const { rating, reviewCount } = props;
+  const parts = [
+    rating !== null && t('agent.RATING', { rating: String(Number(rating)) }),
+    reviewCount !== null &&
+      (reviewCount === 1
+        ? t('agent.REVIEWS_ONE')
+        : t('agent.REVIEWS', {
+            count: REVIEW_COUNT_FORMAT.format(reviewCount),
+          })),
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return (
+    <p class="text-sm text-muted" data-option-rating="">
+      {parts.join(' · ')}
     </p>
   );
 }
