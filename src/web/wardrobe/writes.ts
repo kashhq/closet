@@ -472,6 +472,28 @@ export async function discardPendingPhoto(
 }
 
 /**
+ * A fetched photo nothing took (a link import's or a photo link's, after a
+ * refused or failed save), discarded so it stops counting against the
+ * user's pending photos. A failed discard is logged (reconciliation removes
+ * the photo a day later) and never thrown: the caller's refusal is still
+ * the answer. Used by garment-actions and link-import/save.
+ */
+export async function discardUnclaimedPhoto(
+  deps: WardrobeDeps,
+  fileName: string,
+  scope: PendingScope,
+): Promise<void> {
+  await discardPendingPhoto(deps, fileName, scope).catch(
+    (discardError: unknown) => {
+      deps.logger.error(
+        { err: discardError },
+        `Pending photo ${fileName} of user ${scope.userId} not discarded after a refused save`,
+      );
+    },
+  );
+}
+
+/**
  * A copy of `source` in the requester's own wardrobe with the posted fields
  * and its own copy of the photo set (bytes and row), owned by the requester.
  * The copy's cutout starts where the source's is (the bytes are the same);

@@ -42,7 +42,7 @@ import {
   createGarment,
   createGarmentOnce,
   createGarmentWithPendingPhoto,
-  discardPendingPhoto,
+  discardUnclaimedPhoto,
   removeGarment,
   replacePhoto,
   replacePhotoWithPending,
@@ -188,11 +188,17 @@ export async function addGarmentWithLinkPhoto(
       withGarment,
     );
   } catch (error) {
-    await discardFetched(deps, fileName, actor.userId, ownerId);
+    await discardUnclaimedPhoto(deps, fileName, {
+      userId: actor.userId,
+      ownerId,
+    });
     throw error;
   }
   if (!claimed) {
-    await discardFetched(deps, fileName, actor.userId, ownerId);
+    await discardUnclaimedPhoto(deps, fileName, {
+      userId: actor.userId,
+      ownerId,
+    });
     throw new HttpError(409, t('linkImport.PHOTO_GONE'));
   }
   return claimed.id;
@@ -218,27 +224,6 @@ async function fetchPhotoFromLink(
     );
     throw linkImportRefusal(error);
   }
-}
-
-/**
- * A fetched photo nothing took, discarded; a failed discard is logged
- * (reconciliation removes the photo a day later), and the caller's refusal
- * is still the answer.
- */
-async function discardFetched(
-  deps: WardrobeDeps,
-  fileName: string,
-  userId: number,
-  ownerId: number,
-): Promise<void> {
-  await discardPendingPhoto(deps, fileName, { userId, ownerId }).catch(
-    (discardError: unknown) => {
-      deps.logger.error(
-        { err: discardError },
-        `Pending photo ${fileName} of user ${userId} not discarded after a refused save`,
-      );
-    },
-  );
 }
 
 /** addGarment for the API's retried create (createGarmentOnce): `changed` false for a retry. */
@@ -706,7 +691,8 @@ export async function replaceGarmentPhotoFromLink(
     photoUrl,
     `garment ${garment.id}`,
   );
-  const discard = () => discardFetched(deps, fileName, userId, ownerId);
+  const discard = () =>
+    discardUnclaimedPhoto(deps, fileName, { userId, ownerId });
   let cutoutStatus: SwappedCutout | undefined;
   try {
     cutoutStatus = await replacePhotoWithPending(

@@ -33,6 +33,11 @@ ALTER TABLE "garment" ADD CONSTRAINT "garment_review_count_check" CHECK ("garmen
 -- lock's mark: ownerLockSelect's statement written out (0073's form), every owner with a
 -- priced garment locked in one statement, in id order. Through the triggers each row gets
 -- a new revision, so the changes feed resends it with its new prices.
+-- Boot safety: the first ALTER holds garment's ACCESS EXCLUSIVE lock to the commit, so no
+-- other session writes a garment between the lock select and the updates; even so, each
+-- update touches only the owners the select marked (the triggers' own test, 0052), so no
+-- row it did not lock can be refused. The CHECKs pass for an old image still serving after
+-- the commit: it writes only `price`, and every new column it leaves null satisfies them.
 SELECT "owner_row"."id",
   set_config(
     'closet.locked_owners',
@@ -46,6 +51,8 @@ FROM (
   FOR NO KEY UPDATE OF "user"
 ) AS "owner_row";--> statement-breakpoint
 UPDATE "garment" SET "listed_price" = "price", "currency" = 'USD'
-WHERE "price" IS NOT NULL AND "status" = 'wishlist';--> statement-breakpoint
+WHERE "price" IS NOT NULL AND "status" = 'wishlist'
+  AND position(',' || "owner_id" || ',' IN coalesce(current_setting('closet.locked_owners', true), '')) > 0;--> statement-breakpoint
 UPDATE "garment" SET "price_paid" = "price", "paid_currency" = 'USD'
-WHERE "price" IS NOT NULL AND "status" <> 'wishlist';
+WHERE "price" IS NOT NULL AND "status" <> 'wishlist'
+  AND position(',' || "owner_id" || ',' IN coalesce(current_setting('closet.locked_owners', true), '')) > 0;

@@ -14,7 +14,7 @@ import {
 import {
   createGarment,
   createGarmentWithPendingPhoto,
-  discardPendingPhoto,
+  discardUnclaimedPhoto,
   type WardrobeDeps,
   type WithGarment,
 } from '../writes';
@@ -116,13 +116,54 @@ export async function saveGarmentFromLink(
     );
     throw linkImportRefusal(error);
   }
+  // Every outcome but a save leaves the fetched photo unclaimed: a refused
+  // form, a thrown refusal (a type outside the category, checkedType), a
+  // rolled-back `withGarment`. Each discards it, so a failed call never
+  // spends the user's pending-photo allowance.
+  const photo = imported.photo;
+  let saved: LinkSave | undefined;
+  try {
+    saved = await saveFetched(deps, userId, ownerId, isOwner, imported, {
+      overrides,
+      surface,
+      madeBy,
+      withGarment,
+    });
+    return saved;
+  } finally {
+    if (photo && !saved?.ok) {
+      await discardUnclaimedPhoto(deps, photo, { userId, ownerId });
+    }
+  }
+}
+
+/**
+ * saveGarmentFromLink after the fetch: the prefilled form read with the
+ * overrides and saved. Its caller discards the photo unless this saves.
+ */
+async function saveFetched(
+  deps: WardrobeDeps,
+  userId: number,
+  ownerId: number,
+  isOwner: boolean,
+  imported: LinkImport,
+  {
+    overrides,
+    surface,
+    madeBy,
+    withGarment,
+  }: {
+    overrides: LinkOverrides;
+    surface: LinkSaveSurface;
+    madeBy: WriteOrigin;
+    withGarment: WithGarment | undefined;
+  },
+): Promise<LinkSave> {
+  const { logger } = deps;
   if (unreadWithoutName(imported, overrides)) {
     // A title-only read prefills nothing but the link, so saving would be a
     // bare field refusal: say what happened and what to send, and save nothing
     // (the page's photos were not fetched for it; a photoUrl's is discarded).
-    if (imported.photo) {
-      await discardPendingPhoto(deps, imported.photo, { userId, ownerId });
-    }
     logger.warn(
       `Link import by user ${userId} (${surface}) read only a title: nothing saved without a name`,
     );
@@ -139,36 +180,13 @@ export async function saveGarmentFromLink(
     overrides.changes,
     { owner: isOwner },
   );
-  if (!read.ok) {
-    if (photo) {
-      await discardPendingPhoto(deps, photo, { userId, ownerId });
-    }
-    return { ok: false, errors: read.errors };
-  }
-  let id: number | undefined;
-  try {
-    id = await saveImported(deps, ownerId, userId, read.fields, {
-      photo,
-      destination: overrides.destination,
-      madeBy,
-      withGarment,
-    });
-  } catch (error) {
-    // A refusal from `withGarment` (suggest_garment's mark) rolled the
-    // garment back: its photo is nobody's, like a refused form's. A
-    // failed discard is logged; the refusal is still the answer.
-    if (photo) {
-      await discardPendingPhoto(deps, photo, { userId, ownerId }).catch(
-        (discardError: unknown) => {
-          logger.error(
-            { err: discardError },
-            `Pending photo ${photo} of user ${userId} not discarded after a refused save (${surface})`,
-          );
-        },
-      );
-    }
-    throw error;
-  }
+  if (!read.ok) return { ok: false, errors: read.errors };
+  const id = await saveImported(deps, ownerId, userId, read.fields, {
+    photo,
+    destination: overrides.destination,
+    madeBy,
+    withGarment,
+  });
   if (id === undefined) {
     // Claimed or evicted between the import and the save (the same user's
     // tenth import meanwhile): nothing was written.
