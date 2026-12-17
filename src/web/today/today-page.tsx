@@ -32,6 +32,8 @@ import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
 import { UserWeatherLine } from '../weather/views';
 import { PlanWeekForm } from '../week-plan/views';
+import type { PendingProposals } from '../housekeeping/queries';
+import { HOUSEKEEPING_PATH, proposalUrl } from '../housekeeping/urls';
 import { AskAgent } from '../requests/ask-sheet';
 import { TodayRequestsSection } from '../requests/today-card';
 import type { FirstRun, IdeasRow, PlannedRow, TodayModel } from './today';
@@ -127,6 +129,7 @@ export function TodayPage(props: {
       <AgentBlock
         sessions={model.sessions}
         needs={model.needs}
+        housekeeping={model.housekeeping}
         requests={model.requests}
       />
       {/* Not on the first-run path: its one primary is adding a garment. */}
@@ -249,21 +252,29 @@ function ProposalToast(props: { decided: { archived: number } | 'dismissed' }) {
  * section 8): what waits on the owner from their agent, as rows a control high,
  * so the day's own rows start on the first phone screen (the height
  * budget, test/styling-sessions.spec.ts: three session rows and three
- * requests together). The sessions' rows, else the needs' line (one agent
- * part at most), then the requests' rows (TodayRequestsSection). Nothing
- * when none of them has a row.
+ * requests and a housekeeping row together). The sessions' rows, else the
+ * needs' line (one agent part at most), then the housekeeping row
+ * (#1384), then the requests' rows (TodayRequestsSection). Nothing when
+ * none of them has a row.
  */
 function AgentBlock(
-  props: Pick<TodayModel, 'sessions' | 'needs' | 'requests'>,
+  props: Pick<TodayModel, 'sessions' | 'needs' | 'housekeeping' | 'requests'>,
 ) {
-  const agent = agentPart(props);
   const requests = props.requests?.shown.length ? props.requests : undefined;
-  if (!agent && !requests) return null;
+  const parts = [
+    agentPart(props),
+    props.housekeeping && <HousekeepingLine pending={props.housekeeping} />,
+    requests && <TodayRequestsSection requests={requests} />,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
   return (
     <Card variant="content" bodyClass="p-3 gap-3" data-today-agent="">
-      {agent}
-      {agent && requests && <hr class="border-base-300" />}
-      {requests && <TodayRequestsSection requests={requests} />}
+      {parts.map((part, index) => (
+        <>
+          {index > 0 && <hr class="border-base-300" />}
+          {part}
+        </>
+      ))}
     </Card>
   );
 }
@@ -361,12 +372,71 @@ function needsText({ agent, count }: NeedsToDecide): Translated {
  */
 function NeedsLine({ needs }: { needs: NeedsToDecide }) {
   return (
-    <div class="flex items-center gap-3" data-agent-needs={String(needs.count)}>
-      <p class="text-sm flex-1 min-w-0 break-words">{needsText(needs)}</p>
-      <a href={WISHLIST_PATH} class="btn btn-primary btn-sm shrink-0">
+    <ReviewLine
+      text={needsText(needs)}
+      href={WISHLIST_PATH}
+      data-agent-needs={String(needs.count)}
+    />
+  );
+}
+
+/** A line of the agent's block: one sentence, and Review where it is decided. */
+function ReviewLine(props: {
+  text: Translated;
+  href: string;
+  'data-agent-needs'?: string;
+  'data-today-housekeeping'?: string;
+}) {
+  const { text, href, ...data } = props;
+  return (
+    <div class="flex items-center gap-3" {...data}>
+      <p class="text-sm flex-1 min-w-0 break-words">{text}</p>
+      <a href={href} class="btn btn-primary btn-sm shrink-0">
         {t('agent.REVIEW')}
       </a>
     </div>
+  );
+}
+
+/**
+ * One pending proposal is its own sentence, per action ("Your agent
+ * suggests archiving 3 garments"); more read neutrally, whatever their
+ * actions, as the list holds them all.
+ */
+function housekeepingText({ count, newest }: PendingProposals): Translated {
+  if (count > 1) return t('today.housekeeping.MANY', { count });
+  const { garments } = newest;
+  switch (newest.action) {
+    case 'archive':
+      return garments === 1
+        ? t('today.housekeeping.ARCHIVE_ONE')
+        : t('today.housekeeping.ARCHIVE', { count: garments });
+    case 'merge':
+      return garments === 1
+        ? t('today.housekeeping.MERGE_ONE')
+        : t('today.housekeeping.MERGE', { count: garments });
+    case 'bought':
+      return garments === 1
+        ? t('today.housekeeping.BOUGHT_ONE')
+        : t('today.housekeeping.BOUGHT', { count: garments });
+  }
+}
+
+/**
+ * The agent's pending housekeeping proposals (#1384, src/web/housekeeping/
+ * AGENTS.md), with Review: the one proposal's page, or the list while
+ * several wait. Counted live; an expired one has left (nothing to dismiss
+ * here: the proposal's own Dismiss says no).
+ */
+function HousekeepingLine({ pending }: { pending: PendingProposals }) {
+  return (
+    <ReviewLine
+      text={housekeepingText(pending)}
+      href={
+        pending.count === 1 ? proposalUrl(pending.newest.id) : HOUSEKEEPING_PATH
+      }
+      data-today-housekeeping={String(pending.count)}
+    />
   );
 }
 

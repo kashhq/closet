@@ -152,6 +152,39 @@ export async function proposalPage(
   return proposals;
 }
 
+/** The owner's proposals still waiting on them, as Today's row reads them. */
+export interface PendingProposals {
+  count: number;
+  /** The newest: the row names its action and links it while it is the only one. */
+  newest: { id: number; action: HousekeepingAction; garments: number };
+}
+
+/**
+ * The owner's live pending proposals (an expired one is not), null for
+ * none: a scalar of Today's one statement (todayFor's `housekeeping`,
+ * src/web/today/today.ts). `garments` counts the items left, as the
+ * list's "Archive 3 garments" does.
+ */
+export function pendingProposalsSql(
+  ownerId: number,
+): SQL<PendingProposals | null> {
+  return sql<PendingProposals | null>`(
+    select case when count(*) = 0 then null else json_build_object(
+      'count', count(*)::int,
+      'newest', (array_agg(json_build_object(
+        'id', ${housekeepingProposal.id},
+        'action', ${housekeepingProposal.action},
+        'garments', (
+          select count(*)::int from ${housekeepingProposalItem}
+          where ${eq(housekeepingProposalItem.proposalId, housekeepingProposal.id)}
+        )
+      ) order by ${housekeepingProposal.id} desc))[1]
+    ) end
+    from ${housekeepingProposal}
+    where ${eq(housekeepingProposal.ownerId, ownerId)} and ${livePendingSql}
+  )`;
+}
+
 /**
  * What became of one garment of a proposal the owner decided, or that
  * expired: its item's decision (a merged pair `done`), or the proposal's

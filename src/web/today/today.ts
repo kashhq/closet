@@ -31,6 +31,10 @@ import { somethingWornSql } from './queries';
 import { type NeedsToDecide, needsToDecideSql } from '../wishlist/inbox';
 import { sessionRoundsSql, type WaitingSessions } from '../wishlist/rounds';
 import { type TodayRequests, todayRequestsSql } from '../requests/queries';
+import {
+  type PendingProposals,
+  pendingProposalsSql,
+} from '../housekeeping/queries';
 
 /**
  * Today (#15; plan section 9): the household's day for one person, as a
@@ -57,7 +61,9 @@ import { type TodayRequests, todayRequestsSql } from '../requests/queries';
  * the first-run gate (`firstRun`, #666): until the closet can be dressed
  * as an outfit the page leads with adding garments and offers no plan,
  * and no ideas are drawn (none could be). So are the requests to the agent
- * still to show (`requests`, #1286: open, claimed, answered not seen).
+ * still to show (`requests`, #1286: open, claimed, answered not seen),
+ * and the agent's housekeeping proposals still pending (`housekeeping`,
+ * #1384).
  */
 
 /** Ideas a suggestions row shows at once. */
@@ -109,6 +115,8 @@ export interface TodayModel {
   sessions?: WaitingSessions | null;
   /** "Ask your agent"'s card (todayRequestsSql, #1286); read only when asked (`requests`). */
   requests?: TodayRequests;
+  /** The agent's housekeeping proposals still pending (pendingProposalsSql, #1384); null for none; read with `requests`. */
+  housekeeping?: PendingProposals | null;
   /** The first-run path's stage; null once the closet can be dressed; read only when asked (`firstRun`). */
   firstRun?: FirstRun | null;
   /** The trips today is a day of (#684): the page says "Away". */
@@ -127,7 +135,7 @@ export interface TodayOptions {
   needs?: boolean;
   /** Also read the first-run gate over the closet's kinds (the page). */
   firstRun?: boolean;
-  /** Also read the requests to the agent Today's card shows (the page). */
+  /** Also read the requests to the agent and the pending housekeeping proposals Today's card shows (the page). */
   requests?: boolean;
 }
 
@@ -159,6 +167,7 @@ function askedReads(
     sessions: needs ? sessionRoundsSql(ownerId) : undefined,
     closet: firstRun ? closetKindsSql(ownerId) : undefined,
     requests: requests ? todayRequestsSql(ownerId) : undefined,
+    housekeeping: requests ? pendingProposalsSql(ownerId) : undefined,
   };
 }
 
@@ -197,8 +206,17 @@ export async function todayFor(
   options: TodayOptions = {},
 ): Promise<TodayModel> {
   const today = todayIn(deps.timeZone, now);
-  const { entries, weather, worn, needs, sessions, closet, requests, away } =
-    await readDay(deps, ownerId, today, now, options);
+  const {
+    entries,
+    weather,
+    worn,
+    needs,
+    sessions,
+    closet,
+    requests,
+    housekeeping,
+    away,
+  } = await readDay(deps, ownerId, today, now, options);
   const firstRun = closet && firstRunOf(closet);
   // Occasion order, the calendar's; a stable sort keeps the planned first.
   entries.sort((a, b) => compareOccasions(a.occasion, b.occasion));
@@ -232,6 +250,7 @@ export async function todayFor(
     sessions,
     firstRun,
     requests,
+    housekeeping,
     away,
   };
 }

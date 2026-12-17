@@ -1768,6 +1768,15 @@
     "WEAR_THIS": "Wear this",
     "CHANGE": "Change",
     "PLAN_ANOTHER": "Plan another outfit",
+    "housekeeping": {
+      "ARCHIVE": "Your agent suggests archiving {count} garments",
+      "ARCHIVE_ONE": "Your agent suggests archiving 1 garment",
+      "MERGE": "Your agent suggests merging {count} pairs of duplicates",
+      "MERGE_ONE": "Your agent suggests merging 1 pair of duplicates",
+      "BOUGHT": "Your agent suggests marking {count} wishlist items bought",
+      "BOUGHT_ONE": "Your agent suggests marking 1 wishlist item bought",
+      "MANY": "{count} housekeeping suggestions"
+    },
     "firstRun": {
       "WELCOME_TITLE": "Welcome to your closet",
       "WELCOME": "Photograph your clothes and the app suggests what to wear each day, checks the weather and plans your week. Start with one garment.",

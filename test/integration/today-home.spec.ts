@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   garment,
   garmentWear,
+  housekeepingProposal,
   optionGroup,
   outfit,
   outfitCalendar,
@@ -11,6 +12,7 @@ import {
 } from '../../src/db/schema';
 import { selectScalars } from '../../src/db/select-scalars';
 import { addDays } from '../../src/calendar-date';
+import { PROPOSAL_EXPIRY_DAYS } from '../../src/wardrobe/housekeeping';
 import { t as text } from '../../src/web/i18n';
 import {
   FIRST_OUTFIT_PAGE,
@@ -26,7 +28,7 @@ import {
   unescapeHtml,
   asFixture,
 } from './harness';
-import { createAccessToken, tool } from './mcp';
+import { callTool, createAccessToken, tool } from './mcp';
 import {
   expectFragment,
   expectFullPage,
@@ -367,6 +369,61 @@ describe('Today', () => {
       await asFixture(t.db, (tx) =>
         tx.delete(garment).where(inArray(garment.id, picks)),
       );
+    });
+
+    // #1384 PR B: the pending housekeeping proposals are a line of the
+    // agent's block, read in the day's statement: one names its action and
+    // leads to its page, several are counted and lead to the list, and an
+    // expired one has left.
+    it('shows the pending housekeeping proposals as a line, in the same three statements, an expired one not counted', async () => {
+      await clearToday();
+      const agent = await createAccessToken(t, { name: 'Tidier' });
+      const propose = async (garmentIds: number[]) => {
+        const answer = await callTool(t, agent, 'propose_housekeeping', {
+          action: 'archive',
+          reason: 'Not worn this year',
+          garmentIds,
+        });
+        expect(answer.isError, JSON.stringify(answer.value)).toBe(false);
+        return (answer.value as { id: number }).id;
+      };
+      const lineOf = async () => {
+        const html = unescapeHtml((await get('/')).body);
+        return /data-today-housekeeping="(\d+)"><p[^>]*>([^<]+)<\/p><a href="([^"]+)"/
+          .exec(html)
+          ?.slice(1);
+      };
+      expect(await lineOf()).toBeUndefined();
+
+      const first = await propose([tops[0], tops[1]]);
+      expect(await lineOf()).toEqual([
+        '1',
+        'Your agent suggests archiving 2 garments',
+        `/housekeeping/${first}`,
+      ]);
+      const second = await propose([bottoms[0]]);
+      expect((await recordQueries(() => get('/'))).statements).toBe(3);
+      expect(await lineOf()).toEqual([
+        '2',
+        '2 housekeeping suggestions',
+        '/housekeeping',
+      ]);
+
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(housekeepingProposal)
+          .set({
+            createdAt: sql`now() - make_interval(days => ${PROPOSAL_EXPIRY_DAYS}::int)`,
+          })
+          .where(eq(housekeepingProposal.id, first)),
+      );
+      expect(await lineOf()).toEqual([
+        '1',
+        'Your agent suggests archiving 1 garment',
+        `/housekeeping/${second}`,
+      ]);
+      await asFixture(t.db, (tx) => tx.delete(housekeepingProposal));
+      expect((await get('/')).body).not.toContain('data-today-housekeeping');
     });
   });
 
