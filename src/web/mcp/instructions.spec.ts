@@ -35,6 +35,14 @@ describe('the server instructions', () => {
     expect(unknownNames(text)).toEqual([]);
   });
 
+  // #1384 PR C2: before it, an agent told "I bought it" could only add a
+  // closet garment, a duplicate of the wishlist row.
+  it('sends a purchase the owner reports to a bought proposal, never a new closet garment', () => {
+    expect(INSTRUCTIONS).toMatch(
+      /says they bought something[^.]*propose_housekeeping action bought on that wishlist item, never a new closet garment/,
+    );
+  });
+
   it('catches a misspelled tool name', () => {
     expect(
       unknownNames(

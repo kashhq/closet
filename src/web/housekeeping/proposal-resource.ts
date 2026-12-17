@@ -9,8 +9,9 @@ import {
 } from '../../wardrobe/housekeeping';
 import { PHOTO_CHOICES } from '../../wardrobe/merge';
 import { GARMENT_STATUSES } from '../../wardrobe/status';
-import { asResource, ListOf, literals } from '../api/resource';
-import { RowId } from '../schemas';
+import { asResource, ListOf, literals, Nullable } from '../api/resource';
+import { IsoDateSchema, RowId } from '../schemas';
+import { CurrencyInput, MoneyInput } from '../wardrobe/garment-api-input';
 import { AgentResource, agentName } from '../write-origin';
 import type { ProposalRow } from './queries';
 
@@ -43,17 +44,52 @@ const ProposalItem = Type.Object(
     category: Type.String(),
     garmentStatus: literals(GARMENT_STATUSES, {
       description:
-        'The garment now: only a `closet` one can still be archived by a confirm',
+        'The garment now: only a `closet` one can still be archived by a confirm, only a `wishlist` one bought',
     }),
     intoGarmentId: Type.Optional(
       Type.Integer({
         description: 'A merge: the garment it would be merged into (kept)',
       }),
     ),
+    purchase: Type.Optional(
+      Type.Object(
+        {
+          pricePaid: Type.Optional(
+            Type.String({
+              description: 'The price paid proposed, e.g. "49.90"',
+            }),
+          ),
+          paidCurrency: Type.Optional(
+            Type.String({ description: "The price paid's currency, ISO 4217" }),
+          ),
+          boughtOn: Type.Optional(
+            Type.String({
+              format: 'date',
+              description: 'The day proposed; absent: the day you confirm',
+            }),
+          ),
+          archiveReplaced: Type.Boolean({
+            description:
+              'Whether the closet garment it replaces is archived with it',
+          }),
+          replaces: Type.Optional(
+            Type.Object({
+              name: Type.Optional(Type.String()),
+              category: Type.String(),
+              status: literals(GARMENT_STATUSES),
+            }),
+          ),
+        },
+        {
+          description:
+            'A bought: the purchase your agent proposed (what you confirm may differ: the garment holds what was recorded), and the garment the item replaces as it is now',
+        },
+      ),
+    ),
     decision: Type.Optional(
       literals(ITEM_DECISIONS, {
         description:
-          'An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`',
+          'An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A bought once confirmed: `done` (bought) or `not_on_wishlist` (bought already, or otherwise off the wishlist, when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`',
       }),
     ),
   },
@@ -65,7 +101,7 @@ export const HousekeepingProposalResource = Type.Object(
     id: Type.Integer(),
     action: literals(HOUSEKEEPING_ACTIONS, {
       description:
-        'What it proposes: `archive` the garments, or `merge` each duplicate into the garment kept (`bought`: to come)',
+        'What it proposes: `archive` the garments, `merge` each duplicate into the garment kept, or mark `bought` a wishlist item (one item, with its purchase)',
     }),
     reason: Type.String({ description: "The agent's reason" }),
     status: ProposalStatusSchema,
@@ -112,7 +148,7 @@ export const HousekeepingProposalResource = Type.Object(
   {
     title: 'HousekeepingProposal',
     description:
-      'Your agent proposes archiving garments of your closet; nothing changes until you confirm',
+      'Your agent proposes archiving or merging garments of your closet, or marking a wishlist item bought; nothing changes until you confirm',
   },
 );
 
@@ -136,6 +172,7 @@ export function proposalRecord(row: ProposalRow) {
       category: item.category,
       garmentStatus: item.garmentStatus,
       intoGarmentId: item.intoGarmentId,
+      purchase: item.purchase,
       decision: item.decision,
     })),
   };
@@ -162,6 +199,37 @@ export const ConfirmProposal = Type.Object(
     }),
   },
   { title: 'ConfirmHousekeepingProposal' },
+);
+
+/**
+ * A bought proposal's confirm: the purchase as you record it, each field
+ * given over the proposal's, each absent the proposal's.
+ */
+export const BuyProposed = Type.Union(
+  [
+    Type.Object({
+      acquiredOn: Nullable(IsoDateSchema, {
+        description:
+          "The day bought; null: not recorded; absent: the proposal's, else today",
+      }),
+      pricePaid: Nullable(MoneyInput, {
+        description:
+          "What one copy cost; null: not known; absent: the proposal's price and currency",
+      }),
+      paidCurrency: Nullable(CurrencyInput, {
+        description:
+          "The currency of the pricePaid given, ISO 4217; null or absent beside it: the household's",
+      }),
+      archiveReplaced: Type.Optional(
+        Type.Boolean({
+          description:
+            "Also archive the closet garment it replaces; absent: the proposal's",
+        }),
+      ),
+    }),
+    Type.Null(),
+  ],
+  { title: 'BuyHousekeepingProposal' },
 );
 
 /** A merge proposal's pair: its position in the agent's order (housekeeping_proposal_item.position, a smallint). */
@@ -210,6 +278,12 @@ export const HousekeepingProposalOutcome = Type.Object(
     }),
     archived: Type.Optional(
       Type.Integer({ description: 'A confirm: how many garments it archived' }),
+    ),
+    bought: Type.Optional(
+      Type.Integer({
+        description:
+          'A bought confirmed: the garment, in the closet now (GET /garments/{id})',
+      }),
     ),
   },
   {

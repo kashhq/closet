@@ -134,6 +134,8 @@ export const ADDRESS: Fixture = {
   housekeepingProposalId: 123,
   housekeepingReason: 'Tidy',
   mergeProposalId: 124,
+  boughtProposalId: 125,
+  boughtProposalItemId: 126,
   inviteShareId: 119,
   inviteToken: 'invite-token',
   photo: Buffer.alloc(0),

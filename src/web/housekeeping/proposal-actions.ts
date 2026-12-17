@@ -13,6 +13,8 @@ import {
   REPROPOSE_BLOCK_DAYS,
 } from '../../wardrobe/housekeeping';
 import { storedText } from '../../wardrobe/agent-requests';
+import type { IsoDate } from '../../calendar-date';
+import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import { mergeRefusal, type PhotoChoice } from '../../wardrobe/merge';
 import type { Queryable } from '../../db/client';
 import { ownerTransaction } from '../auth/queries';
@@ -33,6 +35,14 @@ import { TEXT_MAX } from '../wardrobe/garment-input';
 import type { MergeGate } from '../wardrobe/merge';
 import type { WardrobeDeps } from '../wardrobe/writes';
 import {
+  logGarmentBought,
+  type PurchaseChoice,
+  purchaseIn,
+  type PurchaseOutcome,
+  purchaseRefusal,
+} from '../wishlist/purchase';
+import { readPurchase } from '../wishlist/purchase-input';
+import {
   insertProposal,
   lockProposal,
   type NamedGarment,
@@ -42,8 +52,10 @@ import {
   proposalPage,
   proposalPair,
   type ProposalRow,
+  type ProposedPurchase,
   proposeChecks,
   type ProposeChecks,
+  writeBoughtDecided,
   writeConfirm,
   writeDismiss,
   writeMergesDecided,
@@ -71,11 +83,40 @@ export interface ProposedPair {
 }
 
 /**
+ * A wishlist item the agent proposes marking bought, with the purchase as
+ * it heard it (#1384 PR C2): the price paid (whole cents, as stored:
+ * '49.90') in its currency (none beside a price: the household's), the
+ * day, and whether the garment it replaces is archived too.
+ */
+export interface ProposedBuy {
+  garmentId: number;
+  pricePaid: string | null;
+  paidCurrency: string | null;
+  boughtOn: IsoDate | null;
+  archiveReplaced: boolean;
+}
+
+/**
+ * The owner's purchase at a bought proposal's confirm: each field given
+ * replaces the proposal's (null: none), each absent keeps it; a day
+ * neither gives is `today`, the household's.
+ */
+export interface PurchaseConfirm {
+  acquiredOn?: IsoDate | null;
+  pricePaid?: string | null;
+  paidCurrency?: string | null;
+  archiveReplaced?: boolean;
+}
+
+/**
  * A move as a surface asks it. `propose` is the agent's insert (its
- * calling token, `ToolContext.tokenId`): an archive's `garmentIds` or a
- * merge's `merges`; `confirm` archives the ticked garments of the
- * proposal, `dismiss` sets it aside with the owner's optional word. A
- * merge's pairs are confirmed one by one: mergeProposedPair.
+ * calling token, `ToolContext.tokenId`): an archive's `garmentIds`, a
+ * merge's `merges` or a bought's `purchase`; `confirm` archives the ticked
+ * garments of the proposal, `buy` records a bought proposal's purchase as
+ * the owner confirms it (`garmentId`: the item a page addressed, which
+ * must be the proposal's), `dismiss` sets it aside with the owner's
+ * optional word. A merge's pairs are confirmed one by one:
+ * mergeProposedPair.
  */
 export type ProposalTransition =
   | {
@@ -85,8 +126,16 @@ export type ProposalTransition =
       reason: string;
       garmentIds: readonly number[];
       merges: readonly ProposedPair[];
+      purchase: ProposedBuy | undefined;
     }
   | { kind: 'confirm'; id: number; garmentIds: readonly number[] }
+  | {
+      kind: 'buy';
+      id: number;
+      garmentId?: number;
+      purchase: PurchaseConfirm;
+      today: IsoDate;
+    }
   | { kind: 'dismiss'; id: number; reason: string | null };
 
 /** What a transition left: the proposal, where it is, whether this call changed it. */
@@ -97,6 +146,8 @@ export interface ProposalOutcomeView {
   changed: boolean;
   /** A confirm that changed it: how many garments it archived (the toast's count). */
   archived?: number;
+  /** A bought proposal's confirm that changed it: the garment now in the closet. */
+  bought?: number;
 }
 
 /** Each refusal of a move, said once for every surface (the page's error, the API's 409). */
@@ -131,9 +182,11 @@ function proposalNotFound(actor: Actor, id: number): NotFound {
  * is NotFound('housekeepingProposal'), a garment not the caller's
  * NotFound('garment'), a move the machine refuses a 409 in its words.
  * Each change logs one line after its commit: `housekeeping.proposal.
- * proposed` and `.dismissed`, and a confirm the archive's own
- * `garments.archived` (logGarmentsArchived) naming the proposal; never the
- * agent's reason or the owner's word.
+ * proposed` and `.dismissed`, a confirm the archive's own
+ * `garments.archived` (logGarmentsArchived) naming the proposal, a buy
+ * "Bought it"'s `garment.bought` (logGarmentBought) naming it, or
+ * `.settled` for an item no longer on the wishlist; never the agent's
+ * reason or the owner's word.
  */
 export function transitionProposal(
   deps: ActionDeps<Queryable>,
@@ -145,6 +198,8 @@ export function transitionProposal(
       return newProposal(deps, actor, transition);
     case 'confirm':
       return confirmProposal(deps, actor, transition);
+    case 'buy':
+      return confirmPurchase(deps, actor, transition);
     case 'dismiss':
       return dismissProposal(deps, actor, transition);
   }
@@ -174,6 +229,7 @@ async function newProposal(
     'proposeHousekeeping',
     async (tx) => {
       const refusal = proposeRefusal(
+        transition.action,
         named,
         items,
         await proposeChecks(tx, actor.userId, named),
@@ -198,7 +254,7 @@ async function newProposal(
   return { id: proposed, status: 'pending', changed: true };
 }
 
-/** The items a proposal asks for, checked before the lock (400s); `bought` waits for #1384's PR C2. */
+/** The items a proposal asks for, checked before the lock (400s). */
 function proposedItems(
   transition: Extract<ProposalTransition, { kind: 'propose' }>,
 ): NewItem[] {
@@ -214,8 +270,46 @@ function proposedItems(
         intoGarmentId: pair.intoId,
       }));
     case 'bought':
-      throw new HttpError(409, t('refusal.housekeeping.boughtNotYet'));
+      return [checkedPurchase(transition.purchase)];
   }
+}
+
+/**
+ * A bought's one item: the wishlist item and its purchase, read by "Bought
+ * it"'s own reader (readPurchase), so what the owner's form posts back is
+ * what it accepts: a currency the form refuses ("ABC" has the shape) is
+ * the caller's 400 here, never stored. A price's blank currency is the
+ * household's and a currency without a price dropped, as "Bought it"
+ * stores them. The tool's schema requires `purchase`; its absence here is
+ * the caller's 400.
+ */
+function checkedPurchase(purchase: ProposedBuy | undefined): NewItem {
+  if (!purchase) {
+    throw new HttpError(400, t('refusal.housekeeping.purchaseMissing'));
+  }
+  const read = readPurchase({
+    acquiredOn: purchase.boughtOn ?? '',
+    pricePaid: purchase.pricePaid ?? '',
+    paidCurrency: purchase.paidCurrency ?? '',
+  });
+  if (!read.ok) {
+    const { acquiredOn = [], pricePaid = [] } = read.errors;
+    const [message] = [...acquiredOn, ...pricePaid];
+    throw new HttpError(400, message, {
+      logDetail: `bought proposal of garment ${purchase.garmentId}: ${Object.keys(read.errors).join(', ')}`,
+    });
+  }
+  const { acquiredOn, pricePaid, paidCurrency } = read.purchase;
+  return {
+    garmentId: purchase.garmentId,
+    intoGarmentId: null,
+    purchase: {
+      pricePaid,
+      paidCurrency,
+      boughtOn: acquiredOn,
+      archiveReplaced: purchase.archiveReplaced,
+    },
+  };
 }
 
 /** 1..ARCHIVE_PROPOSAL_MAX distinct ids (the schemas bound the count; a repeat is the caller's 400). */
@@ -273,12 +367,14 @@ function garmentWords(garment: NamedGarment): string {
  * Why a proposal of `ids` (`items`' garments, a merge's kept ones among
  * them) is refused, judged under the owner lock, or undefined: a garment
  * not the owner's first (the unknown id's 404, which says nothing of whose
- * it is), then one not in the closet, a pair the merge rule refuses (the
- * rule the owner's merge judges again), one waiting in a pending proposal
- * (on either side of a pair), one the owner said no to lately, then the
- * cap.
+ * it is), then one not where the action needs it (in the closet; a
+ * bought's on the wishlist), a bought's archive of a replaced garment
+ * not in the closet, a pair the merge rule refuses (the rule the owner's
+ * merge judges again), one waiting in a pending proposal (on either side
+ * of a pair), one the owner said no to lately, then the cap.
  */
 function proposeRefusal(
+  action: HousekeepingAction,
   ids: readonly number[],
   items: readonly NewItem[],
   checks: ProposeChecks,
@@ -290,12 +386,32 @@ function proposeRefusal(
       logDetail: `housekeeping proposal names garment ${unseen}, not the owner's`,
     });
   }
-  const outside = checks.garments.find((row) => row.status !== 'closet');
+  const placed = action === 'bought' ? 'wishlist' : 'closet';
+  const outside = checks.garments.find((row) => row.status !== placed);
   if (outside) {
     return new HttpError(
       409,
-      t('refusal.housekeeping.notInCloset', { garment: garmentWords(outside) }),
+      t(
+        placed === 'wishlist'
+          ? 'refusal.housekeeping.notOnWishlist'
+          : 'refusal.housekeeping.notInCloset',
+        { garment: garmentWords(outside) },
+      ),
       { logDetail: `garment ${outside.id} is ${outside.status}` },
+    );
+  }
+  // Every id is owned by now.
+  const unreplaceable = items
+    .filter((item) => item.purchase?.archiveReplaced)
+    .map((item) => owned.get(item.garmentId))
+    .find((row) => row && row.replacesStatus !== 'closet');
+  if (unreplaceable) {
+    return new HttpError(
+      409,
+      t('refusal.housekeeping.nothingReplaced', {
+        garment: garmentWords(unreplaceable),
+      }),
+      { logDetail: `garment ${unreplaceable.id} replaces no closet garment` },
     );
   }
   const unmergeable = mergeRefusalOf(items, owned);
@@ -390,9 +506,16 @@ async function confirmProposal(
       const move = proposalMove(state, 'confirm');
       if (move.kind !== 'move') return move;
       // A merge is confirmed pair by pair (mergeProposedPair), each on its
-      // own review page; `bought` is #1384's PR C2.
+      // own review page; a bought with its purchase (confirmPurchase).
       if (state.action !== 'archive') {
-        throw new HttpError(409, t('refusal.housekeeping.mergeByPair'));
+        throw new HttpError(
+          409,
+          t(
+            state.action === 'merge'
+              ? 'refusal.housekeeping.mergeByPair'
+              : 'refusal.housekeeping.boughtByPurchase',
+          ),
+        );
       }
       const chosen = state.garmentIds.filter((garmentId) =>
         ticked.has(garmentId),
@@ -452,6 +575,173 @@ async function dismissProposal(
     withReason: word !== null,
   });
   return { id, status: 'dismissed', changed: true };
+}
+
+/**
+ * The owner's confirm of a bought proposal (#1384 PR C2): the proposal
+ * locked and judged, then "Bought it"'s own writes (purchaseIn: the buy,
+ * the replaced garment's archive when asked, an agent pick's need
+ * settled) as the owner, inside this transaction, with the purchase the
+ * owner confirmed over the one proposed, and the item's decision written
+ * with the move. An item no longer on the wishlist (bought meanwhile) is
+ * recorded as such (`not_on_wishlist`), the proposal confirmed, then
+ * "Bought it"'s 409; one deleted meanwhile has taken its item with it:
+ * the garment's 404, nothing written. A page's address of another
+ * garment is the unknown proposal's 404, as reviewablePurchase's.
+ */
+async function confirmPurchase(
+  { db, logger }: ActionDeps<Queryable>,
+  actor: Actor,
+  {
+    id,
+    garmentId: addressed,
+    purchase,
+    today,
+  }: Extract<ProposalTransition, { kind: 'buy' }>,
+): Promise<ProposalOutcomeView> {
+  const judged:
+    | Judged<{
+        garmentId: number;
+        outcome: PurchaseOutcome & { ok: true };
+        tokenId: number | null;
+      }>
+    | {
+        kind: 'off-wishlist';
+        garmentId: number;
+        refused: PurchaseOutcome & { ok: false };
+        tokenId: number | null;
+      } = await ownerTransaction(
+    db,
+    actor.userId,
+    'confirmHousekeepingBought',
+    async (tx) => {
+      const state = await lockProposal(tx, actor.userId, id);
+      if (!state) return { kind: 'missing' };
+      const move = proposalMove(state, 'confirm');
+      if (move.kind !== 'move') return move;
+      if (state.action !== 'bought') {
+        throw new HttpError(409, t('refusal.housekeeping.notBought'), {
+          logDetail: `housekeeping proposal ${id} is ${state.action}`,
+        });
+      }
+      const [garmentId] = state.garmentIds;
+      if (garmentId === undefined || !state.purchase) {
+        throw new NotFound('garment', {
+          logDetail: `housekeeping proposal ${id} has no item (its garment deleted)`,
+        });
+      }
+      if (addressed !== undefined && addressed !== garmentId) {
+        throw new NotFound('housekeepingProposal', {
+          logDetail: `housekeeping proposal ${id} does not name garment ${addressed}`,
+        });
+      }
+      const outcome = await purchaseIn(
+        tx,
+        actor.userId,
+        garmentId,
+        confirmedPurchase(state.purchase, purchase, today),
+      );
+      if (!outcome.ok) {
+        if (outcome.reason === 'not-found') {
+          throw purchaseRefusal(garmentId, outcome);
+        }
+        await writeBoughtDecided(tx, id, 'not_on_wishlist');
+        return {
+          kind: 'off-wishlist',
+          garmentId,
+          refused: outcome,
+          tokenId: state.tokenId,
+        };
+      }
+      await writeBoughtDecided(tx, id, 'done');
+      return { kind: 'moved', garmentId, outcome, tokenId: state.tokenId };
+    },
+  );
+  if (judged.kind === 'moved') {
+    logGarmentBought(
+      logger,
+      actor,
+      {
+        garmentId: judged.garmentId,
+        ownerId: actor.userId,
+        outcome: judged.outcome,
+      },
+      { proposalId: id, proposedByToken: judged.tokenId },
+    );
+    return { id, status: 'confirmed', changed: true, bought: judged.garmentId };
+  }
+  if (judged.kind === 'off-wishlist') {
+    logOp(logger, actor, 'housekeeping.proposal.settled', {
+      proposalId: id,
+      proposedByToken: judged.tokenId,
+      garmentId: judged.garmentId,
+      decision: 'not_on_wishlist',
+    });
+    throw purchaseRefusal(judged.garmentId, judged.refused);
+  }
+  return settled(actor, id, 'confirm', judged);
+}
+
+/**
+ * The purchase a bought proposal's confirm records: each field the owner
+ * gave over the proposal's (a price with its currency, or the proposal's
+ * pair), the day else the household's today.
+ */
+function confirmedPurchase(
+  proposed: ProposedPurchase,
+  given: PurchaseConfirm,
+  today: IsoDate,
+): PurchaseChoice {
+  const price =
+    given.pricePaid === undefined
+      ? { pricePaid: proposed.pricePaid, paidCurrency: proposed.paidCurrency }
+      : {
+          pricePaid: given.pricePaid,
+          paidCurrency:
+            given.pricePaid === null
+              ? null
+              : (given.paidCurrency ?? HOUSEHOLD_CURRENCY),
+        };
+  return {
+    acquiredOn:
+      given.acquiredOn === undefined
+        ? (proposed.boughtOn ?? today)
+        : given.acquiredOn,
+    ...price,
+    archiveReplaced: given.archiveReplaced ?? proposed.archiveReplaced,
+  };
+}
+
+/**
+ * The bought proposal's confirm step (GET /wardrobe/:id/bought with
+ * `proposal`): the purchase proposed while the proposal waits, undefined
+ * once decided, expired or dismissed (the page goes back to the
+ * proposal, which says so). Another's or unknown proposal, or one whose
+ * item is not `garmentId`, is the unknown proposal's 404; one that is not
+ * a bought a 409.
+ */
+export async function reviewablePurchase(
+  db: Queryable,
+  actor: Actor,
+  asked: { id: number; garmentId: number },
+): Promise<ProposedPurchase | undefined> {
+  const row = await requireProposal({ db }, actor, asked.id);
+  if (row.action !== 'bought') {
+    throw new HttpError(409, t('refusal.housekeeping.notBought'), {
+      logDetail: `housekeeping proposal ${asked.id} is ${row.action}`,
+    });
+  }
+  const [item] = row.items;
+  if (item?.garmentId !== asked.garmentId) {
+    throw new NotFound('housekeepingProposal', {
+      logDetail: `housekeeping proposal ${asked.id} does not name garment ${asked.garmentId}`,
+    });
+  }
+  if (row.status !== 'pending' || item.decision !== null || !item.purchase) {
+    return undefined;
+  }
+  const { pricePaid, paidCurrency, boughtOn, archiveReplaced } = item.purchase;
+  return { pricePaid, paidCurrency, boughtOn, archiveReplaced };
 }
 
 /** A move the machine refuses, as every surface answers it: a 409 in its words. */

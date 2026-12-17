@@ -36,6 +36,9 @@ import { HOUSEKEEPING_PATH, proposalUrl } from './urls';
  * - A merge's pair is reviewed on the merge's own confirm step
  *   (GET /wardrobe/:id/merge with `proposal` and `item`), which posts here
  *   (`/merges/:item`) and comes back to the proposal, as a repeat does.
+ * - A bought proposal is confirmed on "Bought it"'s own form and route
+ *   (GET|POST /wardrobe/:id/bought with `proposal`, wishlist/routes.tsx),
+ *   which owns the form's re-render and runs this feature's transition.
  * - The list's `?before=` is URL state: malformed is the first page.
  */
 

@@ -1,4 +1,5 @@
 import type { FieldErrors } from '../auth/validation';
+import { proposalUrl } from '../housekeeping/urls';
 import { t } from '../i18n';
 import { FormPage } from '../layout/form-page';
 import { FormField, inputAttributes } from '../form-field';
@@ -6,9 +7,8 @@ import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
 import { garmentUrl } from '../wardrobe/urls';
 import { PRICE_INPUT_MAX } from '../wardrobe/garment-input';
+import type { BoughtField } from './purchase-input';
 import type { GarmentRef } from './queries';
-
-export type BoughtField = 'acquiredOn' | 'pricePaid';
 
 export interface BoughtModel {
   garment: { id: number; name: string | null; category: string };
@@ -17,13 +17,24 @@ export interface BoughtModel {
    * As the form shows them: today and the listed price in its currency, or
    * what was posted. A blank price is recorded as not known (#1441).
    */
-  values: { acquiredOn: string; pricePaid: string; paidCurrency: string };
+  values: {
+    acquiredOn: string;
+    pricePaid: string;
+    paidCurrency: string;
+    /** The replaced garment's box ticked: what an agent's proposal asked, or what was posted. */
+    archiveReplaced: boolean;
+  };
   /**
    * The closet garment it replaces, offered for the archive; undefined when
    * there is none still in the closet, or the requester may not archive
    * (a grantee: archiving is the owner's).
    */
   archivable: GarmentRef | undefined;
+  /**
+   * An agent's bought proposal this form confirms (#1384): it comes back to
+   * the proposal, and its post (`?proposal=`) records the decision.
+   */
+  proposal?: number;
   errors?: FieldErrors<BoughtField>;
 }
 
@@ -31,7 +42,9 @@ export interface BoughtModel {
  * GET /wardrobe/:id/bought: "Bought it" for a wishlist item. The day it was
  * bought (today) and the price paid (the listed price) prefilled, and, when
  * it replaces a garment still in the closet, a checkbox to archive that one
- * too, unchecked: the old one is never archived without asking. In the
+ * too, unchecked: the old one is never archived without asking. From an
+ * agent's bought proposal (`proposal`) the values are what it proposed,
+ * the box ticked if it asked, and the post confirms the proposal. In the
  * shared add/edit frame (`FormPage`: a native post, disabled offline, #411);
  * a refusal re-renders this page with a 400.
  */
@@ -43,8 +56,14 @@ export function BoughtPage(props: { ctx: ViewContext; model: BoughtModel }) {
     <FormPage
       ctx={ctx}
       title={t('wishlist.BOUGHT_TITLE', { name })}
-      back={garmentUrl(garment.id, model.viewOwner)}
-      action={garmentUrl(garment.id, model.viewOwner, '/bought')}
+      back={
+        model.proposal === undefined
+          ? garmentUrl(garment.id, model.viewOwner)
+          : proposalUrl(model.proposal)
+      }
+      action={garmentUrl(garment.id, model.viewOwner, '/bought', {
+        proposal: model.proposal,
+      })}
       submitLabel={t('wishlist.MOVE_TO_CLOSET')}
       intro={
         <p class="text-sm text-base-content/70 mb-4">
@@ -88,6 +107,7 @@ export function BoughtPage(props: { ctx: ViewContext; model: BoughtModel }) {
             name="archiveReplaced"
             value="1"
             class="checkbox checkbox-sm"
+            checked={values.archiveReplaced}
           />
           <span class="label-text">
             {t('wishlist.ARCHIVE_REPLACED', {

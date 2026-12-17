@@ -1,9 +1,12 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
-import { Type } from '@sinclair/typebox';
+import { type Static, Type } from '@sinclair/typebox';
+import { todayIn } from '../../calendar-date';
 import { REPROPOSE_BLOCK_DAYS } from '../../wardrobe/housekeeping';
+import { readCurrency, readPrice } from '../wardrobe/garment-input';
 import type { WardrobeDeps } from '../wardrobe/writes';
 import { apiResponses } from '../api/contract';
 import type { ApiOptions } from '../api/plugin';
+import { refusedBody } from '../api/refused-body';
 import { idCursor, ListCursor, ListLimit, readIdCursor } from '../api/resource';
 import { RowId } from '../schemas';
 import { actorOf } from '../sharing/access';
@@ -12,9 +15,11 @@ import {
   mergeProposedPair,
   PROPOSALS_PAGE_SIZE,
   requireProposal,
+  type PurchaseConfirm,
   transitionProposal,
 } from './proposal-actions';
 import {
+  BuyProposed,
   ConfirmProposal,
   DismissProposal,
   HousekeepingProposalList,
@@ -38,6 +43,43 @@ const PROPOSAL_PATH = `${PROPOSALS_PATH}/:id`;
 const TAGS = ['housekeeping proposals'];
 
 /**
+ * The purchase as the owner confirms it, as "Bought it"'s API reads its
+ * own (wishlist/api-routes.ts): the price normalized ("49.9" is 49.90), a
+ * currency it does not know the 400. Absent fields stay absent (the
+ * proposal's); a currency counts only beside a price given.
+ */
+function purchaseConfirm(
+  body: Static<typeof BuyProposed> & object,
+): PurchaseConfirm {
+  if (body.pricePaid === undefined) {
+    return {
+      acquiredOn: body.acquiredOn,
+      archiveReplaced: body.archiveReplaced,
+    };
+  }
+  const price = readPrice(body.pricePaid ?? undefined);
+  if ('error' in price) {
+    throw refusedBody(
+      { pricePaid: [price.error] },
+      { pricePaid: '/pricePaid' },
+    );
+  }
+  const currency = readCurrency(body.paidCurrency ?? '');
+  if ('error' in currency) {
+    throw refusedBody(
+      { paidCurrency: [currency.error] },
+      { paidCurrency: '/paidCurrency' },
+    );
+  }
+  return {
+    acquiredOn: body.acquiredOn,
+    pricePaid: price.price,
+    paidCurrency: currency.currency,
+    archiveReplaced: body.archiveReplaced,
+  };
+}
+
+/**
  * Housekeeping proposals on /api/v1 (#1384), each route one
  * proposal-actions.ts call: the owner's side, the pages' twins. Proposing
  * is the agent's alone (MCP's propose_housekeeping). A proposal is the
@@ -46,7 +88,7 @@ const TAGS = ['housekeeping proposals'];
  */
 export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
   app,
-  { db, logger, photos, cutouts },
+  { db, logger, photos, cutouts, config },
   done,
 ) => {
   const wardrobeDeps: WardrobeDeps = { db, logger, photos, cutouts };
@@ -138,6 +180,29 @@ export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         kind: 'dismiss',
         id: request.params.id,
         reason: request.body?.reason ?? null,
+      }),
+  );
+
+  app.post(
+    `${PROPOSAL_PATH}/bought`,
+    {
+      schema: {
+        operationId: 'buyHousekeepingProposal',
+        tags: TAGS,
+        summary: 'Records the purchase a bought proposal names',
+        description:
+          'The wishlist item moves to the closet as POST /garments/{id}/purchases moves it, with the purchase your agent proposed, each field you give replacing its own; the proposal is `confirmed`. An item no longer on the wishlist (bought already) is a 409, and the proposal is confirmed with that item `not_on_wishlist`; one deleted since is a 404. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409, as is one that is not a bought.',
+        params: ProposalParams,
+        body: BuyProposed,
+        response: apiResponses({ 200: HousekeepingProposalOutcome }),
+      },
+    },
+    async (request) =>
+      transitionProposal({ db, logger }, actorOf(request), {
+        kind: 'buy',
+        id: request.params.id,
+        purchase: purchaseConfirm(request.body ?? {}),
+        today: todayIn(config.timeZone, new Date()),
       }),
   );
 

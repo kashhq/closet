@@ -1,3 +1,5 @@
+import type { Queryable } from '../../db/client';
+import type { Logger } from '../../logger';
 import { ownerTransaction } from '../auth/queries';
 import { HttpError } from '../errors';
 import { t } from '../i18n';
@@ -12,9 +14,9 @@ import {
   garmentNotFound,
   garmentWardrobe,
 } from '../wardrobe/garment-access';
-import { buyGarment, type Purchase } from '../wardrobe/status';
+import { buyGarment, type BuyOutcome, type Purchase } from '../wardrobe/status';
 import type { WardrobeDeps } from '../wardrobe/writes';
-import { decide } from './decisions';
+import { decide, type DecideOutcome } from './decisions';
 
 /**
  * What "Bought it" needs of the wardrobe: a MANAGE share buys, and asking
@@ -26,20 +28,88 @@ export function purchaseNeed(archiveReplaced: boolean): WardrobeNeed {
   return archiveReplaced ? 'own' : 'manage';
 }
 
+/** A purchase as "Bought it" records it: the day, the price paid, and whether the garment it replaces is archived too. */
+export type PurchaseChoice = Purchase & { archiveReplaced: boolean };
+
+/** What a purchase did, or why it did nothing (buyGarment's refusal: no such garment, or not on the wishlist). */
+export type PurchaseOutcome =
+  | (BuyOutcome & { ok: false })
+  | { ok: true; archivedReplaced: number | null; settled: DecideOutcome };
+
 /**
- * "Bought it" (POST /wardrobe/:id/bought), in one owner transaction: the
- * buy (buyGarment: the wishlist item into the closet with its purchase,
- * and the garment it replaces archived when asked), then, for an agent pick,
- * its need settled (decide's `bought`: resolved by it, its other open
- * picks set aside as chose_another, #333). The lock is the wardrobe
- * owner's, not necessarily the actor's: a MANAGE grantee buys too. An id
- * outside the wardrobe is a 404, an item no longer on the wishlist a 409.
+ * The purchase's writes, inside the caller's ownerTransaction of `ownerId`
+ * (the owner lock taken before buyGarment's garment locks: decide needs
+ * it, and a pick takes it before its garments, so the other order could
+ * deadlock): the buy, then an agent pick's need settled. A refusal is
+ * answered, never thrown, so a caller may record it in the same
+ * transaction (a housekeeping proposal's confirm, #1384).
+ */
+export async function purchaseIn(
+  tx: Queryable,
+  ownerId: number,
+  garmentId: number,
+  purchase: PurchaseChoice,
+): Promise<PurchaseOutcome> {
+  const bought = await buyGarment(tx, garmentId, ownerId, purchase);
+  if (!bought.ok) return bought;
+  // Not a suggestion: the writer finds no group and writes nothing.
+  const settled = await decide(tx, ownerId, { kind: 'bought', garmentId });
+  return { ...bought, settled };
+}
+
+/** A refused purchase as every surface answers it: no such garment the 404, one no longer on the wishlist the 409. */
+export function purchaseRefusal(
+  garmentId: number,
+  refused: PurchaseOutcome & { ok: false },
+): HttpError {
+  if (refused.reason === 'not-found') return garmentNotFound();
+  return new HttpError(409, t('wishlist.NOT_ON_WISHLIST'), {
+    logDetail: `garment ${garmentId} is ${refused.status}`,
+  });
+}
+
+/**
+ * A purchase's one op line, after its commit: "Bought it"'s, or a
+ * housekeeping proposal's confirm naming the proposal and its agent
+ * (#1384).
+ */
+export function logGarmentBought(
+  logger: Logger,
+  actor: Actor,
+  bought: {
+    garmentId: number;
+    ownerId: number;
+    outcome: PurchaseOutcome & { ok: true };
+  },
+  proposal?: { proposalId: number; proposedByToken: number | null },
+): void {
+  const { settled, archivedReplaced } = bought.outcome;
+  const need = settled.ok ? settled : undefined;
+  logOp(logger, actor, 'garment.bought', {
+    garmentId: bought.garmentId,
+    ownerId: bought.ownerId,
+    archivedReplaced,
+    needId: need?.groupId ?? null,
+    setAside: need?.dismissed ?? [],
+    ...proposal,
+  });
+}
+
+/**
+ * "Bought it" (POST /wardrobe/:id/bought), in one owner transaction
+ * (purchaseIn): the buy (buyGarment: the wishlist item into the closet
+ * with its purchase, and the garment it replaces archived when asked),
+ * then, for an agent pick, its need settled (decide's `bought`: resolved
+ * by it, its other open picks set aside as chose_another, #333). The lock
+ * is the wardrobe owner's, not necessarily the actor's: a MANAGE grantee
+ * buys too. An id outside the wardrobe is a 404, an item no longer on the
+ * wishlist a 409.
  */
 export async function buyWishlistItem(
   { db, logger }: Pick<WardrobeDeps, 'db' | 'logger'>,
   actor: Actor,
   address: GarmentAddress,
-  purchase: Purchase & { archiveReplaced: boolean },
+  purchase: PurchaseChoice,
 ): Promise<AuthorizedWardrobe & { archivedReplaced: number | null }> {
   const wardrobe = await garmentWardrobe(
     db,
@@ -49,33 +119,10 @@ export async function buyWishlistItem(
   );
   const { ownerId } = wardrobe.access;
   const garmentId = address.id;
-  // The owner lock before buyGarment's garment locks: decide needs it, and a
-  // pick takes it before its garments, so the other order could deadlock.
-  const outcome = await ownerTransaction(
-    db,
-    ownerId,
-    'buyWishlistItem',
-    async (tx) => {
-      const bought = await buyGarment(tx, garmentId, ownerId, purchase);
-      if (!bought.ok) return bought;
-      // Not a suggestion: the writer finds no group and writes nothing.
-      const settled = await decide(tx, ownerId, { kind: 'bought', garmentId });
-      return { ...bought, settled };
-    },
+  const outcome = await ownerTransaction(db, ownerId, 'buyWishlistItem', (tx) =>
+    purchaseIn(tx, ownerId, garmentId, purchase),
   );
-  if (!outcome.ok) {
-    if (outcome.reason === 'not-found') throw garmentNotFound();
-    throw new HttpError(409, t('wishlist.NOT_ON_WISHLIST'), {
-      logDetail: `garment ${garmentId} is ${outcome.status}`,
-    });
-  }
-  const settled = outcome.settled.ok ? outcome.settled : undefined;
-  logOp(logger, actor, 'garment.bought', {
-    garmentId,
-    ownerId,
-    archivedReplaced: outcome.archivedReplaced,
-    needId: settled?.groupId ?? null,
-    setAside: settled?.dismissed ?? [],
-  });
+  if (!outcome.ok) throw purchaseRefusal(garmentId, outcome);
+  logGarmentBought(logger, actor, { garmentId, ownerId, outcome });
   return { ...wardrobe, archivedReplaced: outcome.archivedReplaced };
 }

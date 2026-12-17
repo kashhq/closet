@@ -570,7 +570,12 @@ describe('API statements per route', () => {
         form: { reason: 'not_now' },
         json: { event: 'dismiss', reason: 'not_now' },
       },
-      { page: 'POST /wardrobe/:id/bought', ids: pick, body: purchase },
+      {
+        page: 'POST /wardrobe/:id/bought',
+        op: 'buyWishlistItem',
+        ids: pick,
+        body: purchase,
+      },
       {
         page: 'POST /wardrobe/:id/returned',
         status: 200,

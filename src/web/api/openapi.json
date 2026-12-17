@@ -10241,7 +10241,7 @@
             "type": "string"
           },
           "garmentStatus": {
-            "description": "The garment now: only a `closet` one can still be archived by a confirm",
+            "description": "The garment now: only a `closet` one can still be archived by a confirm, only a `wishlist` one bought",
             "type": "string",
             "enum": [
               "wishlist",
@@ -10253,13 +10253,63 @@
             "description": "A merge: the garment it would be merged into (kept)",
             "type": "integer"
           },
+          "purchase": {
+            "description": "A bought: the purchase your agent proposed (what you confirm may differ: the garment holds what was recorded), and the garment the item replaces as it is now",
+            "type": "object",
+            "required": [
+              "archiveReplaced"
+            ],
+            "properties": {
+              "pricePaid": {
+                "description": "The price paid proposed, e.g. \"49.90\"",
+                "type": "string"
+              },
+              "paidCurrency": {
+                "description": "The price paid's currency, ISO 4217",
+                "type": "string"
+              },
+              "boughtOn": {
+                "format": "date",
+                "description": "The day proposed; absent: the day you confirm",
+                "type": "string"
+              },
+              "archiveReplaced": {
+                "description": "Whether the closet garment it replaces is archived with it",
+                "type": "boolean"
+              },
+              "replaces": {
+                "type": "object",
+                "required": [
+                  "category",
+                  "status"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "wishlist",
+                      "closet",
+                      "archived"
+                    ]
+                  }
+                }
+              }
+            }
+          },
           "decision": {
-            "description": "An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`",
+            "description": "An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A bought once confirmed: `done` (bought) or `not_on_wishlist` (bought already, or otherwise off the wishlist, when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`",
             "type": "string",
             "enum": [
               "done",
               "unticked",
               "not_in_closet",
+              "not_on_wishlist",
               "refused_wishlist",
               "refused_category",
               "refused_notes"
@@ -10269,7 +10319,7 @@
       },
       "HousekeepingProposal": {
         "title": "HousekeepingProposal",
-        "description": "Your agent proposes archiving garments of your closet; nothing changes until you confirm",
+        "description": "Your agent proposes archiving or merging garments of your closet, or marking a wishlist item bought; nothing changes until you confirm",
         "type": "object",
         "required": [
           "id",
@@ -10286,7 +10336,7 @@
             "type": "integer"
           },
           "action": {
-            "description": "What it proposes: `archive` the garments, or `merge` each duplicate into the garment kept (`bought`: to come)",
+            "description": "What it proposes: `archive` the garments, `merge` each duplicate into the garment kept, or mark `bought` a wishlist item (one item, with its purchase)",
             "type": "string",
             "enum": [
               "archive",
@@ -10448,6 +10498,10 @@
           "archived": {
             "description": "A confirm: how many garments it archived",
             "type": "integer"
+          },
+          "bought": {
+            "description": "A bought confirmed: the garment, in the closet now (GET /garments/{id})",
+            "type": "integer"
           }
         }
       },
@@ -10461,6 +10515,61 @@
                 "maxLength": 1000,
                 "description": "Why not, for your agent, up to 500 characters; stored trimmed, blank is none",
                 "type": "string"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "BuyHousekeepingProposal": {
+        "title": "BuyHousekeepingProposal",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "acquiredOn": {
+                "description": "The day bought; null: not recorded; absent: the proposal's, else today",
+                "anyOf": [
+                  {
+                    "format": "date",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pricePaid": {
+                "description": "What one copy cost; null: not known; absent: the proposal's price and currency",
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                    "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "paidCurrency": {
+                "description": "The currency of the pricePaid given, ISO 4217; null or absent beside it: the household's",
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Z]{3}$",
+                    "description": "ISO 4217, e.g. \"EUR\"",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "archiveReplaced": {
+                "description": "Also archive the closet garment it replaces; absent: the proposal's",
+                "type": "boolean"
               }
             }
           },
@@ -20232,7 +20341,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Your agent proposes archiving garments of your closet; nothing changes until you confirm",
+            "description": "Your agent proposes archiving or merging garments of your closet, or marking a wishlist item bought; nothing changes until you confirm",
             "content": {
               "application/json": {
                 "schema": {
@@ -20342,6 +20451,70 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DismissHousekeepingProposal"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the proposal is after the call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HousekeepingProposalOutcome"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/housekeeping-proposals/{id}/bought": {
+      "post": {
+        "operationId": "buyHousekeepingProposal",
+        "summary": "Records the purchase a bought proposal names",
+        "tags": [
+          "housekeeping proposals"
+        ],
+        "description": "The wishlist item moves to the closet as POST /garments/{id}/purchases moves it, with the purchase your agent proposed, each field you give replacing its own; the proposal is `confirmed`. An item no longer on the wishlist (bought already) is a 409, and the proposal is confirmed with that item `not_on_wishlist`; one deleted since is a 404. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409, as is one that is not a bought.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuyHousekeepingProposal"
               }
             }
           }

@@ -1,9 +1,13 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
-import { type Static, Type } from '@sinclair/typebox';
+import { Type } from '@sinclair/typebox';
 import type { FastifyReply } from 'fastify';
-import type { FieldErrors } from '../auth/validation';
-import { type IsoDate, parseIsoDate, todayIn } from '../../calendar-date';
-import { t } from '../i18n';
+import { type IsoDate, todayIn } from '../../calendar-date';
+import {
+  reviewablePurchase,
+  transitionProposal,
+} from '../housekeeping/proposal-actions';
+import type { ProposedPurchase } from '../housekeeping/queries';
+import { proposalUrl } from '../housekeeping/urls';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
 import { actorOf, type AuthorizedWardrobe } from '../sharing/access';
@@ -14,64 +18,44 @@ import {
   garmentIn,
 } from '../wardrobe/garment-access';
 import type { GarmentDetail } from '../wardrobe/queries';
-import { type Purchase } from '../wardrobe/status';
 import { garmentUrl } from '../wardrobe/urls';
-import { GarmentParams, OwnerQuery } from '../schemas';
-import {
-  CURRENCY_INPUT_MAX,
-  PRICE_INPUT_MAX,
-  readCurrency,
-  readPrice,
-} from '../wardrobe/garment-input';
-import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
-import { type BoughtField, type BoughtModel, BoughtPage } from './bought-page';
+import { GarmentParams, OwnerQuery, RowId } from '../schemas';
+import { type BoughtModel, BoughtPage } from './bought-page';
 import { buyWishlistItem, purchaseNeed } from './purchase';
+import { BoughtBody, readPurchase } from './purchase-input';
 import { garmentRef, type GarmentRef } from './queries';
 
-// "Bought it": the day and the price paid as typed with its currency (the
-// listing's, hidden; checked by readPurchase, re-rendered with messages),
-// and what only the owner may ask for: the archive of the replaced garment.
-const BoughtBody = Type.Object({
-  acquiredOn: Type.Optional(Type.String({ maxLength: 32 })),
-  pricePaid: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
-  paidCurrency: Type.Optional(Type.String({ maxLength: CURRENCY_INPUT_MAX })),
-  archiveReplaced: Type.Optional(Type.Literal('1')),
+/**
+ * The form's address and its post's: with `proposal`, the confirm step of
+ * an agent's bought proposal for this item (#1384), prefilled with what it
+ * proposed, whose post confirms the proposal (Housekeeping's transition).
+ */
+const BoughtQuery = Type.Object({
+  ...OwnerQuery.properties,
+  proposal: Type.Optional(RowId),
 });
-type BoughtBody = Static<typeof BoughtBody>;
 
 /**
- * The purchase as stored (a blank field is null: a blank price is a price
- * paid not known, never the listing), or what is wrong with it. A price's
- * blank currency is the household's.
+ * The form's first values: today and the listing as the price paid in its
+ * currency ("Bought it" needs `manage`, which has `private`), or what an
+ * agent's bought proposal said (#1384), its archive of the replaced
+ * garment ticked only where the box is offered.
  */
-function readPurchase(
-  body: BoughtBody,
-):
-  | { ok: true; purchase: Purchase }
-  | { ok: false; errors: FieldErrors<BoughtField> } {
-  const typedDay = body.acquiredOn?.trim();
-  const acquiredOn: IsoDate | null | undefined = typedDay
-    ? parseIsoDate(typedDay)
-    : null;
-  const price = readPrice(body.pricePaid);
-  const currency = readCurrency(body.paidCurrency ?? '');
-  const errors: FieldErrors<BoughtField> = {
-    ...(acquiredOn === undefined && {
-      acquiredOn: [t('validation.INVALID_DATE')],
-    }),
-    ...('error' in price && { pricePaid: [price.error] }),
-    ...('error' in currency && { pricePaid: [currency.error] }),
-  };
-  if (acquiredOn === undefined || 'error' in price || 'error' in currency)
-    return { ok: false, errors };
+function prefilled(
+  { listedPrice, currency }: Pick<GarmentDetail, 'listedPrice' | 'currency'>,
+  proposed: ProposedPurchase | undefined,
+  archivable: boolean,
+  today: IsoDate,
+): BoughtModel['values'] {
+  const price =
+    proposed?.pricePaid != null
+      ? { amount: proposed.pricePaid, currency: proposed.paidCurrency }
+      : { amount: listedPrice, currency };
   return {
-    ok: true,
-    purchase: {
-      acquiredOn,
-      pricePaid: price.price,
-      paidCurrency:
-        price.price === null ? null : (currency.currency ?? HOUSEHOLD_CURRENCY),
-    },
+    acquiredOn: proposed?.boughtOn ?? today,
+    pricePaid: price.amount ?? '',
+    paidCurrency: price.currency ?? '',
+    archiveReplaced: archivable && proposed?.archiveReplaced === true,
   };
 }
 
@@ -119,31 +103,49 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   }
 
   // The form. A garment that is no longer on the wishlist (bought on
-  // another phone, a stale link) sends the person to its page.
+  // another phone, a stale link) sends the person to its page. From an
+  // agent's bought proposal (`?proposal=`, #1384) it is that proposal's
+  // confirm step: the proposal must name this item and still wait (one
+  // decided goes back to it, as does an item no longer on the wishlist,
+  // which the proposal's page says), and what it proposed is prefilled.
   app.get(
     '/wardrobe/:id/bought',
-    { schema: { params: GarmentParams, querystring: OwnerQuery } },
+    { schema: { params: GarmentParams, querystring: BoughtQuery } },
     async (request, reply) => {
+      const { proposal } = request.query;
+      let proposed: ProposedPurchase | undefined;
+      if (proposal !== undefined) {
+        proposed = await reviewablePurchase(db, actorOf(request), {
+          id: proposal,
+          garmentId: request.params.id,
+        });
+        if (!proposed) return reply.redirect(proposalUrl(proposal), 303);
+      }
       const { garment, ...authorized } = await authorize.garment(
         request,
         'manage',
       );
       const { viewOwner } = authorized;
       if (garment.status !== 'wishlist') {
-        return reply.redirect(garmentUrl(garment.id, viewOwner), 302);
+        return reply.redirect(
+          proposal === undefined
+            ? garmentUrl(garment.id, viewOwner)
+            : proposalUrl(proposal),
+          302,
+        );
       }
-      // "Bought it" needs `manage`, which has `private`: the listing,
-      // prefilled as the price paid in its currency.
-      const { listedPrice, currency } = garment;
+      const replaced = await archivable(garment, authorized);
       return renderBought(reply, {
         garment,
         viewOwner,
-        values: {
-          acquiredOn: todayIn(config.timeZone, new Date()),
-          pricePaid: listedPrice ?? '',
-          paidCurrency: currency ?? '',
-        },
-        archivable: await archivable(garment, authorized),
+        values: prefilled(
+          garment,
+          proposed,
+          replaced !== undefined,
+          todayIn(config.timeZone, new Date()),
+        ),
+        archivable: replaced,
+        proposal,
       });
     },
   );
@@ -152,34 +154,60 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   // replaced garment's archive, then an agent pick's need settled, in one
   // transaction), then its page with a toast. A grantee asking for the
   // archive is a 403 before anything is written; an item already bought is
-  // a 409.
+  // a 409. With `proposal` (#1384) the purchase confirms the agent's bought
+  // proposal instead (Housekeeping's buy, which judges the proposal and
+  // runs the same writes under its lock: the owner's alone, anyone else's
+  // the proposal's 404), landing on the garment, or a repeat back on the
+  // proposal. Either way a bad day or price draws this form again with
+  // its messages and the values posted.
   app.post(
     '/wardrobe/:id/bought',
     {
       schema: {
         params: GarmentParams,
-        querystring: OwnerQuery,
+        querystring: BoughtQuery,
         body: BoughtBody,
       },
     },
     async (request, reply) => {
+      const { proposal } = request.query;
+      const { id } = request.params;
       const archiveReplaced = request.body.archiveReplaced === '1';
-      // Asked before the purchase is read: its refused form is drawn in the
+      const read = readPurchase(request.body);
+      if (proposal !== undefined && read.ok) {
+        const confirmed = await transitionProposal(options, actorOf(request), {
+          kind: 'buy',
+          id: proposal,
+          garmentId: id,
+          purchase: { ...read.purchase, archiveReplaced },
+          today: todayIn(config.timeZone, new Date()),
+        });
+        return reply.redirect(
+          confirmed.bought === undefined
+            ? proposalUrl(confirmed.id)
+            : garmentUrl(confirmed.bought, undefined, '', { bought: 1 }),
+          303,
+        );
+      }
+      // Asked before the purchase is used: its refused form is drawn in the
       // wardrobe. buyWishlistItem's own check is free.
       const authorized = await authorize(
         request,
         purchaseNeed(archiveReplaced),
       );
       const { access, viewOwner } = authorized;
-      const { id } = request.params;
-      const read = readPurchase(request.body);
       if (!read.ok) {
         // Only a refusal reads the garment: its form is drawn again. A
         // purchase goes straight to buyWishlistItem, whose status change is
         // the lookup (an id outside the wardrobe is its 'not-found').
         const garment = await garmentIn(db, access, id);
         logger.warn(
-          `Bought it refused for garment ${garment.id}: ${Object.keys(read.errors).join(', ')}`,
+          {
+            garmentId: garment.id,
+            proposalId: proposal,
+            fields: Object.keys(read.errors),
+          },
+          'Bought it refused',
         );
         return renderBought(
           reply,
@@ -190,8 +218,10 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
               acquiredOn: request.body.acquiredOn ?? '',
               pricePaid: request.body.pricePaid ?? '',
               paidCurrency: request.body.paidCurrency ?? '',
+              archiveReplaced,
             },
             archivable: await archivable(garment, authorized),
+            proposal,
             errors: read.errors,
           },
           400,

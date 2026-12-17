@@ -490,7 +490,11 @@
       "confirmed": "Already confirmed",
       "dismissed": "Already dismissed",
       "expired": "This proposal expired",
-      "boughtNotYet": "Bought proposals are not available yet: propose archives or merges",
+      "notOnWishlist": "{garment} is not on the wishlist",
+      "nothingReplaced": "{garment} replaces no garment in the closet: leave archiveReplaced out",
+      "purchaseMissing": "Name the wishlist item bought",
+      "notBought": "This proposal marks nothing bought",
+      "boughtByPurchase": "Confirm a purchase with its day and price",
       "mergeCount": "Name 1 to {max} pairs to merge",
       "chain": "A garment is both merged away and kept: merge each duplicate into the garment kept",
       "mergeRefused": "{garment} cannot merge into {into}: {why}",
@@ -2210,6 +2214,13 @@
     "MERGE_HINT": "Review each pair: it shows what moves, and asks whose photo to keep.",
     "MERGE_PAIR": "{drop} into {keep}",
     "REVIEW": "Review",
+    "BOUGHT_TITLE": "Purchase proposal",
+    "BOUGHT_COUNT_ONE": "Mark 1 item bought",
+    "BOUGHT_REVIEW": "Review and buy",
+    "BOUGHT_FOR": "Bought for {price}, {day}",
+    "BOUGHT_ON": "Bought {day}, price not said",
+    "BOUGHT_DAY_UNSAID": "on the day you confirm",
+    "BOUGHT_ARCHIVES": "Archives {name}, which it replaces",
     "status": {
       "PENDING": "Waiting for you",
       "EXPIRED": "Expired",
@@ -2223,7 +2234,9 @@
       "MERGED": "Merged",
       "REFUSED_WISHLIST": "Not merged: a wishlist item",
       "REFUSED_CATEGORY": "Not merged: two categories",
-      "REFUSED_NOTES": "Not merged: notes too long"
+      "REFUSED_NOTES": "Not merged: notes too long",
+      "BOUGHT": "Bought",
+      "NOT_ON_WISHLIST": "No longer on the wishlist"
     },
     "DISMISSED_TOAST": "Proposal dismissed"
   }
