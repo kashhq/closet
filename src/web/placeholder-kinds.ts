@@ -353,6 +353,7 @@ export const PLACEHOLDER_KINDS = {
   'today.push.EVENING_PLANNED': { outfits: 'data' },
   'today.housekeeping.ARCHIVE': { count: 'data' },
   'today.housekeeping.MERGE': { count: 'data' },
+  'today.housekeeping.BOUGHT': { count: 'data' },
   'today.housekeeping.MANY': { count: 'data' },
   'requests.ASKED': { day: 'copy' },
   'requests.MORE': { count: 'data' },
