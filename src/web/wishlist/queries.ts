@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ne, or, type SQL, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Queryable } from '../../db/client';
-import { file, garment } from '../../db/schema';
+import { file, garment, optionGroup } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import type { Condition } from '../../wardrobe/properties';
 import type { GarmentStatus } from '../../wardrobe/status';
@@ -100,6 +100,27 @@ export function garmentRefSql(
     )
     from ${garment}
     where ${and(eq(garment.id, id), eq(garment.ownerId, ownerId))}
+  )`;
+}
+
+/**
+ * The need of the owner's that garment `garmentId` settled (its
+ * resolved_garment_id), as a scalar subquery. One garment may have settled
+ * several: merging two that each settled a need (#1439, merge.md) leaves
+ * both needs naming the kept one, and each need's own decision still names
+ * it. The first decided answers, so the reads agree on one need. Read by
+ * the feedback's purchases (feedback.ts) and a decision on a garment that
+ * is no pick (subjectsReadSql).
+ */
+export function needSettledBySql(
+  garmentId: SQL,
+  ownerId: number,
+): SQL<number | null> {
+  return sql<number | null>`(
+    select ${optionGroup.id} from ${optionGroup}
+    where ${and(eq(optionGroup.ownerId, ownerId), sql`${optionGroup.resolvedGarmentId} = ${garmentId}`)}
+    order by ${optionGroup.decidedAt}, ${optionGroup.id}
+    limit 1
   )`;
 }
 

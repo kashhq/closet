@@ -6,12 +6,17 @@ import {
   ownerLocked,
   ownerLockSql,
 } from '../../db/owner-lock';
-import { isDeletedClientId, isUniqueViolation } from '../../db/errors';
+import {
+  isDeletedClientId,
+  isForeignKeyViolation,
+  isUniqueViolation,
+} from '../../db/errors';
 import { selectScalars } from '../../db/select-scalars';
 import {
   file,
   garment,
   GARMENT_WEAR_CLIENT_ID_UNIQUE,
+  GARMENT_WEAR_GARMENT_FOREIGN,
   garmentWear,
   outfitCalendar,
   outfitSlot,
@@ -683,6 +688,11 @@ export async function setWoreToday(
     if (isDeletedClientId(error)) return 'gone';
     if (isUniqueViolation(error, GARMENT_WEAR_CLIENT_ID_UNIQUE)) {
       return 'client-id-taken';
+    }
+    // The garment was deleted (or merged away, #1439) while this waited on
+    // the owner lock: `owned` read it in the snapshot from before the wait.
+    if (isForeignKeyViolation(error, GARMENT_WEAR_GARMENT_FOREIGN)) {
+      return 'not-found';
     }
     throw error;
   }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { asc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db, Queryable } from '../../db/client';
 import { OWNER_LOCKED, ownerLockSql } from '../../db/owner-lock';
 import { garment, outfit, outfitSlot } from '../../db/schema';
@@ -60,6 +60,37 @@ export async function setPublicShare<Shared extends boolean>(
     where ${table.id} = ${id} and ${table.ownerId} = ${ownerId} and ${OWNER_LOCKED}
     returning ${table.shareableId} as "shareableId"`);
   return rows[0];
+}
+
+/**
+ * setPublicShare's one other writer: a merge's hand-over (#1439,
+ * src/web/wardrobe/merge.md). Duplicate `fromId` lets go of its link, and
+ * `toId` takes it unless it has its own, so a link given out for either
+ * still opens the merged garment. Two statements, the release first
+ * (garment_shareable_id_unique is checked row by row), so `db` is the
+ * merge's transaction; it holds the owner lock and both rows already, and
+ * the release re-takes the lock without waiting.
+ */
+export async function handOverPublicShare(
+  db: Queryable,
+  ownerId: number,
+  fromId: number,
+  toId: number,
+): Promise<void> {
+  // The self-join reads the row as it was before this UPDATE nulls it.
+  const { rows } = await db.execute<{ shareableId: string | null }>(sql`
+    with ${ownerLockSql(db, ownerId)}
+    update ${garment} set ${sql.identifier(garment.shareableId.name)} = null
+    from ${garment} as released
+    where released.id = ${garment.id} and ${garment.id} = ${fromId}
+      and ${garment.ownerId} = ${ownerId} and ${OWNER_LOCKED}
+    returning released.shareable_id as "shareableId"`);
+  const link = rows[0]?.shareableId ?? null;
+  if (link === null) return;
+  await db
+    .update(garment)
+    .set({ shareableId: sql`coalesce(${garment.shareableId}, ${link})` })
+    .where(and(eq(garment.id, toId), eq(garment.ownerId, ownerId)));
 }
 
 export async function findSharedGarment(db: Db, shareableId: string) {

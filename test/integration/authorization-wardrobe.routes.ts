@@ -1209,6 +1209,57 @@ export const ROUTES: Route[] = [
       }),
     },
   },
+  // Merging a duplicate (#1439) is the owner's, like delete: a grantee is
+  // refused before any garment is read, the picker and the confirm step
+  // too. The fixture's garment merges into its archived one (one category).
+  ...[undefined, 'into' as const].map(
+    (step): Route => ({
+      name: `GET /wardrobe/:id/merge${step ? ' (confirm)' : ''}`,
+      kind: 'read',
+      ok: 200,
+      secret: garmentName,
+      shows: true,
+      vias: BOTH,
+      request: (f, q) => {
+        const url = `/wardrobe/${f.garmentId}/merge${q}`;
+        if (!step) return { method: 'GET', url };
+        const into = `into=${f.archivedId}`;
+        return { method: 'GET', url: q ? `${url}&${into}` : `${url}?${into}` };
+      },
+      expect: {
+        owner: 'ok',
+        manager: ['notFound', 'forbidden'],
+        viewer: ['notFound', 'forbidden'],
+        stranger: 'notFound',
+      },
+    }),
+  ),
+  {
+    name: 'POST /wardrobe/:id/merge',
+    kind: 'write',
+    ok: 303,
+    secret: garmentName,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'POST',
+      url: `/wardrobe/${f.garmentId}/merge${q}`,
+      payload: { into: String(f.archivedId) },
+    }),
+    expect: {
+      owner: 'ok',
+      manager: ['notFound', 'forbidden'],
+      viewer: ['notFound', 'forbidden'],
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f, q) => ({
+        method: 'POST',
+        url: `/api/v1/garments/${f.garmentId}/merge${q}`,
+        payload: { into: f.archivedId },
+      }),
+    },
+  },
   // The order mail's review list (#25) is ORDER_MAIL_OWNER's alone: anyone
   // else gets the 404 of a route that is not there, whatever the share.
   {

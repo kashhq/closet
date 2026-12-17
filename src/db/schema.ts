@@ -210,6 +210,15 @@ export type UniqueConstraint =
   | typeof OPEN_SESSION_TITLE_UNIQUE;
 
 /**
+ * The foreign keys a writer answers a violation of (isForeignKeyViolation):
+ * a write whose lock folded into its statement read the parent in the
+ * snapshot from before its wait, so a parent deleted meanwhile reaches it
+ * only as the key's own check, which reads the latest commit.
+ */
+export const GARMENT_WEAR_GARMENT_FOREIGN = 'garment_wear_garment_id_foreign';
+export type ForeignKeyConstraint = typeof GARMENT_WEAR_GARMENT_FOREIGN;
+
+/**
  * The sync columns (#196a; docs/plans/2026-11-12-json-api.md section 7,
  * src/db/sync-tables.ts): every synced root carries the owner's revision
  * of its last write and when that was, both set by the sync triggers
@@ -1716,7 +1725,7 @@ export const garmentWear = pgTable(
     // the garment_id foreign key.
     index('garment_wear_garment_id_day_index').on(table.garmentId, table.day),
     foreignKey({
-      name: 'garment_wear_garment_id_foreign',
+      name: GARMENT_WEAR_GARMENT_FOREIGN,
       columns: [table.garmentId],
       foreignColumns: [garment.id],
     })

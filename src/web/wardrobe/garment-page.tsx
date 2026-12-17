@@ -60,6 +60,7 @@ import type { RepairLog } from './repairs';
 import { BoughtItLink } from '../wishlist/bought-it';
 import { fabricWeightLabel, valueLabel } from './labels';
 import type { GarmentDetail } from './queries';
+import { mergeUrl } from './merge-page';
 import {
   destinationParams,
   garmentUrl,
@@ -122,6 +123,8 @@ export interface GarmentPageModel {
   justLoggedRepair: boolean;
   /** "Add a copy" from a new garment's form (#20) landed here. */
   justAddedCopy: boolean;
+  /** A duplicate was merged into this garment (#1439). */
+  justMerged: boolean;
   /**
    * The agent's suggestion (#333): its note, its need and where it stands
    * (SuggestionSection); undefined for any other garment.
@@ -141,6 +144,7 @@ const GARMENT_PAGE_FLAGS = [
   'bought',
   'repairSaved',
   'copyAdded',
+  'merged',
   'decided',
   SUBJECT_FLAG,
 ] as const;
@@ -382,6 +386,9 @@ function Toasts({ model }: { model: GarmentPageModel }) {
       {model.justAddedCopy && (
         <SavedToast id="copy-added-toast" text={t('lookalikes.COPY_ADDED')} />
       )}
+      {model.justMerged && (
+        <SavedToast id="merged-toast" text={t('merge.MERGED')} />
+      )}
       <DecisionToastMessage
         toast={model.decided}
         returnTo={garmentUrl(model.garment.id, model.viewOwner)}
@@ -589,6 +596,11 @@ function OwnerMenuItems({ model }: { model: GarmentPageModel }) {
           >
             {t('agent.RETURNED_IT')}
           </button>
+        </li>
+      )}
+      {!wishlist && (
+        <li>
+          <a href={mergeUrl(garment.id)}>{t('merge.MENU')}</a>
         </li>
       )}
       {garment.status === 'archived' && (

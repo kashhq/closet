@@ -344,6 +344,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             justBought: request.query.bought === '1',
             justLoggedRepair: request.query.repairSaved === '1',
             justAddedCopy: request.query.copyAdded === '1',
+            justMerged: request.query.merged === '1',
             suggestion: context.suggestion,
             agent: context.agent,
             decided: decisionToastOf(

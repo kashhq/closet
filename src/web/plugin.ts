@@ -56,6 +56,7 @@ import { tripRoutes } from './trips/routes';
 import { linkImportRoutes } from './wardrobe/link-import/routes';
 import { orderReviewRoutes } from './wardrobe/order-mail/routes';
 import { lookalikeRoutes } from './wardrobe/lookalike-routes';
+import { mergeRoutes } from './wardrobe/merge-routes';
 import { exportRoutes } from './wardrobe/export-routes';
 import { repairRoutes } from './wardrobe/repair-routes';
 import { gridRoutes } from './wardrobe/grid-routes';
@@ -268,6 +269,7 @@ export const webPlugin: FastifyPluginAsync<WebOptions> = async (
   await app.register(repairRoutes, options);
   await app.register(exportRoutes, options);
   await app.register(lookalikeRoutes, options);
+  await app.register(mergeRoutes, options);
   await app.register(calendarRoutes, options);
   await app.register(tripRoutes, shared);
   await app.register(requestRoutes, options);
