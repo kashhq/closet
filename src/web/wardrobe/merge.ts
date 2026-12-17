@@ -88,7 +88,27 @@ export type MergeOutcome =
     }
   /** Either garment is not in `ownerId`'s wardrobe (any more). */
   | { ok: false; reason: 'not-found' }
-  | { ok: false; reason: MergeRefusal };
+  | { ok: false; reason: MergeRefusal }
+  /** The caller's gate stopped it (MergeGate): nothing of the merge written. */
+  | { ok: false; reason: 'held' };
+
+/**
+ * A caller's part of the merge's transaction (#1384: a housekeeping
+ * proposal's pair records its decision): called once both rows are locked
+ * and judged, before anything of the merge is written, with the rule's
+ * refusal (undefined: it may merge) and the duplicate as it is. Answers
+ * whether the merge goes ahead (a refused one does not either way). What
+ * it writes commits with the merge, or alone when the merge is refused or
+ * held; it runs before the duplicate's delete, which cascades a proposal's
+ * item away. Never called when either garment is gone.
+ */
+export type MergeGate = (
+  tx: Queryable,
+  judged: {
+    refusal: MergeRefusal | undefined;
+    drop: { id: number; name: string | null };
+  },
+) => Promise<boolean>;
 
 /**
  * What the merge reads of both garments: every column mergedFields and
@@ -163,6 +183,7 @@ export function mergeGarmentRows(
   keepId: number,
   dropId: number,
   photo: PhotoChoice,
+  gate?: MergeGate,
 ): Promise<MergeOutcome> {
   return ownerTransaction(
     db,
@@ -174,7 +195,11 @@ export function mergeGarmentRows(
       const drop = rows.find((row) => row.id === dropId);
       if (!keep || !drop) return { ok: false, reason: 'not-found' };
       const refusal = mergeRefusal(keep, drop, TEXT_MAX);
+      const goes =
+        !gate ||
+        (await gate(tx, { refusal, drop: { id: drop.id, name: drop.name } }));
       if (refusal) return { ok: false, reason: refusal };
+      if (!goes) return { ok: false, reason: 'held' };
       return writeMerge(tx, ownerId, keep, drop, photo);
     },
   );

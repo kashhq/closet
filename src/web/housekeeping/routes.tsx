@@ -4,6 +4,8 @@ import {
   ARCHIVE_PROPOSAL_MAX,
   PROPOSAL_TEXT_SENT_MAX,
 } from '../../wardrobe/housekeeping';
+import { PHOTO_CHOICES } from '../../wardrobe/merge';
+import { literals } from '../api/resource';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
 import { lenientRowId, RowId } from '../schemas';
@@ -12,10 +14,12 @@ import { todayAfterProposal } from '../today/urls';
 import { viewContext } from '../view-context';
 import {
   listProposals,
+  mergeProposedPair,
   PROPOSALS_PAGE_SIZE,
   requireProposal,
   transitionProposal,
 } from './proposal-actions';
+import { PairParams } from './proposal-resource';
 import { ProposalPage, ProposalsPage } from './proposal-page';
 import { HOUSEKEEPING_PATH, proposalUrl } from './urls';
 
@@ -29,10 +33,20 @@ import { HOUSEKEEPING_PATH, proposalUrl } from './urls';
  *   or a repeat (a double tap's second post) back on the proposal.
  *   Stored data, so a malformed one is a 400; no box ticked is the
  *   action's 400 (dismiss says no to all of them).
+ * - A merge's pair is reviewed on the merge's own confirm step
+ *   (GET /wardrobe/:id/merge with `proposal` and `item`), which posts here
+ *   (`/merges/:item`) and comes back to the proposal, as a repeat does.
  * - The list's `?before=` is URL state: malformed is the first page.
  */
 
 const ProposalParams = Type.Object({ id: RowId });
+
+// Absent when the garments had no two photos to choose between (the kept
+// one's photo stays), so the body may be empty.
+const PairBody = Type.Union([
+  Type.Object({ photo: Type.Optional(literals(PHOTO_CHOICES)) }),
+  Type.Null(),
+]);
 
 // A form posts one ticked box as a string and several as an array; the
 // page coerces both to integers.
@@ -56,7 +70,7 @@ const ListQuery = Type.Object({ before: Type.Optional(Type.String()) });
 
 export const housekeepingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   app,
-  { db, config, logger },
+  { db, config, logger, photos, cutouts },
   done,
 ) => {
   const deps = { db, logger };
@@ -136,6 +150,24 @@ export const housekeepingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           : proposalUrl(dismissed.id),
         303,
       );
+    },
+  );
+
+  app.post(
+    `${HOUSEKEEPING_PATH}/:id/merges/:item`,
+    { schema: { params: PairParams, body: PairBody } },
+    async (request, reply) => {
+      const { id, item } = request.params;
+      await mergeProposedPair(
+        { db, logger, photos, cutouts },
+        actorOf(request),
+        {
+          id,
+          position: item,
+          photo: request.body?.photo ?? 'keep',
+        },
+      );
+      return reply.redirect(proposalUrl(id), 303);
     },
   );
 

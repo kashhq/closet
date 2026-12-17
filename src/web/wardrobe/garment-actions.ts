@@ -11,10 +11,10 @@ import type { Queryable } from '../../db/client';
 import type { Logger } from '../../logger';
 import type { WriteOrigin } from '../write-origin';
 import type { GarmentDetail } from './queries';
-import { mergeGarmentRows } from './merge';
+import { mergeGarmentRows, type MergeGate } from './merge';
 import { HttpError } from '../errors';
 import type { EditedCutout } from '../files/photos';
-import { t } from '../i18n';
+import { t, type Translated } from '../i18n';
 import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
 import { type ShareableIdAfter, setPublicShare } from '../share/queries';
@@ -974,11 +974,27 @@ export interface MergeRequest {
   photo: PhotoChoice;
 }
 
+/**
+ * A merge the owner confirms from an agent's housekeeping proposal
+ * (#1384, mergeProposedPair): its id, named on the `garment.merged` line,
+ * and its gate, which records the pair's decision in the merge's
+ * transaction.
+ */
+export interface ProposedMerge {
+  proposalId: number;
+  gate: MergeGate;
+}
+
 const MERGE_REFUSED = {
   wishlist: 'merge.REFUSED_WISHLIST',
   category: 'merge.REFUSED_CATEGORY',
   'notes-too-long': 'merge.REFUSED_NOTES',
 } as const satisfies Record<MergeRefusal, string>;
+
+/** Why the merge rule refuses a merge, in the owner's words (also a housekeeping proposal's refusal, #1384). */
+export function mergeRefusedWords(reason: MergeRefusal): Translated {
+  return t(MERGE_REFUSED[reason]);
+}
 
 /**
  * The 409 of a merge the rule refuses (mergeRefusal), the same before the
@@ -989,7 +1005,7 @@ export function mergeRefused(
   into: number,
   reason: MergeRefusal,
 ): HttpError {
-  return new HttpError(409, t(MERGE_REFUSED[reason]), {
+  return new HttpError(409, mergeRefusedWords(reason), {
     logDetail: `merge of garment ${address.id} into ${into}: ${reason}`,
   });
 }
@@ -1048,14 +1064,17 @@ function mergeIntoItself(address: GarmentAddress): HttpError {
  * duplicate is deleted. Owner only (a grantee's 403 or 404 comes before
  * anything else is judged); the photos whose rows went are unlinked after
  * commit, as a delete's are. A replay of an outbox write queued for the
- * duplicate finds it gone: the 404 of a deleted garment.
+ * duplicate finds it gone: the 404 of a deleted garment. From a
+ * housekeeping proposal (`proposed`), its gate may hold the merge
+ * (`merged: false`, nothing written but what the gate wrote).
  */
 export async function mergeGarments(
   deps: WardrobeDeps,
   actor: Actor,
   address: GarmentAddress,
   request: MergeRequest,
-): Promise<AuthorizedWardrobe> {
+  proposed?: ProposedMerge,
+): Promise<AuthorizedWardrobe & { merged: boolean }> {
   const wardrobe = await garmentWardrobe(deps.db, actor, address, 'own');
   const { into } = request;
   if (into === address.id) throw mergeIntoItself(address);
@@ -1066,8 +1085,10 @@ export async function mergeGarments(
     into,
     address.id,
     request.photo,
+    proposed?.gate,
   );
   if (!merged.ok) {
+    if (merged.reason === 'held') return { ...wardrobe, merged: false };
     if (merged.reason === 'not-found') {
       throw new NotFound('garment', {
         logDetail: `merge of garment ${address.id} into ${into}: either is not in wardrobe ${ownerId}`,
@@ -1084,6 +1105,7 @@ export async function mergeGarments(
     photo: merged.photo,
     photosDeleted: merged.unlink.length,
     ...merged.moved,
+    ...(proposed && { proposalId: proposed.proposalId }),
   });
-  return wardrobe;
+  return { ...wardrobe, merged: true };
 }

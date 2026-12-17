@@ -78,6 +78,7 @@ import {
   ITEM_DECISIONS,
   type ItemDecision,
   PROPOSAL_REASON_MAX,
+  type ProposalOutcome,
   PROPOSAL_STATUSES,
   type ProposalStatus,
 } from '../wardrobe/housekeeping';
@@ -2950,15 +2951,17 @@ export const agentRequest = pgTable(
 );
 
 // The agent's housekeeping proposal (#1384; src/wardrobe/housekeeping.ts):
-// garments of the owner's closet it proposes to archive (or, PR C, to merge
-// into another), confirmed or dismissed by the owner. **Not synced**: the
+// garments of the owner's closet it proposes to archive or to merge into
+// another (or, PR C2, wishlist items to mark bought), confirmed or
+// dismissed by the owner. **Not synced**: the
 // owner decides online, and no device holds a copy; its writers still run
 // in ownerTransaction, which serializes an owner's proposals (the pending
 // cap, a garment in two) and a confirm with the archive it writes. Moved
 // only by transitionProposal (src/web/housekeeping/proposal-actions.ts).
 // `token_id` is the proposing agent's, set null with it as agent_round's.
 // `outcome` is what a confirm did, kept whole once garments its items
-// named are deleted (their items cascade away).
+// named are deleted (their items cascade away); a merge's is the pairs
+// merged, appended while it is still pending and kept on a dismissal.
 export const housekeepingProposal = pgTable(
   'housekeeping_proposal',
   {
@@ -3018,20 +3021,13 @@ export const housekeepingProposal = pgTable(
       sql`${table.dismissReason} is null or (${table.status} = 'dismissed' and length(trim(${table.dismissReason})) > 0 and char_length(${table.dismissReason}) <= ${sql.raw(String(DISMISS_REASON_MAX))})`,
     ),
     // Each state carries its stamps: decided once it left pending, an
-    // outcome only from a confirm.
+    // outcome only from a confirm, but a merge's, written pair by pair.
     check(
       'housekeeping_proposal_state_check',
-      sql`(${table.status} = 'pending') = (${table.decidedAt} is null) and (${table.outcome} is null or ${table.status} = 'confirmed')`,
+      sql`(${table.status} = 'pending') = (${table.decidedAt} is null) and (${table.outcome} is null or ${table.status} = 'confirmed' or ${table.action} = 'merge')`,
     ),
   ],
 );
-
-/** What a confirm did (housekeeping_proposal.outcome): garments archived, left unticked, no longer in the closet. */
-export interface ProposalOutcome {
-  archived: number;
-  unticked: number;
-  notInCloset: number;
-}
 
 // One garment of a housekeeping proposal, in the agent's order. The
 // garment (and a merge's `into_garment_id`) is the owner's, which the
@@ -3040,7 +3036,10 @@ export interface ProposalOutcome {
 // as a proposal about a garment merged away has nothing left to ask.
 // `action` is the proposal's, through the composite key, so the check
 // holds `into_garment_id` to it: required for a merge, forbidden for an
-// archive. `decision` is written by a confirm.
+// archive. `decision` is written by a confirm (a merge's pair: by the
+// owner's review). A `bought` item (PR C2) is a wishlist item with the
+// purchase the agent proposes: its price paid in its currency, the day,
+// and whether the garment it replaces is archived too; null on any other.
 export const housekeepingProposalItem = pgTable(
   'housekeeping_proposal_item',
   {
@@ -3050,6 +3049,10 @@ export const housekeepingProposalItem = pgTable(
     garmentId: integer('garment_id').notNull(),
     intoGarmentId: integer('into_garment_id'),
     decision: text('decision').$type<ItemDecision>(),
+    pricePaid: numeric('price_paid', { precision: 10, scale: 2 }),
+    paidCurrency: text('paid_currency'),
+    boughtOn: date('bought_on', { mode: 'string' }),
+    archiveReplaced: boolean('archive_replaced'),
   },
   (table) => [
     // Also the index of the proposal foreign key.
@@ -3095,6 +3098,20 @@ export const housekeepingProposalItem = pgTable(
     check(
       'housekeeping_proposal_item_decision_check',
       sql`${table.decision} is null or ${table.decision} in (${sqlList(ITEM_DECISIONS)})`,
+    ),
+    // A purchase only on a `bought` item, which always says whether the
+    // replaced garment goes too; a price says its currency, as garment's.
+    check(
+      'housekeeping_proposal_item_bought_check',
+      sql`(${table.action} = 'bought') = (${table.archiveReplaced} is not null) and (${table.action} = 'bought' or num_nonnulls(${table.pricePaid}, ${table.paidCurrency}, ${table.boughtOn}) = 0) and (${table.paidCurrency} is not null or ${table.pricePaid} is null)`,
+    ),
+    check(
+      'housekeeping_proposal_item_price_paid_check',
+      sql`${table.pricePaid} >= 0`,
+    ),
+    check(
+      'housekeeping_proposal_item_paid_currency_check',
+      sql`${table.paidCurrency} ~ '^[A-Z]{3}$'`,
     ),
   ],
 );

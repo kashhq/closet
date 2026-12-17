@@ -62,10 +62,10 @@ import { BoughtItLink } from '../wishlist/bought-it';
 import { fabricWeightLabel, valueLabel } from './labels';
 import { ListedPrice, priceCheckedOn } from './listed-price';
 import type { GarmentDetail } from './queries';
-import { mergeUrl } from './merge-page';
 import {
   destinationParams,
   garmentUrl,
+  mergeUrl,
   needUrl,
   wardrobeUrl,
   WISHLIST_PATH,

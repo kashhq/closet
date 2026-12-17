@@ -6,15 +6,17 @@ import {
   garment,
   housekeepingProposal,
   housekeepingProposalItem,
-  type ProposalOutcome,
 } from '../../db/schema';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
+import { privateColumns } from '../wardrobe/private-fields';
 import type { GarmentStatus } from '../../wardrobe/status';
 import {
   type HousekeepingAction,
   type ItemDecision,
+  type MergedPair,
   PROPOSAL_EXPIRY_DAYS,
+  type ProposalOutcome,
   type ProposalReading,
   type ProposalState,
   REPROPOSE_BLOCK_DAYS,
@@ -39,6 +41,8 @@ const livePendingSql = sql`(${housekeepingProposal.status} = 'pending' and not $
 
 /** One garment of a proposal as the page and the API read it: live, with the garment as it is now. */
 export interface ProposalItemRow {
+  /** The item's place in the agent's order, its address (a merge's `/merges/:item`). */
+  position: number;
   garmentId: number;
   name: string | null;
   category: string;
@@ -46,6 +50,8 @@ export interface ProposalItemRow {
   garmentStatus: GarmentStatus;
   photo: SignablePhotoRef | null;
   intoGarmentId: number | null;
+  /** A merge: the garment kept, as it is now (its item goes with it). */
+  into: { name: string | null; category: string } | null;
   decision: ItemDecision | null;
 }
 
@@ -63,18 +69,23 @@ export interface ProposalRow {
   expiresAt: string;
   decidedAt: string | null;
   outcome: ProposalOutcome | null;
-  /** In the agent's order; a garment deleted since has left (its item cascaded). */
+  /** In the agent's order; a garment deleted (or merged away) since has left (its item cascaded). */
   items: ProposalItemRow[];
 }
 
 const itemsSql = sql<ProposalItemRow[]>`(
   select coalesce(json_agg(json_build_object(
+    'position', ${housekeepingProposalItem.position},
     'garmentId', ${garment.id},
     'name', ${garment.name},
     'category', ${garment.category},
     'garmentStatus', ${garment.status},
     'photo', ${photoRefJson},
     'intoGarmentId', ${housekeepingProposalItem.intoGarmentId},
+    'into', (
+      select json_build_object('name', kept.name, 'category', kept.category)
+      from ${garment} kept where kept.id = ${housekeepingProposalItem.intoGarmentId}
+    ),
     'decision', ${housekeepingProposalItem.decision}
   ) order by ${housekeepingProposalItem.position}), '[]')
   from ${housekeepingProposalItem}
@@ -176,8 +187,8 @@ export function pendingProposalsSql(
 
 /**
  * What became of one garment of a proposal the owner decided, or that
- * expired: a confirm's item decision, or the proposal's own word for all
- * of its garments.
+ * expired: its item's decision (a merged pair `done`), or the proposal's
+ * own word for those it left undecided.
  */
 export type ItemOutcome = ItemDecision | 'dismissed' | 'expired';
 
@@ -206,7 +217,8 @@ const settledAtSql = sql`coalesce(${housekeepingProposal.decidedAt}, ${housekeep
  * null), oldest first, each garment with its outcome (#1384): a scalar of
  * readSuggestionFeedback's one statement (src/web/wishlist/feedback.ts),
  * whose cursor and margin it shares. A garment deleted since has left its
- * proposal (its item cascaded).
+ * proposal (its item cascaded); a merge's pairs merged come from its
+ * outcome, in their place.
  */
 export function housekeepingFeedbackSql(
   ownerId: number,
@@ -219,19 +231,29 @@ export function housekeepingFeedbackSql(
       'status', ${readingSql},
       'dismissReason', ${housekeepingProposal.dismissReason},
       'items', (
-        select coalesce(json_agg(json_build_object(
-          'garmentId', ${garment.id},
-          'name', ${garment.name},
-          'intoGarmentId', ${housekeepingProposalItem.intoGarmentId},
-          'outcome', case ${housekeepingProposal.status}
-            when 'confirmed' then ${housekeepingProposalItem.decision}
-            when 'dismissed' then 'dismissed'
-            else 'expired'
-          end
-        ) order by ${housekeepingProposalItem.position}), '[]')
-        from ${housekeepingProposalItem}
-        inner join ${garment} on ${eq(garment.id, housekeepingProposalItem.garmentId)}
-        where ${eq(housekeepingProposalItem.proposalId, housekeepingProposal.id)}
+        select coalesce(json_agg(told.item order by told.position), '[]')
+        from (
+          select ${housekeepingProposalItem.position} as position, json_build_object(
+            'garmentId', ${garment.id},
+            'name', ${garment.name},
+            'intoGarmentId', ${housekeepingProposalItem.intoGarmentId},
+            'outcome', coalesce(${housekeepingProposalItem.decision}, case ${housekeepingProposal.status}
+              when 'dismissed' then 'dismissed'
+              else 'expired'
+            end)
+          ) as item
+          from ${housekeepingProposalItem}
+          inner join ${garment} on ${eq(garment.id, housekeepingProposalItem.garmentId)}
+          where ${eq(housekeepingProposalItem.proposalId, housekeepingProposal.id)}
+          union all
+          select (pair->>'position')::int, json_build_object(
+            'garmentId', (pair->>'garmentId')::int,
+            'name', pair->>'name',
+            'intoGarmentId', (pair->>'intoGarmentId')::int,
+            'outcome', 'done'
+          )
+          from jsonb_array_elements(coalesce(${housekeepingProposal.outcome}->'merged', '[]'::jsonb)) pair
+        ) told
       ),
       'at', ${settledAtSql}
     ) order by ${settledAtSql}, ${housekeepingProposal.id}), '[]')
@@ -250,11 +272,18 @@ export interface NamedGarment {
 
 /** What a new proposal is judged against, read in one statement under the owner lock. */
 export interface ProposeChecks {
-  /** The ids named that are the owner's garments, with their status. */
-  garments: (NamedGarment & { status: GarmentStatus })[];
+  /**
+   * The ids named that are the owner's garments, with what the merge rule
+   * reads (mergeRefusal: the owner's own notes, an owner-only path).
+   */
+  garments: (NamedGarment & {
+    status: GarmentStatus;
+    category: string;
+    notes: string | null;
+  })[];
   /** The owner's proposals still waiting on them. */
   pending: number;
-  /** Of the ids named, those in one of them. */
+  /** Of the ids named, those in one of them, on either side of a merge pair. */
   inPending: NamedGarment[];
   /**
    * Of the ids named, those the owner said no to in the last
@@ -264,8 +293,19 @@ export interface ProposeChecks {
   refused: NamedGarment[];
 }
 
-/** The ids' garments among `items`' (an alias-free subquery over the item table). */
-function namedIn(ids: readonly number[], itemWhere: SQL): SQL<NamedGarment[]> {
+/**
+ * The ids' garments named by the items `itemWhere` keeps (an alias-free
+ * subquery over the item table): as the item's garment, or with
+ * `intoToo` as a merge's kept garment too.
+ */
+function namedIn(
+  ids: readonly number[],
+  itemWhere: SQL,
+  intoToo = false,
+): SQL<NamedGarment[]> {
+  const names = intoToo
+    ? sql`${garment.id} in (${housekeepingProposalItem.garmentId}, ${housekeepingProposalItem.intoGarmentId})`
+    : sql`${housekeepingProposalItem.garmentId} = ${garment.id}`;
   return sql<NamedGarment[]>`(
     select coalesce(json_agg(json_build_object('id', ${garment.id}, 'name', ${garment.name}) order by ${garment.id}), '[]')
     from ${garment}
@@ -273,7 +313,7 @@ function namedIn(ids: readonly number[], itemWhere: SQL): SQL<NamedGarment[]> {
       and exists (
         select 1 from ${housekeepingProposalItem}
         inner join ${housekeepingProposal} on ${eq(housekeepingProposal.id, housekeepingProposalItem.proposalId)}
-        where ${housekeepingProposalItem.garmentId} = ${garment.id} and ${itemWhere}
+        where ${names} and ${itemWhere}
       )
   )`;
 }
@@ -287,7 +327,7 @@ export async function proposeChecks(
   const blockStart = sql`now() - make_interval(days => ${REPROPOSE_BLOCK_DAYS}::int)`;
   return selectScalars(tx, {
     garments: sql<ProposeChecks['garments']>`(
-      select coalesce(json_agg(json_build_object('id', ${garment.id}, 'name', ${garment.name}, 'status', ${garment.status}) order by ${garment.id}), '[]')
+      select coalesce(json_agg(json_build_object('id', ${garment.id}, 'name', ${garment.name}, 'status', ${garment.status}, 'category', ${garment.category}, 'notes', ${privateColumns('OWN').notes}) order by ${garment.id}), '[]')
       from ${garment}
       where ${garment.id} = any(${sql.param([...ids])}::int[]) and ${eq(garment.ownerId, ownerId)}
     )`,
@@ -295,7 +335,7 @@ export async function proposeChecks(
       select count(*)::int from ${housekeepingProposal}
       where ${owner} and ${livePendingSql}
     )`,
-    inPending: namedIn(ids, sql`${owner} and ${livePendingSql}`),
+    inPending: namedIn(ids, sql`${owner} and ${livePendingSql}`, true),
     refused: namedIn(
       ids,
       sql`${owner} and ${housekeepingProposal.decidedAt} > ${blockStart} and (
@@ -306,7 +346,7 @@ export async function proposeChecks(
   });
 }
 
-/** One item of a new proposal: an archive's garment, or a merge's pair (PR C). */
+/** One item of a new proposal: an archive's garment, or a merge's pair. */
 export interface NewItem {
   garmentId: number;
   intoGarmentId: number | null;
@@ -419,11 +459,128 @@ export async function writeDismiss(
   await decide(tx, id, { status: 'dismissed', dismissReason: reason });
 }
 
+/**
+ * A merge pair as the owner's review finds it before the merge, read
+ * without a lock (mergeProposedPair judges it again under the lock): the
+ * proposal, its pair at `position` (null once its item has gone: merged,
+ * or a garment deleted), and the pair as merged, if it was.
+ */
+export interface PairLookup {
+  action: HousekeepingAction;
+  status: ProposalReading;
+  pair: {
+    garmentId: number;
+    intoGarmentId: number;
+    decision: ItemDecision | null;
+  } | null;
+  merged: MergedPair | null;
+}
+
+/** The owner's proposal `id` and its pair at `position`, or undefined (unknown, or another's). One statement. */
+export async function proposalPair(
+  db: Queryable,
+  ownerId: number,
+  id: number,
+  position: number,
+): Promise<PairLookup | undefined> {
+  const [row] = await db
+    .select({
+      action: housekeepingProposal.action,
+      status: readingSql,
+      pair: sql<PairLookup['pair']>`(
+        select json_build_object('garmentId', ${housekeepingProposalItem.garmentId}, 'intoGarmentId', ${housekeepingProposalItem.intoGarmentId}, 'decision', ${housekeepingProposalItem.decision})
+        from ${housekeepingProposalItem}
+        where ${and(
+          eq(housekeepingProposalItem.proposalId, housekeepingProposal.id),
+          eq(housekeepingProposalItem.position, position),
+        )}
+      )`,
+      merged: sql<MergedPair | null>`(
+        select pair from jsonb_array_elements(coalesce(${housekeepingProposal.outcome}->'merged', '[]'::jsonb)) pair
+        where (pair->>'position')::int = ${position}
+      )`,
+    })
+    .from(housekeepingProposal)
+    .where(
+      and(
+        eq(housekeepingProposal.id, id),
+        eq(housekeepingProposal.ownerId, ownerId),
+      ),
+    );
+  return row;
+}
+
+/**
+ * Under the proposal's lock (lockProposal): the pair's decision so far,
+ * and how many other pairs still wait (none: this one is the last).
+ */
+export async function pairWaiting(
+  tx: Queryable,
+  id: number,
+  position: number,
+): Promise<{ decision: ItemDecision | null; othersWaiting: number }> {
+  const { decision, othersWaiting } = await selectScalars(tx, {
+    decision: sql<ItemDecision | null>`(
+      select ${housekeepingProposalItem.decision} from ${housekeepingProposalItem}
+      where ${and(eq(housekeepingProposalItem.proposalId, id), eq(housekeepingProposalItem.position, position))}
+    )`,
+    othersWaiting: sql<number>`(
+      select count(*)::int from ${housekeepingProposalItem}
+      where ${eq(housekeepingProposalItem.proposalId, id)}
+        and ${housekeepingProposalItem.position} <> ${position}
+        and ${housekeepingProposalItem.decision} is null
+    )`,
+  });
+  return { decision, othersWaiting };
+}
+
+/** A pair the merge rule refused at the owner's review: its decision, written under the proposal's lock. */
+export async function writePairRefused(
+  tx: Queryable,
+  id: number,
+  position: number,
+  decision: ItemDecision,
+): Promise<void> {
+  await tx
+    .update(housekeepingProposalItem)
+    .set({ decision })
+    .where(
+      and(
+        eq(housekeepingProposalItem.proposalId, id),
+        eq(housekeepingProposalItem.position, position),
+      ),
+    );
+}
+
+/**
+ * A pair merged, appended to the proposal's outcome under its lock, before
+ * the merge's delete of the duplicate cascades its item away.
+ */
+export async function writePairMerged(
+  tx: Queryable,
+  id: number,
+  pair: MergedPair,
+): Promise<void> {
+  await tx.execute(sql`
+    update ${housekeepingProposal}
+    set outcome = jsonb_build_object('merged',
+      coalesce(${housekeepingProposal.outcome}->'merged', '[]'::jsonb) || jsonb_build_array(${JSON.stringify(pair)}::jsonb))
+    where ${eq(housekeepingProposal.id, id)}`);
+}
+
+/** A merge proposal's last pair decided: confirmed, its outcome as the pairs wrote it (guarded as writeConfirm's). */
+export async function writeMergesDecided(
+  tx: Queryable,
+  id: number,
+): Promise<void> {
+  await decide(tx, id, { status: 'confirmed' });
+}
+
 async function decide(
   tx: Queryable,
   id: number,
   patch:
-    | { status: 'confirmed'; outcome: ProposalOutcome }
+    | { status: 'confirmed'; outcome?: ProposalOutcome }
     | { status: 'dismissed'; dismissReason: string | null },
 ): Promise<void> {
   const written = await tx

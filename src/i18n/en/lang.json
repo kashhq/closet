@@ -490,7 +490,12 @@
       "confirmed": "Already confirmed",
       "dismissed": "Already dismissed",
       "expired": "This proposal expired",
-      "mergeNotYet": "Merge proposals are not available yet: propose archives only",
+      "boughtNotYet": "Bought proposals are not available yet: propose archives or merges",
+      "mergeCount": "Name 1 to {max} pairs to merge",
+      "chain": "A garment is both merged away and kept: merge each duplicate into the garment kept",
+      "mergeRefused": "{garment} cannot merge into {into}: {why}",
+      "mergeByPair": "Review each pair of a merge proposal on its own",
+      "notMerge": "This proposal merges nothing",
       "reasonBlank": "The reason is empty",
       "reasonTooLong": "The reason is longer than {max} characters",
       "count": "Name 1 to {max} garments",
@@ -1768,6 +1773,8 @@
       "ARCHIVE_ONE": "Your agent suggests archiving 1 garment",
       "MERGE": "Your agent suggests merging {count} pairs of duplicates",
       "MERGE_ONE": "Your agent suggests merging 1 pair of duplicates",
+      "BOUGHT": "Your agent suggests marking {count} wishlist items bought",
+      "BOUGHT_ONE": "Your agent suggests marking 1 wishlist item bought",
       "MANY": "{count} housekeeping suggestions"
     },
     "firstRun": {
@@ -2197,6 +2204,12 @@
     "DISMISS_LABEL": "Why not? (optional)",
     "DISMISS_REASON": "You said:",
     "PROPOSED": "Proposed {day}",
+    "MERGE_TITLE": "Merge proposal",
+    "MERGE_COUNT": "Merge {count} duplicates",
+    "MERGE_COUNT_ONE": "Merge 1 duplicate",
+    "MERGE_HINT": "Review each pair: it shows what moves, and asks whose photo to keep.",
+    "MERGE_PAIR": "{drop} into {keep}",
+    "REVIEW": "Review",
     "status": {
       "PENDING": "Waiting for you",
       "EXPIRED": "Expired",
@@ -2206,7 +2219,11 @@
     "item": {
       "DONE": "Archived",
       "UNTICKED": "Kept",
-      "NOT_IN_CLOSET": "Not in the closet"
+      "NOT_IN_CLOSET": "Not in the closet",
+      "MERGED": "Merged",
+      "REFUSED_WISHLIST": "Not merged: a wishlist item",
+      "REFUSED_CATEGORY": "Not merged: two categories",
+      "REFUSED_NOTES": "Not merged: notes too long"
     },
     "DISMISSED_TOAST": "Proposal dismissed"
   }

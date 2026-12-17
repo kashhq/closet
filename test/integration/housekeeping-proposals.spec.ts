@@ -6,8 +6,12 @@ import {
   PROPOSAL_EXPIRY_DAYS,
   REPROPOSE_BLOCK_DAYS,
 } from '../../src/wardrobe/housekeeping';
+import { lockOwner } from '../../src/web/auth/queries';
 import { HttpError } from '../../src/web/errors';
-import { transitionProposal } from '../../src/web/housekeeping/proposal-actions';
+import {
+  mergeProposedPair,
+  transitionProposal,
+} from '../../src/web/housekeeping/proposal-actions';
 import { deleteGarment } from '../../src/web/wardrobe/queries';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import { deviceToken } from './api';
@@ -164,7 +168,7 @@ describe('the agent proposes', () => {
     ).toEqual([id]);
   });
 
-  it('refuses another’s garment as unknown, the archived and the wishlist, repeats, a merge and an empty reason, writing nothing', async () => {
+  it('refuses another’s garment as unknown, the archived and the wishlist, repeats, a bought and an empty reason, writing nothing', async () => {
     const o = await owner('hk-refuse@example.com');
     const stranger = await owner('hk-refuse-other@example.com');
     const theirs = await stranger.garment('Their coat');
@@ -186,13 +190,12 @@ describe('the agent proposes', () => {
       'A garment is named twice',
     );
     expect(errorOf(await propose(o, [mine], '   '))).toBeDefined();
-    const merge = await callTool(t, o.agent, 'propose_housekeeping', {
-      action: 'merge',
-      reason: 'Duplicates',
-      merges: [{ garmentId: mine, intoId: archived }],
+    const bought = await callTool(t, o.agent, 'propose_housekeeping', {
+      action: 'bought',
+      reason: 'Bought it',
     });
-    expect(errorOf(merge)).toBe(
-      'Merge proposals are not available yet: propose archives only',
+    expect(errorOf(bought)).toBe(
+      'Bought proposals are not available yet: propose archives or merges',
     );
     expect((await api(o, 'GET', '')).json<{ data: [] }>().data).toEqual([]);
   });
@@ -479,5 +482,257 @@ describe('races with the owner’s own writes', () => {
       .from(garment)
       .where(eq(garment.id, g));
     expect(rows).toEqual([{ status: 'archived' }]);
+  });
+});
+
+/**
+ * Merge proposals (#1384 C1): the agent proposes pairs, the owner reviews
+ * each on the merge's own confirm step, which merges it as the owner
+ * (mergeProposedPair over mergeGarments) and records it in the merge's
+ * transaction; the last pair decided confirms the proposal.
+ */
+describe('merge proposals', () => {
+  type Pair = { garmentId: number; intoId: number };
+
+  const proposeMerges = (who: Owner, merges: Pair[]) =>
+    callTool(t, who.agent, 'propose_housekeeping', {
+      action: 'merge',
+      reason: 'Catalogued twice',
+      merges,
+    });
+
+  async function proposedMerges(who: Owner, merges: Pair[]): Promise<number> {
+    const answer = await proposeMerges(who, merges);
+    expect(answer.isError, JSON.stringify(answer.value)).toBe(false);
+    return (answer.value as { id: number }).id;
+  }
+
+  const review = (who: Owner, id: number, item: number) =>
+    form(who, `/housekeeping/${id}/merges/${item}`, []);
+
+  const pairFor = async (who: Owner, name: string) => ({
+    keep: await who.garment(`${name} kept`),
+    drop: await who.garment(`${name} dup`),
+  });
+
+  const page = (who: Owner, url: string) =>
+    t.inject({ url, headers: { cookie: who.cookie } });
+
+  it('refuses another’s garment as unknown, the archived, a pair across categories, itself, repeats, chains, and a garment waiting on either side', async () => {
+    const o = await owner('hk-merge-refuse@example.com');
+    const stranger = await owner('hk-merge-refuse-other@example.com');
+    const theirs = await stranger.garment('Their tee');
+    const a = await pairFor(o, 'Tee');
+    const coat = await createGarment(t, {
+      name: 'Coat',
+      category: 'coat',
+      cookie: o.cookie,
+    });
+    const archived = await o.garment('Archived');
+    await setGarmentStatus(t.db, archived, o.id, { event: 'archive' });
+    const third = await o.garment('Third tee');
+    const refusal = async (merges: Pair[]) =>
+      errorOf(await proposeMerges(o, merges));
+
+    expect(await refusal([{ garmentId: a.drop, intoId: theirs }])).toBe(
+      'Garment not found',
+    );
+    expect(await refusal([{ garmentId: a.drop, intoId: archived }])).toBe(
+      `Archived (${archived}) is not in the closet`,
+    );
+    expect(await refusal([{ garmentId: a.drop, intoId: coat }])).toBe(
+      `Tee dup (${a.drop}) cannot merge into Coat (${coat}): Only garments of one category merge: change one's category first`,
+    );
+    expect(await refusal([{ garmentId: a.drop, intoId: a.drop }])).toBe(
+      'A garment cannot merge into itself',
+    );
+    expect(
+      await refusal([
+        { garmentId: a.drop, intoId: a.keep },
+        { garmentId: a.drop, intoId: third },
+      ]),
+    ).toBe('A garment is named twice');
+    expect(
+      await refusal([
+        { garmentId: a.drop, intoId: a.keep },
+        { garmentId: a.keep, intoId: third },
+      ]),
+    ).toBe(
+      'A garment is both merged away and kept: merge each duplicate into the garment kept',
+    );
+    const without = await callTool(t, o.agent, 'propose_housekeeping', {
+      action: 'merge',
+      reason: 'Twice',
+    });
+    expect(without.isError).toBe(true);
+    expect((await api(o, 'GET', '')).json<{ data: [] }>().data).toEqual([]);
+
+    // A garment kept by a pending merge is waiting too, for any proposal.
+    await proposedMerges(o, [{ garmentId: a.drop, intoId: a.keep }]);
+    expect(errorOf(await propose(o, [a.keep]))).toBe(
+      `Tee kept (${a.keep}) is already in a proposal waiting for the owner`,
+    );
+  });
+
+  it('merges each pair the owner reviews, records a pair refused since, and confirms with the last; the feedback tells both', async () => {
+    const o = await owner('hk-merge-review@example.com');
+    const first = await pairFor(o, 'Navy tee');
+    const second = await pairFor(o, 'Grey tee');
+    const id = await proposedMerges(o, [
+      { garmentId: first.drop, intoId: first.keep },
+      { garmentId: second.drop, intoId: second.keep },
+    ]);
+    expect(await statusOf(first.drop)).toBe('closet');
+
+    const shown = await page(o, `/housekeeping/${id}`);
+    expect(shown.statusCode).toBe(200);
+    const reviewUrl = `/wardrobe/${first.drop}/merge?into=${first.keep}&proposal=${id}&item=0`;
+    expect(unescapeHtml(shown.body)).toContain(reviewUrl);
+    const step = await page(o, reviewUrl);
+    expect(step.statusCode, step.body).toBe(200);
+    expect(step.body).toContain(`action="/housekeeping/${id}/merges/0"`);
+    expect(step.body).not.toContain('name="into"');
+    // A pair the proposal does not name at that place is no review of it.
+    const wrong = await page(
+      o,
+      `/wardrobe/${second.drop}/merge?into=${second.keep}&proposal=${id}&item=0`,
+    );
+    expect(wrong.statusCode).toBe(404);
+
+    const merged = await review(o, id, 0);
+    expect(merged.statusCode, merged.body).toBe(303);
+    expect(merged.headers.location).toBe(`/housekeeping/${id}`);
+    expect(await statusOf(first.drop)).toBe('gone');
+    expect(await statusOf(first.keep)).toBe('closet');
+    // Submitted again: nothing more merged.
+    expect((await api(o, 'POST', `/${id}/merges/0`, {})).json()).toEqual({
+      id,
+      status: 'pending',
+      changed: false,
+    });
+    // The merged pair's step goes back to the proposal.
+    const after = await page(o, reviewUrl);
+    expect(after.statusCode).toBe(303);
+    expect(after.headers.location).toBe(`/housekeeping/${id}`);
+
+    // The second pair's categories changed after the agent proposed it.
+    await asFixture(t.db, (tx) =>
+      tx
+        .update(garment)
+        .set({ category: 'coat' })
+        .where(eq(garment.id, second.keep)),
+    );
+    const refused = await api(o, 'POST', `/${id}/merges/1`, {});
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json<{ detail: string }>().detail).toBe(
+      "Only garments of one category merge: change one's category first",
+    );
+    expect(await statusOf(second.drop)).toBe('closet');
+    expect((await api(o, 'GET', `/${id}`)).json()).toMatchObject({
+      status: 'confirmed',
+      outcome: {
+        merged: [
+          {
+            position: 0,
+            garmentId: first.drop,
+            intoGarmentId: first.keep,
+            name: 'Navy tee dup',
+          },
+        ],
+      },
+      items: [
+        { position: 1, garmentId: second.drop, decision: 'refused_category' },
+      ],
+    });
+    expect((await api(o, 'POST', `/${id}/merges/1`, {})).json()).toEqual({
+      id,
+      status: 'confirmed',
+      changed: false,
+    });
+    const told = (await feedbackOf(o)).find((p) => p.proposalId === id);
+    expect(told).toMatchObject({
+      status: 'confirmed',
+      items: [
+        { garmentId: first.drop, outcome: 'done' },
+        { garmentId: second.drop, outcome: 'refused_category' },
+      ],
+    });
+  });
+
+  it('refuses the archive confirm on a merge; a garment deleted meanwhile is its 404; Dismiss sets aside the rest, keeping what merged', async () => {
+    const o = await owner('hk-merge-dismiss@example.com');
+    const first = await pairFor(o, 'Cap');
+    const second = await pairFor(o, 'Scarf');
+    const third = await pairFor(o, 'Belt');
+    const id = await proposedMerges(o, [
+      { garmentId: first.drop, intoId: first.keep },
+      { garmentId: second.drop, intoId: second.keep },
+      { garmentId: third.drop, intoId: third.keep },
+    ]);
+    const confirm = await api(o, 'POST', `/${id}/confirm`, {
+      garmentIds: [first.drop],
+    });
+    expect(confirm.statusCode).toBe(409);
+    expect((await review(o, id, 0)).statusCode).toBe(303);
+    await asFixture(t.db, (tx) => deleteGarment(tx, second.keep, o.id));
+    const gone = await review(o, id, 1);
+    expect(gone.statusCode).toBe(404);
+    expect(gone.body).toContain('Garment not found');
+    const dismissed = await form(o, `/housekeeping/${id}/dismiss`, [
+      ['reason', 'Not twins'],
+    ]);
+    expect(dismissed.statusCode).toBe(303);
+    const late = await api(o, 'POST', `/${id}/merges/2`, {});
+    expect(late.statusCode).toBe(409);
+    expect(late.json<{ detail: string }>().detail).toBe('Already dismissed');
+    expect(await statusOf(third.drop)).toBe('closet');
+    const told = (await feedbackOf(o)).find((p) => p.proposalId === id);
+    expect(told).toMatchObject({
+      status: 'dismissed',
+      dismissReason: 'Not twins',
+      items: [
+        { garmentId: first.drop, outcome: 'done' },
+        { garmentId: third.drop, outcome: 'dismissed' },
+      ],
+    });
+  });
+
+  it('two submits of one pair merge it once', async () => {
+    const o = await owner('hk-merge-twice@example.com');
+    const p = await pairFor(o, 'Sock');
+    const id = await proposedMerges(o, [{ garmentId: p.drop, intoId: p.keep }]);
+    const submit = () =>
+      mergeProposedPair(
+        { db: t.db, logger: t.logger, photos: t.photos, cutouts: t.cutouts },
+        { userId: o.id, surface: 'page' },
+        { id, position: 0, photo: 'keep' },
+      );
+    // Both submits read the pair waiting, then queue on the owner lock: the
+    // second to take it finds the duplicate gone, the pair merged.
+    const [, both] = await interleave(
+      t.db,
+      (tx) => lockOwner(tx, o.id),
+      () => Promise.all([submit(), submit()]),
+    );
+    expect(both).toContainEqual({ id, status: 'confirmed', changed: true });
+    expect(both).toContainEqual({ id, status: 'confirmed', changed: false });
+    expect(await statusOf(p.drop)).toBe('gone');
+  });
+
+  it('is another user’s proposal’s 404 on the page, its review step and the API, merging nothing', async () => {
+    const o = await owner('hk-merge-theirs@example.com');
+    const stranger = await owner('hk-merge-theirs-other@example.com');
+    const p = await pairFor(o, 'Mine');
+    const id = await proposedMerges(o, [{ garmentId: p.drop, intoId: p.keep }]);
+    expect((await review(stranger, id, 0)).statusCode).toBe(404);
+    expect(
+      (await api(stranger, 'POST', `/${id}/merges/0`, {})).statusCode,
+    ).toBe(404);
+    const step = await page(
+      stranger,
+      `/wardrobe/${p.drop}/merge?into=${p.keep}&proposal=${id}&item=0`,
+    );
+    expect(step.statusCode).toBe(404);
+    expect(await statusOf(p.drop)).toBe('closet');
   });
 });

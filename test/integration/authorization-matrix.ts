@@ -243,6 +243,8 @@ export interface Fixture {
    */
   housekeepingProposalId: number;
   housekeepingReason: string;
+  /** A pending merge proposal of the owner's agent: one pair, two garments of its own (#1384 C1). */
+  mergeProposalId: number;
   /** An open invite link to the owner's wardrobe, not yet accepted, and its token (a bearer secret). */
   inviteShareId: number;
   inviteToken: string;
@@ -1011,6 +1013,21 @@ export function describeMatrix(
         reason: housekeepingReason,
         items: [{ garmentId, intoGarmentId: null }],
       });
+      const mergeProposalId = await insertProposal(t.db, {
+        ownerId: t.owner.id,
+        tokenId: await answeringToken(),
+        action: 'merge',
+        reason: housekeepingReason,
+        items: [
+          {
+            garmentId: await createGarment(t, { name: `Dup ${tag}`, cookie }),
+            intoGarmentId: await createGarment(t, {
+              name: `Kept ${tag}`,
+              cookie,
+            }),
+          },
+        ],
+      });
       const inviteToken = await createInviteLink('VIEW');
       const garmentShare = await setPublicShare(
         t.db,
@@ -1072,6 +1089,7 @@ export function describeMatrix(
         agentRequestBody,
         answeredRequestId,
         housekeepingProposalId,
+        mergeProposalId,
         housekeepingReason,
         inviteShareId,
         inviteToken,

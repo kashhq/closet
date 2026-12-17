@@ -95,6 +95,7 @@ describe('the OpenAPI spec', () => {
       'POST /api/v1/garments/{id}/clones',
       'POST /api/v1/garments/{id}/copies',
       'POST /api/v1/housekeeping-proposals/{id}/dismiss',
+      'POST /api/v1/housekeeping-proposals/{id}/merges/{item}',
       'PUT /api/v1/garments/{id}/wears/{day}',
     ]);
     const multipart = bodies

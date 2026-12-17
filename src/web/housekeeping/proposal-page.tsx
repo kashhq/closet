@@ -2,6 +2,7 @@ import { type IsoDate, todayIn } from '../../calendar-date';
 import {
   DISMISS_REASON_MAX,
   type ItemDecision,
+  type MergedPair,
   type ProposalReading,
 } from '../../wardrobe/housekeeping';
 import { AgentBadge } from '../agent-badge';
@@ -15,7 +16,7 @@ import { PageShell } from '../layout/page-shell';
 import { EmptyState, GarmentThumb } from '../layout/parts';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from '../wardrobe/garment';
-import { garmentUrl, wardrobeUrl } from '../wardrobe/urls';
+import { garmentUrl, mergeUrl, wardrobeUrl } from '../wardrobe/urls';
 import type { ProposalItemRow, ProposalRow } from './queries';
 import { HOUSEKEEPING_PATH, olderProposalsUrl, proposalUrl } from './urls';
 
@@ -25,8 +26,10 @@ import { HOUSEKEEPING_PATH, olderProposalsUrl, proposalUrl } from './urls';
  * first, and GET /housekeeping/:id, one proposal: the agent and its
  * reason, its garments live (a thumb each, ticked by default while
  * pending and still in the closet), Archive ticked and Dismiss with an
- * optional word; once decided, what became of each. Both writes are
- * native posts, disabled offline (PostForm's data-needs-network). The
+ * optional word; once decided, what became of each. A merge proposal
+ * lists its pairs instead, each with Review, the merge's own confirm step
+ * for that pair (merge-page.tsx), and the pairs merged so far. Every write
+ * is a native post, disabled offline (PostForm's data-needs-network). The
  * owner's alone (proposal-actions.ts).
  */
 
@@ -50,6 +53,9 @@ const DECISION_WORD: Readonly<Record<ItemDecision, () => Translated>> = {
   done: () => t('housekeeping.item.DONE'),
   unticked: () => t('housekeeping.item.UNTICKED'),
   not_in_closet: () => t('housekeeping.item.NOT_IN_CLOSET'),
+  refused_wishlist: () => t('housekeeping.item.REFUSED_WISHLIST'),
+  refused_category: () => t('housekeeping.item.REFUSED_CATEGORY'),
+  refused_notes: () => t('housekeeping.item.REFUSED_NOTES'),
 };
 
 function StatusBadge({ status }: { status: ProposalReading }) {
@@ -63,11 +69,23 @@ function StatusBadge({ status }: { status: ProposalReading }) {
   );
 }
 
-/** "Archive 3 garments", the list row's summary. */
-function countWords(count: number): Translated {
+/** "Archive 3 garments" or "Merge 2 duplicates", the list row's summary: what the agent proposed. */
+function countWords(row: ProposalRow): Translated {
+  if (row.action === 'merge') {
+    const count = row.items.length + mergedPairs(row).length;
+    return count === 1
+      ? t('housekeeping.MERGE_COUNT_ONE')
+      : t('housekeeping.MERGE_COUNT', { count });
+  }
+  const count = row.items.length;
   return count === 1
     ? t('housekeeping.COUNT_ONE')
     : t('housekeeping.COUNT', { count });
+}
+
+/** A merge's pairs merged so far (their items gone with the duplicates). */
+function mergedPairs(row: ProposalRow): MergedPair[] {
+  return row.outcome && 'merged' in row.outcome ? row.outcome.merged : [];
 }
 
 /** The day it was proposed, in the household's zone: "today", "yesterday", "Tue, Sep 29". */
@@ -113,7 +131,7 @@ export function ProposalsPage(props: {
               >
                 <div class="flex items-center gap-2">
                   <p class="flex-1 min-w-0 text-sm font-medium truncate">
-                    {countWords(row.items.length)}
+                    {countWords(row)}
                   </p>
                   <StatusBadge status={row.status} />
                 </div>
@@ -145,12 +163,17 @@ export function ProposalPage(props: {
 }) {
   const { row } = props;
   const today = todayIn(props.timeZone, props.now);
-  const pending = row.status === 'pending';
+  const merge = row.action === 'merge';
   return (
     <PageShell
       ctx={props.ctx}
       name="housekeeping-proposal"
-      bar={{ title: t('housekeeping.ONE_TITLE'), back: HOUSEKEEPING_PATH }}
+      bar={{
+        title: merge
+          ? t('housekeeping.MERGE_TITLE')
+          : t('housekeeping.ONE_TITLE'),
+        back: HOUSEKEEPING_PATH,
+      }}
       body={{ gap: 4 }}
     >
       <Card
@@ -173,17 +196,105 @@ export function ProposalPage(props: {
             {row.dismissReason}
           </p>
         )}
-        {pending ? (
-          <PendingForms row={row} />
-        ) : (
-          <ul class="flex flex-col divide-y divide-base-300">
-            {row.items.map((item) => (
-              <DecidedItem item={item} />
-            ))}
-          </ul>
-        )}
+        <ProposalItems row={row} />
       </Card>
     </PageShell>
+  );
+}
+
+/** A merge's pairs; an archive's forms while pending, else what became of each garment. */
+function ProposalItems({ row }: { row: ProposalRow }) {
+  if (row.action === 'merge') return <MergePairs row={row} />;
+  if (row.status === 'pending') return <PendingForms row={row} />;
+  return (
+    <ul class="flex flex-col divide-y divide-base-300">
+      {row.items.map((item) => (
+        <DecidedItem item={item} />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * A merge proposal's pairs: each still waiting with Review (the merge's
+ * confirm step, which posts the pair), each the merge refused with why,
+ * then those merged; Dismiss sets aside the ones still waiting.
+ */
+function MergePairs({ row }: { row: ProposalRow }) {
+  const pending = row.status === 'pending';
+  const merged = mergedPairs(row);
+  return (
+    <>
+      {pending && row.items.some((item) => item.decision === null) && (
+        <p class="text-sm text-muted">{t('housekeeping.MERGE_HINT')}</p>
+      )}
+      <ul class="flex flex-col divide-y divide-base-300">
+        {row.items.map((item) => (
+          <MergePairItem proposalId={row.id} item={item} pending={pending} />
+        ))}
+        {merged.map((pair) => (
+          <li
+            class="flex items-center gap-3 py-2"
+            data-proposal-garment={String(pair.garmentId)}
+            data-decision="done"
+          >
+            <span class="flex-1 min-w-0 truncate">
+              {pair.name ??
+                t('refusal.housekeeping.garmentUnnamed', {
+                  id: pair.garmentId,
+                })}
+            </span>
+            <span class={`badge badge-sm shrink-0 ${QUIET_BADGE}`}>
+              {t('housekeeping.item.MERGED')}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {pending && <DismissForm row={row} />}
+    </>
+  );
+}
+
+/** One pair: the duplicate's thumb, "<duplicate> into <kept>", and Review or what became of it. */
+function MergePairItem(props: {
+  proposalId: number;
+  item: ProposalItemRow;
+  pending: boolean;
+}) {
+  const { item } = props;
+  const into = item.into;
+  const words = t('housekeeping.MERGE_PAIR', {
+    drop: garmentName(item),
+    keep: into ? (into.name ?? categoryLabel(into.category)) : '',
+  });
+  return (
+    <li
+      class="flex items-center gap-3 py-2"
+      data-proposal-garment={String(item.garmentId)}
+      data-decision={item.decision ?? undefined}
+    >
+      <GarmentThumb garment={item} class="rounded-box shrink-0" decorative />
+      <span class="flex-1 min-w-0 line-clamp-2 break-words">{words}</span>
+      {item.decision !== null ? (
+        <span class={`badge badge-sm shrink-0 ${QUIET_BADGE}`}>
+          {DECISION_WORD[item.decision]()}
+        </span>
+      ) : (
+        props.pending &&
+        item.intoGarmentId !== null && (
+          <a
+            href={mergeUrl(item.garmentId, item.intoGarmentId, {
+              proposal: props.proposalId,
+              item: item.position,
+            })}
+            class="btn btn-sm btn-outline shrink-0 min-h-11"
+            data-review-pair={String(item.position)}
+          >
+            {t('housekeeping.REVIEW')}
+          </a>
+        )
+      )}
+    </li>
   );
 }
 
@@ -193,7 +304,6 @@ export function ProposalPage(props: {
  * garment no longer in the closet is shown unticked, without a box.
  */
 function PendingForms({ row }: { row: ProposalRow }) {
-  const dismissId = `proposal-${row.id}-reason`;
   return (
     <>
       <PostForm
@@ -210,24 +320,32 @@ function PendingForms({ row }: { row: ProposalRow }) {
           {t('housekeeping.CONFIRM')}
         </button>
       </PostForm>
-      <PostForm
-        action={proposalUrl(row.id, '/dismiss')}
-        class="flex flex-col gap-2"
-      >
-        <FormField id={dismissId} label={t('housekeeping.DISMISS_LABEL')}>
-          <textarea
-            id={dismissId}
-            name="reason"
-            class="textarea textarea-bordered w-full"
-            rows={2}
-            maxlength={DISMISS_REASON_MAX}
-          ></textarea>
-        </FormField>
-        <button type="submit" class="btn btn-outline btn-sm self-start">
-          {t('housekeeping.DISMISS')}
-        </button>
-      </PostForm>
+      <DismissForm row={row} />
     </>
+  );
+}
+
+/** Dismiss with its optional word: sets aside whatever still waits. */
+function DismissForm({ row }: { row: ProposalRow }) {
+  const dismissId = `proposal-${row.id}-reason`;
+  return (
+    <PostForm
+      action={proposalUrl(row.id, '/dismiss')}
+      class="flex flex-col gap-2"
+    >
+      <FormField id={dismissId} label={t('housekeeping.DISMISS_LABEL')}>
+        <textarea
+          id={dismissId}
+          name="reason"
+          class="textarea textarea-bordered w-full"
+          rows={2}
+          maxlength={DISMISS_REASON_MAX}
+        ></textarea>
+      </FormField>
+      <button type="submit" class="btn btn-outline btn-sm self-start">
+        {t('housekeeping.DISMISS')}
+      </button>
+    </PostForm>
   );
 }
 

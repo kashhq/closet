@@ -133,6 +133,7 @@ export const ADDRESS: Fixture = {
   answeredRequestId: 122,
   housekeepingProposalId: 123,
   housekeepingReason: 'Tidy',
+  mergeProposalId: 124,
   inviteShareId: 119,
   inviteToken: 'invite-token',
   photo: Buffer.alloc(0),

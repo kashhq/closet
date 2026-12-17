@@ -7,6 +7,7 @@ import {
   PROPOSAL_EXPIRY_DAYS,
   PROPOSAL_TEXT_SENT_MAX,
 } from '../../wardrobe/housekeeping';
+import { PHOTO_CHOICES } from '../../wardrobe/merge';
 import { GARMENT_STATUSES } from '../../wardrobe/status';
 import { asResource, ListOf, literals } from '../api/resource';
 import { RowId } from '../schemas';
@@ -33,6 +34,10 @@ const ProposalStatusSchema = literals(PROPOSAL_READINGS, {
 
 const ProposalItem = Type.Object(
   {
+    position: Type.Integer({
+      description:
+        "Its place in the agent's order: a merge pair's address (POST .../merges/{item})",
+    }),
     garmentId: Type.Integer(),
     name: Type.Optional(Type.String()),
     category: Type.String(),
@@ -42,13 +47,13 @@ const ProposalItem = Type.Object(
     }),
     intoGarmentId: Type.Optional(
       Type.Integer({
-        description: 'A merge: the garment it would be merged into',
+        description: 'A merge: the garment it would be merged into (kept)',
       }),
     ),
     decision: Type.Optional(
       literals(ITEM_DECISIONS, {
         description:
-          'Once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed)',
+          'An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`',
       }),
     ),
   },
@@ -59,7 +64,8 @@ export const HousekeepingProposalResource = Type.Object(
   {
     id: Type.Integer(),
     action: literals(HOUSEKEEPING_ACTIONS, {
-      description: 'What it proposes: archive the garments (merge: to come)',
+      description:
+        'What it proposes: `archive` the garments, or `merge` each duplicate into the garment kept (`bought`: to come)',
     }),
     reason: Type.String({ description: "The agent's reason" }),
     status: ProposalStatusSchema,
@@ -76,11 +82,26 @@ export const HousekeepingProposalResource = Type.Object(
     outcome: Type.Optional(
       Type.Object(
         {
-          archived: Type.Integer(),
-          unticked: Type.Integer(),
-          notInCloset: Type.Integer(),
+          archived: Type.Optional(Type.Integer()),
+          unticked: Type.Optional(Type.Integer()),
+          notInCloset: Type.Optional(Type.Integer()),
+          merged: Type.Optional(
+            Type.Array(
+              Type.Object({
+                position: Type.Integer(),
+                garmentId: Type.Integer({
+                  description: 'The duplicate, gone with the merge',
+                }),
+                intoGarmentId: Type.Integer(),
+                name: Type.Optional(Type.String()),
+              }),
+            ),
+          ),
         },
-        { description: 'What the confirm did, counted when it ran' },
+        {
+          description:
+            "What it did: an archive's confirm, counted when it ran; a merge's pairs merged, as each was (kept when the rest is dismissed)",
+        },
       ),
     ),
     items: Type.Array(ProposalItem, {
@@ -109,6 +130,7 @@ export function proposalRecord(row: ProposalRow) {
     decidedAt: row.decidedAt && new Date(row.decidedAt).toISOString(),
     outcome: row.outcome,
     items: row.items.map((item) => ({
+      position: item.position,
       garmentId: item.garmentId,
       name: item.name,
       category: item.category,
@@ -142,6 +164,27 @@ export const ConfirmProposal = Type.Object(
   { title: 'ConfirmHousekeepingProposal' },
 );
 
+/** A merge proposal's pair: its position in the agent's order (housekeeping_proposal_item.position, a smallint). */
+export const PairParams = Type.Object({
+  id: RowId,
+  item: Type.Integer({ minimum: 0, maximum: 32_767 }),
+});
+
+export const MergeProposedPair = Type.Union(
+  [
+    Type.Object({
+      photo: Type.Optional(
+        literals(PHOTO_CHOICES, {
+          description:
+            "Whose photo the kept garment shows when both have one: `keep` (its own, the default) or `drop` (the duplicate's)",
+        }),
+      ),
+    }),
+    Type.Null(),
+  ],
+  { title: 'MergeHousekeepingPair' },
+);
+
 export const DismissProposal = Type.Union(
   [
     Type.Object({
@@ -162,7 +205,8 @@ export const HousekeepingProposalOutcome = Type.Object(
     id: Type.Integer(),
     status: ProposalStatusSchema,
     changed: Type.Boolean({
-      description: 'False when it was there already (confirmed, or dismissed)',
+      description:
+        'False when it was there already (confirmed, or dismissed; a merge pair decided)',
     }),
     archived: Type.Optional(
       Type.Integer({ description: 'A confirm: how many garments it archived' }),

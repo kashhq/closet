@@ -239,3 +239,25 @@ export function capsuleUrl(
     },
   );
 }
+
+/**
+ * The picker's and the confirm step's address; with `review`, the confirm
+ * step of an agent's housekeeping proposal's pair (#1384), posting to it.
+ */
+export function mergeUrl(
+  id: number,
+  into?: number,
+  review?: ProposalPair,
+): string {
+  return garmentUrl(id, undefined, '/merge', {
+    into,
+    proposal: review?.proposal,
+    item: review?.item,
+  });
+}
+
+/** A pair of an agent's merge proposal (#1384): the proposal's id and the pair's position. */
+export interface ProposalPair {
+  proposal: number;
+  item: number;
+}

@@ -415,6 +415,10 @@ function housekeepingText({ count, newest }: PendingProposals): Translated {
       return garments === 1
         ? t('today.housekeeping.MERGE_ONE')
         : t('today.housekeeping.MERGE', { count: garments });
+    case 'bought':
+      return garments === 1
+        ? t('today.housekeeping.BOUGHT_ONE')
+        : t('today.housekeeping.BOUGHT', { count: garments });
   }
 }
 
