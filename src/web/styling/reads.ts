@@ -195,7 +195,7 @@ export async function stripsReads(
       chosen: ask.chosen,
       outfitId: ask.chosenOutfit,
     }),
-    picks: scope.picks ? picksSql(ownerId) : undefined,
+    picks: scope.picks ? picksSql(ownerId, scope.capsuleId) : undefined,
     editingHeld:
       scope.editingOutfitId === undefined
         ? undefined

@@ -6,6 +6,7 @@ import {
   outfitSlot,
   personalAccessToken,
 } from '../../src/db/schema';
+import { changeMembership } from '../../src/web/capsules/queries';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
 import { createWishlistItem } from './garments';
 import {
@@ -311,6 +312,79 @@ describe('Styling: Include picks (#335)', () => {
     it('cost no statement more than the bare page', async () => {
       const bare = await recordQueries(() => get('/styling'));
       const picks = await recordQueries(() => get('/styling?picks=1'));
+      expect(picks.statements).toBe(bare.statements);
+    });
+  });
+
+  describe('in a capsule (#1458)', () => {
+    let withPicks: number;
+    let closetOnly: number;
+
+    const capsuleOf = async (name: string, garmentIds: number[]) => {
+      const created = await t.inject({
+        method: 'POST',
+        url: '/capsules',
+        ...form({ name, notes: '' }),
+      });
+      const id = Number(
+        /^\/capsules\/(\d+)/.exec(String(created.headers.location))![1],
+      );
+      await changeMembership(t.db, ownerId, {
+        add: { capsuleIds: [id], garmentIds },
+      });
+      return id;
+    };
+
+    beforeAll(async () => {
+      withPicks = await capsuleOf('Capsule with picks', [
+        tee,
+        blazerOne,
+        boots,
+      ]);
+      closetOnly = await capsuleOf('Closet only', [tee, jeans]);
+    });
+
+    it('offers only the capsule’s to-buy members, and its closet garments', async () => {
+      const page = (await get(`/styling?capsule=${withPicks}&picks=1`)).body;
+      expect(stripOf(page, 'layer')).toEqual([blazerOne]);
+      expect(stripOf(page, 'footwear')).toEqual([boots]);
+      expect(stripOf(page, 'top')).toEqual([tee]);
+      expect(page.match(/data-mark="to-buy"/g)).toHaveLength(2);
+      for (const other of [blazerTwo, knit, ownShirt]) {
+        expect(page).not.toContain(`data-snap-value="${other}"`);
+      }
+    });
+
+    it('a capsule without a to-buy member offers none, picks on or off', async () => {
+      const page = (await get(`/styling?capsule=${closetOnly}&picks=1`)).body;
+      expect(page).not.toContain('data-mark="to-buy"');
+      expect(stripOf(page, 'top')).toEqual([tee]);
+      expect(page).not.toContain('data-styling-row="layer"');
+    });
+
+    it('outside a capsule Include picks still offers every wanted item', async () => {
+      const page = (await get('/styling?picks=1')).body;
+      expect(stripOf(page, 'layer')).toEqual([knit, blazerOne, blazerTwo]);
+    });
+
+    it('the capsule page’s Build an outfit turns picks on only with a to-buy member', async () => {
+      const link = (html: string) =>
+        unescapeHtml(html).match(/href="(\/styling\?capsule=[^"]*)"/)?.[1];
+      expect(link((await get(`/capsules/${withPicks}`)).body)).toBe(
+        `/styling?capsule=${withPicks}&picks=1`,
+      );
+      expect(link((await get(`/capsules/${closetOnly}`)).body)).toBe(
+        `/styling?capsule=${closetOnly}`,
+      );
+    });
+
+    it('costs no statement more than the capsule without picks', async () => {
+      const bare = await recordQueries(() =>
+        get(`/styling?capsule=${withPicks}`),
+      );
+      const picks = await recordQueries(() =>
+        get(`/styling?capsule=${withPicks}&picks=1`),
+      );
       expect(picks.statements).toBe(bare.statements);
     });
   });

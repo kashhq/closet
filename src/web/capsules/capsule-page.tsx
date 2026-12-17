@@ -207,6 +207,8 @@ function pickerUrl({ capsule, viewOwner }: CapsulePageModel): string {
  */
 function CapsuleActions({ model }: { model: CapsulePageModel }) {
   const { capsule, viewOwner } = model;
+  // Include picks (#1458) is the owner's alone: Styling offers none over a share.
+  const withPicks = model.isOwner && capsule.toBuy.length > 0;
   return (
     <div class="chip-row mb-6 px-2">
       {model.canEdit && (
@@ -224,9 +226,13 @@ function CapsuleActions({ model }: { model: CapsulePageModel }) {
       )}
       {/* Styling from the capsule (#42): every row cycles its garments.
           A grantee styles the shared wardrobe too, browsing only. */}
-      {model.count > 0 && (
+      {(model.count > 0 || withPicks) && (
         <a
-          href={stylingUrl({ capsuleId: capsule.id, ownerId: viewOwner })}
+          href={stylingUrl({
+            capsuleId: capsule.id,
+            ownerId: viewOwner,
+            picks: withPicks,
+          })}
           class="btn btn-outline btn-sm"
         >
           {t('BUILD_OUTFIT_FROM_CAPSULE')}

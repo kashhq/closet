@@ -422,9 +422,14 @@ export function readSavedOutfit(
  * join their role's strip first, badged "To buy". A need's options sit
  * side by side in the agent's rank (by need, newest first, then rank), then
  * the lone picks and the owner's own wishlist items, newest first. A
- * scalar subquery; read with readGarments.
+ * scalar subquery; read with readGarments. In a capsule (#1458) the picks
+ * are the capsule's to-buy members alone, so each purchase shows what it
+ * unlocks inside it.
  */
-export function picksSql(ownerId: number): SQL<RowGarmentJson[]> {
+export function picksSql(
+  ownerId: number,
+  capsuleId: number | undefined,
+): SQL<RowGarmentJson[]> {
   return sql<RowGarmentJson[]>`(
     select coalesce(json_agg(${rowGarmentJson} order by
       ${garment.suggestionGroupId} desc nulls last,
@@ -432,6 +437,10 @@ export function picksSql(ownerId: number): SQL<RowGarmentJson[]> {
       ${garment.id} desc), '[]')
     from ${garment}
     left join ${file} on ${eq(file.id, garment.photoId)}
-    where ${and(eq(garment.ownerId, ownerId), offeredToStyle())}
+    where ${and(
+      eq(garment.ownerId, ownerId),
+      offeredToStyle(),
+      capsuleId === undefined ? undefined : inCapsule(capsuleId),
+    )}
   )`;
 }
