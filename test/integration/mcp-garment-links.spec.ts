@@ -1,6 +1,14 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { eq } from 'drizzle-orm';
 import { garment, pendingPhoto } from '../../src/db/schema';
 import { t as text } from '../../src/web/i18n';
@@ -441,6 +449,68 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
         '/products/scarf-5',
         '/img/tee.jpg',
       ]);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('refuses an image link without a sourceUrl, saving nothing; with one, a replay answers existing', async () => {
+      // A fresh link-import window: the round above spent the last one.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 61_000);
+      const shots = await need('A tee shot');
+      const image = sites.url('/img/tee.jpg');
+      const product = page('tee-product');
+      const pending = await t.db.$count(pendingPhoto);
+
+      const refused = await tool<Answers>(t, rounds.token, 'suggest_garment', {
+        options: [{ ...option(shots, image), name: 'Tee', category: 'tops' }],
+      });
+      expect(refused.options).toEqual([
+        {
+          index: 0,
+          status: 'refused',
+          error: text('linkImport.IMAGE_NEEDS_SOURCE_URL'),
+        },
+      ]);
+      expect(await picksOf(shots)).toEqual([]);
+      expect(await t.db.$count(pendingPhoto)).toBe(pending);
+
+      const single = await callTool(t, rounds.token, 'suggest_garment', {
+        ...option(shots, image),
+        name: 'Tee',
+        category: 'tops',
+      });
+      expect(single).toMatchObject({
+        isError: true,
+        value: { error: text('linkImport.IMAGE_NEEDS_SOURCE_URL') },
+      });
+      expect(await t.db.$count(pendingPhoto)).toBe(pending);
+
+      const given = [
+        {
+          ...option(shots, image),
+          name: 'Tee',
+          category: 'tops',
+          sourceUrl: product,
+        },
+      ];
+      const created = await tool<Answers>(t, rounds.token, 'suggest_garment', {
+        options: given,
+      });
+      const [pick] = await picksOf(shots);
+      expect(pick.sourceUrl).toBe(product);
+      expect(created.options).toEqual([
+        { index: 0, status: 'created', garmentId: pick.id },
+      ]);
+      const replay = await tool<Answers>(t, rounds.token, 'suggest_garment', {
+        options: given,
+      });
+      expect(replay.options).toEqual([
+        { index: 0, status: 'existing', garmentId: pick.id },
+      ]);
+      expect(await picksOf(shots)).toHaveLength(1);
     });
   });
 });
