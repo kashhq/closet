@@ -51,7 +51,9 @@ interface OwnerRecords {
  * What a page shows depends on where the garment is: a wishlist item has
  * no wears, washes or capsules (closet reads) and says what it replaces; a
  * closet garment lists the wishlist items that would replace it.
- * - `capsules`: the capsules row, for anything owned (anyone who sees it);
+ * - `capsules`: the capsules row, for anything owned and a wishlist item
+ *   not set aside (a capsule's piece to buy, #1454; inCapsulesRow), to
+ *   anyone who sees it;
  * - `replaces`: the garment it replaces (a wishlist item's, or a bought one's);
  * - `replacedBy`: "On the wishlist", for a closet garment;
  * - `laundry`: the wash state (since the wash, last worn and how), for an
@@ -137,6 +139,18 @@ function laundryOf(row: {
   return row.own?.wear ?? row.laundry ?? undefined;
 }
 
+/**
+ * Whether the garment page shows its capsules row: owned, or a wishlist
+ * item not set aside, which a capsule may hold to buy (#1454). One under a
+ * need set aside shows it too, and its toggles change nothing
+ * (changeMembership's `pairable`).
+ */
+export function inCapsulesRow(
+  garment: Pick<GarmentDetail, 'status' | 'dismissedAt'>,
+): boolean {
+  return garment.status !== 'wishlist' || garment.dismissedAt === null;
+}
+
 /** Each part's column, or undefined where the page shows none (see above). */
 function contextColumns(
   {
@@ -147,6 +161,7 @@ function contextColumns(
     suggestedAt,
     suggestionGroupId,
     madeByAgent,
+    dismissedAt,
   }: GarmentDetail,
   { ownerId, role, viewerId }: ContextReader,
   today: IsoDate,
@@ -156,7 +171,9 @@ function contextColumns(
   const when = <T>(read: boolean, column: () => T) =>
     read ? column() : undefined;
   return {
-    capsules: when(owned, () => capsulesOfGarmentSql(ownerId, id)),
+    capsules: when(inCapsulesRow({ status, dismissedAt }), () =>
+      capsulesOfGarmentSql(ownerId, id),
+    ),
     replaces:
       replacesGarmentId === null
         ? undefined

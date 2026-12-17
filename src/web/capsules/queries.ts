@@ -17,9 +17,18 @@ import {
   file,
   garment,
 } from '../../db/schema';
+import type { Condition } from '../../wardrobe/properties';
 import type { PlinthPhoto } from '../files/image-url';
 import { plinthPhoto, plinthPhotoJson } from '../files/queries';
-import { inCloset, ownedGarment } from '../wardrobe/status';
+import type { WardrobeRole } from '../sharing/access';
+import { listingJsonPairs } from '../wardrobe/private-fields';
+import { inCloset, offeredToStyle, ownedGarment } from '../wardrobe/status';
+import {
+  type AgentLabel,
+  agentLabelSql,
+  type AgentViewer,
+  type WriteOrigin,
+} from '../write-origin';
 
 /**
  * Capsules' reads and writes (plan section 2): a capsule is a named subset
@@ -28,8 +37,10 @@ import { inCloset, ownedGarment } from '../wardrobe/status';
  * capsule outside it is a miss like a missing one, and the routes answer
  * 404 either way. The closet itself is not a capsule row: it is every
  * garment in the closet (inCloset), and archived members are left out of
- * every read here while keeping their membership. A wishlist item is never
- * a member (changeMembership).
+ * every read here while keeping their membership. A wishlist item the
+ * owner still wants is a member **to buy** (#1454; changeMembership), out
+ * of every closet read here and shown only by the to-buy read
+ * (capsuleToBuySql).
  */
 
 export interface CapsuleRef {
@@ -45,6 +56,31 @@ export interface CapsuleDetail extends CapsuleRef {
 export interface CapsuleFields {
   name: string;
   notes: string | null;
+}
+
+/**
+ * A member to buy (#1454): a wishlist item the owner still wants
+ * (offeredToStyle), as the capsule page's tile and the API and MCP list it.
+ * The listing is the `private` capability's (#680): absent for a VIEW
+ * grantee, as everywhere.
+ */
+export interface ToBuyMember {
+  id: number;
+  name: string | null;
+  category: string;
+  photo: PlinthPhoto | null;
+  quantity: number;
+  condition: Condition;
+  listedPrice?: string | null;
+  currency?: string | null;
+}
+
+/** One capsule as its page, get_capsule and the API read it: who made it, and what is still to buy. */
+export interface CapsuleView extends CapsuleDetail {
+  /** The agent that made it (agentLabelSql, for the reader), null for the person's. */
+  agent: AgentLabel | null;
+  /** Every member to buy, newest first: never capped, so a total covers all. */
+  toBuy: ToBuyMember[];
 }
 
 /** A garment in a capsule card's strip. */
@@ -134,10 +170,80 @@ export async function findCapsule(
   return row;
 }
 
+type ToBuyJson = Omit<ToBuyMember, 'photo'> & {
+  photo: Parameters<typeof plinthPhoto>[0];
+};
+
+/**
+ * The capsule's members to buy (#1454) as a scalar subquery, newest first:
+ * every member still on the wishlist and offered to style (wanted, not
+ * under a need set aside). A decision takes a piece it turns down out of
+ * every capsule (decisionWrites), and this filter is the second guard: a
+ * membership written by an add that waited on the owner lock while the
+ * need was dismissed (lockMembersSql's snapshot predates the wait) is
+ * never shown. Its listing only for a reader with `private`.
+ */
+function capsuleToBuySql(
+  capsuleId: number,
+  ownerId: number,
+  role: WardrobeRole,
+): SQL<ToBuyJson[]> {
+  return sql<ToBuyJson[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${garment.id},
+      'name', ${garment.name},
+      'category', ${garment.category},
+      'quantity', ${garment.quantity},
+      'condition', ${garment.condition},
+      ${listingJsonPairs(role)}
+      'photo', ${plinthPhotoJson}
+    ) order by ${garment.id} desc), '[]')
+    from ${garment}
+    left join ${file} on ${eq(file.id, garment.photoId)}
+    where ${and(eq(garment.ownerId, ownerId), inCapsule(capsuleId), offeredToStyle())}
+  )`;
+}
+
+/**
+ * The capsule in `ownerId`'s wardrobe as its reader reads it (CapsuleView),
+ * or undefined, in one statement: the capsule page, get_capsule and the
+ * API's GET /capsules/{id}.
+ */
+export async function readCapsuleView(
+  db: Queryable,
+  id: number,
+  ownerId: number,
+  reader: { role: WardrobeRole; viewer: AgentViewer },
+): Promise<CapsuleView | undefined> {
+  const row = await selectScalars(db, {
+    capsule: sql<(CapsuleDetail & { agent: AgentLabel | null }) | null>`(
+      select json_build_object(
+        'id', ${capsule.id},
+        'name', ${capsule.name},
+        'notes', ${capsule.notes},
+        'agent', ${agentLabelSql(capsule.addedByTokenId, reader.viewer)}
+      )
+      from ${capsule}
+      where ${and(eq(capsule.id, id), eq(capsule.ownerId, ownerId))}
+    )`,
+    toBuy: capsuleToBuySql(id, ownerId, reader.role),
+  });
+  if (!row.capsule) return undefined;
+  return {
+    ...row.capsule,
+    toBuy: row.toBuy.map((member) => ({
+      ...member,
+      photo: plinthPhoto(member.photo),
+    })),
+  };
+}
+
 /** A capsule as the changes feed carries it (capsulesByIds). */
 export interface SyncedCapsuleRow extends CapsuleDetail {
-  /** Every member, archived ones included (the membership as stored), by id. */
+  /** Every member, archived and to-buy ones included (the membership as stored), by id. */
   garmentIds: number[];
+  /** The agent that made it, for the feed's viewer (agentLabelSql). */
+  agent: AgentLabel | null;
 }
 
 /**
@@ -150,12 +256,17 @@ export interface SyncedCapsuleRow extends CapsuleDetail {
 export function capsulesByIds(
   db: Queryable,
   ids: readonly number[],
+  viewerId: number,
 ): Promise<SyncedCapsuleRow[]> {
   return db
     .select({
       id: capsule.id,
       name: capsule.name,
       notes: capsule.notes,
+      agent: agentLabelSql(capsule.addedByTokenId, {
+        viewerId,
+        ownsWardrobe: sql`${capsule.ownerId} = ${viewerId}::int`,
+      }),
       garmentIds: sql<number[]>`array(
         select ${capsuleGarment.garmentId} from ${capsuleGarment}
         where ${capsuleGarment.capsuleId} = ${capsule.id}
@@ -323,6 +434,7 @@ export async function createCapsule(
   db: Queryable,
   ownerId: number,
   fields: CapsuleFields,
+  madeBy: WriteOrigin,
 ): Promise<number | NameTaken> {
   try {
     return await db.transaction(async (tx) => {
@@ -330,7 +442,11 @@ export async function createCapsule(
       const [row] = await tx
         .with(lock)
         .insert(capsule)
-        .values({ ownerId: lockedOwnerId(lock), ...fields })
+        .values({
+          ownerId: lockedOwnerId(lock),
+          ...fields,
+          addedByTokenId: madeBy.agentTokenId,
+        })
         .returning({ id: capsule.id });
       return row.id;
     });
@@ -338,6 +454,51 @@ export async function createCapsule(
     if (isUniqueViolation(error, CAPSULE_NAME_UNIQUE)) return NAME_TAKEN;
     throw error;
   }
+}
+
+/**
+ * The capsule named `name` (trimmed by the caller) in `ownerId`'s
+ * wardrobe, created when there is none (set_capsule_membership's
+ * capsuleName, #1454): matched in any case, as the unique index compares
+ * (capsule_owner_id_lower_name_unique), the stored name kept. Inside the
+ * caller's ownerTransaction, whose lock is its own first statement: a
+ * concurrent create of "Office" and "office" waits there, and this
+ * statement, begun after the wait, sees the other's row (READ COMMITTED).
+ * The insert's arbiter only stands in for a writer that skipped the lock,
+ * and the second statement reads what it took.
+ */
+export async function capsuleByNameOrCreate(
+  tx: Queryable,
+  ownerId: number,
+  name: string,
+  madeBy: WriteOrigin,
+): Promise<{ id: number; created: boolean }> {
+  const { rows } = await tx.execute<{ id: number; created: boolean }>(sql`
+    with existing as (
+      select ${capsule.id} as id from ${capsule}
+      where ${capsule.ownerId} = ${ownerId} and lower(${capsule.name}) = lower(${name})
+    ),
+    made as (
+      insert into ${capsule} (owner_id, name, added_by_token_id)
+      select ${ownerId}, ${name}, ${madeBy.agentTokenId}::int
+      where not exists (select 1 from existing)
+      on conflict (owner_id, lower(name)) do nothing
+      returning id
+    )
+    select id, false as created from existing
+    union all
+    select id, true as created from made`);
+  if (rows.length > 0) return rows[0];
+  const [taken] = await tx
+    .select({ id: capsule.id })
+    .from(capsule)
+    .where(
+      and(
+        eq(capsule.ownerId, ownerId),
+        sql`lower(${capsule.name}) = lower(${name})`,
+      ),
+    );
+  return { id: taken.id, created: false };
 }
 
 /**
@@ -446,14 +607,18 @@ export interface MembershipChange {
  * then adds every pairing in `add` (one already there is kept), in one
  * transaction. Only capsules and garments of `ownerId`'s wardrobe take
  * part: any other id is dropped, so a capsule never holds another
- * wardrobe's garment, nor a wishlist item (not in the closet; an archived
- * garment keeps its membership and may still be listed). Both sides are locked FOR SHARE, so a capsule or
+ * wardrobe's garment. An add takes owned garments (an archived one keeps
+ * its membership and may still be listed) and wishlist items still offered
+ * to style, members to buy (#1454); a piece set aside or withdrawn is
+ * dropped, as a decision takes it out (decisionWrites). A remove takes any
+ * of the wardrobe's garments, so a hidden member can still leave. Both
+ * sides are locked FOR SHARE, so a capsule or
  * garment deleted meanwhile waits for this to commit rather than failing a
  * foreign key halfway. The picker (a capsule and the tiles it showed), the
  * garment page's toggles (a garment and the capsules it listed),
  * set_capsule_membership (MCP) and the seed all go through it. Answers
  * which of the named capsules and garments are the wardrobe's (`capsules`,
- * `garments`; a wishlist item is the wardrobe's, found but never paired),
+ * `garments`; a set-aside wishlist item is the wardrobe's, found but never paired),
  * so a caller that must refuse another's capsule or garment learns it from
  * the write (the 404 after a write that changed nothing) rather than
  * reading it first (#172 for MCP, #251 for the picker and the toggles).
@@ -477,16 +642,17 @@ export function changeMembership(
       sets.flatMap((set) => set.garmentIds),
     );
     // Each id once: a form may post one twice.
-    const owned = (set: MembershipSet | undefined): MembershipSet => ({
+    const owned = (
+      set: MembershipSet | undefined,
+      takes: ReadonlySet<number>,
+    ): MembershipSet => ({
       capsuleIds: [...new Set(set?.capsuleIds)].filter((id) =>
         capsules.has(id),
       ),
-      garmentIds: [...new Set(set?.garmentIds)].filter((id) =>
-        pairable.has(id),
-      ),
+      garmentIds: [...new Set(set?.garmentIds)].filter((id) => takes.has(id)),
     });
-    const remove = owned(change.remove);
-    const add = owned(change.add);
+    const remove = owned(change.remove, garments);
+    const add = owned(change.add, pairable);
     let removed = 0;
     if (remove.capsuleIds.length > 0 && remove.garmentIds.length > 0) {
       removed = (
@@ -522,7 +688,9 @@ export function changeMembership(
 /**
  * Which of `capsuleIds` are capsules of `ownerId`'s wardrobe, and which of
  * `garmentIds` its garments (`garments`, any status) and of those the ones
- * a capsule may hold (`pairable`: owned now or once, not wishlist items),
+ * an add may pair (`pairable`: owned now or once, or a wishlist item
+ * offered to style, #1454; read in the snapshot from before the owner
+ * lock's wait, so the to-buy read filters again: capsuleToBuySql),
  * all locked FOR SHARE, in one statement (#172: it was one per side).
  * The owner lock first (src/db/owner-lock.ts), then capsules, then
  * garments, each in id order, as every multi-row
@@ -581,7 +749,7 @@ export function lockMembersSql(
       for share
     ),
     garments as (
-      select ${garment.id} as id, ${ownedGarment()} as pairable from ${garment}
+      select ${garment.id} as id, (${ownedGarment()} or ${offeredToStyle()}) as pairable from ${garment}
       where ${garment.ownerId} = ${ownerId} and ${among(sql`${garment.id}`, garmentIds)}
         and ${OWNER_LOCKED}
       order by ${garment.id}

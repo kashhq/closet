@@ -44,6 +44,7 @@ import {
   mintToken,
   tool,
 } from './mcp';
+import { BY_PERSON } from '../../src/web/write-origin';
 
 /**
  * The MCP endpoint (#33) driven like a client: JSON-RPC over POST /mcp
@@ -142,10 +143,15 @@ describe('the MCP endpoint', () => {
       color: 'brown',
     });
 
-    capsuleId = (await createCapsule(t.db, t.owner.id, {
-      name: 'Office',
-      notes: null,
-    })) as number;
+    capsuleId = (await createCapsule(
+      t.db,
+      t.owner.id,
+      {
+        name: 'Office',
+        notes: null,
+      },
+      BY_PERSON,
+    )) as number;
 
     token = await createAccessToken(t);
     issued.push(token);
@@ -1106,7 +1112,12 @@ describe('the MCP endpoint', () => {
         id: capsuleId,
         add: [garments.tee.id, garments.jeans.id],
       });
-      expect(result).toEqual({ added: 2, removed: 0 });
+      expect(result).toEqual({
+        capsuleId,
+        created: false,
+        added: 2,
+        removed: 0,
+      });
       await tool(t, token, 'set_capsule_membership', {
         id: capsuleId,
         remove: [garments.jeans.id],

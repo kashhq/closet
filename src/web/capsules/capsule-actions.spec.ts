@@ -3,6 +3,7 @@ import { captureLogs } from '../../../test/support/log-capture';
 import type { Db } from '../../db/client';
 import { Forbidden, NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
+import { BY_PERSON } from '../write-origin';
 import {
   createOwnCapsule,
   deleteOwnCapsule,
@@ -221,6 +222,11 @@ describe('the capsule access path for whoever may', () => {
     await expect(
       createOwnCapsule(deps, owner, '', fields),
     ).resolves.toMatchObject({ id: CAPSULE, viewOwner: undefined });
-    expect(createCapsule).toHaveBeenCalledWith(noStatements, OWNER, fields);
+    expect(createCapsule).toHaveBeenCalledWith(
+      noStatements,
+      OWNER,
+      fields,
+      BY_PERSON,
+    );
   });
 });

@@ -1,6 +1,7 @@
+import { ownerTransaction } from '../auth/queries';
 import { type ActionDeps, logOp } from '../op-log';
 import type { WebOptions } from '../plugin';
-import { NotFound } from '../refusals';
+import { Forbidden, NotFound } from '../refusals';
 import {
   type Actor,
   type AuthorizedWardrobe,
@@ -14,19 +15,26 @@ import {
   garmentNotFound,
   garmentWardrobe,
 } from '../wardrobe/garment-access';
+import { BY_PERSON, type WriteOrigin } from '../write-origin';
 import {
+  capsuleByNameOrCreate,
   type CapsuleDetail,
   type CapsuleFields,
+  type CapsuleView,
   changeMembership,
   createCapsule,
   createCapsuleOnce,
   deleteCapsule,
   findCapsule,
   type NameTaken,
+  readCapsuleView,
   updateCapsule,
 } from './queries';
 
 type Db = WebOptions['db'];
+
+// Three creates (the form, the API's retried one, a name over MCP), one op line.
+const CREATED = 'capsule.created';
 
 /**
  * The capsule access path (#188; docs/plans/2026-11-12-json-api.md section
@@ -73,7 +81,7 @@ export function capsuleAddress(
 function capsuleWardrobe(
   db: Db,
   actor: Actor,
-  address: CapsuleAddress,
+  address: Pick<CapsuleAddress, 'ownerId' | 'unseen'>,
   need: WardrobeNeed,
 ): Promise<AuthorizedWardrobe> {
   return authorizeWardrobe(
@@ -99,6 +107,37 @@ export async function capsuleIn(
   const capsule = await findCapsule(db, id, access.ownerId);
   if (!capsule) throw capsuleNotFound();
   return capsule;
+}
+
+/**
+ * Capsule `id` as its page reads it (CapsuleView: who made it, its members
+ * to buy), in a wardrobe already authorized, or the 404: capsuleIn's rule.
+ */
+export async function capsuleViewIn(
+  db: Db,
+  actor: Actor,
+  access: AuthorizedWardrobe['access'],
+  id: number,
+): Promise<CapsuleView> {
+  const capsule = await readCapsuleView(db, id, access.ownerId, {
+    role: access.role,
+    viewer: { viewerId: actor.userId, ownsWardrobe: access.isOwner },
+  });
+  if (!capsule) throw capsuleNotFound();
+  return capsule;
+}
+
+/** The capsule `address` names as a reader sees it (get_capsule, GET /capsules/{id}): VIEW or more. */
+export async function readCapsule(
+  db: Db,
+  actor: Actor,
+  address: CapsuleAddress,
+): Promise<AuthorizedWardrobe & { capsule: CapsuleView }> {
+  const wardrobe = await capsuleWardrobe(db, actor, address, 'view');
+  return {
+    ...wardrobe,
+    capsule: await capsuleViewIn(db, actor, wardrobe.access, address.id),
+  };
 }
 
 export interface AuthorizedCapsule extends AuthorizedWardrobe {
@@ -130,16 +169,15 @@ export async function createOwnCapsule(
   ownerId: number | '' | undefined,
   fields: CapsuleFields,
 ): Promise<NameTaken | (AuthorizedWardrobe & { id: number })> {
-  const wardrobe = await authorizeWardrobe(
+  const wardrobe = await capsuleWardrobe(db, actor, { ownerId }, 'own');
+  const id = await createCapsule(
     db,
-    actor,
-    ownerId,
-    'own',
-    'capsule',
+    wardrobe.access.ownerId,
+    fields,
+    BY_PERSON,
   );
-  const id = await createCapsule(db, wardrobe.access.ownerId, fields);
   if (id === 'name-taken') return id;
-  logOp(logger, actor, 'capsule.created', {
+  logOp(logger, actor, CREATED, {
     capsuleId: id,
     ownerId: wardrobe.access.ownerId,
   });
@@ -159,13 +197,7 @@ export async function createOwnCapsuleOnce(
 ): Promise<
   NameTaken | 'gone' | (AuthorizedWardrobe & { id: number; created: boolean })
 > {
-  const wardrobe = await authorizeWardrobe(
-    db,
-    actor,
-    ownerId,
-    'own',
-    'capsule',
-  );
+  const wardrobe = await capsuleWardrobe(db, actor, { ownerId }, 'own');
   const once = await createCapsuleOnce(
     db,
     wardrobe.access.ownerId,
@@ -173,7 +205,7 @@ export async function createOwnCapsuleOnce(
     clientId,
   );
   if (typeof once === 'string') return once;
-  logOp(logger, actor, 'capsule.created', {
+  logOp(logger, actor, CREATED, {
     capsuleId: once.id,
     ownerId: wardrobe.access.ownerId,
     changed: once.created,
@@ -266,9 +298,74 @@ export async function setCapsuleMembers(
 }
 
 /**
+ * setCapsuleMembers for the capsule named `name` (trimmed, never blank:
+ * set_capsule_membership's capsuleName, #1454), created first when the
+ * wardrobe has none by that name in any case, stamped `madeBy`. Reusing
+ * one is the membership's rule (MANAGE or ownership); creating is the
+ * owner's alone, so an unknown name on a MANAGE share is a 403 that
+ * creates nothing. One owner transaction: the lock is its first statement,
+ * so two calls naming "Office" and "office" at once make one capsule, and
+ * a failed membership change leaves no capsule behind.
+ */
+export async function setNamedCapsuleMembers(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  address: Pick<CapsuleAddress, 'ownerId' | 'unseen'> & { name: string },
+  garments: MembersChange,
+  madeBy: WriteOrigin,
+): Promise<MembershipChanged & { capsuleId: number; created: boolean }> {
+  const wardrobe = await capsuleWardrobe(db, actor, address, 'manage');
+  const { ownerId } = wardrobe.access;
+  const outcome = await ownerTransaction(
+    db,
+    ownerId,
+    'setNamedCapsuleMembers',
+    async (tx) => {
+      const capsule = await capsuleByNameOrCreate(
+        tx,
+        ownerId,
+        address.name,
+        madeBy,
+      );
+      if (capsule.created && !wardrobe.access.isOwner) {
+        // Rolls the create back with the transaction.
+        throw new Forbidden({
+          logDetail: `capsule create refused on a share (owner ${ownerId})`,
+        });
+      }
+      const { added, removed } = await changeMembership(tx, ownerId, {
+        add: { capsuleIds: [capsule.id], garmentIds: garments.add },
+        remove: { capsuleIds: [capsule.id], garmentIds: garments.remove },
+      });
+      return { ...capsule, added, removed };
+    },
+  );
+  if (outcome.created) {
+    logOp(logger, actor, CREATED, {
+      capsuleId: outcome.id,
+      ownerId,
+      madeBy: madeBy.agentTokenId === null ? 'person' : 'agent',
+    });
+  }
+  logOp(logger, actor, 'capsule.members.changed', {
+    capsuleId: outcome.id,
+    ownerId,
+    added: outcome.added,
+    removed: outcome.removed,
+  });
+  return {
+    ...wardrobe,
+    capsuleId: outcome.id,
+    created: outcome.created,
+    added: outcome.added,
+    removed: outcome.removed,
+  };
+}
+
+/**
  * The garment's capsules changed from its side (the garment page's
- * toggles): the same rule, the garment the 404 (a wishlist item is found,
- * and changes nothing).
+ * toggles): the same rule, the garment the 404 (a set-aside wishlist item
+ * is found, and changes nothing).
  */
 export async function setGarmentCapsules(
   { db, logger }: ActionDeps,

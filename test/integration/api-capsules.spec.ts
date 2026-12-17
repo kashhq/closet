@@ -73,6 +73,8 @@ describe('capsules', () => {
       id,
       name: 'Office',
       notes: 'Weekdays',
+      toBuy: [],
+      toSpend: { totals: [], unpriced: 0 },
     });
 
     // The form's refusals, naming the field: blank, and taken in any case.
@@ -94,6 +96,8 @@ describe('capsules', () => {
     expect((await api('GET', `/capsules/${id}`)).json()).toEqual({
       id,
       name: 'Work',
+      toBuy: [],
+      toSpend: { totals: [], unpriced: 0 },
     });
 
     // Another's capsule is the 404 of an unknown id, whatever was sent.
@@ -157,8 +161,12 @@ describe('capsules', () => {
     const added = await api('PATCH', `/capsules/${id}/members`, {
       add: [tee, jeans, wish, theirs],
     });
-    expect(added.json()).toEqual({ added: 2, removed: 0 });
-    expect(await membersOf(id)).toEqual([tee, jeans].sort((x, y) => x - y));
+    // The wishlist item joins as a piece to buy (#1454), out of the
+    // closet's list below.
+    expect(added.json()).toEqual({ added: 3, removed: 0 });
+    expect(await membersOf(id)).toEqual(
+      [tee, jeans, wish].sort((x, y) => x - y),
+    );
     // A retry changes nothing.
     expect(
       (await api('PATCH', `/capsules/${id}/members`, { add: [tee] })).json(),
@@ -171,7 +179,7 @@ describe('capsules', () => {
       remove: [id],
     });
     expect(toggled.json()).toEqual({ added: 0, removed: 1 });
-    expect(await membersOf(id)).toEqual([jeans]);
+    expect(await membersOf(id)).toEqual([jeans, wish].sort((x, y) => x - y));
 
     const before = await membersOf(id);
     expectProblem(
