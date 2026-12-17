@@ -19,6 +19,7 @@ export type LabelledProperty =
   | 'sleeve'
   | 'length'
   | 'condition'
+  | 'sizeFit'
   | 'careWash'
   | 'careBleach'
   | 'careDry'

@@ -31,6 +31,7 @@ import {
 } from '../../wardrobe/link-import/import';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { fetchedLinkInput, rowId } from './common';
+import { spendLinkImport } from './link-import';
 
 /**
  * Saved looks (#22d; src/web/inspiration/AGENTS.md): the caller's own,
@@ -210,9 +211,7 @@ export const inspirationTools = [
     idempotent: false,
     openWorld: true,
     async run(args, ctx) {
-      if (!(await ctx.allowLinkImport())) {
-        throw new HttpError(429, t('refusal.rateLimit.linkImport'));
-      }
+      await spendLinkImport(ctx);
       let saved: Awaited<ReturnType<typeof addLinkedInspiration>>;
       try {
         saved = await addLinkedInspiration(

@@ -93,7 +93,8 @@ export function SuggestionSection(props: {
       {need && <NeedLink name={need.name} href={needUrl(need.id, viewOwner)} />}
       {garment.status === 'wishlist' && (
         <PriceAgainstBudget
-          price={props.garment.price}
+          listedPrice={props.garment.listedPrice}
+          currency={props.garment.currency}
           budget={need?.budget ?? null}
         />
       )}

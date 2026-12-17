@@ -4,12 +4,11 @@ import { HttpError } from '../../errors';
 import { t } from '../../i18n';
 import type { WardrobeAccess } from '../../sharing/access';
 import { normalizeCategory } from '../garment';
+import { type GarmentChanges, readNewGarment } from '../garment-changes';
 import {
-  formPost,
   type GarmentField,
   type GarmentFields,
   type GarmentFormValues,
-  readGarmentForm,
   withPresets,
 } from '../garment-input';
 import {
@@ -38,18 +37,14 @@ export interface LinkOverrides {
   destination: EntryStatus;
   /** A wishlist item's replaced garment (stored only if the owner's; replacementOf). */
   replacesGarmentId?: number;
-  name?: string;
-  category?: string;
-  type?: string;
-  size?: string;
-  /** The listed price, '149.00' (the form's own field: it validates it). */
-  price?: string;
-  notes?: string;
   /**
-   * The product link stored instead of `url` (an import from an image link
-   * that records the product page, #1440); the form's own field validates it.
+   * The fields the caller gives over the page's prefill, as an edit gives
+   * them (#1441: the garment's full details, update_garment's rules: absent
+   * keeps the page's value, null clears it). Its `sourceUrl` is the product
+   * link stored instead of `url` (an import from an image link that records
+   * the product page, #1440).
    */
-  sourceUrl?: string;
+  changes: GarmentChanges;
   /** An image to keep as the photo instead of the page's first (importLink). */
   photoUrl?: string;
 }
@@ -138,8 +133,12 @@ export async function saveGarmentFromLink(
   }
   const form = importedForm(imported, overrides.url);
   const photo = form.link.photo;
-  const posted = formPost(withOverrides(form.values, overrides));
-  const read = readGarmentForm(posted, { owner: isOwner });
+  const read = readNewGarment(
+    prefilledBase(form.values, overrides),
+    prefilledGsm(form.values),
+    overrides.changes,
+    { owner: isOwner },
+  );
   if (!read.ok) {
     if (photo) {
       await discardPendingPhoto(deps, photo, { userId, ownerId });
@@ -194,7 +193,7 @@ function unreadWithoutName(
   return (
     imported.kind === 'page' &&
     imported.product.confidence === 'title-only' &&
-    !overrides.name?.trim()
+    !overrides.changes.name?.trim()
   );
 }
 
@@ -243,31 +242,36 @@ async function saveImported(
   return claimed?.id;
 }
 
-function withOverrides(
+/**
+ * The prefilled form the changes apply to: the replaced garment set, and a
+ * new category's presets filled where the page left them unset, as choosing
+ * it on the form would (withChanges presets only for a new type).
+ */
+function prefilledBase(
   values: GarmentFormValues,
-  overrides: LinkOverrides,
+  { replacesGarmentId, changes }: LinkOverrides,
 ): GarmentFormValues {
   const category =
-    overrides.category === undefined
+    changes.category === undefined
       ? values.category
-      : normalizeCategory(overrides.category);
-  const type = overrides.type ?? values.properties.type;
-  const kindChanged =
-    category !== values.category || type !== values.properties.type;
+      : normalizeCategory(changes.category);
   return {
     ...values,
-    name: overrides.name ?? values.name,
-    category,
-    size: overrides.size ?? values.size,
-    price: overrides.price ?? values.price,
-    notes: overrides.notes ?? values.notes,
-    sourceUrl: overrides.sourceUrl ?? values.sourceUrl,
     replaces:
-      overrides.replacesGarmentId === undefined
+      replacesGarmentId === undefined
         ? values.replaces
-        : String(overrides.replacesGarmentId),
-    properties: kindChanged
-      ? withPresets({ ...values.properties, type }, category)
-      : values.properties,
+        : String(replacesGarmentId),
+    properties:
+      category === values.category
+        ? values.properties
+        : withPresets(values.properties, category),
   };
+}
+
+/** The prefill's weight in grams: the import shows a stated weight in gsm (productValues). */
+function prefilledGsm({ properties }: GarmentFormValues): number | null {
+  const { fabricWeight, fabricWeightUnit } = properties;
+  return fabricWeight !== '' && fabricWeightUnit === 'gsm'
+    ? Number(fabricWeight)
+    : null;
 }

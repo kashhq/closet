@@ -4,22 +4,12 @@ import { QUANTITY_MAX } from '../../../wardrobe/availability';
 import * as z from 'zod';
 import {
   CONDITIONS,
-  FITS,
   FORMALITIES,
   GARMENT_COLORS,
-  LENGTHS,
   MATERIALS,
-  PATTERNS,
-  SLEEVES,
   WARMTHS,
 } from '../../../wardrobe/properties';
-import {
-  CARE_BLEACH,
-  CARE_DRY,
-  CARE_DRY_CLEAN,
-  CARE_IRON,
-  CARE_WASH,
-} from '../../../wardrobe/care';
+import { CARE_WASH } from '../../../wardrobe/care';
 import { todayIn } from '../../../calendar-date';
 import { type Projection, project } from '../../api/resource';
 import { HttpError } from '../../errors';
@@ -41,13 +31,11 @@ import {
   type GarmentRecord,
 } from '../../wardrobe/garment-resource';
 import {
-  BRAND_MAX,
+  BLANK_GARMENT_VALUES,
   CATEGORY_MAX,
+  type GarmentFields,
   CARE_NOTE_MAX,
   NAME_MAX,
-  SIZE_MAX,
-  SOURCE_URL_MAX,
-  TEXT_MAX,
 } from '../../wardrobe/garment-input';
 import { type WearSummary, wearCountsByGarment } from '../../wears/queries';
 import { wishlistItems } from '../../wishlist/queries';
@@ -55,35 +43,53 @@ import {
   actorOf,
   defineTool,
   ImageAnswer,
+  originOf,
   type ToolContext,
   wardrobeFor,
 } from '../tool';
-import type { GrantedAccess } from '../../sharing/access';
+import type { Actor, GrantedAccess } from '../../sharing/access';
+import type { EntryStatus } from '../../../wardrobe/status';
+import type { WithGarment } from '../../wardrobe/writes';
 import {
-  centsPriceInput,
   fetchedLinkInput,
-  isoDate,
   ownerIdInput,
   pageCursorInput,
   readPageCursor,
   rowId,
 } from './common';
+import { detailsChanges, GarmentDetailsInput } from './garment-details';
+import {
+  checkSuggestionRoom,
+  logSuggestedPick,
+  markSuggestedPick,
+} from '../../wishlist/suggestion-actions';
+import {
+  MAX_OPTIONS_PER_GROUP,
+  PICK_NOTE_MAX,
+} from '../../../wardrobe/suggestions';
+import { sessionIdInput } from './sessions';
 import {
   garmentIn,
   garmentPhotoIn,
   searchGarments,
 } from '../../wardrobe/garment-access';
 import {
+  addGarment,
   addGarmentCopies,
+  addGarmentWithLinkPhoto,
   editGarment,
   replaceGarmentPhotoFromLink,
 } from '../../wardrobe/garment-actions';
 import { searchFilters } from '../../wardrobe/garment-search';
-import { readGarmentEdit } from '../../wardrobe/garment-changes';
+import {
+  readGarmentEdit,
+  readNewGarment,
+} from '../../wardrobe/garment-changes';
 import {
   addGarmentFromLink,
   LinkOverrideInput,
   refusedForm,
+  spendLinkImport,
 } from './link-import';
 
 /**
@@ -102,7 +108,10 @@ const GARMENT_IDENTITY_FOR_MCP = {
   brand: 'keep',
   colors: 'keep',
   size: 'keep',
-  price: 'keep',
+  listedPrice: 'keep',
+  currency: 'keep',
+  pricePaid: 'keep',
+  paidCurrency: 'keep',
   quantity: 'keep',
   condition: 'keep',
   photo: 'omit',
@@ -124,6 +133,14 @@ export const GARMENT_FOR_MCP = {
   acquiredOn: 'keep',
   replacesGarmentId: 'keep',
   sourceUrl: 'keep',
+  regularPrice: 'keep',
+  priceCheckedAt: 'keep',
+  retailer: 'keep',
+  styleCode: 'keep',
+  colorName: 'keep',
+  sizeFit: 'keep',
+  rating: 'keep',
+  reviewCount: 'keep',
   conditionNote: 'keep',
   properties: 'keep',
   careLabel: 'keep',
@@ -174,91 +191,6 @@ async function garmentForAgent(
     washingDetails: record.careLabel.notes,
   });
 }
-
-const property = <T extends z.ZodType>(schema: T, description: string) =>
-  schema.nullable().optional().describe(`${description} null clears it.`);
-
-/** update_garment's property fields; absent leaves a value as stored. */
-const PropertyInput = {
-  type: property(
-    z.string().max(40),
-    "A type of the garment's category (e.g. t-shirt, jeans, overshirt); presets for warmth, formality, sleeve and length follow it where they were unset or still at the old type's.",
-  ),
-  warmth: property(
-    z.union(WARMTHS.map((w) => z.literal(w))),
-    '1 very light to 5 very warm.',
-  ),
-  formality: property(
-    z.union(FORMALITIES.map((f) => z.literal(f))),
-    '1 lounge, 2 casual, 3 smart casual, 4 dressy.',
-  ),
-  materials: property(
-    z.array(z.enum(MATERIALS)).max(MATERIALS.length),
-    'The whole set of materials.',
-  ),
-  pattern: property(z.enum(PATTERNS), 'Pattern.'),
-  fit: property(z.enum(FITS), 'Fit.'),
-  sleeve: property(z.enum(SLEEVES), 'Sleeve length (tops, one-pieces).'),
-  length: property(z.enum(LENGTHS), 'Length (bottoms, one-pieces).'),
-  fabricWeightGsm: property(
-    z.number().int().min(1).max(10_000),
-    'Fabric weight in grams per square metre.',
-  ),
-  waterResistant: z
-    .boolean()
-    .optional()
-    .describe('Water resistant (layers, footwear, accessories).'),
-  careWash: property(
-    z.enum(CARE_WASH),
-    "The care label's washing: machine hot (60 °C), warm (40 °C) or cold (30 °C), hand, or do not wash. Changing `materials` fills the label's washing, bleach, drying and ironing where they were unset or still at the old materials' usual care.",
-  ),
-  careBleach: property(z.enum(CARE_BLEACH), "The care label's bleach."),
-  careDry: property(z.enum(CARE_DRY), "The care label's drying."),
-  careIron: property(z.enum(CARE_IRON), "The care label's ironing."),
-  careDryClean: property(
-    z.enum(CARE_DRY_CLEAN),
-    "The care label's dry cleaning: allowed, only, never.",
-  ),
-};
-
-/**
- * update_garment's own fields (#372), the garment form's text fields:
- * absent leaves a value as stored, null clears it. A garment always has a
- * category, so it is never null; a blank one is the form's refusal.
- */
-const OwnFieldInput = {
-  name: property(z.string().max(NAME_MAX), 'The name.'),
-  category: z
-    .string()
-    .max(CATEGORY_MAX)
-    .optional()
-    .describe(
-      'tops, bottoms, dresses, outerwear, footwear, accessories, bags, other, or a custom one. A new role drops the properties and care label it does not have, and a type not of the new category (each named in `ignored`); nothing is preset, and a `type` given with it is checked against the new category.',
-    ),
-  colors: z
-    .array(z.enum(GARMENT_COLORS))
-    .max(GARMENT_COLORS.length)
-    .optional()
-    .describe('The whole set of colours; [] clears them.'),
-  size: property(
-    z.string().max(SIZE_MAX),
-    'The size as on the label (XL is stored as X-Large).',
-  ),
-  brand: property(z.string().max(BRAND_MAX), 'The brand.'),
-  notes: property(z.string().max(TEXT_MAX), 'Free notes.'),
-  price: property(
-    centsPriceInput(),
-    'What one copy cost, in US dollars (at most two decimals).',
-  ),
-  acquiredOn: property(
-    isoDate(),
-    'When it was bought or received, YYYY-MM-DD.',
-  ),
-  sourceUrl: property(
-    z.string().max(SOURCE_URL_MAX),
-    'The product link, an absolute http(s) URL (keep it here, not in notes).',
-  ),
-};
 
 const SearchInput = z.object({
   ownerId: ownerIdInput,
@@ -340,11 +272,190 @@ function wardrobeGarmentOut(
   };
 }
 
+/**
+ * A new garment as add_garment_from_link and create_garment answer it, and
+ * on a closet save the garment form's duplicate check (#20) after the
+ * fact: a tool call has no form to ask on before saving.
+ */
+async function savedGarmentOut(
+  ctx: ToolContext,
+  access: GrantedAccess,
+  id: number,
+) {
+  const garment = await garmentIn(ctx.db, access, id);
+  const lookalikes =
+    garment.status === 'closet'
+      ? await closetLookalikes(
+          ctx.db,
+          access.ownerId,
+          {
+            category: garment.category,
+            type: garment.type ?? '',
+            colors: garment.colors ?? [],
+            brand: garment.brand ?? '',
+          },
+          { exceptId: garment.id },
+        )
+      : [];
+  return {
+    garment: await garmentForAgent(ctx, garment, access),
+    ...(garment.status === 'closet' && {
+      lookalikes: lookalikes.map(({ id, name, category, quantity }) => ({
+        id,
+        name,
+        category,
+        quantity,
+      })),
+    }),
+  };
+}
+
+/** A suggestion's own inputs, checked present (placementOf). */
+interface SuggestionPlacement {
+  groupId: number;
+  sessionId: number;
+  sourceUrl: string;
+  note: string | null;
+  rank: number | null;
+}
+
+type Destination = 'closet' | 'wishlist' | 'suggestion';
+
+/** create_garment's inputs that belong to some destinations only. */
+const PLACED_INPUTS = {
+  // A suggestion is always the caller's own.
+  ownerId: ['closet', 'wishlist'],
+  // Only a wishlist item replaces (an option names its need instead).
+  replacesGarmentId: ['wishlist'],
+  groupId: ['suggestion'],
+  sessionId: ['suggestion'],
+  note: ['suggestion'],
+  rank: ['suggestion'],
+} as const satisfies Record<string, readonly Destination[]>;
+
+type PlacedInputs = {
+  [K in keyof typeof PLACED_INPUTS]?: K extends 'note' ? string : number;
+};
+
+/**
+ * Where create_garment's garment lands: its entry status, and for a
+ * suggestion the need, session and product link it needs. An input of
+ * another destination (PLACED_INPUTS), or a suggestion's missing one, is
+ * a 400 before anything is read.
+ */
+function placementOf(
+  args: PlacedInputs & {
+    destination: Destination;
+    sourceUrl?: string | null;
+  },
+): { entry: EntryStatus; pick: SuggestionPlacement | undefined } {
+  const { destination } = args;
+  const misplaced = (
+    Object.keys(PLACED_INPUTS) as (keyof typeof PLACED_INPUTS)[]
+  ).filter(
+    (key) =>
+      args[key] !== undefined &&
+      !(PLACED_INPUTS[key] as readonly Destination[]).includes(destination),
+  );
+  if (misplaced.length > 0) {
+    throw new HttpError(
+      400,
+      t('refusal.createGarment.misplaced', {
+        fields: misplaced.join(', '),
+        destination,
+      }),
+    );
+  }
+  return destination === 'suggestion'
+    ? { entry: 'wishlist', pick: suggestionPlacement(args) }
+    : { entry: destination, pick: undefined };
+}
+
+/** A suggestion's need, session and product link, each required (a 400 naming the missing). */
+function suggestionPlacement({
+  groupId,
+  sessionId,
+  sourceUrl,
+  note,
+  rank,
+}: PlacedInputs & { sourceUrl?: string | null }): SuggestionPlacement {
+  if (groupId === undefined || sessionId === undefined || !sourceUrl) {
+    const missing = Object.entries({ groupId, sessionId, sourceUrl })
+      .filter(([, value]) => value === undefined || value === null)
+      .map(([key]) => key);
+    throw new HttpError(
+      400,
+      t('refusal.createGarment.suggestionNeeds', {
+        fields: missing.join(', '),
+      }),
+    );
+  }
+  return {
+    groupId,
+    sessionId,
+    sourceUrl,
+    note: note ?? null,
+    rank: rank ?? null,
+  };
+}
+
+/**
+ * create_garment's save: addGarment, or with a photo link the budget spent
+ * and addGarmentWithLinkPhoto (the photo claimed in the garment's own
+ * transaction).
+ */
+async function saveCreatedGarment(
+  ctx: ToolContext,
+  actor: Actor,
+  ownerId: number,
+  {
+    fields,
+    photoUrl,
+    note,
+    withGarment,
+  }: {
+    fields: GarmentFields;
+    photoUrl: string | undefined;
+    note: Parameters<typeof addGarment>[4];
+    withGarment: WithGarment | undefined;
+  },
+): Promise<number> {
+  const deps = {
+    db: ctx.db,
+    photos: ctx.photos,
+    logger: ctx.webLogger,
+    cutouts: ctx.cutouts,
+    fetcher: ctx.fetcher,
+  };
+  if (photoUrl === undefined) {
+    return addGarment(
+      deps,
+      actor,
+      ownerId,
+      fields,
+      note,
+      originOf(ctx),
+      withGarment,
+    );
+  }
+  await spendLinkImport(ctx);
+  return addGarmentWithLinkPhoto(
+    deps,
+    actor,
+    ownerId,
+    fields,
+    photoUrl,
+    note,
+    originOf(ctx),
+    withGarment,
+  );
+}
+
 export const garmentTools = [
   defineTool({
     name: 'search_garments',
     title: 'Search garments',
-    description: `Searches a wardrobe's closet like its grid (never the wishlist: list_wishlist): every filter optional, newest first, ${GRID_PAGE_SIZE} a page: pass the answer's \`next\` (a string, null on the last page) back as \`before\` for the next. Answers each garment's id, name, category, role, type, brand, colours, size, warmth, formality, quantity, condition, price and status; get_garment has the rest.`,
+    description: `Searches a wardrobe's closet like its grid (never the wishlist: list_wishlist): every filter optional, newest first, ${GRID_PAGE_SIZE} a page: pass the answer's \`next\` (a string, null on the last page) back as \`before\` for the next. Answers each garment's id, name, category, role, type, brand, colours, size, warmth, formality, quantity, condition, listed price and price paid with their currencies (never on a VIEW share) and status; get_garment has the rest.`,
     input: SearchInput,
     writes: false,
     async run(args, ctx) {
@@ -407,7 +518,7 @@ export const garmentTools = [
   defineTool({
     name: 'get_garment',
     title: 'Get a garment',
-    description: `One garment in full: its status (closet, archived, or wishlist: not bought yet) and fields, every property, its care label, product link, price and notes (never on a VIEW share), what it replaces (a wishlist item), quantity and condition, the capsules it is in, and on your own wardrobe your wears and washes, what it cost (price per piece × copies plus what its repairs cost; null without a price) and its cost per wear (that over the days worn; null until worn), and its repair and alteration log (each with its day, kind, note and cost), and agent when an agent added it over MCP (your token's name when it was yours, "<first name>'s agent" for a grantee's on your wardrobe, else "Agent"). No photo: get_garment_photo has it; photoMissingSince is set while nothing of the photo is stored (hasPhoto false until it is back).`,
+    description: `One garment in full: its status (closet, archived, or wishlist: not bought yet) and fields, every property, its care label, product link, its prices (listed, regular, paid, each with its currency, and when the listing was read) and notes (never on a VIEW share), its retailer, style code, maker's colour name, size fit, rating and review count, what it replaces (a wishlist item), quantity and condition, the capsules it is in, and on your own wardrobe your wears and washes, what it cost (the price paid per piece × copies plus what its repairs cost; null without a price paid in the household currency) and its cost per wear (that over the days worn; null until worn), and its repair and alteration log (each with its day, kind, note and cost), and agent when an agent added it over MCP (your token's name when it was yours, "<first name>'s agent" for a grantee's on your wardrobe, else "Agent"). No photo: get_garment_photo has it; photoMissingSince is set while nothing of the photo is stored (hasPhoto false until it is back).`,
     input: z.object({ id: rowId(), ownerId: ownerIdInput }),
     writes: false,
     async run({ id, ownerId }, ctx) {
@@ -445,12 +556,11 @@ export const garmentTools = [
     name: 'update_garment',
     title: 'Update a garment',
     description:
-      "WRITES: changes a garment's own fields (name, category, colours, size, brand, notes, price, acquiredOn, sourceUrl: its product link), its properties, care label and condition, with the garment form's rules; anything not given stays as stored, and null clears a field (category: never). The condition note stays as stored unless given, is kept only while the condition is a problem (good clears it), and null clears it. A refused value (a blank category, a bad date, a sourceUrl that is not an http(s) link) changes nothing. A value for a property the garment's role does not have (a sleeve on shoes), and a stored one a new category's role does not have, are not kept and are named in `ignored`; clearing one (null, false) is not. `photoUrl` replaces the garment's photo with the image at that link (fetched as add_garment_from_link fetches, rate limited with it: 10 a minute; the background removal follows): it is fetched after the other changes are saved, so a refused photo link (its reason first, as add_garment_from_link's) answers an error with those changes kept and the photo as it was. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
+      "WRITES: changes a garment's details (create_garment's: name, category, colours, size, brand, notes, acquiredOn, sourceUrl: its product link, quantity, the listed, regular and paid prices with their currencies, retailer, style code, the maker's colour name, size fit, rating and review count, its properties and care label) and its condition, with the garment form's rules; anything not given stays as stored, and null clears a field (category: never). A blank text is refused: null clears it. Record facts in their fields, never in notes. The condition note stays as stored unless given, is kept only while the condition is a problem (good clears it), and null clears it. A refused value (a blank category, a bad date, a sourceUrl that is not an http(s) link) changes nothing. A value for a property the garment's role does not have (a sleeve on shoes), and a stored one a new category's role does not have, are not kept and are named in `ignored`; clearing one (null, false) is not. `photoUrl` replaces the garment's photo with the image at that link (fetched as add_garment_from_link fetches, rate limited with it: 10 a minute; the background removal follows): it is fetched after the other changes are saved, so a refused photo link (its reason first, as add_garment_from_link's) answers an error with those changes kept and the photo as it was. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
     input: z.object({
       id: rowId(),
       ownerId: ownerIdInput,
-      ...OwnFieldInput,
-      ...PropertyInput,
+      ...GarmentDetailsInput,
       condition: z
         .enum(CONDITIONS)
         .optional()
@@ -472,8 +582,10 @@ export const garmentTools = [
     writes: true,
     idempotent: true,
     openWorld: true,
-    async run({ id, ownerId, photoUrl, ...changes }, ctx) {
-      const { price } = changes;
+    async run(
+      { id, ownerId, photoUrl, condition, conditionNote, ...details },
+      ctx,
+    ) {
       const actor = actorOf(ctx);
       const address = { id, ownerId, unseen: 'wardrobe' } as const;
       const { access, garment, edit } = await editGarment(
@@ -483,11 +595,7 @@ export const garmentTools = [
         (stored) => {
           const read = readGarmentEdit(
             stored.garment,
-            {
-              ...changes,
-              // Whole cents (centsPriceInput), as the form's text.
-              price: typeof price === 'number' ? price.toFixed(2) : price,
-            },
+            { ...detailsChanges(details), condition, conditionNote },
             { owner: stored.access.isOwner },
           );
           if (!read.ok) throw refusedForm(read.errors);
@@ -495,17 +603,23 @@ export const garmentTools = [
         },
       );
       const { fields, ignored } = edit;
-      if (photoUrl === undefined) {
+      if (photoUrl === undefined && fields.listedPrice === undefined) {
         // Every written value is stored as given, so the answer is the
-        // garment read before with them, not a second read (#372).
+        // garment read before with them, not a second read (#372); a new
+        // listed price is read back for its check time, stamped by the
+        // database.
         const saved: GarmentDetail = { ...garment, ...fields };
         return { garment: await garmentForAgent(ctx, saved, access), ignored };
       }
-      // After the fields (a refused one fetches nothing), and the budget
-      // only once editGarment has authorized the garment.
-      if (!(await ctx.allowLinkImport())) {
-        throw new HttpError(429, t('refusal.rateLimit.linkImport'));
+      if (photoUrl === undefined) {
+        const saved = await garmentIn(ctx.db, access, id);
+        return { garment: await garmentForAgent(ctx, saved, access), ignored };
       }
+      // After the fields (a refused one fetches nothing), and the budget
+      // only once editGarment has authorized the garment. The answer is
+      // read again below: the fields' stamps (the listing's check time)
+      // are the database's.
+      await spendLinkImport(ctx);
       await replaceGarmentPhotoFromLink(
         {
           db: ctx.db,
@@ -562,7 +676,7 @@ export const garmentTools = [
     name: 'list_wishlist',
     title: 'List the wishlist',
     description:
-      "A wardrobe's wishlist: what its owner is thinking of buying, newest first, each with its brand, category, price (never on a VIEW share), product link and the closet garment it would replace. None of it is in the closet (search_garments never lists it).",
+      "A wardrobe's wishlist: what its owner is thinking of buying, newest first, each with its brand, category, listed price and currency (never on a VIEW share), product link and the closet garment it would replace. None of it is in the closet (search_garments never lists it).",
     input: z.object({ ownerId: ownerIdInput }),
     writes: false,
     async run({ ownerId }, ctx) {
@@ -574,7 +688,8 @@ export const garmentTools = [
           name: item.name,
           brand: item.brand,
           category: item.category,
-          price: item.price,
+          listedPrice: item.listedPrice,
+          currency: item.currency,
           sourceUrl: item.sourceUrl,
           replaces: item.replaces && {
             id: item.replaces.id,
@@ -590,7 +705,7 @@ export const garmentTools = [
     name: 'add_garment_from_link',
     title: 'Add a garment from a product link',
     description:
-      "WRITES: fetches a product page (or an image link), extracts the name, brand, colours, category, type, materials, price and first photo as the app's link import does, and saves the garment (the photo's background removal follows). Lands on the wishlist unless `destination` is `closet`: a product link is usually something being considered, and the owner moves it to the closet with \"Bought it\" in the app. Say `closet` only for something already owned. Give `category` when the page does not make it clear; any field given overrides the extraction, `sourceUrl` the product link kept (`url` by default) and `photoUrl` the photo (the page's first by default). Saved to the closet, the answer's `lookalikes` are closet garments that look like the same product (same category, type and colours, no other brand): if there are any, ask the owner whether it is another copy of one; if so they delete the new garment in the app, and add_garment_copy counts the copy. The answer's `confidence` says how much the page gave: `product` (structured product data), `page` (a title and photo only) or `title-only` (nothing readable, so only the link was kept: the name and the rest are yours to give, or take another retailer's link). Needs your own wardrobe or a MANAGE share. Rate limited: 10 imports a minute. A refused fetch names its reason first: `blocked-by-site` is a shop that refuses automated fetches (it will again; take the product from another retailer), `http-status` a page that answered an error. A product you suggest to the owner for a need is suggest_garment's, not this tool's.",
+      "WRITES: fetches a product page (or an image link), extracts the name, brand, colours, category, type, materials, price and first photo as the app's link import does, and saves the garment (the photo's background removal follows). Lands on the wishlist unless `destination` is `closet`: a product link is usually something being considered, and the owner moves it to the closet with \"Bought it\" in the app. Say `closet` only for something already owned. Give `category` when the page does not make it clear; every detail update_garment takes may be given and overrides the extraction (null clears what the page gave), `sourceUrl` the product link kept (`url` by default) and `photoUrl` the photo (the page's first by default). The page's price is kept as the listed price, in its currency. Saved to the closet, the answer's `lookalikes` are closet garments that look like the same product (same category, type and colours, no other brand): if there are any, ask the owner whether it is another copy of one; if so they delete the new garment in the app, and add_garment_copy counts the copy. The answer's `confidence` says how much the page gave: `product` (structured product data), `page` (a title and photo only) or `title-only` (nothing readable, so only the link was kept: the name and the rest are yours to give, or take another retailer's link). Needs your own wardrobe or a MANAGE share. Rate limited: 10 imports a minute. A refused fetch names its reason first: `blocked-by-site` is a shop that refuses automated fetches (it will again; take the product from another retailer), `http-status` a page that answered an error. A product you suggest to the owner for a need is suggest_garment's, not this tool's.",
     input: z.object({
       url: fetchedLinkInput(),
       ownerId: ownerIdInput,
@@ -603,54 +718,178 @@ export const garmentTools = [
         .describe(
           "A wishlist item's closet garment it would replace (search_garments with needsAttention finds the worn-out ones).",
         ),
-      name: z.string().max(NAME_MAX).optional(),
-      category: z.string().max(CATEGORY_MAX).optional(),
-      type: z.string().max(40).optional(),
-      size: z.string().max(SIZE_MAX).optional(),
-      notes: z.string().max(TEXT_MAX).optional(),
+      ...GarmentDetailsInput,
       ...LinkOverrideInput,
     }),
     writes: true,
     idempotent: false,
     openWorld: true,
     async run(args, ctx) {
+      const {
+        url,
+        ownerId,
+        destination,
+        replacesGarmentId,
+        sourceUrl,
+        photoUrl,
+        ...details
+      } = args;
       // The wardrobe before the rate limit, so a refused call spends none of
       // it; addGarmentFromLink saves into the wardrobe authorized here.
-      const access = await wardrobeFor(ctx, args.ownerId, 'manage');
-      if (!(await ctx.allowLinkImport())) {
-        throw new HttpError(429, t('refusal.rateLimit.linkImport'));
-      }
-      const saved = await addGarmentFromLink(ctx, access, args);
-      const garment = await garmentIn(ctx.db, access, saved.id);
-      // The garment form's duplicate check (#20), after the fact: a tool
-      // call has no form to ask on before saving.
-      const lookalikes =
-        garment.status === 'closet'
-          ? await closetLookalikes(
-              ctx.db,
-              access.ownerId,
-              {
-                category: garment.category,
-                type: garment.type ?? '',
-                colors: garment.colors ?? [],
-                brand: garment.brand ?? '',
-              },
-              { exceptId: garment.id },
-            )
-          : [];
+      const access = await wardrobeFor(ctx, ownerId, 'manage');
+      await spendLinkImport(ctx);
+      const saved = await addGarmentFromLink(ctx, access, {
+        url,
+        destination,
+        replacesGarmentId,
+        changes: { ...detailsChanges(details), sourceUrl },
+        photoUrl,
+      });
       return {
-        garment: await garmentForAgent(ctx, garment, access),
+        ...(await savedGarmentOut(ctx, access, saved.id)),
         notices: saved.notices,
         confidence: saved.confidence,
-        ...(garment.status === 'closet' && {
-          lookalikes: lookalikes.map(({ id, name, category, quantity }) => ({
-            id,
-            name,
-            category,
-            quantity,
-          })),
-        }),
       };
+    },
+  }),
+
+  defineTool({
+    name: 'create_garment',
+    title: 'Create a garment from its details',
+    description: `WRITES: saves a garment from the details you give, without fetching a product page: for something the owner has that has no page, or a product whose shop refuses automated fetches (add_garment_from_link's \`blocked-by-site\`). \`destination\` is required: \`closet\` for what the owner owns, \`wishlist\` for what they are thinking of buying, \`suggestion\` for one of your options for a need (create_option_group), with \`groupId\`, \`sessionId\`, \`note\` and \`rank\` as suggest_garment takes them, the product link in \`sourceUrl\` (required there) and the same refusals before anything is written (a need decided or full, a product suggested before or set aside, a session not open). Record every fact in its field (prices with their currency, retailer, style code, colour name, size fit, rating), never in notes. \`photoUrl\` is a link to an image (prefer a product-only shot: a flat-lay or ghost mannequin over a model), fetched before the save, rate limited with the link imports (10 a minute; the background removal follows): a refused photo saves nothing. Saved to the closet, the answer's \`lookalikes\` are closet garments that look like the same product, as add_garment_from_link's. Closet and wishlist need your own wardrobe or a MANAGE share (ownerId); a suggestion is always on your own wishlist. Does not buy, archive or delete.`,
+    input: z.object({
+      ...GarmentDetailsInput,
+      category: GarmentDetailsInput.category.unwrap(),
+      ownerId: ownerIdInput,
+      destination: z
+        .enum(['closet', 'wishlist', 'suggestion'])
+        .describe(
+          'closet (owned), wishlist (considering it) or suggestion (your option for a need).',
+        ),
+      replacesGarmentId: rowId()
+        .optional()
+        .describe(
+          "A wishlist item's closet garment it would replace: `destination` wishlist only.",
+        ),
+      photoUrl: fetchedLinkInput()
+        .optional()
+        .describe(
+          'A link to an image (not a page) to keep as the photo: prefer a product-only one (flat-lay, ghost mannequin).',
+        ),
+      groupId: rowId()
+        .optional()
+        .describe('The need, from create_option_group: `suggestion` only.'),
+      sessionId: sessionIdInput()
+        .optional()
+        .describe(
+          "The need's styling session: `suggestion` only, and required there.",
+        ),
+      note: z
+        .string()
+        .trim()
+        .min(1)
+        .max(PICK_NOTE_MAX)
+        .optional()
+        .describe(
+          `Why this option, in at most ${PICK_NOTE_MAX} characters (fit and sizing, price against the budget, what it pairs with): \`suggestion\` only.`,
+        ),
+      rank: z
+        .number()
+        .int()
+        .min(1)
+        .max(MAX_OPTIONS_PER_GROUP)
+        .optional()
+        .describe(
+          'Your place for it among the need’s options, 1 your pick: `suggestion` only.',
+        ),
+    }),
+    writes: true,
+    idempotent: false,
+    openWorld: true,
+    async run(args, ctx) {
+      const {
+        ownerId,
+        destination,
+        replacesGarmentId,
+        photoUrl,
+        groupId,
+        sessionId,
+        note,
+        rank,
+        ...details
+      } = args;
+      const { entry, pick } = placementOf({
+        destination,
+        ownerId,
+        replacesGarmentId,
+        groupId,
+        sessionId,
+        note,
+        rank,
+        sourceUrl: details.sourceUrl,
+      });
+      const actor = actorOf(ctx);
+      // The wardrobe (and a suggestion's room) before the budget and the
+      // fetch, so a refused call spends neither. A suggestion is always on
+      // the caller's own wishlist.
+      const access = await wardrobeFor(
+        ctx,
+        pick ? undefined : ownerId,
+        'manage',
+      );
+      if (pick) {
+        await checkSuggestionRoom(
+          ctx.db,
+          actor,
+          pick.groupId,
+          pick.sourceUrl,
+          pick.sessionId,
+        );
+      }
+      const read = readNewGarment(
+        {
+          ...BLANK_GARMENT_VALUES,
+          replaces:
+            replacesGarmentId === undefined ? '' : String(replacesGarmentId),
+        },
+        null,
+        detailsChanges(details),
+        { owner: access.isOwner },
+      );
+      if (!read.ok) throw refusedForm(read.errors);
+      const provenance = pick && {
+        tokenId: ctx.tokenId,
+        groupId: pick.groupId,
+        note: pick.note,
+        rank: pick.rank,
+      };
+      const id = await saveCreatedGarment(ctx, actor, access.ownerId, {
+        fields: read.fields,
+        photoUrl,
+        note: {
+          destination: entry,
+          ...(replacesGarmentId !== undefined && { replacesGarmentId }),
+        },
+        // A suggestion is marked in the garment's transaction, judged again
+        // under the owner lock (suggest_garment's order): a need decided or
+        // filled meanwhile rolls the garment back.
+        withGarment:
+          pick &&
+          provenance &&
+          ((tx, garmentId) =>
+            markSuggestedPick(
+              tx,
+              actor,
+              garmentId,
+              provenance,
+              pick.sourceUrl,
+              pick.sessionId,
+            )),
+      });
+      if (provenance) {
+        logSuggestedPick({ logger: ctx.webLogger }, actor, id, provenance);
+      }
+      return savedGarmentOut(ctx, access, id);
     },
   }),
 ];

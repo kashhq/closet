@@ -114,7 +114,8 @@ describe('seed personas', () => {
 
   // Differ between runs by design: ids, UUIDs, the photo row's id, when
   // the sync triggers last stamped it; on the agent's options (#1392) the
-  // token's and need's ids and the instants its writers stamp (now()).
+  // token's and need's ids and the instants its writers stamp (now()), and
+  // when a listed price was stamped as read (#1441, now()).
   const VARYING = [
     'id',
     'shareableId',
@@ -126,6 +127,7 @@ describe('seed personas', () => {
     'suggestionGroupId',
     'suggestedAt',
     'dismissedAt',
+    'priceCheckedAt',
   ] as const;
 
   /**
@@ -410,7 +412,9 @@ describe('seed personas', () => {
       )!;
       expect(merino).toMatchObject({
         replaces: 'Grey merino crewneck',
-        price: '49.90',
+        // A wishlist item's Price column is its listing (#1441).
+        listedPrice: '49.90',
+        currency: 'USD',
         acquiredOn: null,
         sourceUrl: 'https://www.uniqlo.com/us/en/products/E450535-000/00',
       });
@@ -488,7 +492,7 @@ describe('seed personas', () => {
         type: 'jeans',
         warmth: 4,
         fabricWeight: 492,
-        price: '112.00',
+        pricePaid: '112.00',
         acquiredOn: '2026-05-02',
         sourceUrl: expect.stringMatching(/^https:\/\/theunbrandedbrand\.com\//),
       });

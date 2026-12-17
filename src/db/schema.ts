@@ -151,6 +151,8 @@ import {
   MATERIALS,
   type Pattern,
   PATTERNS,
+  SIZE_FITS,
+  type SizeFit,
   type Sleeve,
   SLEEVES,
   type Warmth,
@@ -776,9 +778,40 @@ export const garment = pgTable(
     // "View product". Written by the garment form and the seed; link import
     // (#6) fills both from the page.
     sourceUrl: text('source_url'),
-    // What it cost, in the household's currency; a string in TypeScript
-    // ('24.90'), so no cent is lost to a float.
+    // Expand step of 0084 (#1441): nothing reads or writes it since; its
+    // values moved to listed_price (a wishlist row's) and price_paid (an owned
+    // row's). The contract step drops it once 0084 has deployed (#1453).
     price: numeric('price', { precision: 10, scale: 2 }),
+    // The prices, each a string in TypeScript ('24.90') so no cent is lost
+    // to a float, and every one `private` (#680, src/web/wardrobe/
+    // private-fields.ts). What the product lists for now, and its regular
+    // ("was") price, both in `currency`: budget fit reads the listed one.
+    // The writers refuse a regular price below the listed one (equal is no
+    // sale); #1443's refresh clears regular_price once listed reaches it.
+    listedPrice: numeric('listed_price', { precision: 10, scale: 2 }),
+    regularPrice: numeric('regular_price', { precision: 10, scale: 2 }),
+    // ISO 4217, null only while neither price above is set.
+    currency: text('currency'),
+    // What one copy cost, in `paid_currency`: "Bought it" records it, and
+    // cost per wear and insights read it alone (a blank one is unpriced,
+    // never the listing).
+    pricePaid: numeric('price_paid', { precision: 10, scale: 2 }),
+    paidCurrency: text('paid_currency'),
+    // When listed_price was last read: stamped by the writers whenever it is
+    // set or changes (src/web/wardrobe/queries.ts, writes.ts), never taken
+    // as input; #1443's refresh stamps it on every read of the page.
+    priceCheckedAt: timestamp('price_checked_at', { withTimezone: true }),
+    // Where it was bought or is sold (Marshalls), apart from the brand.
+    retailer: text('retailer'),
+    // The retailer's or maker's item code (a style number, an ASIN): #1439's
+    // duplicate check reads it.
+    styleCode: text('style_code'),
+    // The maker's colour name ("Charcoal/White/Gum"); `colors` is the palette.
+    colorName: text('color_name'),
+    sizeFit: text('size_fit').$type<SizeFit>(),
+    // Out of 5, two decimals; the tools convert another scale.
+    rating: numeric('rating', { precision: 3, scale: 2 }),
+    reviewCount: integer('review_count'),
     // Identical copies (three white tees are one garment, quantity 3). The
     // wash rules count copies (src/wardrobe/availability.ts).
     quantity: smallint('quantity').default(1).notNull(),
@@ -890,6 +923,29 @@ export const garment = pgTable(
     ),
     check('garment_source_url_check', sql`${table.sourceUrl} ~* '^https?://'`),
     check('garment_price_check', sql`${table.price} >= 0`),
+    check('garment_listed_price_check', sql`${table.listedPrice} >= 0`),
+    check('garment_regular_price_check', sql`${table.regularPrice} >= 0`),
+    check('garment_price_paid_check', sql`${table.pricePaid} >= 0`),
+    check('garment_currency_check', sql`${table.currency} ~ '^[A-Z]{3}$'`),
+    check(
+      'garment_paid_currency_check',
+      sql`${table.paidCurrency} ~ '^[A-Z]{3}$'`,
+    ),
+    // A price always says its currency (the writers default the household's).
+    check(
+      'garment_price_currency_check',
+      sql`(${table.currency} is not null or num_nonnulls(${table.listedPrice}, ${table.regularPrice}) = 0) and (${table.paidCurrency} is not null or ${table.pricePaid} is null)`,
+    ),
+    check(
+      'garment_price_checked_at_check',
+      sql`${table.priceCheckedAt} is null or ${table.listedPrice} is not null`,
+    ),
+    check(
+      'garment_size_fit_check',
+      sql`${table.sizeFit} in (${sqlList(SIZE_FITS)})`,
+    ),
+    check('garment_rating_check', sql`${table.rating} between 0 and 5`),
+    check('garment_review_count_check', sql`${table.reviewCount} >= 0`),
     check(
       'garment_quantity_check',
       sql`${table.quantity} between 1 and ${sql.raw(String(QUANTITY_MAX))}`,

@@ -14,8 +14,8 @@ import { imageUrl } from '../files/image-url';
 import type { GoesWithCloset } from '../gallery/ideas';
 import type { ClosetGarment } from '../gallery/queries';
 import { IsoDateSchema } from '../schemas';
-import { MoneyInput } from '../wardrobe/garment-api-input';
-import { Money, PrivatePrice } from '../wardrobe/garment-resource';
+import { CurrencyInput, MoneyInput } from '../wardrobe/garment-api-input';
+import { listingFields, Money } from '../wardrobe/garment-resource';
 import type {
   Inbox,
   AgentPick,
@@ -73,8 +73,7 @@ const WishlistGarment = Type.Object(
     name: Type.Optional(Type.String()),
     brand: Type.Optional(Type.String()),
     category: Type.String(),
-    /** The listed price. */
-    price: Type.Optional(PrivatePrice),
+    ...listingFields,
     sourceUrl: Type.Optional(Type.String()),
     /** Signed, relative, immutable: from the cutout when it shows. */
     thumbUrl: Type.Optional(Type.String()),
@@ -125,7 +124,9 @@ function toPick(
       name: pick.name,
       brand: pick.brand,
       category: pick.category,
-      price: pick.price,
+      listedPrice: pick.listedPrice,
+      regularPrice: pick.regularPrice,
+      currency: pick.currency,
       sourceUrl: pick.sourceUrl,
       thumbUrl: pick.photo && imageUrl(pick.photo, 'thumb'),
       rank: pick.rank,
@@ -148,7 +149,9 @@ function toOwnItem(item: OwnItem): WishlistGarment {
       name: item.name,
       brand: item.brand,
       category: item.category,
-      price: item.price,
+      listedPrice: item.listedPrice,
+      regularPrice: item.regularPrice,
+      currency: item.currency,
       sourceUrl: item.sourceUrl,
       thumbUrl: item.photo && imageUrl(item.photo, 'thumb'),
       setAsideReason: item.dismissedReason,
@@ -588,9 +591,13 @@ export const PurchaseInput = Type.Object(
     acquiredOn: Nullable(IsoDateSchema, {
       description: 'The day bought; null or absent: not recorded',
     }),
-    price: Nullable(MoneyInput, {
+    pricePaid: Nullable(MoneyInput, {
       description:
-        'What it cost; null or absent: not recorded (the listed price is replaced)',
+        'What one copy cost; null or absent: not known (cost per wear leaves it out; the listed price stays as it was)',
+    }),
+    paidCurrency: Nullable(CurrencyInput, {
+      description:
+        "The price paid's currency, ISO 4217; null or absent with a price: the household's",
     }),
     archiveReplaced: Type.Optional(
       Type.Boolean({

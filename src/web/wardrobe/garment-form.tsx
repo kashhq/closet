@@ -65,6 +65,7 @@ import {
   type GarmentFormValues,
   NAME_MAX,
   PRICE_INPUT_MAX,
+  type PriceFormValues,
   SIZE_MAX,
   SOURCE_URL_MAX,
   TEXT_MAX,
@@ -87,6 +88,16 @@ export type GarmentFormMode =
 export function addsToCloset(mode: GarmentFormMode): boolean {
   if (mode.kind === 'new') return mode.destination.to === 'closet';
   return mode.kind === 'clone' && !mode.wishlist;
+}
+
+/**
+ * The garment the form saves is on the wishlist: a new one there, an edit
+ * of one, or a wishlist item's clone (statusOfClone). Its price is then the
+ * listed one, else the price paid (#1441, PriceField).
+ */
+function savesWishlistItem(mode: GarmentFormMode): boolean {
+  if (mode.kind === 'new') return mode.destination.to === 'wishlist';
+  return mode.wishlist;
 }
 
 /** A form for a wishlist item: a new one, or an edit of one. */
@@ -467,7 +478,7 @@ function MoreDetails(props: {
             />
           </FormField>
         )}
-        {/* The save writes the two below only when this is posted (see GarmentBody.product). */}
+        {/* The save writes the link and the prices only when this is posted (see GarmentBody.product). */}
         <input type="hidden" name="product" value="1" />
         <TextField
           name="sourceUrl"
@@ -478,16 +489,9 @@ function MoreDetails(props: {
           type="url"
           errors={errors.sourceUrl}
         />
-        <TextField
-          name="price"
-          label={
-            Number(values.care.quantity) > 1 ? t('PRICE_PER_PIECE') : t('PRICE')
-          }
-          value={values.price}
-          maxlength={PRICE_INPUT_MAX}
-          placeholder={t('PRICE_PLACEHOLDER')}
-          inputmode="decimal"
-          errors={errors.price}
+        <PriceField
+          model={model}
+          edited={savesWishlistItem(model.mode) ? 'listedPrice' : 'pricePaid'}
         />
         <TextArea
           name="notes"
@@ -501,6 +505,54 @@ function MoreDetails(props: {
 }
 
 /**
+ * The one price the form edits until #1452 brings the rest: a wishlist
+ * item's listed price, anything else's price paid, each in its stored
+ * currency (the household's for a new one). Every other price and currency
+ * is posted back hidden as it stands, so the reader sees whole pairs (a
+ * regular price below a new listed one is refused, its message shown here)
+ * and a link import's listing reaches a closet garment too.
+ */
+function PriceField(props: {
+  model: GarmentFormModel;
+  edited: 'listedPrice' | 'pricePaid';
+}) {
+  const { model, edited } = props;
+  const { prices, care } = model.values;
+  const { errors = {} } = model;
+  const messages = [
+    ...(errors[edited] ?? []),
+    ...(edited === 'listedPrice'
+      ? [...(errors.regularPrice ?? []), ...(errors.currency ?? [])]
+      : (errors.paidCurrency ?? [])),
+  ];
+  const hidden = PRICE_FIELDS.filter((field) => field !== edited);
+  return (
+    <>
+      {hidden.map((field) => (
+        <input type="hidden" name={field} value={prices[field]} />
+      ))}
+      <TextField
+        name={edited}
+        label={Number(care.quantity) > 1 ? t('PRICE_PER_PIECE') : t('PRICE')}
+        value={prices[edited]}
+        maxlength={PRICE_INPUT_MAX}
+        placeholder={t('PRICE_PLACEHOLDER')}
+        inputmode="decimal"
+        errors={messages.length > 0 ? messages : undefined}
+      />
+    </>
+  );
+}
+
+const PRICE_FIELDS = [
+  'listedPrice',
+  'regularPrice',
+  'currency',
+  'pricePaid',
+  'paidCurrency',
+] as const satisfies readonly (keyof PriceFormValues)[];
+
+/**
  * "More details" opens by default only when something inside needs
  * attention: a message, or what a link filled in there (materials, the
  * link, the price) for review; and always on a wishlist form, where the
@@ -510,9 +562,11 @@ function moreDetailsOpen(
   { errors = {}, link, values }: GarmentFormModel,
   wishlist: boolean,
 ): boolean {
-  const refused = [errors.dateAquired, errors.sourceUrl, errors.price].some(
-    (messages) => messages !== undefined,
-  );
+  const refused = [
+    errors.dateAquired,
+    errors.sourceUrl,
+    ...PRICE_FIELDS.map((field) => errors[field]),
+  ].some((messages) => messages !== undefined);
   const linkFilled = link !== undefined && values.sourceUrl !== '';
   return wishlist || refused || linkFilled;
 }

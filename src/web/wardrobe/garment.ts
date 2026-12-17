@@ -1,3 +1,4 @@
+import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import { GarmentCategory, isBuiltInCategory } from '../../wardrobe/properties';
 import { t, type StringKey, type Translated } from '../i18n';
 
@@ -7,16 +8,25 @@ import { t, type StringKey, type Translated } from '../i18n';
  * Pure: no database, no request.
  */
 
-// Prices are stored without a currency: one household, one currency, and
-// this household's is the US dollar (en-US like the string catalog).
-const PRICE_FORMAT = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-});
+// One formatter per currency a page shows, en-US like the string catalog.
+const PRICE_FORMATS = new Map<string, Intl.NumberFormat>();
 
-/** A stored price ('24.90') as the garment page shows it ('$24.90'). */
-export function priceLabel(price: string): string {
-  return PRICE_FORMAT.format(Number(price));
+/**
+ * A stored price ('24.90') in its stored currency as a page shows it:
+ * '$24.90' in the household's dollars, '€24.90' in euros (#1441). A
+ * budget or price band, which has no currency of its own, is the
+ * household's (HOUSEHOLD_CURRENCY, the default).
+ */
+export function priceLabel(
+  price: string,
+  currency: string = HOUSEHOLD_CURRENCY,
+): string {
+  let format = PRICE_FORMATS.get(currency);
+  if (!format) {
+    format = new Intl.NumberFormat('en-US', { style: 'currency', currency });
+    PRICE_FORMATS.set(currency, format);
+  }
+  return format.format(Number(price));
 }
 
 const CATEGORY_LABELS: Record<GarmentCategory, StringKey> = {

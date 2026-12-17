@@ -3,7 +3,7 @@ import { GarmentCategory } from '../../../wardrobe/properties';
 import { t } from '../../i18n';
 import type { ExtractedProduct } from './extract';
 import { linkIn } from './link-text';
-import { BLANK_GARMENT_VALUES } from '../garment-input';
+import { BLANK_GARMENT_VALUES, BLANK_PRICES } from '../garment-input';
 import { importedForm } from './prefill';
 
 const LINK = 'https://shop.test/p/tee';
@@ -72,7 +72,7 @@ describe('importedForm', () => {
       category: 'tops',
       colors: ['blue'],
       sourceUrl: LINK,
-      price: '48.00',
+      prices: { ...BLANK_PRICES, listedPrice: '48.00', currency: 'USD' },
       properties: {
         type: 't-shirt',
         materials: ['cotton'],
@@ -133,7 +133,7 @@ describe('importedForm', () => {
     expect(values.properties.sleeve).toBe(expected);
   });
 
-  it('takes a price without a currency as dollars and leaves any other currency', () => {
+  it('keeps the price as the listing, in its currency (#1441)', () => {
     const priced = (currency: string | null) =>
       importedForm(
         {
@@ -144,15 +144,22 @@ describe('importedForm', () => {
         },
         LINK,
       );
-    expect(priced(null).values.price).toBe('1299.00');
-    expect(priced('USD').values.price).toBe('1299.00');
-    const sek = priced('SEK');
-    expect(sek.values.price).toBe('');
-    expect(sek.link.notices).toEqual([
+    // No currency is the household's: the reader fills it in.
+    expect(priced(null).values.prices).toMatchObject({
+      listedPrice: '1299.00',
+      currency: '',
+      pricePaid: '',
+    });
+    expect(priced('SEK').values.prices).toMatchObject({
+      listedPrice: '1299.00',
+      currency: 'SEK',
+    });
+    expect(priced('SEK').link.notices).toEqual([
       t('linkImport.FOUND_DETAILS'),
       t('linkImport.NO_PHOTO'),
-      t('linkImport.PRICE_CURRENCY', { currency: 'SEK' }),
     ]);
+    // A code no ISO 4217 list knows would be the form's refusal: no price.
+    expect(priced('XYZ').values.prices.listedPrice).toBe('');
   });
 
   it('says when nothing was found, keeping only the link', () => {

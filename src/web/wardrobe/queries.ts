@@ -50,6 +50,7 @@ import {
   keywordTokens,
 } from './keyword-search';
 import {
+  priceCheckedAtFor,
   type PrivateFields,
   privateColumns,
   privateColumnsWhere,
@@ -79,6 +80,7 @@ import type { BulkChange } from './grid-schemas';
 import type {
   CareFields,
   ConditionFields,
+  DetailFields,
   GarmentFields,
   GarmentPropertyFields,
   ProductFields,
@@ -362,8 +364,11 @@ export interface GarmentSummary {
   formality: Formality | null;
   quantity: number;
   condition: Condition;
-  /** Absent for a reader without `private` (privateColumns). */
-  price?: string | null;
+  /** The listing and the price paid: absent for a reader without `private` (privateColumns). */
+  listedPrice?: string | null;
+  currency?: string | null;
+  pricePaid?: string | null;
+  paidCurrency?: string | null;
   sourceUrl: string | null;
   status: GarmentStatus;
   photo: PhotoWithCutout | null;
@@ -395,7 +400,9 @@ export async function garmentSummaries(
 ): Promise<{ garments: GarmentSummary[]; before?: GridCursor }> {
   const { before, limit } = options;
   const { rank, after, orderBy } = gridOrder(wardrobe.role, filters, before);
-  const { price } = privateColumns(wardrobe.role);
+  const { listedPrice, currency, pricePaid, paidCurrency } = privateColumns(
+    wardrobe.role,
+  );
   const query = db
     .select({
       id: garment.id,
@@ -410,7 +417,7 @@ export async function garmentSummaries(
       formality: garment.formality,
       quantity: garment.quantity,
       condition: garment.condition,
-      ...(price && { price }),
+      ...(listedPrice && { listedPrice, currency, pricePaid, paidCurrency }),
       sourceUrl: garment.sourceUrl,
       status: garment.status,
       photo: photoWithCutoutJson,
@@ -612,12 +619,14 @@ export interface GarmentDetail
       | keyof GarmentPropertyFields
       | keyof CareLabel
       | keyof ProductFields
+      | keyof DetailFields
       | keyof CareFields
       | keyof PrivateFields
     >,
     GarmentPropertyFields,
     CareLabel,
-    Omit<ProductFields, keyof PrivateFields>,
+    ProductFields,
+    DetailFields,
     CareFields,
     // Absent for a reader without `private` (#680, privateColumns).
     PrivateFields {
@@ -680,6 +689,12 @@ const detailColumns = {
   careIron: garment.careIron,
   careDryClean: garment.careDryClean,
   sourceUrl: garment.sourceUrl,
+  retailer: garment.retailer,
+  styleCode: garment.styleCode,
+  colorName: garment.colorName,
+  sizeFit: garment.sizeFit,
+  rating: garment.rating,
+  reviewCount: garment.reviewCount,
   quantity: garment.quantity,
   washAfterWears: garment.washAfterWears,
   condition: garment.condition,
@@ -698,7 +713,7 @@ const detailColumns = {
 
 /**
  * A garment's columns as `role` reads them: everything stored on it, the
- * price and notes only with `private` (privateColumns).
+ * prices and notes only with `private` (privateColumns).
  */
 function detailColumnsFor(role: WardrobeRole) {
   return { ...detailColumns, ...privateColumns(role) };
@@ -873,17 +888,27 @@ function replacementOf(
   return sql<number | null>`(${candidate})`;
 }
 
-/** The fields as stored, the replaced garment through replacementOf. */
+/**
+ * The fields as stored, the replaced garment through replacementOf and the
+ * listing's check time stamped with its listed price (priceCheckedAtFor).
+ */
 function storedFields<Fields extends Partial<GarmentFields>>(
   db: Queryable,
   ownerId: number,
   { replacesGarmentId, ...fields }: Fields,
   selfId?: number,
 ) {
+  const { listedPrice } = fields;
   return {
     ...fields,
     ...(replacesGarmentId !== undefined && {
       replacesGarmentId: replacementOf(db, ownerId, replacesGarmentId, selfId),
+    }),
+    ...(listedPrice !== undefined && {
+      priceCheckedAt: priceCheckedAtFor(
+        listedPrice,
+        selfId === undefined ? 'insert' : 'update',
+      ),
     }),
   };
 }

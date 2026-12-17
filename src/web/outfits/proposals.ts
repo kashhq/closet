@@ -39,13 +39,15 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
  * Bought it moves a loved outfit from the agent's to the owner's by itself.
  */
 
-/** A piece of an agent outfit as its card shows it: what it is, and if to buy, its price and whether it was set aside. */
+/** A piece of an agent outfit as its card shows it: what it is, and if to buy, its listed price and whether it was set aside. */
 export interface AgentPiece {
   id: number;
   name: string | null;
   category: string;
   status: GarmentStatus;
-  price: string | null;
+  /** The listing, in `currency` (#1441): what a piece to buy costs. */
+  listedPrice: string | null;
+  currency: string | null;
   /**
    * A piece to buy gone (holdsPieceGone, references.ts: set aside, withdrawn,
    * or under a need set aside): the outfit "needs a replacement".
@@ -81,7 +83,8 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
       'name', ${garment.name},
       'category', ${garment.category},
       'status', ${garment.status},
-      'price', ${privateColumns('OWN').price},
+      'listedPrice', ${privateColumns('OWN').listedPrice}::text,
+      'currency', ${privateColumns('OWN').currency},
       'setAside', ${onWishlist()} and not ${offeredToStyle()},
       'needId', ${garment.suggestionGroupId},
       'photo', ${photoRefJson}

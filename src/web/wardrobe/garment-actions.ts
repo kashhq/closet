@@ -149,6 +149,98 @@ export async function addGarmentWithPendingPhoto(
   return claimed;
 }
 
+/**
+ * addGarment with its photo fetched from `photoUrl` (create_garment,
+ * #1441): fetched through the link import's outbound path as the actor's
+ * pending photo (fetchLinkPhoto), then claimed in the garment's own
+ * transaction (addGarmentWithPendingPhoto), so a refused photo writes no
+ * garment and a refused save (`withGarment`'s refusal) keeps no photo. The
+ * caller has authorized the wardrobe and counted the fetch against its
+ * link-import budget. A photo claimed or evicted between the fetch and the
+ * save (the same user's imports meanwhile) is a 409, nothing written.
+ */
+export async function addGarmentWithLinkPhoto(
+  deps: WardrobeDeps & Pick<LinkImportDeps, 'fetcher'>,
+  actor: Actor,
+  ownerId: number,
+  fields: GarmentFields,
+  photoUrl: string,
+  note: CreatedNote,
+  madeBy: WriteOrigin,
+  withGarment?: WithGarment,
+): Promise<number> {
+  const fileName = await fetchPhotoFromLink(
+    deps,
+    actor,
+    photoUrl,
+    'new garment',
+  );
+  let claimed: Awaited<ReturnType<typeof addGarmentWithPendingPhoto>>;
+  try {
+    claimed = await addGarmentWithPendingPhoto(
+      deps,
+      actor,
+      ownerId,
+      fields,
+      fileName,
+      note,
+      madeBy,
+      withGarment,
+    );
+  } catch (error) {
+    await discardFetched(deps, fileName, actor.userId, ownerId);
+    throw error;
+  }
+  if (!claimed) {
+    await discardFetched(deps, fileName, actor.userId, ownerId);
+    throw new HttpError(409, t('linkImport.PHOTO_GONE'));
+  }
+  return claimed.id;
+}
+
+/**
+ * The image at `photoUrl` as the actor's pending photo (fetchLinkPhoto); a
+ * refused fetch is logged and answered as linkImportRefusal's 400 or 422.
+ * `subject` names what it was for in the line.
+ */
+async function fetchPhotoFromLink(
+  deps: WardrobeDeps & Pick<LinkImportDeps, 'fetcher'>,
+  actor: Actor,
+  photoUrl: string,
+  subject: string,
+): Promise<string> {
+  try {
+    return await fetchLinkPhoto(deps, photoUrl, actor.userId);
+  } catch (error) {
+    if (!(error instanceof LinkImportError)) throw error;
+    deps.logger.warn(
+      `Photo link for ${subject} by user ${actor.userId} refused (${error.reason})`,
+    );
+    throw linkImportRefusal(error);
+  }
+}
+
+/**
+ * A fetched photo nothing took, discarded; a failed discard is logged
+ * (reconciliation removes the photo a day later), and the caller's refusal
+ * is still the answer.
+ */
+async function discardFetched(
+  deps: WardrobeDeps,
+  fileName: string,
+  userId: number,
+  ownerId: number,
+): Promise<void> {
+  await discardPendingPhoto(deps, fileName, { userId, ownerId }).catch(
+    (discardError: unknown) => {
+      deps.logger.error(
+        { err: discardError },
+        `Pending photo ${fileName} of user ${userId} not discarded after a refused save`,
+      );
+    },
+  );
+}
+
 /** addGarment for the API's retried create (createGarmentOnce): `changed` false for a retry. */
 export async function addGarmentOnce(
   deps: WardrobeDeps,
@@ -608,27 +700,13 @@ export async function replaceGarmentPhotoFromLink(
   );
   const { userId } = actor;
   const { ownerId } = wardrobe.access;
-  let fileName: string;
-  try {
-    fileName = await fetchLinkPhoto(deps, photoUrl, userId);
-  } catch (error) {
-    if (!(error instanceof LinkImportError)) throw error;
-    deps.logger.warn(
-      `Garment ${garment.id} photo link by user ${userId} refused (${error.reason})`,
-    );
-    throw linkImportRefusal(error);
-  }
-  // A failed discard is logged (reconciliation removes the photo a day
-  // later); the refusal is still the answer.
-  const discard = () =>
-    discardPendingPhoto(deps, fileName, { userId, ownerId }).catch(
-      (discardError: unknown) => {
-        deps.logger.error(
-          { err: discardError },
-          `Pending photo ${fileName} of user ${userId} not discarded after a refused swap`,
-        );
-      },
-    );
+  const fileName = await fetchPhotoFromLink(
+    deps,
+    actor,
+    photoUrl,
+    `garment ${garment.id}`,
+  );
+  const discard = () => discardFetched(deps, fileName, userId, ownerId);
   let cutoutStatus: SwappedCutout | undefined;
   try {
     cutoutStatus = await replacePhotoWithPending(

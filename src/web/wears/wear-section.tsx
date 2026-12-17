@@ -191,9 +191,14 @@ function WornLine(props: { garment: WearGarment; panel: WearPanel }) {
       </>
     );
   }
-  // The owner's line: their price is read with their record.
-  const { price = null, quantity } = props.garment;
-  const cost = totalCost({ price, quantity, repairCost: record.repairCost });
+  // The owner's line: their price paid is read with their record.
+  const { pricePaid = null, paidCurrency = null, quantity } = props.garment;
+  const cost = totalCost({
+    pricePaid,
+    paidCurrency,
+    quantity,
+    repairCost: record.repairCost,
+  });
   const perWear = cost === null ? null : perWearCost(cost, record.worn);
   const worn =
     record.worn === 1

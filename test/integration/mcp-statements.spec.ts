@@ -403,6 +403,14 @@ describe('MCP statements per tool (#172)', () => {
       () => ({ url: sites.url('/products/tee'), destination: 'wishlist' }),
       13, // 14: the capsules and the wears apart
     ],
+    // add_garment_from_link's without the fetch (#1441): the token, the
+    // insert (its owner lock folded in), the garment read back and its
+    // context; no lookalikes read for an untyped garment.
+    [
+      'create_garment',
+      () => ({ destination: 'closet', category: 'tops', name: 'Statements' }),
+      4,
+    ],
     ['list_capsules', () => ({}), 2],
     ['get_capsule', () => ({ id: ids.capsule }), 3],
     [
@@ -717,6 +725,7 @@ describe('MCP statements per tool (#172)', () => {
         add_garment_copy: { id: danaGarment },
         list_wishlist: {},
         add_garment_from_link: { url: sites.url('/products/tee') },
+        create_garment: { destination: 'closet', category: 'tops' },
         list_capsules: {},
         get_capsule: { id: ids.danaCapsule },
         set_capsule_membership: { id: ids.danaCapsule, add: [danaGarment] },

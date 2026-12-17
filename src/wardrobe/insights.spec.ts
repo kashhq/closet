@@ -26,7 +26,8 @@ function garment(fields: Partial<InsightGarment> = {}): InsightGarment {
     brand: null,
     colors: null,
     quantity: 1,
-    price: null,
+    pricePaid: null,
+    paidCurrency: null,
     repairCost: null,
     condition: 'good',
     photo: null,
@@ -47,7 +48,8 @@ function worn(days: number, price: string | null = null, since = 1) {
     recentWearDays: days,
     lastWorn: '2026-09-25',
     daysSinceWorn: since,
-    price,
+    pricePaid: price,
+    paidCurrency: price === null ? null : 'USD',
   });
 }
 
@@ -62,7 +64,7 @@ describe('wardrobeInsights', () => {
 
   it('a closet nobody wore: 0 % worn, no worn share, costs not divided', () => {
     const insights = wardrobeInsights(
-      [garment({ price: '10', colors: ['red'] })],
+      [garment({ pricePaid: '10', paidCurrency: 'USD', colors: ['red'] })],
       [],
       90,
     );
@@ -140,20 +142,51 @@ describe('wardrobeInsights', () => {
 
 describe('totalCost', () => {
   it('is the price of every copy plus the repairs, counted once', () => {
-    expect(totalCost({ price: '12.50', quantity: 3, repairCost: null })).toBe(
-      '37.50',
-    );
-    expect(totalCost({ price: '12.50', quantity: 3, repairCost: '0.10' })).toBe(
-      '37.60',
-    );
-    expect(totalCost({ price: '0.10', quantity: 1, repairCost: '0.20' })).toBe(
-      '0.30',
-    );
+    expect(
+      totalCost({
+        pricePaid: '12.50',
+        paidCurrency: 'USD',
+        quantity: 3,
+        repairCost: null,
+      }),
+    ).toBe('37.50');
+    expect(
+      totalCost({
+        pricePaid: '12.50',
+        paidCurrency: 'USD',
+        quantity: 3,
+        repairCost: '0.10',
+      }),
+    ).toBe('37.60');
+    expect(
+      totalCost({
+        pricePaid: '0.10',
+        paidCurrency: 'USD',
+        quantity: 1,
+        repairCost: '0.20',
+      }),
+    ).toBe('0.30');
   });
 
   it('is unknown without a price, whatever the repairs cost', () => {
     expect(
-      totalCost({ price: null, quantity: 1, repairCost: '40.00' }),
+      totalCost({
+        pricePaid: null,
+        paidCurrency: null,
+        quantity: 1,
+        repairCost: '40.00',
+      }),
+    ).toBeNull();
+  });
+
+  it('is unknown for a price paid in another currency: sums never convert (#1441)', () => {
+    expect(
+      totalCost({
+        pricePaid: '90.00',
+        paidCurrency: 'EUR',
+        quantity: 1,
+        repairCost: null,
+      }),
     ).toBeNull();
   });
 });

@@ -15,10 +15,12 @@ import {
   type Material,
   type Pattern,
   propertyApplies,
+  type SizeFit,
   type Sleeve,
   type Warmth,
 } from '../../wardrobe/properties';
 import type { FieldErrors } from '../auth/validation';
+import { t } from '../i18n';
 import { normalizeCategory } from './garment';
 import {
   type FormAudience,
@@ -74,8 +76,25 @@ export interface GarmentChanges extends PropertyChanges {
   size?: string | null;
   brand?: string | null;
   notes?: string | null;
-  /** As typed ('49.9'): readPrice judges it. */
-  price?: string | null;
+  /** Each as typed ('49.9'): readPrice judges it. In `currency`. */
+  listedPrice?: string | null;
+  /** The regular ("was") price: never below the listed one. */
+  regularPrice?: string | null;
+  /**
+   * ISO 4217 of the listed and regular price; absent beside a new price is
+   * the household's, and null while a price stays is refused.
+   */
+  currency?: string | null;
+  /** What one copy cost, in `paidCurrency` (the same rules as `currency`). */
+  pricePaid?: string | null;
+  paidCurrency?: string | null;
+  retailer?: string | null;
+  styleCode?: string | null;
+  colorName?: string | null;
+  sizeFit?: SizeFit | null;
+  /** Out of 5, at most two decimals. */
+  rating?: number | null;
+  reviewCount?: number | null;
   acquiredOn?: string | null;
   sourceUrl?: string | null;
   /** The care label's free text (washing_details). */
@@ -129,13 +148,15 @@ export function readGarmentEdit(
   audience: FormAudience,
 ): GarmentEdit {
   // Every field the edit posts back is written: one read without the
-  // price and notes would clear them (#680).
+  // prices and notes would clear them (#680).
   const stored = withPrivateFields(garment);
   const values = withChanges(
     storedFormValues(stored, audience),
     garment.fabricWeight,
     changes,
   );
+  const cleared = clearedCurrencies(values, changes);
+  if (cleared) return { ok: false, errors: cleared };
   const read = readGarmentForm(formPost(values), audience);
   if (!read.ok) return { ok: false, errors: read.errors };
   return {
@@ -156,14 +177,41 @@ export function readNewGarment(
   changes: GarmentChanges,
   audience: FormAudience,
 ): GarmentForm {
-  return readGarmentForm(
-    formPost(withChanges(base, baseGsm, changes)),
-    audience,
-  );
+  const values = withChanges(base, baseGsm, changes);
+  const cleared = clearedCurrencies(values, changes);
+  if (cleared) return { ok: false, values, errors: cleared };
+  return readGarmentForm(formPost(values), audience);
 }
 
-/** `base` with the changes; null clears a field. */
-function withChanges(
+/**
+ * A currency the changes clear (null) while a price of its pair stays:
+ * refused with a message, since the reader would take the blank as the
+ * household's (a form's blank currency beside a new price) and the column's
+ * check would refuse none. Undefined when nothing is cleared that way.
+ */
+function clearedCurrencies(
+  values: GarmentFormValues,
+  changes: GarmentChanges,
+): FieldErrors<GarmentField> | undefined {
+  const { prices } = values;
+  const errors: FieldErrors<GarmentField> = {};
+  if (
+    changes.currency === null &&
+    (prices.listedPrice || prices.regularPrice)
+  ) {
+    errors.currency = [t('validation.CURRENCY_CLEARED')];
+  }
+  if (changes.paidCurrency === null && prices.pricePaid) {
+    errors.paidCurrency = [t('validation.CURRENCY_CLEARED')];
+  }
+  return Object.keys(errors).length > 0 ? errors : undefined;
+}
+
+/**
+ * `base` with the changes; null clears a field. Also the link import's
+ * (saveGarmentFromLink): its prefilled form is the base there.
+ */
+export function withChanges(
   base: GarmentFormValues,
   baseGsm: number | null,
   changes: GarmentChanges,
@@ -174,6 +222,9 @@ function withChanges(
       : normalizeCategory(changes.category);
   const text = (change: string | null | undefined, kept: string) =>
     change === undefined ? kept : (change ?? '');
+  const number = (change: number | null | undefined, kept: string) =>
+    change === undefined ? kept : (change?.toString() ?? '');
+  const { prices, details } = base;
   return {
     ...base,
     name: text(changes.name, base.name),
@@ -182,7 +233,21 @@ function withChanges(
     colors: changes.colors ?? base.colors,
     size: text(changes.size, base.size),
     notes: text(changes.notes, base.notes),
-    price: text(changes.price, base.price),
+    prices: {
+      listedPrice: text(changes.listedPrice, prices.listedPrice),
+      regularPrice: text(changes.regularPrice, prices.regularPrice),
+      currency: text(changes.currency, prices.currency),
+      pricePaid: text(changes.pricePaid, prices.pricePaid),
+      paidCurrency: text(changes.paidCurrency, prices.paidCurrency),
+    },
+    details: {
+      retailer: text(changes.retailer, details.retailer),
+      styleCode: text(changes.styleCode, details.styleCode),
+      colorName: text(changes.colorName, details.colorName),
+      sizeFit: text(changes.sizeFit, details.sizeFit),
+      rating: number(changes.rating, details.rating),
+      reviewCount: number(changes.reviewCount, details.reviewCount),
+    },
     dateAquired: text(changes.acquiredOn, base.dateAquired),
     sourceUrl: text(changes.sourceUrl, base.sourceUrl),
     washingDetails: text(changes.careNotes, base.washingDetails),

@@ -9,6 +9,7 @@ import {
   CARE_WASH,
   REPAIR_KINDS,
 } from '../../wardrobe/care';
+import { CURRENCY_PATTERN } from '../../wardrobe/money';
 import { perWearCost, totalCost } from '../../wardrobe/insights';
 import {
   categoryRole,
@@ -20,6 +21,7 @@ import {
   LENGTHS,
   MATERIALS,
   PATTERNS,
+  SIZE_FITS,
   SLEEVES,
   WARMTHS,
 } from '../../wardrobe/properties';
@@ -63,15 +65,50 @@ export const Money = Type.String({
   description: 'A decimal amount in the household currency',
 });
 
-/** Said on the price and the notes: the `private` capability (#680). */
+/** Said on the prices and the notes: the `private` capability (#680). */
 const NEVER_TO_VIEW =
   'never to a VIEW share, which gets the garment without it';
 
-/** A garment's price where it is answered (garments, the wishlist, the feed). */
-export const PrivatePrice = Type.String({
-  pattern: MONEY_PATTERN,
-  description: `In the household currency, one copy's (a wishlist item's as listed); ${NEVER_TO_VIEW}`,
-});
+/** One of a garment's prices where it is answered (garments, the wishlist, the feed). */
+const privatePrice = (description: string) =>
+  Type.String({
+    pattern: MONEY_PATTERN,
+    description: `${description}; ${NEVER_TO_VIEW}`,
+  });
+
+const privateCurrency = (description: string) =>
+  Type.String({
+    pattern: CURRENCY_PATTERN.source,
+    description: `${description}, ISO 4217; ${NEVER_TO_VIEW}`,
+  });
+
+/**
+ * A garment's listing (#1441), as every resource that answers it says it:
+ * a wishlist item's, an option's, and any garment's.
+ */
+export const listingFields = {
+  listedPrice: Type.Optional(
+    privatePrice('What the product lists for now, in `currency`'),
+  ),
+  regularPrice: Type.Optional(
+    privatePrice(
+      'Its regular ("was") price, in `currency`: above `listedPrice` it is on sale',
+    ),
+  ),
+  currency: Type.Optional(
+    privateCurrency('The currency of `listedPrice` and `regularPrice`'),
+  ),
+};
+
+/** What one copy cost (#1441). */
+const paidFields = {
+  pricePaid: Type.Optional(
+    privatePrice(
+      'What one copy cost ("Bought it" records it), in `paidCurrency`; cost per wear reads it alone',
+    ),
+  ),
+  paidCurrency: Type.Optional(privateCurrency('The currency of `pricePaid`')),
+};
 
 export const GarmentPhotoResource = Type.Object(
   {
@@ -116,7 +153,9 @@ const identity = {
   brand: Type.Optional(Type.String()),
   colors: Type.Array(literals(GARMENT_COLORS)),
   size: Type.Optional(Type.String()),
-  price: Type.Optional(PrivatePrice),
+  listedPrice: listingFields.listedPrice,
+  currency: listingFields.currency,
+  ...paidFields,
   quantity: Type.Integer({ minimum: 1 }),
   condition: literals(CONDITIONS),
   photo: Type.Optional(GarmentPhotoResource),
@@ -158,7 +197,10 @@ export function garmentListRecord(
     brand: summary.brand,
     colors: summary.colors ?? [],
     size: summary.size,
-    price: summary.price,
+    listedPrice: summary.listedPrice,
+    currency: summary.currency,
+    pricePaid: summary.pricePaid,
+    paidCurrency: summary.paidCurrency,
     quantity: summary.quantity,
     condition: summary.condition,
     photo:
@@ -233,7 +275,7 @@ const OwnerCare = Type.Object(
     worn: Type.Integer({ minimum: 0 }),
     wornSinceWash: Type.Integer({ minimum: 0 }),
     lastWorn: Type.Optional(IsoDateSchema),
-    /** Price per piece × copies, plus its repairs; absent without a price. */
+    /** Price paid per piece × copies, plus its repairs; absent without a price paid in the household currency. */
     cost: Type.Optional(Money),
     /** `cost` over the days worn; absent until worn. */
     costPerWear: Type.Optional(Money),
@@ -287,6 +329,29 @@ const recordFields = {
   /** A wishlist item's (or a bought one's) garment it replaces. */
   replacesGarmentId: Type.Optional(Type.Integer()),
   sourceUrl: Type.Optional(Type.String()),
+  regularPrice: listingFields.regularPrice,
+  priceCheckedAt: Type.Optional(
+    Type.String({
+      format: 'date-time',
+      description: `When \`listedPrice\` was last read (set whenever it changes); ${NEVER_TO_VIEW}`,
+    }),
+  ),
+  retailer: Type.Optional(
+    Type.String({ description: 'Where it was bought or is sold' }),
+  ),
+  styleCode: Type.Optional(
+    Type.String({ description: "The retailer's or maker's item code" }),
+  ),
+  colorName: Type.Optional(
+    Type.String({
+      description: "The maker's colour name; `colors` is the palette",
+    }),
+  ),
+  sizeFit: Type.Optional(literals(SIZE_FITS)),
+  rating: Type.Optional(
+    Type.Number({ minimum: 0, maximum: 5, description: 'Out of 5' }),
+  ),
+  reviewCount: Type.Optional(Type.Integer({ minimum: 0 })),
   conditionNote: Type.Optional(Type.String()),
   properties: Properties,
   careLabel: CareLabel,
@@ -345,7 +410,15 @@ function recordOf(
   shareUrl: string | null,
 ) {
   // Absent where the reader lacks `private` (#680): left out, never null.
-  const { price, notes } = garment;
+  const {
+    listedPrice,
+    regularPrice,
+    currency,
+    pricePaid,
+    paidCurrency,
+    priceCheckedAt,
+    notes,
+  } = garment;
   return {
     id: garment.id,
     name: garment.name,
@@ -355,7 +428,10 @@ function recordOf(
     brand: garment.brand,
     colors: garment.colors ?? [],
     size: garment.size,
-    price,
+    listedPrice,
+    currency,
+    pricePaid,
+    paidCurrency,
     quantity: garment.quantity,
     condition: garment.condition,
     photo:
@@ -366,6 +442,17 @@ function recordOf(
     acquiredOn: garment.acquiredOn,
     replacesGarmentId: garment.replacesGarmentId,
     sourceUrl: garment.sourceUrl,
+    regularPrice,
+    priceCheckedAt:
+      priceCheckedAt === undefined
+        ? undefined
+        : (priceCheckedAt?.toISOString() ?? null),
+    retailer: garment.retailer,
+    styleCode: garment.styleCode,
+    colorName: garment.colorName,
+    sizeFit: garment.sizeFit,
+    rating: garment.rating === null ? null : Number(garment.rating),
+    reviewCount: garment.reviewCount,
     conditionNote: garment.conditionNote,
     properties: {
       type: garment.type,
@@ -470,9 +557,14 @@ function ownerCare(
   garment: GarmentDetail,
   wear: NonNullable<GarmentContext['own']>['wear'],
 ) {
-  // The owner's care: their price is always read.
-  const { price = null, quantity } = garment;
-  const cost = totalCost({ price, quantity, repairCost: wear.repairCost });
+  // The owner's care: their price paid is always read.
+  const { pricePaid = null, paidCurrency = null, quantity } = garment;
+  const cost = totalCost({
+    pricePaid,
+    paidCurrency,
+    quantity,
+    repairCost: wear.repairCost,
+  });
   return {
     washAfterWears: garment.washAfterWears,
     lastWashedOn: garment.lastWashedOn,

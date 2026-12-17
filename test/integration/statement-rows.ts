@@ -175,7 +175,7 @@ export async function wishlistRows(t: TestApp, tag: number) {
     return row.id;
   };
   const pick = async (name: string, groupId: number) => {
-    const id = await createWishlistItem(t, { name, price: '90' });
+    const id = await createWishlistItem(t, { name, listedPrice: '90' });
     const marked = await markSuggestion(t.db, ownerId, id, {
       tokenId: null,
       groupId,

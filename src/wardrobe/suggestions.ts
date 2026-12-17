@@ -1,4 +1,4 @@
-import { toCents } from './money';
+import { HOUSEHOLD_CURRENCY, toCents } from './money';
 
 /**
  * A suggestion and its option group (the agent phase 1, #333; the design is
@@ -189,12 +189,18 @@ export const PICK_NOTE_MAX = 240;
 /** Whether a pick's price is within its need's budget per piece. */
 export type BudgetFit = 'within' | 'over' | 'unknown';
 
-/** `price` against `budget` per piece: unknown when either is missing. */
+/**
+ * A pick's listed `price` in `currency` against `budget` per piece, which
+ * is the household's: unknown when either is missing, and when the price
+ * is in another currency (#1441: never converted).
+ */
 export function budgetFit(
   price: string | null,
+  currency: string | null,
   budget: string | null,
 ): BudgetFit {
   if (price === null || budget === null) return 'unknown';
+  if (currency !== HOUSEHOLD_CURRENCY) return 'unknown';
   return toCents(price) <= toCents(budget) ? 'within' : 'over';
 }
 

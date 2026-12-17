@@ -852,10 +852,12 @@ describe('productUrlKey', () => {
 
 describe('budgetFit', () => {
   it('compares in cents, the budget inclusive, and knows nothing without both', () => {
-    expect(budgetFit('49.90', '49.90')).toBe('within');
-    expect(budgetFit('0.30', '0.29')).toBe('over');
-    expect(budgetFit(null, '50.00')).toBe('unknown');
-    expect(budgetFit('50.00', null)).toBe('unknown');
+    expect(budgetFit('49.90', 'USD', '49.90')).toBe('within');
+    expect(budgetFit('0.30', 'USD', '0.29')).toBe('over');
+    expect(budgetFit(null, null, '50.00')).toBe('unknown');
+    expect(budgetFit('50.00', 'USD', null)).toBe('unknown');
+    // The budget is the household's: another currency is never compared.
+    expect(budgetFit('10.00', 'EUR', '50.00')).toBe('unknown');
   });
 });
 

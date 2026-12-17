@@ -310,10 +310,12 @@ export const calendarEntry = (f: Fixture) =>
 export const selfieName = (f: Fixture) => f.selfieFileName;
 export const inspirationTitle = (f: Fixture) => f.inspirationTitle;
 export const inspirationPhotoName = (f: Fixture) => f.inspirationFileName;
-// The fixture garment's and wishlist item's price and the garment's notes
-// (#680): `private`, so no answer to a VIEW grantee holds either, on any
-// route of the matrix, a success or a refusal (expectAnswer).
+// The fixture garment's price paid, the wishlist item's listed price and the
+// garment's notes (#680, #1441): `private`, so no answer to a VIEW grantee
+// holds any, on any route of the matrix, a success or a refusal
+// (expectAnswer).
 export const PRIVATE_PRICE = '913.37';
+export const PRIVATE_LISTED_PRICE = '914.48';
 export const PRIVATE_NOTES = 'Owner notes, never a VIEW share';
 export const OWNER_TOKEN_NAME = 'Owner laptop token';
 export const OWNER_DEVICE_NAME = 'Owner phone app';
@@ -597,7 +599,11 @@ export function describeMatrix(
         return row;
       };
       const pick = async (name: string, groupId: number) => {
-        const id = await createWishlistItem(t, { name, price: '90', cookie });
+        const id = await createWishlistItem(t, {
+          name,
+          listedPrice: '90',
+          cookie,
+        });
         const marked = await markSuggestion(t.db, ownerId, id, {
           tokenId: null,
           groupId,
@@ -643,7 +649,8 @@ export function describeMatrix(
       const bought = await setGarmentStatus(t.db, boughtPickId, ownerId, {
         event: 'buy',
         acquiredOn: null,
-        price: null,
+        pricePaid: null,
+        paidCurrency: null,
       });
       if (!bought.ok) throw new Error(`Bought ${tag}: ${bought.reason}`);
       await decided({ kind: 'bought', garmentId: boughtPickId });
@@ -689,7 +696,7 @@ export function describeMatrix(
       const garmentId = await createGarment(t, {
         name: garmentName,
         cookie,
-        price: PRIVATE_PRICE,
+        pricePaid: PRIVATE_PRICE,
         notes: PRIVATE_NOTES,
       });
       await uploadPhoto(t, garmentId, photo, cookie);
@@ -702,7 +709,7 @@ export function describeMatrix(
         brand,
         replaces: garmentId,
         cookie,
-        price: PRIVATE_PRICE,
+        listedPrice: PRIVATE_LISTED_PRICE,
       });
       const brandSizeId = await addBrandSize(t.db, t.owner.id, {
         brand,
@@ -1229,6 +1236,7 @@ export function describeMatrix(
     ) => {
       if (actor !== 'viewer') return;
       expect(res.body).not.toContain(PRIVATE_PRICE);
+      expect(res.body).not.toContain(PRIVATE_LISTED_PRICE);
       expect(res.body).not.toContain(PRIVATE_NOTES);
     };
 
@@ -1342,8 +1350,11 @@ export function describeMatrix(
       shared = await createFixture();
       // What the viewer's answers are held to never contain is stored.
       expect(await garmentRow(t, shared.garmentId)).toMatchObject({
-        price: PRIVATE_PRICE,
+        pricePaid: PRIVATE_PRICE,
         notes: PRIVATE_NOTES,
+      });
+      expect(await garmentRow(t, shared.wishlistId)).toMatchObject({
+        listedPrice: PRIVATE_LISTED_PRICE,
       });
       Object.assign(results, { t, actors, shared });
     });

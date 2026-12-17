@@ -1,16 +1,16 @@
+import { isCurrency } from '../../../wardrobe/money';
 import { t } from '../../i18n';
 import {
   BLANK_GARMENT_VALUES,
+  BLANK_PRICES,
   BLANK_PROPERTIES,
   type GarmentFormValues,
+  type PriceFormValues,
   withPresets,
 } from '../garment-input';
 import type { ExtractedProduct } from './extract';
 import type { LinkImport } from './import';
 import type { LinkImportView } from './photo-choice';
-
-/** The household's one currency (priceLabel on the garment page). */
-const HOUSEHOLD_CURRENCY = 'USD';
 
 /**
  * The garment form an import opens: the values it prefills and what the
@@ -53,9 +53,8 @@ export function importedForm(
       },
     };
   }
-  const price = householdPrice(product);
   return {
-    values: productValues(product, link, price),
+    values: productValues(product, link),
     link: {
       photo,
       choices,
@@ -63,13 +62,6 @@ export function importedForm(
       notices: [
         t('linkImport.FOUND_DETAILS'),
         ...(photo ? [] : [t('linkImport.NO_PHOTO')]),
-        ...(product.price && price === ''
-          ? [
-              t('linkImport.PRICE_CURRENCY', {
-                currency: product.price.currency ?? '',
-              }),
-            ]
-          : []),
       ],
     },
   };
@@ -85,7 +77,6 @@ export function importedForm(
 function productValues(
   product: ExtractedProduct,
   link: string,
-  price: string,
 ): GarmentFormValues {
   const category = product.category ?? '';
   return {
@@ -95,7 +86,7 @@ function productValues(
     category,
     colors: product.colors,
     sourceUrl: link,
-    price,
+    prices: listing(product),
     properties: withPresets(
       {
         ...BLANK_PROPERTIES,
@@ -112,9 +103,15 @@ function productValues(
   };
 }
 
-/** The page's price when it is in dollars or names no currency; else ''. */
-function householdPrice({ price }: ExtractedProduct): string {
-  if (!price) return '';
+/**
+ * The page's price as the listing, in its currency (#1441: a page priced
+ * in euros keeps them; one naming none is the household's, the reader's
+ * default). A currency no ISO 4217 list knows drops the price, which the
+ * form would otherwise refuse.
+ */
+function listing({ price }: ExtractedProduct): PriceFormValues {
+  if (!price) return BLANK_PRICES;
   const { amount, currency } = price;
-  return currency === null || currency === HOUSEHOLD_CURRENCY ? amount : '';
+  if (currency !== null && !isCurrency(currency)) return BLANK_PRICES;
+  return { ...BLANK_PRICES, listedPrice: amount, currency: currency ?? '' };
 }

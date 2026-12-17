@@ -260,9 +260,24 @@
           "size": {
             "type": "string"
           },
-          "price": {
+          "listedPrice": {
             "pattern": "^\\d+\\.\\d{2}$",
-            "description": "In the household currency, one copy's (a wishlist item's as listed); never to a VIEW share, which gets the garment without it",
+            "description": "What the product lists for now, in `currency`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `listedPrice` and `regularPrice`, ISO 4217; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "pricePaid": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "What one copy cost (\"Bought it\" records it), in `paidCurrency`; cost per wear reads it alone; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "paidCurrency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `pricePaid`, ISO 4217; never to a VIEW share, which gets the garment without it",
             "type": "string"
           },
           "quantity": {
@@ -727,13 +742,141 @@
               }
             ]
           },
-          "price": {
-            "description": "What one copy cost",
+          "listedPrice": {
+            "description": "What the product lists for now, in `currency`",
             "anyOf": [
               {
                 "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
-                "description": "A decimal amount in the household currency, e.g. \"49.90\"",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regularPrice": {
+            "description": "Its regular (\"was\") price, in `currency`: never below `listedPrice` (equal is no sale)",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "description": "The listed and regular price's; absent beside a new price: the household's. Null while a price stays is refused",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pricePaid": {
+            "description": "What one copy cost, in `paidCurrency`",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paidCurrency": {
+            "description": "The price paid's (the same rules as `currency`)",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retailer": {
+            "description": "Where it was bought or is sold",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "styleCode": {
+            "description": "The retailer's or maker's item code",
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorName": {
+            "description": "The maker's colour name",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sizeFit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "runs_small",
+                  "true_to_size",
+                  "runs_large"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 5,
+                "description": "Out of 5, at most two decimals",
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewCount": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 2147483647,
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -1593,9 +1736,24 @@
           "size": {
             "type": "string"
           },
-          "price": {
+          "listedPrice": {
             "pattern": "^\\d+\\.\\d{2}$",
-            "description": "In the household currency, one copy's (a wishlist item's as listed); never to a VIEW share, which gets the garment without it",
+            "description": "What the product lists for now, in `currency`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `listedPrice` and `regularPrice`, ISO 4217; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "pricePaid": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "What one copy cost (\"Bought it\" records it), in `paidCurrency`; cost per wear reads it alone; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "paidCurrency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `pricePaid`, ISO 4217; never to a VIEW share, which gets the garment without it",
             "type": "string"
           },
           "quantity": {
@@ -1631,6 +1789,46 @@
           },
           "sourceUrl": {
             "type": "string"
+          },
+          "regularPrice": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "Its regular (\"was\") price, in `currency`: above `listedPrice` it is on sale; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "priceCheckedAt": {
+            "format": "date-time",
+            "description": "When `listedPrice` was last read (set whenever it changes); never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "retailer": {
+            "description": "Where it was bought or is sold",
+            "type": "string"
+          },
+          "styleCode": {
+            "description": "The retailer's or maker's item code",
+            "type": "string"
+          },
+          "colorName": {
+            "description": "The maker's colour name; `colors` is the palette",
+            "type": "string"
+          },
+          "sizeFit": {
+            "type": "string",
+            "enum": [
+              "runs_small",
+              "true_to_size",
+              "runs_large"
+            ]
+          },
+          "rating": {
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Out of 5",
+            "type": "number"
+          },
+          "reviewCount": {
+            "minimum": 0,
+            "type": "integer"
           },
           "conditionNote": {
             "type": "string"
@@ -1748,13 +1946,141 @@
               }
             ]
           },
-          "price": {
-            "description": "What one copy cost",
+          "listedPrice": {
+            "description": "What the product lists for now, in `currency`",
             "anyOf": [
               {
                 "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
-                "description": "A decimal amount in the household currency, e.g. \"49.90\"",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regularPrice": {
+            "description": "Its regular (\"was\") price, in `currency`: never below `listedPrice` (equal is no sale)",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "description": "The listed and regular price's; absent beside a new price: the household's. Null while a price stays is refused",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pricePaid": {
+            "description": "What one copy cost, in `paidCurrency`",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paidCurrency": {
+            "description": "The price paid's (the same rules as `currency`)",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retailer": {
+            "description": "Where it was bought or is sold",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "styleCode": {
+            "description": "The retailer's or maker's item code",
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorName": {
+            "description": "The maker's colour name",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sizeFit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "runs_small",
+                  "true_to_size",
+                  "runs_large"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 5,
+                "description": "Out of 5, at most two decimals",
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewCount": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 2147483647,
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -2018,13 +2344,141 @@
               }
             ]
           },
-          "price": {
-            "description": "What one copy cost",
+          "listedPrice": {
+            "description": "What the product lists for now, in `currency`",
             "anyOf": [
               {
                 "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
-                "description": "A decimal amount in the household currency, e.g. \"49.90\"",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regularPrice": {
+            "description": "Its regular (\"was\") price, in `currency`: never below `listedPrice` (equal is no sale)",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "description": "The listed and regular price's; absent beside a new price: the household's. Null while a price stays is refused",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pricePaid": {
+            "description": "What one copy cost, in `paidCurrency`",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paidCurrency": {
+            "description": "The price paid's (the same rules as `currency`)",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retailer": {
+            "description": "Where it was bought or is sold",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "styleCode": {
+            "description": "The retailer's or maker's item code",
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "colorName": {
+            "description": "The maker's colour name",
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sizeFit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "runs_small",
+                  "true_to_size",
+                  "runs_large"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 5,
+                "description": "Out of 5, at most two decimals",
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewCount": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 2147483647,
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -2283,7 +2737,7 @@
           },
           "cost": {
             "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
-            "description": "A decimal amount in the household currency, e.g. \"49.90\"",
+            "description": "A decimal amount, e.g. \"49.90\", in its currency",
             "type": "string"
           }
         }
@@ -2356,9 +2810,14 @@
             "maxLength": 40,
             "type": "string"
           },
-          "price": {
+          "listedPrice": {
+            "description": "A decimal amount, e.g. \"49.90\", in its currency",
             "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
-            "description": "A decimal amount in the household currency, e.g. \"49.90\"",
+            "type": "string"
+          },
+          "currency": {
+            "description": "ISO 4217, e.g. \"EUR\"",
+            "pattern": "^[A-Z]{3}$",
             "type": "string"
           },
           "notes": {
@@ -5611,9 +6070,19 @@
           "category": {
             "type": "string"
           },
-          "price": {
+          "listedPrice": {
             "pattern": "^\\d+\\.\\d{2}$",
-            "description": "In the household currency, one copy's (a wishlist item's as listed); never to a VIEW share, which gets the garment without it",
+            "description": "What the product lists for now, in `currency`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "regularPrice": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "Its regular (\"was\") price, in `currency`: above `listedPrice` it is on sale; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `listedPrice` and `regularPrice`, ISO 4217; never to a VIEW share, which gets the garment without it",
             "type": "string"
           },
           "sourceUrl": {
@@ -5950,9 +6419,19 @@
           "category": {
             "type": "string"
           },
-          "price": {
+          "listedPrice": {
             "pattern": "^\\d+\\.\\d{2}$",
-            "description": "In the household currency, one copy's (a wishlist item's as listed); never to a VIEW share, which gets the garment without it",
+            "description": "What the product lists for now, in `currency`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "regularPrice": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "Its regular (\"was\") price, in `currency`: above `listedPrice` it is on sale; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `listedPrice` and `regularPrice`, ISO 4217; never to a VIEW share, which gets the garment without it",
             "type": "string"
           },
           "sourceUrl": {
@@ -6227,12 +6706,25 @@
               }
             ]
           },
-          "price": {
-            "description": "What it cost; null or absent: not recorded (the listed price is replaced)",
+          "pricePaid": {
+            "description": "What one copy cost; null or absent: not known (cost per wear leaves it out; the listed price stays as it was)",
             "anyOf": [
               {
                 "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
-                "description": "A decimal amount in the household currency, e.g. \"49.90\"",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paidCurrency": {
+            "description": "The price paid's currency, ISO 4217; null or absent with a price: the household's",
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "description": "ISO 4217, e.g. \"EUR\"",
                 "type": "string"
               },
               {
@@ -9710,9 +10202,24 @@
           "size": {
             "type": "string"
           },
-          "price": {
+          "listedPrice": {
             "pattern": "^\\d+\\.\\d{2}$",
-            "description": "In the household currency, one copy's (a wishlist item's as listed); never to a VIEW share, which gets the garment without it",
+            "description": "What the product lists for now, in `currency`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `listedPrice` and `regularPrice`, ISO 4217; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "pricePaid": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "What one copy cost (\"Bought it\" records it), in `paidCurrency`; cost per wear reads it alone; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "paidCurrency": {
+            "pattern": "^[A-Z]{3}$",
+            "description": "The currency of `pricePaid`, ISO 4217; never to a VIEW share, which gets the garment without it",
             "type": "string"
           },
           "quantity": {
@@ -9748,6 +10255,46 @@
           },
           "sourceUrl": {
             "type": "string"
+          },
+          "regularPrice": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "Its regular (\"was\") price, in `currency`: above `listedPrice` it is on sale; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "priceCheckedAt": {
+            "format": "date-time",
+            "description": "When `listedPrice` was last read (set whenever it changes); never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
+          "retailer": {
+            "description": "Where it was bought or is sold",
+            "type": "string"
+          },
+          "styleCode": {
+            "description": "The retailer's or maker's item code",
+            "type": "string"
+          },
+          "colorName": {
+            "description": "The maker's colour name; `colors` is the palette",
+            "type": "string"
+          },
+          "sizeFit": {
+            "type": "string",
+            "enum": [
+              "runs_small",
+              "true_to_size",
+              "runs_large"
+            ]
+          },
+          "rating": {
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Out of 5",
+            "type": "number"
+          },
+          "reviewCount": {
+            "minimum": 0,
+            "type": "integer"
           },
           "conditionNote": {
             "type": "string"

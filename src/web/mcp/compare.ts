@@ -22,8 +22,9 @@ export interface ComparedGarment {
   brand: string | null;
   /** GARMENT_COLORS names. */
   colors: string[];
-  /** '49.90', US dollars; null when unknown, absent on a VIEW share (#680). */
-  price?: string | null;
+  /** What one copy cost, '49.90' in `paidCurrency`; null when unknown, absent on a VIEW share (#680). */
+  pricePaid?: string | null;
+  paidCurrency?: string | null;
   sourceUrl: string | null;
 }
 
@@ -41,7 +42,8 @@ interface GarmentBrief {
   name: string | null;
   brand: string | null;
   colors: string[];
-  price?: string | null;
+  pricePaid?: string | null;
+  paidCurrency?: string | null;
   sourceUrl: string | null;
 }
 
@@ -62,7 +64,8 @@ function brief(piece: ComparedGarment): GarmentBrief {
     name: piece.name,
     brand: piece.brand,
     colors: piece.colors,
-    price: piece.price,
+    pricePaid: piece.pricePaid,
+    paidCurrency: piece.paidCurrency,
     sourceUrl: piece.sourceUrl,
   };
 }

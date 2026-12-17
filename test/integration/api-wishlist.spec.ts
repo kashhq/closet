@@ -44,7 +44,7 @@ async function need(name: string): Promise<number> {
 }
 
 async function pick(name: string, groupId: number, rank: number | null = null) {
-  const id = await createWishlistItem(t, { name, price: '90' });
+  const id = await createWishlistItem(t, { name, listedPrice: '90' });
   const marked = await markSuggestion(t.db, ownerId, id, {
     tokenId: null,
     groupId,
@@ -291,14 +291,17 @@ describe('Bought it', () => {
     const today = t.today();
     const bought = await api('POST', `/garments/${gloves}/purchases`, {
       acquiredOn: today,
-      price: '49.9',
+      pricePaid: '49.9',
     });
     expect(bought.statusCode, bought.body).toBe(200);
     expect(bought.json()).toEqual({});
     expect(await garmentRow(t, gloves)).toMatchObject({
       status: 'closet',
       acquiredOn: today,
-      price: '49.90',
+      pricePaid: '49.90',
+      paidCurrency: 'USD',
+      // The listing stays as it was: Bought it records beside it (#1441).
+      listedPrice: '90.00',
     });
     expect(await groupRow(groupId)).toMatchObject({
       status: 'resolved',
@@ -314,7 +317,16 @@ describe('Bought it', () => {
     );
     // Never coerced: a price is a string.
     expectProblem(
-      await api('POST', `/garments/${sibling}/purchases`, { price: 12 }),
+      await api('POST', `/garments/${sibling}/purchases`, { pricePaid: 12 }),
+      400,
+      'validation',
+    );
+    // A currency no ISO 4217 list knows (#1441), named by its field.
+    expectProblem(
+      await api('POST', `/garments/${sibling}/purchases`, {
+        pricePaid: '12',
+        paidCurrency: 'XYZ',
+      }),
       400,
       'validation',
     );

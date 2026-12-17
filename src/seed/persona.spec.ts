@@ -92,11 +92,13 @@ describe('persona bibles', () => {
       type: 't-shirt',
       size: 'Medium',
       colors: ['white'],
-      price: '24.90',
+      // The Price column of an owned garment is what it cost (#1441).
+      pricePaid: '24.90',
+      paidCurrency: 'USD',
       sleeve: 'short',
     });
     // Paid, not list: the first amount in the cell.
-    expect(demo.garments.find((g) => g.id === 'O02')!.fields.price).toBe(
+    expect(demo.garments.find((g) => g.id === 'O02')!.fields.pricePaid).toBe(
       '400.00',
     );
     // "(same page)" rows carry the page's own link.
@@ -235,7 +237,8 @@ describe('persona bibles', () => {
         id,
         replaces,
         category: fields.category,
-        price: fields.price,
+        // A wishlist item's Price column is its listing.
+        price: fields.listedPrice,
         acquiredOn: fields.acquiredOn,
       })),
     ).toEqual([
@@ -302,7 +305,7 @@ describe('persona bibles', () => {
     // A real agent's note: material, fit, price against budget, partners.
     for (const option of agent.options) {
       expect(option.note.length).toBeGreaterThanOrEqual(150);
-      expect(option.fields.price).not.toBeNull();
+      expect(option.fields.listedPrice).not.toBeNull();
       expect(option.fields.size).not.toBeNull();
     }
     // Every option is styled in its session, in 3 to 7 pieces.

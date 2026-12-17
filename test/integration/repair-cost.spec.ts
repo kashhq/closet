@@ -53,7 +53,7 @@ describe('repair costs in cost per wear', () => {
         name: fields.name,
         category: fields.category,
         product: '1',
-        price: fields.price ?? '',
+        pricePaid: fields.price ?? '',
         sourceUrl: '',
         dateAquired: '2025-01-01',
       }).toString(),
@@ -250,7 +250,7 @@ describe('repair costs in cost per wear', () => {
         costPerWear: {
           best: {
             id: number;
-            price: string;
+            pricePaid: string;
             repairCost: string | null;
             cost: string;
             costPerWear: string;
@@ -262,14 +262,14 @@ describe('repair costs in cost per wear', () => {
       expect(stats.costPerWear.best).toEqual([
         expect.objectContaining({
           id: g.tee,
-          price: '20.00',
+          pricePaid: '20.00',
           repairCost: null,
           cost: '20.00',
           costPerWear: '10.00',
         }),
         expect.objectContaining({
           id: g.boots,
-          price: '100.00',
+          pricePaid: '100.00',
           repairCost: '50.00',
           cost: '150.00',
           costPerWear: '15.00',
@@ -327,7 +327,8 @@ describe('repair costs in cost per wear', () => {
         { id: g.boots, ownerId: t.owner.id },
       );
       expect(detail.name).toBe('Boots');
-      expect(detail).not.toHaveProperty('price');
+      expect(detail).not.toHaveProperty('pricePaid');
+      expect(detail).not.toHaveProperty('paidCurrency');
       expect(detail.care).toBeUndefined();
       expect(detail.repairs).toBeUndefined();
       const answer = JSON.stringify(detail);

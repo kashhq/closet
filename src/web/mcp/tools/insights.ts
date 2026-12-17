@@ -38,7 +38,7 @@ function garmentOut(g: InsightGarment) {
 function costOut(entry: CostPerWear) {
   return {
     ...garmentOut(entry.garment),
-    price: entry.garment.price,
+    pricePaid: entry.garment.pricePaid,
     repairCost: entry.garment.repairCost,
     cost: entry.cost,
     costPerWear: entry.perWear,

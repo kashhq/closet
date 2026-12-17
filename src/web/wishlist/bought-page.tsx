@@ -8,13 +8,16 @@ import { garmentUrl } from '../wardrobe/urls';
 import { PRICE_INPUT_MAX } from '../wardrobe/garment-input';
 import type { GarmentRef } from './queries';
 
-export type BoughtField = 'acquiredOn' | 'price';
+export type BoughtField = 'acquiredOn' | 'pricePaid';
 
 export interface BoughtModel {
   garment: { id: number; name: string | null; category: string };
   viewOwner: number | undefined;
-  /** As the form shows them: today and the listed price, or what was posted. */
-  values: { acquiredOn: string; price: string };
+  /**
+   * As the form shows them: today and the listed price in its currency, or
+   * what was posted. A blank price is recorded as not known (#1441).
+   */
+  values: { acquiredOn: string; pricePaid: string; paidCurrency: string };
   /**
    * The closet garment it replaces, offered for the archive; undefined when
    * there is none still in the closet, or the requester may not archive
@@ -63,19 +66,21 @@ export function BoughtPage(props: { ctx: ViewContext; model: BoughtModel }) {
       </FormField>
       <FormField
         id="bought-price"
-        label={t('wishlist.PRICE_PAID')}
-        messages={errors.price}
+        label={t('PRICE_PAID')}
+        messages={errors.pricePaid}
       >
         <input
-          {...inputAttributes('bought-price', 'w-full', errors.price)}
+          {...inputAttributes('bought-price', 'w-full', errors.pricePaid)}
           type="text"
           inputmode="decimal"
-          name="price"
-          value={values.price}
+          name="pricePaid"
+          value={values.pricePaid}
           maxlength={PRICE_INPUT_MAX}
           placeholder={t('PRICE_PLACEHOLDER')}
         />
       </FormField>
+      {/* The listing's currency, the price paid's until #1452 lets it be chosen. */}
+      <input type="hidden" name="paidCurrency" value={values.paidCurrency} />
       {model.archivable && (
         <label class="label cursor-pointer justify-start gap-3 whitespace-normal">
           <input

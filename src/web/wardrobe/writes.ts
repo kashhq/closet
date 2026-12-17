@@ -489,15 +489,21 @@ export async function cloneGarment(
     ? await deps.photos.copy(source.photo, requesterId)
     : undefined;
   const entry = statusOfClone(source.status);
+  // A wishlist row records no purchase (#1441): a clone landing there
+  // never carries a price paid, whatever its form posted.
+  const stored: GarmentFields =
+    entry === 'wishlist'
+      ? { ...fields, pricePaid: null, paidCurrency: null }
+      : fields;
   if (!photo || !source.photo) {
-    return insertGarment(deps.db, requesterId, fields, null, entry, BY_PERSON);
+    return insertGarment(deps.db, requesterId, stored, null, entry, BY_PERSON);
   }
   const cutout = source.photo.cutoutStatus;
   const id = await commitWithPhoto(
     deps,
     { ...photo, ...initialCutoutState(cutout) },
     (tx, photoId) =>
-      insertGarment(tx, requesterId, fields, photoId, entry, BY_PERSON),
+      insertGarment(tx, requesterId, stored, photoId, entry, BY_PERSON),
   );
   if (cutout === 'pending') deps.cutouts.wake();
   return id;

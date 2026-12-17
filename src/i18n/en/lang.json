@@ -303,6 +303,11 @@
     "INVALID_DATE": "Enter a real date, or leave it empty",
     "SOURCE_URL_INVALID": "Enter a web address starting with https:// or http://, or leave it empty",
     "PRICE_INVALID": "Enter a price such as 49.90, or leave it empty",
+    "CURRENCY_INVALID": "Enter a currency as its three-letter ISO code, such as USD or EUR",
+    "CURRENCY_CLEARED": "A price needs its currency: clear the price too, or give another currency",
+    "REGULAR_BELOW_LISTED": "The regular price is below the listed price ({listed}): a regular (\"was\") price is at least the price",
+    "RATING_RANGE": "Enter a rating out of 5 such as 4.7, at most two decimals, or leave it empty",
+    "REVIEW_COUNT_RANGE": "Enter the number of reviews as a whole number, or leave it empty",
     "FABRIC_WEIGHT_NUMBER": "Enter the weight as a number, or leave it empty",
     "FABRIC_WEIGHT_RANGE": "Enter a weight between {min} and {max} {unit}",
     "CAPSULE_NAME_REQUIRED": "Give the capsule a name",
@@ -469,6 +474,10 @@
     },
     "rateLimit": {
       "linkImport": "Too many link imports: try again in a minute"
+    },
+    "createGarment": {
+      "misplaced": "Not for destination {destination}: {fields}",
+      "suggestionNeeds": "A suggestion needs {fields}: the need, its session and the product link"
     },
     "coverage": {
       "minAboveMax": "{property}: min is above max"
@@ -761,6 +770,11 @@
       "needs_repair": "Needs repair",
       "replace_soon": "Replace soon"
     },
+    "sizeFit": {
+      "runs_small": "Runs small",
+      "true_to_size": "True to size",
+      "runs_large": "Runs large"
+    },
     "careWash": {
       "hot": "Machine wash hot (60 °C)",
       "warm": "Machine wash warm (40 °C)",
@@ -910,6 +924,8 @@
   "PRODUCT_LINK": "Product link",
   "PRODUCT_LINK_PLACEHOLDER": "https://… the page you bought it from",
   "PRICE": "Price",
+  "LISTED_PRICE": "Listed price",
+  "PRICE_PAID": "Price paid",
   "PRICE_PER_PIECE": "Price per piece",
   "PRICE_PLACEHOLDER": "e.g. 49.90",
   "VIEW_PRODUCT": "View product",
@@ -946,7 +962,6 @@
     "NOTHING_FOUND": "Nothing could be read from that page. The link is kept below; fill in the rest, or add from a link to the photo instead.",
     "NO_PHOTO": "No photo could be fetched from the page. Add one after saving.",
     "PHOTO_ONLY": "Photo added from the link. Fill in the details.",
-    "PRICE_CURRENCY": "The page's price is in {currency}; enter what you paid in dollars.",
     "CHOOSE_PHOTO": "Or choose another photo",
     "CHOICE_ALT": "Photo {number} from the page",
     "NO_PHOTO_CHOICE": "No photo",
@@ -1063,7 +1078,6 @@
     "BOUGHT_IT": "Bought it",
     "BOUGHT_TITLE": "Bought {name}",
     "BOUGHT_INTRO": "It moves to your closet with its photo, details and link. Correct the day and the price if they differ.",
-    "PRICE_PAID": "Price paid",
     "ARCHIVE_REPLACED": "Also archive {name}, which this replaces",
     "MOVE_TO_CLOSET": "Move to closet",
     "BOUGHT_TOAST": "In your closet now",

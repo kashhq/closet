@@ -83,7 +83,7 @@ describe('a session’s outfits', () => {
         const id = await createWishlistItem(t, {
           name,
           category,
-          price: '120',
+          listedPrice: '120',
           sourceUrl: `https://shop.example/p/${userId}-${++picks}`,
           cookie,
         });

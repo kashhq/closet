@@ -51,7 +51,9 @@ interface GarmentFields {
   category: string;
   brand?: string;
   color?: string[];
+  /** The price paid (the closet form's one price, #1441), in `paidCurrency`. */
   price?: string;
+  paidCurrency?: string;
   quantity?: number;
   /** Days before today it was acquired; none for no date. */
   acquired?: number;
@@ -92,7 +94,8 @@ describe('insights', () => {
         dateAquired:
           fields.acquired === undefined ? '' : daysAgo(fields.acquired),
         product: '1',
-        price: fields.price ?? '',
+        pricePaid: fields.price ?? '',
+        paidCurrency: fields.paidCurrency ?? '',
         sourceUrl: '',
         care: '1',
         quantity: String(fields.quantity ?? 1),
@@ -231,7 +234,7 @@ describe('insights', () => {
     g.wish = await createWishlistItem(t, {
       name: 'Wished loafers',
       category: 'footwear',
-      price: '80',
+      listedPrice: '80',
       cookie,
     });
 
@@ -585,6 +588,35 @@ describe('insights', () => {
       'COS',
     ]);
     expect(stats.condition).toEqual({ needsRepair: 1, replaceSoon: 1 });
+  });
+
+  it('leaves a price paid in another currency out of the sums, as unpriced (#1441)', async () => {
+    // A closet of its own, so the owner's figures above stay as they are.
+    const cookie = await t.register('euro@example.com');
+    await newGarment(
+      { name: 'Dollar coat', category: 'outerwear', price: '100' },
+      cookie,
+    );
+    await newGarment(
+      {
+        name: 'Paris scarf',
+        category: 'accessories',
+        price: '90',
+        paidCurrency: 'EUR',
+      },
+      cookie,
+    );
+    const { token } = await deviceToken(t, { email: 'euro@example.com' });
+    const res = await t.api(token, {
+      method: 'GET',
+      url: '/api/v1/insights',
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(
+      res.json<{
+        cost: { closetValue: string; priced: number; unpriced: number };
+      }>().cost,
+    ).toMatchObject({ closetValue: '100.00', priced: 1, unpriced: 1 });
   });
 
   it('GET /api/v1/insights maps the page’s figures: money strings, shares, pairs', async () => {

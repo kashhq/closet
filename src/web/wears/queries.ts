@@ -27,7 +27,7 @@ import { instantOnDay, type TapInstant } from '../../offline-writes';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
 import { can, type WardrobeRole } from '../sharing/access';
-import { priceJsonPair } from '../wardrobe/private-fields';
+import { paidJsonPairs } from '../wardrobe/private-fields';
 import type { GarmentDetail } from '../wardrobe/queries';
 import { repairCostSql } from '../wardrobe/repairs';
 import { inCloset, onWishlist, ownedGarment } from '../wardrobe/status';
@@ -236,7 +236,7 @@ export async function wearCountsByGarment(
 
 /**
  * A garment as the wear line reads it (WearStatus, wear-section.tsx): its
- * price (cost per wear) only where the owner's record is read.
+ * price paid (cost per wear) only where the owner's record is read.
  */
 export type WearGarment = Pick<
   GarmentDetail,
@@ -245,7 +245,8 @@ export type WearGarment = Pick<
   | 'status'
   | 'category'
   | 'quantity'
-  | 'price'
+  | 'pricePaid'
+  | 'paidCurrency'
   | 'washAfterWears'
   | 'lastWashedOn'
 >;
@@ -281,7 +282,7 @@ export async function wearStatusOf(
       'status', ${garment.status},
       'category', ${garment.category},
       'quantity', ${garment.quantity},
-      ${can(wardrobe.role, 'own') ? priceJsonPair('OWN') : sql``}
+      ${can(wardrobe.role, 'own') ? paidJsonPairs('OWN') : sql``}
       'washAfterWears', ${garment.washAfterWears},
       'lastWashedOn', ${garment.lastWashedOn}
     )

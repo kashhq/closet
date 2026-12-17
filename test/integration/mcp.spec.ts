@@ -330,6 +330,7 @@ describe('the MCP endpoint', () => {
           'answer_agent_request',
           'claim_agent_request',
           'compare_with_shared_wardrobe',
+          'create_garment',
           'create_option_group',
           'create_outfit',
           'finish_round',
@@ -646,7 +647,7 @@ describe('the MCP endpoint', () => {
 
     // #372: the garment's own fields through the form's reader. What is
     // not given stays as stored; above all the product link, which the
-    // form posts beside the price (product=1).
+    // form posts beside the prices (product=1).
     it('update_garment edits the garment’s own fields, null clearing, the rest as stored', async () => {
       const { id } = await addGarment('Linen Shirt', {
         category: 'tops',
@@ -658,7 +659,7 @@ describe('the MCP endpoint', () => {
         notes: 'Soft',
         product: '1',
         sourceUrl: 'https://shop.example/linen',
-        price: '80',
+        pricePaid: '80',
       });
       // What a save most easily wipes: the weight (the form shows ounces),
       // the materials, the condition's note, a bought item's replaced garment.
@@ -683,7 +684,8 @@ describe('the MCP endpoint', () => {
             size: garment.size,
             brand: garment.brand,
             notes: garment.notes,
-            price: garment.price,
+            pricePaid: garment.pricePaid,
+            paidCurrency: garment.paidCurrency,
             acquiredOn: garment.acquiredOn,
             sourceUrl: garment.sourceUrl,
             type: garment.type,
@@ -717,7 +719,8 @@ describe('the MCP endpoint', () => {
         size: 'Medium',
         brand: 'Acme',
         notes: 'Soft',
-        price: '80.00',
+        pricePaid: '80.00',
+        paidCurrency: 'USD',
         acquiredOn: null,
         conditionNote: 'Frayed cuff',
       };
@@ -751,7 +754,8 @@ describe('the MCP endpoint', () => {
           size: 'xl',
           brand: 'Uniqlo',
           notes: 'Runs large',
-          price: 49.9,
+          pricePaid: 49.9,
+          paidCurrency: 'EUR',
           acquiredOn: '2026-03-01',
         },
       );
@@ -762,7 +766,8 @@ describe('the MCP endpoint', () => {
         size: 'X-Large',
         brand: 'Uniqlo',
         notes: 'Runs large',
-        price: '49.90',
+        pricePaid: '49.90',
+        paidCurrency: 'EUR',
         acquiredOn: '2026-03-01',
         conditionNote: 'Both cuffs frayed',
       };
@@ -772,7 +777,8 @@ describe('the MCP endpoint', () => {
         name: 'Linen Overshirt',
         colors: ['green', 'blue'],
         size: 'X-Large',
-        price: '49.90',
+        pricePaid: '49.90',
+        paidCurrency: 'EUR',
         sourceUrl: 'https://shop.example/linen',
       });
 
@@ -780,9 +786,13 @@ describe('the MCP endpoint', () => {
         { colors: ['mint'] },
         { category: ' ' },
         { acquiredOn: '2026-02-30' },
-        { price: -1 },
+        { pricePaid: -1 },
         // Never rounded to 20.00.
-        { price: 19.999 },
+        { pricePaid: 19.999 },
+        // Blank is never "absent" nor a stored "" (#1446): null clears.
+        { brand: '   ' },
+        // A price stays, so its currency cannot go (#1441).
+        { paidCurrency: null },
       ]) {
         const answer = await callTool(t, token, 'update_garment', {
           id,
@@ -791,10 +801,12 @@ describe('the MCP endpoint', () => {
         });
         expect(answer.isError, JSON.stringify(refused)).toBe(true);
       }
+      // A blank category is the schema's refusal now (#1446, #1441), never
+      // the form's.
       expect(
         (await callTool(t, token, 'update_garment', { id, category: '' })).value
           .error,
-      ).toBe(`category: ${text('validation.CATEGORY_REQUIRED')}`);
+      ).toMatch(/Invalid arguments for tool update_garment: .* at category/);
       expect(await row()).toEqual(edited);
 
       await tool(t, token, 'update_garment', {
@@ -804,7 +816,8 @@ describe('the MCP endpoint', () => {
         size: null,
         brand: null,
         notes: null,
-        price: null,
+        pricePaid: null,
+        paidCurrency: null,
         acquiredOn: null,
         conditionNote: null,
       });
@@ -815,7 +828,8 @@ describe('the MCP endpoint', () => {
         size: null,
         brand: null,
         notes: null,
-        price: null,
+        pricePaid: null,
+        paidCurrency: null,
         acquiredOn: null,
         conditionNote: null,
       });
@@ -894,7 +908,12 @@ describe('the MCP endpoint', () => {
     // wishlist unless the caller says the closet.
     it('add_garment_from_link imports to the wishlist, and list_wishlist shows it', async () => {
       const added = await tool<{
-        garment: { id: number; name: string; brand: string; price: string };
+        garment: {
+          id: number;
+          name: string;
+          brand: string;
+          listedPrice: string;
+        };
         notices: string[];
         confidence: string;
       }>(t, token, 'add_garment_from_link', {
@@ -905,7 +924,10 @@ describe('the MCP endpoint', () => {
       expect(added.garment).toMatchObject({
         name: 'Heavyweight Pocket Tee',
         brand: 'Studio Knit',
-        price: '48.00',
+        // The page's price is the listing, in its currency (#1441).
+        listedPrice: '48.00',
+        currency: 'USD',
+        pricePaid: null,
         status: 'wishlist',
         replacesGarmentId: garments.tee.id,
         hasPhoto: true,
@@ -919,12 +941,17 @@ describe('the MCP endpoint', () => {
       expect(row.photoId).not.toBeNull();
 
       const wishlist = await tool<{
-        items: { id: number; price: string; replaces: { id: number } }[];
+        items: {
+          id: number;
+          listedPrice: string;
+          replaces: { id: number };
+        }[];
       }>(t, token, 'list_wishlist');
       expect(wishlist.items).toContainEqual(
         expect.objectContaining({
           id: added.garment.id,
-          price: '48.00',
+          listedPrice: '48.00',
+          currency: 'USD',
           replaces: expect.objectContaining({ id: garments.tee.id }),
         }),
       );

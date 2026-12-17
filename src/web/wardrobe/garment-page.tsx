@@ -660,20 +660,30 @@ function PropertyChips({ garment }: { garment: GarmentDetail }) {
 }
 
 /**
- * The rest, a plain list: what the facts line leaves out (colours, price,
- * when it was acquired, notes) and the product link. Nothing when none is
- * set. The care notes are the care label's (CareLabelSection).
+ * The rest, a plain list: what the facts line leaves out (colours, the
+ * listed price and the price paid, each in its currency, when it was
+ * acquired, notes) and the product link. Nothing when none is set. The care
+ * notes are the care label's (CareLabelSection).
  */
 function GarmentDetails({ garment }: { garment: GarmentDetail }) {
-  // Absent for a VIEW grantee (`private`, #680): neither row shows.
-  const { price, notes } = garment;
+  // Absent for a VIEW grantee (`private`, #680): none of these rows shows.
+  const { listedPrice, currency, pricePaid, paidCurrency, notes } = garment;
   const rows = [
     garment.colors && (
       <Detail label={t('COLOR')}>
         <span class="capitalize">{garment.colors.join(', ')}</span>
       </Detail>
     ),
-    price && <Detail label={t('PRICE')}>{priceLabel(price)}</Detail>,
+    listedPrice && currency && (
+      <Detail label={t('LISTED_PRICE')}>
+        {priceLabel(listedPrice, currency)}
+      </Detail>
+    ),
+    pricePaid && paidCurrency && (
+      <Detail label={t('PRICE_PAID')}>
+        {priceLabel(pricePaid, paidCurrency)}
+      </Detail>
+    ),
     garment.acquiredOn && (
       <Detail label={t('DATE_ACQUIRED')}>
         <DayTime day={garment.acquiredOn} kind="date" />

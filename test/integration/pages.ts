@@ -73,7 +73,7 @@ export async function createPageFixture(
     name: 'Charcoal Linen Blazer',
     category: 'shirt',
     replaces: garmentId,
-    price: '120',
+    listedPrice: '120',
     sourceUrl: 'https://shop.example/blazer',
     cookie,
   });

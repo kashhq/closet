@@ -1,6 +1,11 @@
 import { desc, eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type SharePermission, user, wardrobeShare } from '../../src/db/schema';
+import {
+  garment,
+  type SharePermission,
+  user,
+  wardrobeShare,
+} from '../../src/db/schema';
 import {
   authorizeWardrobe,
   can,
@@ -14,7 +19,13 @@ import {
   garmentRow,
   garmentsNamed,
 } from './garments';
-import { createTestApp, TEST_PASSWORD, TestApp, userIdOf } from './harness';
+import {
+  asFixture,
+  createTestApp,
+  TEST_PASSWORD,
+  TestApp,
+  userIdOf,
+} from './harness';
 import { callTool, createAccessToken, mcpRequest, tool } from './mcp';
 
 describe('wardrobe sharing', () => {
@@ -188,12 +199,14 @@ describe('wardrobe sharing', () => {
     }
   });
 
-  // #680, owner decision 2026-11-25: a garment's price and notes are the
-  // `private` capability's. One garment and one wishlist item carry
-  // sentinels; every reader a grantee reaches is asked by the owner, a
-  // MANAGE grantee (both fields) and a VIEW grantee (neither, and its
-  // keyword search never matches the notes). The changes feed's case is
-  // api-changes.spec.ts's.
+  // #680, owner decision 2026-11-25: a garment's prices and notes are the
+  // `private` capability's (#1441: the listed, regular and paid prices,
+  // their currencies and the listing's check time). One garment and one
+  // wishlist item carry sentinels; every reader a grantee reaches is asked
+  // by the owner, a MANAGE grantee (all of them) and a VIEW grantee (none,
+  // and its keyword search never matches the notes), and the product's
+  // other details (retailer, style code, rating) reach every reader. The
+  // changes feed's case is api-changes.spec.ts's.
   describe('price and notes', () => {
     const PRICE = '987.65';
     const NOTES = 'Zanzibar stitching';
@@ -217,7 +230,8 @@ describe('wardrobe sharing', () => {
           category: 'outerwear',
           notes: NOTES,
           product: '1',
-          price: PRICE,
+          pricePaid: PRICE,
+          paidCurrency: 'EUR',
           sourceUrl: '',
         },
         headers: { cookie: ownerCookie },
@@ -229,8 +243,20 @@ describe('wardrobe sharing', () => {
       await createWishlistItem(t, {
         name: 'Private wish',
         cookie: ownerCookie,
-        price: LISTED,
+        listedPrice: LISTED,
       });
+      // The product's details are no secret: every reader gets them.
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({
+            retailer: 'Coat Shop',
+            styleCode: 'PC-1',
+            rating: '4.50',
+            reviewCount: 12,
+          })
+          .where(eq(garment.id, garmentId)),
+      );
       const reader = async (email: string, cookie: string) => ({
         cookie,
         device: (await deviceToken(t, { email })).token,
@@ -283,7 +309,7 @@ describe('wardrobe sharing', () => {
     it('reach the owner and a MANAGE grantee on every surface', async () => {
       for (const role of ['OWN', 'MANAGE'] as const) {
         const { page, json } = await answers(role);
-        expect(page[0], role).toContain(`$${PRICE}`);
+        expect(page[0], role).toContain(`€${PRICE}`);
         expect(page[0], role).toContain(NOTES);
         expect(page[1], role).toContain(`$${LISTED}`);
         // The detail, the list, the wishlist; get_garment, the search, the wishlist.
@@ -303,12 +329,26 @@ describe('wardrobe sharing', () => {
         expect(text).not.toContain(LISTED);
         expect(text).not.toContain(NOTES);
       }
-      const detail = JSON.parse(json[0]) as Record<string, unknown>;
-      expect(detail).not.toHaveProperty('price');
-      expect(detail).not.toHaveProperty('notes');
-      const agent = JSON.parse(json[3]) as Record<string, unknown>;
-      expect(agent).not.toHaveProperty('price');
-      expect(agent).not.toHaveProperty('notes');
+      const PRIVATE_KEYS = [
+        'listedPrice',
+        'regularPrice',
+        'currency',
+        'pricePaid',
+        'paidCurrency',
+        'priceCheckedAt',
+        'notes',
+      ];
+      for (const answer of [json[0], json[3]]) {
+        const detail = JSON.parse(answer) as Record<string, unknown>;
+        for (const key of PRIVATE_KEYS) expect(detail).not.toHaveProperty(key);
+        // The product's other details are anyone's who reads the garment.
+        expect(detail).toMatchObject({
+          retailer: 'Coat Shop',
+          styleCode: 'PC-1',
+          rating: 4.5,
+          reviewCount: 12,
+        });
+      }
     });
 
     // Every read-only tool that addresses a wardrobe, asked of the shared
@@ -404,7 +444,8 @@ describe('wardrobe sharing', () => {
       });
       expect(await garmentRow(t, garmentId)).toMatchObject({
         name: 'Private coat',
-        price: PRICE,
+        pricePaid: PRICE,
+        paidCurrency: 'EUR',
         notes: NOTES,
       });
     });
@@ -418,7 +459,13 @@ describe('wardrobe sharing', () => {
       });
       expect(res.statusCode, res.body).toBe(201);
       const clone = await garmentRow(t, res.json<{ id: number }>().id);
-      expect(clone).toMatchObject({ price: null, notes: null });
+      expect(clone).toMatchObject({
+        pricePaid: null,
+        paidCurrency: null,
+        notes: null,
+        // Not private: a clone keeps them.
+        retailer: 'Coat Shop',
+      });
     });
   });
 });

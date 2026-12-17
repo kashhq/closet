@@ -848,10 +848,11 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       const {
         url,
         destination = 'closet',
+        replacesGarmentId,
         properties,
-        ...fields
+        ...changes
       } = request.body;
-      refuseReplacesOffWishlist(destination, fields.replacesGarmentId);
+      refuseReplacesOffWishlist(destination, replacesGarmentId);
       const link = linkIn(url);
       if (!link) {
         const message = t(REFUSALS['no-link'].message);
@@ -867,7 +868,12 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         { ...deps, fetcher },
         userId,
         access,
-        { ...fields, url: link, destination, type: properties?.type },
+        {
+          url: link,
+          destination,
+          replacesGarmentId,
+          changes: { ...changes, type: properties?.type },
+        },
         'API',
         BY_PERSON,
       );

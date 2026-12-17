@@ -1214,7 +1214,10 @@ describe('wears and washes', () => {
       const shirt = await newGarment('Partner shirt', 'tops');
       // A price, so the owner's line has a cost per wear the partner's must not.
       await asFixture(t.db, (tx) =>
-        tx.update(garment).set({ price: '40.00' }).where(eq(garment.id, shirt)),
+        tx
+          .update(garment)
+          .set({ pricePaid: '40.00', paidCurrency: 'USD' })
+          .where(eq(garment.id, shirt)),
       );
       const jeans = await newGarment('Partner jeans', 'bottoms');
       await post(`/wardrobe/${jeans}/away`, { away: 'lent', awayNote: 'Kim' });

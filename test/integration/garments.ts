@@ -38,8 +38,8 @@ export interface GarmentRequest {
   brand?: string;
   cookie?: string;
   ownerId?: number;
-  /** The product fields' price (posted with their `product` marker). */
-  price?: string;
+  /** The closet form's one price, the price paid (posted with the `product` marker). */
+  pricePaid?: string;
   notes?: string;
 }
 
@@ -52,7 +52,7 @@ export async function createGarment(
     brand,
     cookie,
     ownerId,
-    price,
+    pricePaid,
     notes,
   }: GarmentRequest,
 ): Promise<number> {
@@ -64,7 +64,11 @@ export async function createGarment(
       category,
       brand,
       notes,
-      ...(price !== undefined && { product: '1', price, sourceUrl: '' }),
+      ...(pricePaid !== undefined && {
+        product: '1',
+        pricePaid,
+        sourceUrl: '',
+      }),
     },
     headers: cookie ? { cookie } : {},
   });
@@ -79,7 +83,8 @@ export async function createGarment(
 export interface WishlistRequest extends GarmentRequest {
   /** The garment it would replace. */
   replaces?: number;
-  price?: string;
+  /** The wishlist form's one price, the listing. */
+  listedPrice?: string;
   sourceUrl?: string;
 }
 
@@ -96,7 +101,7 @@ export async function createWishlistItem(
     cookie,
     ownerId,
     replaces,
-    price = '',
+    listedPrice = '',
     sourceUrl = '',
   }: WishlistRequest,
 ): Promise<number> {
@@ -111,7 +116,7 @@ export async function createWishlistItem(
       wishlist: '1',
       replaces: replaces === undefined ? '' : String(replaces),
       product: '1',
-      price,
+      listedPrice,
       sourceUrl,
     },
     headers: cookie ? { cookie } : {},

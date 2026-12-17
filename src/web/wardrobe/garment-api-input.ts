@@ -20,9 +20,11 @@ import {
   LENGTHS,
   MATERIALS,
   PATTERNS,
+  SIZE_FITS,
   SLEEVES,
   WARMTHS,
 } from '../../wardrobe/properties';
+import { CURRENCY_PATTERN } from '../../wardrobe/money';
 import { ENTRY_STATUSES, type EntryStatus } from '../../wardrobe/status';
 import { refusedBody } from '../api/refused-body';
 import { literals, Nullable } from '../api/resource';
@@ -35,10 +37,14 @@ import {
   BRAND_MAX,
   CARE_NOTE_MAX,
   CATEGORY_MAX,
+  COLOR_NAME_MAX,
   type GarmentField,
   NAME_MAX,
+  RETAILER_MAX,
+  REVIEW_COUNT_MAX,
   SIZE_MAX,
   SOURCE_URL_MAX,
+  STYLE_CODE_MAX,
   TEXT_MAX,
 } from './garment-input';
 import { OWNED_STATUSES } from './garment-actions';
@@ -60,10 +66,16 @@ import type { RotateDirection } from './writes';
 const text = (maxLength: number, description?: string) =>
   Nullable(Type.String({ maxLength }), { description });
 
-/** Money as a client sends it: dollars, at most two decimals (numeric(10, 2)). */
+/** Money as a client sends it: at most two decimals (numeric(10, 2)). */
 export const MoneyInput = Type.String({
   pattern: '^\\d{1,8}(\\.\\d{1,2})?$',
-  description: 'A decimal amount in the household currency, e.g. "49.90"',
+  description: 'A decimal amount, e.g. "49.90", in its currency',
+});
+
+/** A currency as a client sends it: ISO 4217, three capital letters (readCurrency knows the list). */
+export const CurrencyInput = Type.String({
+  pattern: CURRENCY_PATTERN.source,
+  description: 'ISO 4217, e.g. "EUR"',
 });
 
 const PropertiesInput = Type.Object(
@@ -131,7 +143,37 @@ const fields = {
   ),
   size: text(SIZE_MAX, 'As on the label (XL is stored as X-Large)'),
   notes: text(TEXT_MAX),
-  price: Nullable(MoneyInput, { description: 'What one copy cost' }),
+  listedPrice: Nullable(MoneyInput, {
+    description: 'What the product lists for now, in `currency`',
+  }),
+  regularPrice: Nullable(MoneyInput, {
+    description:
+      'Its regular ("was") price, in `currency`: never below `listedPrice` (equal is no sale)',
+  }),
+  currency: Nullable(CurrencyInput, {
+    description:
+      "The listed and regular price's; absent beside a new price: the household's. Null while a price stays is refused",
+  }),
+  pricePaid: Nullable(MoneyInput, {
+    description: 'What one copy cost, in `paidCurrency`',
+  }),
+  paidCurrency: Nullable(CurrencyInput, {
+    description: "The price paid's (the same rules as `currency`)",
+  }),
+  retailer: text(RETAILER_MAX, 'Where it was bought or is sold'),
+  styleCode: text(STYLE_CODE_MAX, "The retailer's or maker's item code"),
+  colorName: text(COLOR_NAME_MAX, "The maker's colour name"),
+  sizeFit: Nullable(literals(SIZE_FITS)),
+  rating: Nullable(
+    Type.Number({
+      minimum: 0,
+      maximum: 5,
+      description: 'Out of 5, at most two decimals',
+    }),
+  ),
+  reviewCount: Nullable(
+    Type.Integer({ minimum: 0, maximum: REVIEW_COUNT_MAX }),
+  ),
   acquiredOn: Nullable(IsoDateSchema),
   sourceUrl: text(SOURCE_URL_MAX, 'An http(s) link to the product'),
   quantity: Type.Optional(
@@ -256,7 +298,17 @@ export function garmentChangesOf(
     colors: body.colors,
     size: body.size,
     notes: body.notes,
-    price: body.price,
+    listedPrice: body.listedPrice,
+    regularPrice: body.regularPrice,
+    currency: body.currency,
+    pricePaid: body.pricePaid,
+    paidCurrency: body.paidCurrency,
+    retailer: body.retailer,
+    styleCode: body.styleCode,
+    colorName: body.colorName,
+    sizeFit: body.sizeFit,
+    rating: body.rating,
+    reviewCount: body.reviewCount,
     acquiredOn: body.acquiredOn,
     sourceUrl: body.sourceUrl,
     quantity: body.quantity,
@@ -312,7 +364,13 @@ const POINTER_OF_FIELD: Record<GarmentField, string> = {
   dateAquired: '/acquiredOn',
   fabricWeight: '/properties/fabricWeightGsm',
   sourceUrl: '/sourceUrl',
-  price: '/price',
+  listedPrice: '/listedPrice',
+  regularPrice: '/regularPrice',
+  currency: '/currency',
+  pricePaid: '/pricePaid',
+  paidCurrency: '/paidCurrency',
+  rating: '/rating',
+  reviewCount: '/reviewCount',
   // Never posted by the API (a garment's photo is its own upload).
   linkPhoto: '',
   quantity: '/quantity',
@@ -565,7 +623,17 @@ export const LinkImportInput = Type.Object(
       ),
     ),
     size: Type.Optional(Type.String({ maxLength: SIZE_MAX })),
-    price: Type.Optional(MoneyInput),
+    listedPrice: Type.Optional(
+      CloneType(MoneyInput, {
+        description: 'What the product lists for, in `currency`',
+      }),
+    ),
+    currency: Type.Optional(
+      CloneType(CurrencyInput, {
+        description:
+          "The listed price's; absent: the page's, else the household's",
+      }),
+    ),
     notes: Type.Optional(Type.String({ maxLength: TEXT_MAX })),
   },
   {

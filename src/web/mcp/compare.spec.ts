@@ -14,7 +14,8 @@ function garment(
     type,
     brand: null,
     colors: [],
-    price: null,
+    pricePaid: null,
+    paidCurrency: null,
     sourceUrl: null,
     ...extra,
   };
@@ -78,7 +79,8 @@ describe('compareWardrobes', () => {
       garment('tops', 'shirt', {
         brand: 'Uniqlo',
         colors: ['blue'],
-        price: '39.90',
+        pricePaid: '39.90',
+        paidCurrency: 'USD',
         sourceUrl: 'https://shop.example/oxford',
       }),
     ];
@@ -86,7 +88,8 @@ describe('compareWardrobes', () => {
     expect(gap.shared[0]).toMatchObject({
       brand: 'Uniqlo',
       colors: ['blue'],
-      price: '39.90',
+      pricePaid: '39.90',
+      paidCurrency: 'USD',
       sourceUrl: 'https://shop.example/oxford',
     });
   });

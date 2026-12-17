@@ -84,7 +84,8 @@ function insightGarments(
         colors: garment.colors,
         quantity: garment.quantity,
         // Insights are the owner's (owner-only by design).
-        price: privateColumns('OWN').price,
+        pricePaid: privateColumns('OWN').pricePaid,
+        paidCurrency: privateColumns('OWN').paidCurrency,
         // Repairs dated up to `to`, like wears: a past year's cost per wear
         // is what the garment had cost by its December 31 (#151).
         repairCost: repairCostSql(garment.id, window.to),
