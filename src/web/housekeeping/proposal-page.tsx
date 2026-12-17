@@ -64,6 +64,7 @@ const DECISION_WORD: Readonly<Record<ItemDecision, () => Translated>> = {
   done: () => t('housekeeping.item.DONE'),
   unticked: () => t('housekeeping.item.UNTICKED'),
   not_in_closet: () => t('housekeeping.item.NOT_IN_CLOSET'),
+  not_on_wishlist: () => t('housekeeping.item.NOT_ON_WISHLIST'),
   refused_wishlist: () => t('housekeeping.item.REFUSED_WISHLIST'),
   refused_category: () => t('housekeeping.item.REFUSED_CATEGORY'),
   refused_notes: () => t('housekeeping.item.REFUSED_NOTES'),
@@ -80,12 +81,11 @@ function StatusBadge({ status }: { status: ProposalReading }) {
   );
 }
 
-/** A bought's decisions in its own words: the item bought, or no longer on the wishlist. */
+/** A bought's `done` in its own words: the item bought. */
 const BOUGHT_DECISION_WORD: Partial<
   Readonly<Record<ItemDecision, () => Translated>>
 > = {
   done: () => t('housekeeping.item.BOUGHT'),
-  not_in_closet: () => t('housekeeping.item.NOT_ON_WISHLIST'),
 };
 
 function decisionWord(row: ProposalRow, decision: ItemDecision): Translated {

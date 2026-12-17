@@ -191,7 +191,7 @@ export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: TAGS,
         summary: 'Records the purchase a bought proposal names',
         description:
-          'The wishlist item moves to the closet as POST /garments/{id}/purchases moves it, with the purchase your agent proposed, each field you give replacing its own; the proposal is `confirmed`. An item no longer on the wishlist (bought already) is a 409, and the proposal is confirmed with that item `not_in_closet`; one deleted since is a 404. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409, as is one that is not a bought.',
+          'The wishlist item moves to the closet as POST /garments/{id}/purchases moves it, with the purchase your agent proposed, each field you give replacing its own; the proposal is `confirmed`. An item no longer on the wishlist (bought already) is a 409, and the proposal is confirmed with that item `not_on_wishlist`; one deleted since is a 404. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409, as is one that is not a bought.',
         params: ProposalParams,
         body: BuyProposed,
         response: apiResponses({ 200: HousekeepingProposalOutcome }),

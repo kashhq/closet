@@ -10303,12 +10303,13 @@
             }
           },
           "decision": {
-            "description": "An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A bought once confirmed: `done` (bought) or `not_in_closet` (no longer on the wishlist when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`",
+            "description": "An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A bought once confirmed: `done` (bought) or `not_on_wishlist` (bought already, or otherwise off the wishlist, when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`",
             "type": "string",
             "enum": [
               "done",
               "unticked",
               "not_in_closet",
+              "not_on_wishlist",
               "refused_wishlist",
               "refused_category",
               "refused_notes"
@@ -20507,7 +20508,7 @@
         "tags": [
           "housekeeping proposals"
         ],
-        "description": "The wishlist item moves to the closet as POST /garments/{id}/purchases moves it, with the purchase your agent proposed, each field you give replacing its own; the proposal is `confirmed`. An item no longer on the wishlist (bought already) is a 409, and the proposal is confirmed with that item `not_in_closet`; one deleted since is a 404. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409, as is one that is not a bought.",
+        "description": "The wishlist item moves to the closet as POST /garments/{id}/purchases moves it, with the purchase your agent proposed, each field you give replacing its own; the proposal is `confirmed`. An item no longer on the wishlist (bought already) is a 409, and the proposal is confirmed with that item `not_on_wishlist`; one deleted since is a 404. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409, as is one that is not a bought.",
         "requestBody": {
           "required": false,
           "content": {

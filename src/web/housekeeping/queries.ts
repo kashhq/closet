@@ -511,14 +511,13 @@ export async function writeConfirm(
 
 /**
  * A bought proposal's confirm (#1384 PR C2): its item's decision (bought,
- * or no longer on the wishlist: `not_in_closet`, the item no longer where
- * the proposal found it) and the proposal confirmed, guarded as
- * writeConfirm's.
+ * or `not_on_wishlist`: bought already, or otherwise off the wishlist) and
+ * the proposal confirmed, guarded as writeConfirm's.
  */
 export async function writeBoughtDecided(
   tx: Queryable,
   id: number,
-  decision: Extract<ItemDecision, 'done' | 'not_in_closet'>,
+  decision: Extract<ItemDecision, 'done' | 'not_on_wishlist'>,
 ): Promise<void> {
   await tx
     .update(housekeepingProposalItem)

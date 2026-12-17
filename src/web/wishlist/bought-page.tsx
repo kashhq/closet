@@ -32,7 +32,7 @@ export interface BoughtModel {
   archivable: GarmentRef | undefined;
   /**
    * An agent's bought proposal this form confirms (#1384): it comes back to
-   * the proposal and posts to it, which records the decision.
+   * the proposal, and its post (`?proposal=`) records the decision.
    */
   proposal?: number;
   errors?: FieldErrors<BoughtField>;
@@ -44,7 +44,7 @@ export interface BoughtModel {
  * it replaces a garment still in the closet, a checkbox to archive that one
  * too, unchecked: the old one is never archived without asking. From an
  * agent's bought proposal (`proposal`) the values are what it proposed,
- * the box ticked if it asked, and the form posts to the proposal. In the
+ * the box ticked if it asked, and the post confirms the proposal. In the
  * shared add/edit frame (`FormPage`: a native post, disabled offline, #411);
  * a refusal re-renders this page with a 400.
  */
@@ -61,11 +61,9 @@ export function BoughtPage(props: { ctx: ViewContext; model: BoughtModel }) {
           ? garmentUrl(garment.id, model.viewOwner)
           : proposalUrl(model.proposal)
       }
-      action={
-        model.proposal === undefined
-          ? garmentUrl(garment.id, model.viewOwner, '/bought')
-          : proposalUrl(model.proposal, '/bought')
-      }
+      action={garmentUrl(garment.id, model.viewOwner, '/bought', {
+        proposal: model.proposal,
+      })}
       submitLabel={t('wishlist.MOVE_TO_CLOSET')}
       intro={
         <p class="text-sm text-base-content/70 mb-4">

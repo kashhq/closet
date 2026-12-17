@@ -41,6 +41,7 @@ import {
   type PurchaseOutcome,
   purchaseRefusal,
 } from '../wishlist/purchase';
+import { readPurchase } from '../wishlist/purchase-input';
 import {
   insertProposal,
   lockProposal,
@@ -112,8 +113,10 @@ export interface PurchaseConfirm {
  * calling token, `ToolContext.tokenId`): an archive's `garmentIds`, a
  * merge's `merges` or a bought's `purchase`; `confirm` archives the ticked
  * garments of the proposal, `buy` records a bought proposal's purchase as
- * the owner confirms it, `dismiss` sets it aside with the owner's optional
- * word. A merge's pairs are confirmed one by one: mergeProposedPair.
+ * the owner confirms it (`garmentId`: the item a page addressed, which
+ * must be the proposal's), `dismiss` sets it aside with the owner's
+ * optional word. A merge's pairs are confirmed one by one:
+ * mergeProposedPair.
  */
 export type ProposalTransition =
   | {
@@ -126,7 +129,13 @@ export type ProposalTransition =
       purchase: ProposedBuy | undefined;
     }
   | { kind: 'confirm'; id: number; garmentIds: readonly number[] }
-  | { kind: 'buy'; id: number; purchase: PurchaseConfirm; today: IsoDate }
+  | {
+      kind: 'buy';
+      id: number;
+      garmentId?: number;
+      purchase: PurchaseConfirm;
+      today: IsoDate;
+    }
   | { kind: 'dismiss'; id: number; reason: string | null };
 
 /** What a transition left: the proposal, where it is, whether this call changed it. */
@@ -266,26 +275,38 @@ function proposedItems(
 }
 
 /**
- * A bought's one item: the wishlist item and its purchase, a price's
- * blank currency the household's and a currency without a price dropped,
- * as "Bought it" stores them. The tool's schema requires `purchase`; its
- * absence here is the caller's 400.
+ * A bought's one item: the wishlist item and its purchase, read by "Bought
+ * it"'s own reader (readPurchase), so what the owner's form posts back is
+ * what it accepts: a currency the form refuses ("ABC" has the shape) is
+ * the caller's 400 here, never stored. A price's blank currency is the
+ * household's and a currency without a price dropped, as "Bought it"
+ * stores them. The tool's schema requires `purchase`; its absence here is
+ * the caller's 400.
  */
 function checkedPurchase(purchase: ProposedBuy | undefined): NewItem {
   if (!purchase) {
     throw new HttpError(400, t('refusal.housekeeping.purchaseMissing'));
   }
-  const { garmentId, pricePaid } = purchase;
+  const read = readPurchase({
+    acquiredOn: purchase.boughtOn ?? '',
+    pricePaid: purchase.pricePaid ?? '',
+    paidCurrency: purchase.paidCurrency ?? '',
+  });
+  if (!read.ok) {
+    const { acquiredOn = [], pricePaid = [] } = read.errors;
+    const [message] = [...acquiredOn, ...pricePaid];
+    throw new HttpError(400, message, {
+      logDetail: `bought proposal of garment ${purchase.garmentId}: ${Object.keys(read.errors).join(', ')}`,
+    });
+  }
+  const { acquiredOn, pricePaid, paidCurrency } = read.purchase;
   return {
-    garmentId,
+    garmentId: purchase.garmentId,
     intoGarmentId: null,
     purchase: {
       pricePaid,
-      paidCurrency:
-        pricePaid === null
-          ? null
-          : (purchase.paidCurrency ?? HOUSEHOLD_CURRENCY),
-      boughtOn: purchase.boughtOn,
+      paidCurrency,
+      boughtOn: acquiredOn,
       archiveReplaced: purchase.archiveReplaced,
     },
   };
@@ -563,14 +584,20 @@ async function dismissProposal(
  * settled) as the owner, inside this transaction, with the purchase the
  * owner confirmed over the one proposed, and the item's decision written
  * with the move. An item no longer on the wishlist (bought meanwhile) is
- * recorded as such (`not_in_closet`), the proposal confirmed, then
+ * recorded as such (`not_on_wishlist`), the proposal confirmed, then
  * "Bought it"'s 409; one deleted meanwhile has taken its item with it:
- * the garment's 404, nothing written.
+ * the garment's 404, nothing written. A page's address of another
+ * garment is the unknown proposal's 404, as reviewablePurchase's.
  */
 async function confirmPurchase(
   { db, logger }: ActionDeps<Queryable>,
   actor: Actor,
-  { id, purchase, today }: Extract<ProposalTransition, { kind: 'buy' }>,
+  {
+    id,
+    garmentId: addressed,
+    purchase,
+    today,
+  }: Extract<ProposalTransition, { kind: 'buy' }>,
 ): Promise<ProposalOutcomeView> {
   const judged:
     | Judged<{
@@ -603,6 +630,11 @@ async function confirmPurchase(
           logDetail: `housekeeping proposal ${id} has no item (its garment deleted)`,
         });
       }
+      if (addressed !== undefined && addressed !== garmentId) {
+        throw new NotFound('housekeepingProposal', {
+          logDetail: `housekeeping proposal ${id} does not name garment ${addressed}`,
+        });
+      }
       const outcome = await purchaseIn(
         tx,
         actor.userId,
@@ -613,7 +645,7 @@ async function confirmPurchase(
         if (outcome.reason === 'not-found') {
           throw purchaseRefusal(garmentId, outcome);
         }
-        await writeBoughtDecided(tx, id, 'not_in_closet');
+        await writeBoughtDecided(tx, id, 'not_on_wishlist');
         return {
           kind: 'off-wishlist',
           garmentId,
@@ -643,7 +675,7 @@ async function confirmPurchase(
       proposalId: id,
       proposedByToken: judged.tokenId,
       garmentId: judged.garmentId,
-      decision: 'not_in_closet',
+      decision: 'not_on_wishlist',
     });
     throw purchaseRefusal(judged.garmentId, judged.refused);
   }

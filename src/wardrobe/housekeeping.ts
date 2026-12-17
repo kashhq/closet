@@ -48,8 +48,8 @@ export type ProposalReading = ProposalStatus | 'expired';
  * What became of one garment of a confirmed proposal: archived (`done`),
  * left by the owner (`unticked`), or no longer where the proposal found it
  * when confirmed (`not_in_closet`: archived by the owner meanwhile; for a
- * bought, bought already or otherwise off the wishlist, and `done` is the
- * item bought). A merge's pair the
+ * bought, `not_on_wishlist`: bought already or otherwise off the wishlist,
+ * and `done` is the item bought). A merge's pair the
  * owner reviewed and the merge rule refused says why (`refused_*`,
  * MERGE_REFUSED_DECISION); one merged has no item left (it cascades with
  * the duplicate), so the proposal's outcome keeps it (MergedPair) and the
@@ -60,6 +60,7 @@ export const ITEM_DECISIONS = [
   'done',
   'unticked',
   'not_in_closet',
+  'not_on_wishlist',
   'refused_wishlist',
   'refused_category',
   'refused_notes',

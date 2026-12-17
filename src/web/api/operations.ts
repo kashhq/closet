@@ -442,13 +442,15 @@ export const PAGE_WRITES: Readonly<
   'POST /housekeeping/:id/confirm': { api: 'confirmHousekeepingProposal' },
   'POST /housekeeping/:id/dismiss': { api: 'dismissHousekeepingProposal' },
   'POST /housekeeping/:id/merges/:item': { api: 'mergeHousekeepingPair' },
-  'POST /housekeeping/:id/bought': { api: 'buyHousekeepingProposal' },
 
   // The wishlist (the agent's inbox).
   'POST /wardrobe/:id/choose': { api: 'decideWishlistPick' },
   'POST /wardrobe/:id/dismiss': { api: 'decideWishlistPick' },
   'POST /wardrobe/:id/undo': { api: 'decideWishlistPick' },
-  'POST /wardrobe/:id/bought': { api: 'buyWishlistItem' },
+  // With `?proposal=` (#1384 C2), "Bought it" confirms the agent's bought proposal.
+  'POST /wardrobe/:id/bought': {
+    api: ['buyWishlistItem', 'buyHousekeepingProposal'],
+  },
   'POST /wardrobe/:id/returned': { api: 'returnGarment' },
   'POST /wardrobe/wishlist/needs/:id/dismiss': { api: 'decideWishlistNeed' },
   'POST /wardrobe/wishlist/needs/:id/undo': { api: 'decideWishlistNeed' },

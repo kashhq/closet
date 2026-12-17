@@ -245,8 +245,9 @@ export interface Fixture {
   housekeepingReason: string;
   /** A pending merge proposal of the owner's agent: one pair, two garments of its own (#1384 C1). */
   mergeProposalId: number;
-  /** A bought proposal of a wishlist item of its own (#1384 C2). */
+  /** A bought proposal of a wishlist item of its own (#1384 C2), and that item. */
   boughtProposalId: number;
+  boughtProposalItemId: number;
   /** An open invite link to the owner's wardrobe, not yet accepted, and its token (a bearer secret). */
   inviteShareId: number;
   inviteToken: string;
@@ -1030,6 +1031,10 @@ export function describeMatrix(
           },
         ],
       });
+      const boughtProposalItemId = await createWishlistItem(t, {
+        name: `Bought ${tag}`,
+        cookie,
+      });
       const boughtProposalId = await insertProposal(t.db, {
         ownerId: t.owner.id,
         tokenId: await answeringToken(),
@@ -1037,10 +1042,7 @@ export function describeMatrix(
         reason: housekeepingReason,
         items: [
           {
-            garmentId: await createWishlistItem(t, {
-              name: `Bought ${tag}`,
-              cookie,
-            }),
+            garmentId: boughtProposalItemId,
             intoGarmentId: null,
             purchase: {
               pricePaid: '20.00',
@@ -1114,6 +1116,7 @@ export function describeMatrix(
         housekeepingProposalId,
         mergeProposalId,
         boughtProposalId,
+        boughtProposalItemId,
         housekeepingReason,
         inviteShareId,
         inviteToken,

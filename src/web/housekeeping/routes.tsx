@@ -4,9 +4,7 @@ import {
   ARCHIVE_PROPOSAL_MAX,
   PROPOSAL_TEXT_SENT_MAX,
 } from '../../wardrobe/housekeeping';
-import { todayIn } from '../../calendar-date';
 import { PHOTO_CHOICES } from '../../wardrobe/merge';
-import { HttpError } from '../errors';
 import { literals } from '../api/resource';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
@@ -14,8 +12,6 @@ import { lenientRowId, RowId } from '../schemas';
 import { actorOf } from '../sharing/access';
 import { todayAfterProposal } from '../today/urls';
 import { viewContext } from '../view-context';
-import { garmentUrl } from '../wardrobe/urls';
-import { BoughtBody, readPurchase } from '../wishlist/purchase-input';
 import {
   listProposals,
   mergeProposedPair,
@@ -40,11 +36,9 @@ import { HOUSEKEEPING_PATH, proposalUrl } from './urls';
  * - A merge's pair is reviewed on the merge's own confirm step
  *   (GET /wardrobe/:id/merge with `proposal` and `item`), which posts here
  *   (`/merges/:item`) and comes back to the proposal, as a repeat does.
- * - A bought proposal is confirmed on "Bought it"'s own form
- *   (GET /wardrobe/:id/bought with `proposal`), prefilled with what the
- *   agent proposed, which posts here (`/bought`) and lands on the garment
- *   with "Bought it"'s toast. A bad day or price is the 400 page: the form
- *   is the wishlist's, which this feature does not draw.
+ * - A bought proposal is confirmed on "Bought it"'s own form and route
+ *   (GET|POST /wardrobe/:id/bought with `proposal`, wishlist/routes.tsx),
+ *   which owns the form's re-render and runs this feature's transition.
  * - The list's `?before=` is URL state: malformed is the first page.
  */
 
@@ -157,36 +151,6 @@ export const housekeepingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         dismissed.changed
           ? todayAfterProposal('dismissed')
           : proposalUrl(dismissed.id),
-        303,
-      );
-    },
-  );
-
-  app.post(
-    `${HOUSEKEEPING_PATH}/:id/bought`,
-    { schema: { params: ProposalParams, body: BoughtBody } },
-    async (request, reply) => {
-      const read = readPurchase(request.body);
-      if (!read.ok) {
-        const { acquiredOn = [], pricePaid = [] } = read.errors;
-        const [message] = [...acquiredOn, ...pricePaid];
-        throw new HttpError(400, message, {
-          logDetail: `bought proposal ${request.params.id}: ${Object.keys(read.errors).join(', ')}`,
-        });
-      }
-      const confirmed = await transitionProposal(deps, actorOf(request), {
-        kind: 'buy',
-        id: request.params.id,
-        purchase: {
-          ...read.purchase,
-          archiveReplaced: request.body.archiveReplaced === '1',
-        },
-        today: todayIn(config.timeZone, new Date()),
-      });
-      return reply.redirect(
-        confirmed.bought === undefined
-          ? proposalUrl(confirmed.id)
-          : garmentUrl(confirmed.bought, undefined, '', { bought: 1 }),
         303,
       );
     },

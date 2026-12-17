@@ -718,14 +718,16 @@ export const ROUTES: Route[] = [
     },
   },
   {
-    name: 'POST /housekeeping/:id/bought',
+    // "Bought it" confirming a bought proposal (#1384 C2): the proposal is
+    // the owner's alone, whoever may buy the item.
+    name: 'POST /wardrobe/:id/bought?proposal=',
     kind: 'write',
     ok: 303,
     secret: housekeepingReason,
     vias: ['own'],
     request: (f) => ({
       method: 'POST',
-      url: `/housekeeping/${f.boughtProposalId}/bought`,
+      url: `/wardrobe/${f.boughtProposalItemId}/bought?proposal=${f.boughtProposalId}`,
       payload: { pricePaid: '20.00' },
     }),
     expect: {

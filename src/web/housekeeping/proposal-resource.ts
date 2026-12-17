@@ -89,7 +89,7 @@ const ProposalItem = Type.Object(
     decision: Type.Optional(
       literals(ITEM_DECISIONS, {
         description:
-          'An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A bought once confirmed: `done` (bought) or `not_in_closet` (no longer on the wishlist when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`',
+          'An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A bought once confirmed: `done` (bought) or `not_on_wishlist` (bought already, or otherwise off the wishlist, when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`',
       }),
     ),
   },

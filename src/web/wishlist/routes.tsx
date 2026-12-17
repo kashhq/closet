@@ -2,7 +2,10 @@ import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebo
 import { Type } from '@sinclair/typebox';
 import type { FastifyReply } from 'fastify';
 import { type IsoDate, todayIn } from '../../calendar-date';
-import { reviewablePurchase } from '../housekeeping/proposal-actions';
+import {
+  reviewablePurchase,
+  transitionProposal,
+} from '../housekeeping/proposal-actions';
 import type { ProposedPurchase } from '../housekeeping/queries';
 import { proposalUrl } from '../housekeeping/urls';
 import type { WebOptions } from '../plugin';
@@ -23,9 +26,9 @@ import { BoughtBody, readPurchase } from './purchase-input';
 import { garmentRef, type GarmentRef } from './queries';
 
 /**
- * The form's address: with `proposal`, the confirm step of an agent's
- * bought proposal for this item (#1384), prefilled with what it proposed
- * and posting to it.
+ * The form's address and its post's: with `proposal`, the confirm step of
+ * an agent's bought proposal for this item (#1384), prefilled with what it
+ * proposed, whose post confirms the proposal (Housekeeping's transition).
  */
 const BoughtQuery = Type.Object({
   ...OwnerQuery.properties,
@@ -151,34 +154,60 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   // replaced garment's archive, then an agent pick's need settled, in one
   // transaction), then its page with a toast. A grantee asking for the
   // archive is a 403 before anything is written; an item already bought is
-  // a 409.
+  // a 409. With `proposal` (#1384) the purchase confirms the agent's bought
+  // proposal instead (Housekeeping's buy, which judges the proposal and
+  // runs the same writes under its lock: the owner's alone, anyone else's
+  // the proposal's 404), landing on the garment, or a repeat back on the
+  // proposal. Either way a bad day or price draws this form again with
+  // its messages and the values posted.
   app.post(
     '/wardrobe/:id/bought',
     {
       schema: {
         params: GarmentParams,
-        querystring: OwnerQuery,
+        querystring: BoughtQuery,
         body: BoughtBody,
       },
     },
     async (request, reply) => {
+      const { proposal } = request.query;
+      const { id } = request.params;
       const archiveReplaced = request.body.archiveReplaced === '1';
-      // Asked before the purchase is read: its refused form is drawn in the
+      const read = readPurchase(request.body);
+      if (proposal !== undefined && read.ok) {
+        const confirmed = await transitionProposal(options, actorOf(request), {
+          kind: 'buy',
+          id: proposal,
+          garmentId: id,
+          purchase: { ...read.purchase, archiveReplaced },
+          today: todayIn(config.timeZone, new Date()),
+        });
+        return reply.redirect(
+          confirmed.bought === undefined
+            ? proposalUrl(confirmed.id)
+            : garmentUrl(confirmed.bought, undefined, '', { bought: 1 }),
+          303,
+        );
+      }
+      // Asked before the purchase is used: its refused form is drawn in the
       // wardrobe. buyWishlistItem's own check is free.
       const authorized = await authorize(
         request,
         purchaseNeed(archiveReplaced),
       );
       const { access, viewOwner } = authorized;
-      const { id } = request.params;
-      const read = readPurchase(request.body);
       if (!read.ok) {
         // Only a refusal reads the garment: its form is drawn again. A
         // purchase goes straight to buyWishlistItem, whose status change is
         // the lookup (an id outside the wardrobe is its 'not-found').
         const garment = await garmentIn(db, access, id);
         logger.warn(
-          `Bought it refused for garment ${garment.id}: ${Object.keys(read.errors).join(', ')}`,
+          {
+            garmentId: garment.id,
+            proposalId: proposal,
+            fields: Object.keys(read.errors),
+          },
+          'Bought it refused',
         );
         return renderBought(
           reply,
@@ -192,6 +221,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
               archiveReplaced,
             },
             archivable: await archivable(garment, authorized),
+            proposal,
             errors: read.errors,
           },
           400,

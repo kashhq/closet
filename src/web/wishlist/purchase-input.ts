@@ -15,8 +15,10 @@ import type { Purchase } from '../wardrobe/status';
  * "Bought it"'s form as posted: the day and the price paid as typed with
  * its currency (the listing's, hidden), and what only the owner may ask
  * for, the archive of the replaced garment. Posted by the wishlist's own
- * form (POST /wardrobe/:id/bought) and by the same form confirming an
- * agent's bought proposal (POST /housekeeping/:id/bought, #1384).
+ * form (POST /wardrobe/:id/bought, with `?proposal=` confirming an
+ * agent's bought proposal, #1384), and the reader a bought proposal's
+ * purchase passes at propose (Housekeeping's checkedPurchase), so the
+ * form never carries back what it refuses.
  */
 export const BoughtBody = Type.Object({
   acquiredOn: Type.Optional(Type.String({ maxLength: 32 })),
