@@ -17,22 +17,33 @@ import type { GarmentDetail } from '../wardrobe/queries';
 import { type Purchase } from '../wardrobe/status';
 import { garmentUrl } from '../wardrobe/urls';
 import { GarmentParams, OwnerQuery } from '../schemas';
-import { PRICE_INPUT_MAX, readPrice } from '../wardrobe/garment-input';
+import {
+  CURRENCY_INPUT_MAX,
+  PRICE_INPUT_MAX,
+  readCurrency,
+  readPrice,
+} from '../wardrobe/garment-input';
+import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import { type BoughtField, type BoughtModel, BoughtPage } from './bought-page';
 import { buyWishlistItem, purchaseNeed } from './purchase';
 import { garmentRef, type GarmentRef } from './queries';
 
-// "Bought it": the day and the price paid as typed (checked by readPurchase,
-// re-rendered with messages), and what only the owner may ask for: the
-// archive of the replaced garment.
+// "Bought it": the day and the price paid as typed with its currency (the
+// listing's, hidden; checked by readPurchase, re-rendered with messages),
+// and what only the owner may ask for: the archive of the replaced garment.
 const BoughtBody = Type.Object({
   acquiredOn: Type.Optional(Type.String({ maxLength: 32 })),
-  price: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
+  pricePaid: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
+  paidCurrency: Type.Optional(Type.String({ maxLength: CURRENCY_INPUT_MAX })),
   archiveReplaced: Type.Optional(Type.Literal('1')),
 });
 type BoughtBody = Static<typeof BoughtBody>;
 
-/** The purchase as stored (a blank field is null), or what is wrong with it. */
+/**
+ * The purchase as stored (a blank field is null: a blank price is a price
+ * paid not known, never the listing), or what is wrong with it. A price's
+ * blank currency is the household's.
+ */
 function readPurchase(
   body: BoughtBody,
 ):
@@ -42,16 +53,26 @@ function readPurchase(
   const acquiredOn: IsoDate | null | undefined = typedDay
     ? parseIsoDate(typedDay)
     : null;
-  const price = readPrice(body.price);
+  const price = readPrice(body.pricePaid);
+  const currency = readCurrency(body.paidCurrency ?? '');
   const errors: FieldErrors<BoughtField> = {
     ...(acquiredOn === undefined && {
       acquiredOn: [t('validation.INVALID_DATE')],
     }),
-    ...('error' in price && { price: [price.error] }),
+    ...('error' in price && { pricePaid: [price.error] }),
+    ...('error' in currency && { pricePaid: [currency.error] }),
   };
-  if (acquiredOn === undefined || 'error' in price)
+  if (acquiredOn === undefined || 'error' in price || 'error' in currency)
     return { ok: false, errors };
-  return { ok: true, purchase: { acquiredOn, price: price.price } };
+  return {
+    ok: true,
+    purchase: {
+      acquiredOn,
+      pricePaid: price.price,
+      paidCurrency:
+        price.price === null ? null : (currency.currency ?? HOUSEHOLD_CURRENCY),
+    },
+  };
 }
 
 /**
@@ -111,14 +132,16 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       if (garment.status !== 'wishlist') {
         return reply.redirect(garmentUrl(garment.id, viewOwner), 302);
       }
-      // "Bought it" needs `manage`, which has `private`: the listed price.
-      const { price } = garment;
+      // "Bought it" needs `manage`, which has `private`: the listing,
+      // prefilled as the price paid in its currency.
+      const { listedPrice, currency } = garment;
       return renderBought(reply, {
         garment,
         viewOwner,
         values: {
           acquiredOn: todayIn(config.timeZone, new Date()),
-          price: price ?? '',
+          pricePaid: listedPrice ?? '',
+          paidCurrency: currency ?? '',
         },
         archivable: await archivable(garment, authorized),
       });
@@ -165,7 +188,8 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             viewOwner,
             values: {
               acquiredOn: request.body.acquiredOn ?? '',
-              price: request.body.price ?? '',
+              pricePaid: request.body.pricePaid ?? '',
+              paidCurrency: request.body.paidCurrency ?? '',
             },
             archivable: await archivable(garment, authorized),
             errors: read.errors,

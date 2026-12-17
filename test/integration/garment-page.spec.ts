@@ -78,7 +78,7 @@ describe('the garment page', () => {
         brand: 'Red Wing',
         size: '9',
         product: '1',
-        price: '350',
+        pricePaid: '350',
         care: '1',
         quantity: '1',
         condition: 'good',

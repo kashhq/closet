@@ -1,3 +1,4 @@
+import { isCurrency } from '../../../wardrobe/money';
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import { sessionUserId } from '../../auth/require-session';
@@ -24,9 +25,6 @@ import { ORDERS_PATH } from './urls';
 
 const ItemParams = Type.Object({ id: RowId });
 
-/** The household's one currency (priceLabel; the link import's prefill). */
-const HOUSEHOLD_CURRENCY = 'USD';
-
 /**
  * "From your orders" (#25): the review list of what the order mail's poll
  * found (poll.ts), for the order mail's owner only: anyone else, and
@@ -37,7 +35,7 @@ const HOUSEHOLD_CURRENCY = 'USD';
  * "Add to closet" is the link import (importLink, as POST
  * /wardrobe/new/from-link runs it) on the item's product link, answering
  * the ordinary new-garment form for the closet with the order's day and
- * price, and the item as `orderItem`, which POST /wardrobe marks added in
+ * price as the price paid (#1441, in the order's currency), and the item as `orderItem`, which POST /wardrobe marks added in
  * the garment's own transaction (postedDestination). It fetches a URL, so
  * it counts against a LINK_IMPORT_LIMIT of its own. "Dismiss" moves the
  * item out of the list. Both are native posts (PostForm).
@@ -128,9 +126,9 @@ export const orderReviewRoutes: FastifyPluginCallbackTypebox<
 
   /**
    * The form's values: what the link import reads from the product page
-   * now (photo choices included), with the order's day and, when the page
-   * shows none in dollars, the price the poll stored. A page that cannot
-   * be fetched now opens the form with what the poll stored and says so.
+   * now (photo choices included, its price the listing), with the order's
+   * day and price paid as the poll stored them. A page that cannot be
+   * fetched now opens the form with what the poll stored and says so.
    */
   async function prefilled(
     item: ReviewItem,
@@ -147,7 +145,11 @@ export const orderReviewRoutes: FastifyPluginCallbackTypebox<
           ...imported.values,
           name: imported.values.name || stored.name,
           brand: imported.values.brand || stored.brand,
-          price: imported.values.price || stored.price,
+          prices: {
+            ...imported.values.prices,
+            pricePaid: stored.prices.pricePaid,
+            paidCurrency: stored.prices.paidCurrency,
+          },
           dateAquired: stored.dateAquired,
         },
         link: imported.link,
@@ -172,15 +174,27 @@ export const orderReviewRoutes: FastifyPluginCallbackTypebox<
   done();
 };
 
+/**
+ * The order as the form shows it: its price the price paid, in the order's
+ * currency (none: the household's, the reader's default); a currency no
+ * ISO 4217 list knows drops the price, which the form would refuse.
+ */
 function storedValues(item: ReviewItem): GarmentFormValues {
-  const inDollars =
-    item.currency === null || item.currency === HOUSEHOLD_CURRENCY;
+  const priced =
+    item.price !== null &&
+    (item.currency === null || isCurrency(item.currency));
   return {
     ...BLANK_GARMENT_VALUES,
     name: item.name ?? '',
     brand: item.brand ?? '',
     sourceUrl: item.productUrl,
-    price: inDollars && item.price ? item.price : '',
+    prices: {
+      ...BLANK_GARMENT_VALUES.prices,
+      ...(priced && {
+        pricePaid: item.price ?? '',
+        paidCurrency: item.currency ?? '',
+      }),
+    },
     dateAquired: item.orderedOn,
   };
 }

@@ -101,7 +101,9 @@ interface Purchase {
   needId: number | null;
   /** Bought for a need, not one of its picks: "Bought a different one". */
   different: boolean;
+  /** Null when the owner did not say (#1441: never the listing). */
   pricePaid: string | null;
+  paidCurrency: string | null;
   boughtOn: string | null;
   /** Null for a purchase made before closet timed them. */
   at: string | null;
@@ -271,7 +273,8 @@ function purchasesSql(
       'sourceUrl', ${garment.sourceUrl},
       'needId', ${boughtNeedId(ownerId)},
       'different', ${garment.suggestedAt} is null,
-      'pricePaid', ${privateColumns('OWN').price}::text,
+      'pricePaid', ${privateColumns('OWN').pricePaid}::text,
+      'paidCurrency', ${privateColumns('OWN').paidCurrency},
       'boughtOn', ${garment.acquiredOn}::text,
       'at', ${garment.boughtAt}
     ) order by ${garment.boughtAt} nulls first, ${garment.id}), '[]')

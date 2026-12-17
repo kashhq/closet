@@ -332,7 +332,7 @@ export function parsePersona(key: PersonaKey, markdown: string): Persona {
     repairs: repairRows(source, find('Garment', 'Kind', 'What was done'), ids),
   };
   const garments = garmentTables.flatMap((table) =>
-    table.rows.map((row) => readGarment(source, table, row, care)),
+    table.rows.map((row) => readGarment(source, table, row, care, 'owned')),
   );
   const wishlist = wishlistTables.flatMap((table) =>
     table.rows.map((row) => readWishlistItem(source, table, row, ids)),
@@ -400,7 +400,8 @@ export function parsePersona(key: PersonaKey, markdown: string): Persona {
       takenIds: new Set([...ids, ...wishlist.map((item) => item.id)]),
       savedOutfits: outfits.map((o) => o.garmentIds),
       avoid,
-      readOption: (table, row) => readGarment(source, table, row, NO_CARE),
+      readOption: (table, row) =>
+        readGarment(source, table, row, NO_CARE, 'wishlist'),
     }),
   };
 }
@@ -621,7 +622,13 @@ function readWishlistItem(
   if (ownedIds.has(row.id)) {
     throw new BibleError(where, 'a wishlist id is also an owned garment');
   }
-  const { id, fields, photo } = readGarment(source, table, row, NO_CARE);
+  const { id, fields, photo } = readGarment(
+    source,
+    table,
+    row,
+    NO_CARE,
+    'wishlist',
+  );
   if (fields.acquiredOn !== null) {
     throw new BibleError(where, 'a wishlist item has no acquired date');
   }
@@ -796,11 +803,18 @@ const OTHER_COLUMNS = new Set([
   ...OPTION_ONLY_COLUMNS,
 ]);
 
+/**
+ * A garment row through the garment form. Its Price column is what one
+ * copy cost on an owned garment and the listing on a wishlist item or an
+ * option (#1441), as 0084 split the old one price, in the household's
+ * dollars.
+ */
 function readGarment(
   source: string,
   table: BibleTable,
   row: Record<string, string>,
   care: GarmentCare,
+  status: 'owned' | 'wishlist',
 ): SeedGarment {
   const id = row.id;
   const where = `${source} ${id}`;
@@ -816,7 +830,7 @@ function readGarment(
     fabricWeight: /^([\d.]+) oz$/.exec(plain(cell('Weight')))?.[1] ?? '',
     waterResistant: plain(cell('WR')) === 'yes' ? 'true' : undefined,
     sourceUrl: linkUrl(cell('Product')) ?? '',
-    price: /\$[\d,]+(?:\.\d{1,2})?/.exec(cell('Price'))?.[0] ?? '',
+    ...pricePost(status, cell('Price')),
     ...carePost(care, { id, category: normalizeCategory(category), type }),
     ...careLabelPost(where, care.labels.get(id), {
       category: normalizeCategory(category),
@@ -834,6 +848,19 @@ function readGarment(
     away: readAway(where, care.away.get(id)),
     repairs: readRepairs(where, care.repairs.get(id) ?? [], fields.acquiredOn),
   };
+}
+
+/**
+ * The Price column as the form posts it: the first amount in the cell
+ * (a later one is a list price beside it), the price paid of an owned garment and
+ * the listing of a wishlist item or an option (#1441).
+ */
+function pricePost(
+  status: 'owned' | 'wishlist',
+  cell: string,
+): Record<string, string> {
+  const amount = /\$[\d,]+(?:\.\d{1,2})?/.exec(cell)?.[0] ?? '';
+  return { [status === 'owned' ? 'pricePaid' : 'listedPrice']: amount };
 }
 
 // The Care labels table's columns and the form field each fills.
@@ -1025,7 +1052,8 @@ function storedFields(
     'length',
     'fabricWeight',
     'sourceUrl',
-    'price',
+    'listedPrice',
+    'pricePaid',
     'conditionNote',
     ...Object.values(CARE_LABEL_COLUMNS),
   ].filter(

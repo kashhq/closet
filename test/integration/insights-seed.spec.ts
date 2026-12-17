@@ -149,12 +149,12 @@ describe('insights over the seed personas', () => {
     expect(thirty.body).toContain('href="/wardrobe/insights?unworn=30"');
   });
 
-  // #733: `price` is per piece, so the six-pair socks pack is its pair price
+  // #733: the price paid is per piece, so the six-pair socks pack is its pair price
   // (the bible once listed the pack's $105, which counted six times over).
   it('prices Theo’s socks per piece, so six cost what the pack did', async () => {
     const demoId = await userIdOf(t, 'demo@closet.invalid');
     const [socks] = await t.db
-      .select({ price: garment.price, quantity: garment.quantity })
+      .select({ price: garment.pricePaid, quantity: garment.quantity })
       .from(garment)
       .where(and(eq(garment.ownerId, demoId), eq(garment.name, 'Black socks')));
     expect(Number(socks.price) * socks.quantity).toBeCloseTo(105);
@@ -166,13 +166,13 @@ describe('insights over the seed personas', () => {
   it('counts Theo’s repairs in what his closet cost', async () => {
     const demoId = await userIdOf(t, 'demo@closet.invalid');
     const priced = await t.db
-      .select({ price: garment.price, quantity: garment.quantity })
+      .select({ price: garment.pricePaid, quantity: garment.quantity })
       .from(garment)
       .where(
         and(
           eq(garment.ownerId, demoId),
           eq(garment.status, 'closet'),
-          isNotNull(garment.price),
+          isNotNull(garment.pricePaid),
         ),
       );
     const priceCents = priced.reduce(

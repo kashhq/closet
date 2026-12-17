@@ -589,6 +589,13 @@
       "when": 1797385590316,
       "tag": "0083_agent-request-answers",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797483307816,
+      "tag": "0084_garment-details",
+      "breakpoints": true
     }
   ]
 }

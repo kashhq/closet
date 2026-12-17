@@ -1,6 +1,6 @@
 import { brandKey, brandSpelling } from './brands';
 import type { Condition, GarmentColor } from './properties';
-import { fromCents, toCents } from './money';
+import { fromCents, HOUSEHOLD_CURRENCY, toCents } from './money';
 
 /**
  * Insights (#17, docs/plans/2026-09-26-wardrobe-features.md section 10): how
@@ -17,8 +17,10 @@ import { fromCents, toCents } from './money';
  *   (quantity 3) is one garment, worn when any copy was. Quantity counts
  *   only where money or pieces are the question: cost per wear, the
  *   closet's value and the category breakdown's pieces.
- * - What a garment cost is totalCost's, on every surface: its price ×
- *   copies plus its repairs (#151).
+ * - What a garment cost is totalCost's, on every surface: its price paid
+ *   × copies plus its repairs (#151). Only a price paid counts, and only
+ *   in the household's currency (#1441: never the listing, never
+ *   converted): any other is unpriced.
  * - Wears are distinct days (the wear log's rule): two outfits on one day
  *   holding the same shoes are one wear.
  * - "Worn in the last N days": a wear on today or one of the N - 1 days
@@ -79,8 +81,10 @@ export interface InsightGarment<Photo = unknown> {
   /** A set, null for none (garment.colors). */
   colors: readonly GarmentColor[] | null;
   quantity: number;
-  /** Per piece, the price paid ("Bought it" records it over the listed one). */
-  price: string | null;
+  /** Per piece, the price paid ("Bought it" records it); null: unpriced. */
+  pricePaid: string | null;
+  /** The price paid's currency: one other than the household's is unpriced. */
+  paidCurrency: string | null;
   /**
    * What its repairs dated up to the window's last day cost in all
    * (repairCostSql); null when none gives a cost. The owner's own record.
@@ -248,7 +252,9 @@ function unwornList<Photo>(
 /** What a garment's cost is made of (#151). */
 export interface GarmentCosts {
   /** Per piece, the price paid. */
-  price: string | null;
+  pricePaid: string | null;
+  /** Its currency: totalCost counts only the household's. */
+  paidCurrency: string | null;
   quantity: number;
   /** Its repairs' costs summed (repairCostSql); null when none gives one. */
   repairCost: string | null;
@@ -257,7 +263,8 @@ export interface GarmentCosts {
 /**
  * What a garment cost: its price per piece × quantity, plus what its
  * repairs cost (once: a repair is money spent, whatever the copies), in
- * cents. Null without a price: repairs alone are not what a garment cost,
+ * cents. Null without a price paid in the household's currency (#1441:
+ * sums never convert, and a listing is no cost): repairs alone are not what a garment cost,
  * so an unpriced garment stays out of cost per wear, repaired or not. The
  * one definition insights, the recap, wardrobe_stats, get_garment and the
  * garment page's wear line share; repairs are the owner's own, so it is
@@ -265,9 +272,11 @@ export interface GarmentCosts {
  * wearSummarySql).
  */
 export function totalCost(costs: GarmentCosts): string | null {
-  if (costs.price === null) return null;
+  if (costs.pricePaid === null || costs.paidCurrency !== HOUSEHOLD_CURRENCY) {
+    return null;
+  }
   const repairs = costs.repairCost === null ? 0 : toCents(costs.repairCost);
-  return fromCents(toCents(costs.price) * costs.quantity + repairs);
+  return fromCents(toCents(costs.pricePaid) * costs.quantity + repairs);
 }
 
 /**

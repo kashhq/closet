@@ -321,7 +321,10 @@ describe('adding a garment from a link', () => {
       expect(body).toMatch(/name="color" value="blue"\s+checked/);
       expect(body).toMatch(/name="materials" value="cotton"[^>]*checked/);
       expect(body).toMatch(/name="fabricWeight"[^>]*value="240"/);
-      expect(body).toMatch(/name="price"[^>]*value="48.00"/);
+      // The page's price is the listing (#1441): a closet form posts it back
+      // hidden beside the price paid it shows.
+      expect(body).toMatch(/name="listedPrice"[^>]*value="48.00"/);
+      expect(body).toMatch(/name="pricePaid"[^>]*value=""/);
       expect(body).toContain(`value="${link}"`);
       expect(body).toContain(text('linkImport.FOUND_DETAILS'));
       // The form posts to the ordinary create route.
@@ -402,13 +405,11 @@ describe('adding a garment from a link', () => {
       expect(linkPhotoIn(res.body)).toBeDefined();
     });
 
-    it('leaves a price in another currency for the person, and says why', async () => {
+    it('keeps a price in another currency as the listing, in that currency (#1441)', async () => {
       const res = await importLink(sites.url('/products/sek'));
       expect(res.statusCode).toBe(200);
-      expect(res.body).toMatch(/name="price"[^>]*value=""/);
-      expect(unescapeHtml(res.body)).toContain(
-        text('linkImport.PRICE_CURRENCY', { currency: 'SEK' }),
-      );
+      expect(res.body).toMatch(/name="listedPrice"[^>]*value="1299"/);
+      expect(res.body).toMatch(/name="currency"[^>]*value="SEK"/);
       expect(res.body).toContain(text('linkImport.NO_PHOTO'));
     });
   });
@@ -524,7 +525,8 @@ describe('adding a garment from a link', () => {
           name: 'Heavyweight Pocket Tee',
           product: '1',
           sourceUrl: link,
-          price: '48.00',
+          listedPrice: '48.00',
+          currency: 'USD',
           linkPhoto: photo,
         },
         { cookie },
@@ -537,7 +539,8 @@ describe('adding a garment from a link', () => {
       expect(row).toMatchObject({
         ownerId: saver.id,
         sourceUrl: link,
-        price: '48.00',
+        listedPrice: '48.00',
+        currency: 'USD',
         photo: {
           fileName: photo,
           createdById: saver.id,

@@ -1215,7 +1215,7 @@ describe("a grantee's feed", () => {
     expect(read.json()).not.toHaveProperty('subject');
   });
 
-  // #680: price and notes are `private`, a MANAGE share's and never a
+  // #680: prices and notes are `private`, a MANAGE share's and never a
   // VIEW one's. The grant is part of the cursor (`g`, #959), so a share
   // lowered to VIEW resends the wardrobe's garments, without them: a
   // client replaces the row whole.
@@ -1225,7 +1225,7 @@ describe("a grantee's feed", () => {
     const priced = await api(owner.device, 'POST', '/garments', {
       category: 'shirt',
       name: 'Priced',
-      price: '42.50',
+      pricePaid: '42.50',
       notes: 'Private note',
     });
     expect(priced.statusCode, priced.body).toBe(201);
@@ -1244,7 +1244,8 @@ describe("a grantee's feed", () => {
 
     const managed = await syncAll(grantee.device, { limit: 100 });
     expect(sharedRow(managed.pages)).toMatchObject({
-      price: '42.50',
+      pricePaid: '42.50',
+      paidCurrency: 'USD',
       notes: 'Private note',
     });
 
@@ -1263,7 +1264,8 @@ describe("a grantee's feed", () => {
     });
     const resent = sharedRow(viewed.pages);
     expect(resent).toMatchObject({ id, name: 'Priced' });
-    expect(resent).not.toHaveProperty('price');
+    expect(resent).not.toHaveProperty('pricePaid');
+    expect(resent).not.toHaveProperty('paidCurrency');
     expect(resent).not.toHaveProperty('notes');
   });
 });

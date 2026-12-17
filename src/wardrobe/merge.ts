@@ -24,7 +24,10 @@ export const FILLED_FIELDS = [
   'acquiredOn',
   'washingDetails',
   'sourceUrl',
-  'price',
+  'retailer',
+  'styleCode',
+  'colorName',
+  'sizeFit',
   'washAfterWears',
   'type',
   'warmth',
@@ -41,7 +44,23 @@ export const FILLED_FIELDS = [
   'careIron',
   'careDryClean',
 ] as const;
-type FilledField = (typeof FILLED_FIELDS)[number];
+
+/**
+ * Fields that only mean something together (#1441), so the kept garment
+ * takes the duplicate's whole group, and only when its own is wholly
+ * empty: a price never ends up with the other garment's currency, a
+ * listing's check time with another listing, or a rating with another
+ * shop's review count.
+ */
+export const FILLED_GROUPS = [
+  ['listedPrice', 'regularPrice', 'currency', 'priceCheckedAt'],
+  ['pricePaid', 'paidCurrency'],
+  ['rating', 'reviewCount'],
+] as const;
+
+/** Every field mergedFields fills from the duplicate, alone or by group. */
+export const MERGED_FIELDS = [...FILLED_FIELDS, ...FILLED_GROUPS.flat()];
+type FilledField = (typeof MERGED_FIELDS)[number];
 
 /** What the rule reads of each garment beyond the filled fields: a `garment` row has all of it. */
 export interface MergeableGarment {
@@ -129,7 +148,8 @@ export type MergedFields<G extends Record<FilledField, unknown>> = Pick<
   >;
 
 /**
- * The kept garment's fields after the merge. Beyond the filled fields:
+ * The kept garment's fields after the merge. Beyond the filled fields and
+ * groups (FILLED_FIELDS, FILLED_GROUPS):
  * - notes: both (mergedNotes);
  * - condition: the kept garment's always; its note, or the duplicate's when
  *   the kept one has none and a condition that takes one (garment's
@@ -149,9 +169,13 @@ export type MergedFields<G extends Record<FilledField, unknown>> = Pick<
 export function mergedFields<
   G extends MergeableGarment & Record<FilledField, unknown>,
 >(keep: G, drop: G, photo: PhotoChoice): MergedFields<G> {
-  const filled = Object.fromEntries(
-    FILLED_FIELDS.map((field) => [field, keep[field] ?? drop[field]]),
-  ) as Pick<G, FilledField>;
+  const filled = Object.fromEntries([
+    ...FILLED_FIELDS.map((field) => [field, keep[field] ?? drop[field]]),
+    ...FILLED_GROUPS.flatMap((group) => {
+      const from = group.every((field) => keep[field] === null) ? drop : keep;
+      return group.map((field) => [field, from[field]]);
+    }),
+  ]) as Pick<G, FilledField>;
   const keepWash = lastWash(keep);
   const dropWash = lastWash(drop);
   const wash = dropWash !== null && washMoves(keepWash, dropWash) ? drop : keep;

@@ -1,4 +1,3 @@
-import { t } from '../../i18n';
 import * as z from 'zod';
 import { selectScalars } from '../../../db/select-scalars';
 import type { OutfitCount } from '../../../wardrobe/goes-with';
@@ -12,11 +11,9 @@ import {
   NEED_NOTE_MAX,
   PICK_NOTE_MAX,
 } from '../../../wardrobe/suggestions';
-import { HttpError } from '../../errors';
 import { proposeOutfitTo } from '../../outfits/outfit-actions';
 import { agentOutfitsSql } from '../../outfits/proposals';
 import { OUTFIT_GARMENTS_MAX, OUTFIT_NAME_MAX } from '../../outfits/queries';
-import { CATEGORY_MAX, NAME_MAX } from '../../wardrobe/garment-input';
 import { findGarment } from '../../wardrobe/queries';
 import {
   checkSuggestionRoom,
@@ -37,8 +34,13 @@ import {
   type SetAsideRow,
 } from '../../wishlist/inbox';
 import { actorOf, defineTool, type ToolContext } from '../tool';
-import { fetchedLinkInput, priceInput, rowId } from './common';
-import { addGarmentFromLink, LinkOverrideInput } from './link-import';
+import { fetchedLinkInput, rowId } from './common';
+import { detailsChanges, GarmentDetailsInput } from './garment-details';
+import {
+  addGarmentFromLink,
+  LinkOverrideInput,
+  spendLinkImport,
+} from './link-import';
 import { sessionIdInput, sessionScopeInput } from './sessions';
 
 /** What the write actions take (#712): the tool's database and the Web logger its op line goes to. */
@@ -75,7 +77,9 @@ function pickOut(pick: AgentPick, unlocks?: ReadonlyMap<number, OutfitCount>) {
     name: pick.name,
     brand: pick.brand,
     category: pick.category,
-    price: pick.price,
+    listedPrice: pick.listedPrice,
+    regularPrice: pick.regularPrice,
+    currency: pick.currency,
     sourceUrl: pick.sourceUrl,
     rank: pick.rank,
     note: pick.note,
@@ -373,7 +377,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest a product for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Give price (the listed one) and size (get_sizes has the owner's size per brand) when you know them better than the page; \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before") and \`photoUrl\` another photo than the page's first. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before") and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). A product whose shop refuses automated fetches is create_garment's, with destination \`suggestion\`. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
     input: z.object({
       url: fetchedLinkInput(),
       groupId: rowId().describe('The need, from create_option_group.'),
@@ -396,62 +400,47 @@ export const suggestionTools = [
         .describe(
           'Your place for it among the need’s options: 1 is your pick.',
         ),
-      price: priceInput()
-        .optional()
-        .describe(
-          'The listed price in US dollars, when the page gets it wrong.',
-        ),
-      size: z
-        .string()
-        .trim()
-        .min(1)
-        .max(40)
-        .optional()
-        .describe('The size to buy.'),
-      name: z.string().max(NAME_MAX).optional(),
-      category: z.string().max(CATEGORY_MAX).optional(),
-      type: z.string().max(40).optional(),
+      ...GarmentDetailsInput,
+      size: GarmentDetailsInput.size.describe(
+        'The size to buy (XL is stored as X-Large); null clears what the page gave.',
+      ),
       ...LinkOverrideInput,
     }),
     writes: true,
     idempotent: false,
     openWorld: true,
     async run(args, ctx) {
+      const {
+        url,
+        groupId,
+        sessionId,
+        note,
+        rank,
+        sourceUrl,
+        photoUrl,
+        ...details
+      } = args;
       // The need's room before the rate limit and the fetch, so a refused
       // call spends neither.
       const actor = actorOf(ctx);
-      const { sessionId } = args;
       // The product is the link the garment keeps: a sourceUrl over `url`.
-      const product = args.sourceUrl ?? args.url;
-      await checkSuggestionRoom(
-        ctx.db,
-        actor,
-        args.groupId,
-        product,
-        sessionId,
-      );
-      if (!(await ctx.allowLinkImport())) {
-        throw new HttpError(429, t('refusal.rateLimit.linkImport'));
-      }
+      const product = sourceUrl ?? url;
+      await checkSuggestionRoom(ctx.db, actor, groupId, product, sessionId);
+      await spendLinkImport(ctx);
       const provenance = {
         tokenId: ctx.tokenId,
-        groupId: args.groupId,
-        note: args.note ?? null,
-        rank: args.rank ?? null,
+        groupId,
+        note: note ?? null,
+        rank: rank ?? null,
       };
       const saved = await addGarmentFromLink(
         ctx,
         { ownerId: ctx.userId, isOwner: true },
         {
-          url: args.url,
+          url,
           destination: 'wishlist',
-          name: args.name,
-          category: args.category,
-          type: args.type,
-          size: args.size,
-          price: args.price?.toFixed(2),
-          sourceUrl: args.sourceUrl,
-          photoUrl: args.photoUrl,
+          changes: { ...detailsChanges(details), sourceUrl },
+          photoUrl,
         },
         {
           // In the garment's transaction, judged again under the owner
@@ -475,12 +464,14 @@ export const suggestionTools = [
       }))!;
       return {
         id: suggested.id,
-        groupId: args.groupId,
+        groupId,
         name: suggested.name,
         brand: suggested.brand,
         category: suggested.category,
         type: suggested.type,
-        price: suggested.price,
+        listedPrice: suggested.listedPrice,
+        regularPrice: suggested.regularPrice,
+        currency: suggested.currency,
         size: suggested.size,
         notices: saved.notices,
         confidence: saved.confidence,

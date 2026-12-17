@@ -225,6 +225,15 @@ describe('agent writes carry their token (#682)', () => {
       );
       return { garment: [added.garment.id] };
     },
+    async create_garment() {
+      const created = await tool<{ garment: { id: number } }>(
+        t,
+        token,
+        'create_garment',
+        { destination: 'closet', category: 'tops', name: 'Made by hand' },
+      );
+      return { garment: [created.garment.id] };
+    },
   };
 
   /** Each `none` tool's write, which must stamp nothing. */

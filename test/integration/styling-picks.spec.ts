@@ -101,7 +101,11 @@ describe('Styling: Include picks (#335)', () => {
     groupId: number | null,
     rank: number | null,
   ) => {
-    const id = await createWishlistItem(t, { name, category, price: '100' });
+    const id = await createWishlistItem(t, {
+      name,
+      category,
+      listedPrice: '100',
+    });
     expect(
       await markSuggestion(t.db, ownerId, id, {
         tokenId,

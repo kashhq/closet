@@ -28,7 +28,7 @@ import { callTool, createAccessToken, startSession, tool } from './mcp';
  * #1440: update_garment sets a garment's product link (`sourceUrl`) and
  * replaces its photo from an image link (`photoUrl`: fetched as a pending
  * photo, claimed and swapped in, its cutout queued); add_garment_from_link
- * takes both as overrides of the import. Four fetches between them: the
+ * takes both as overrides of the import. Five fetches between them: the
  * tools share one 10-a-minute budget.
  */
 describe('MCP garment links: sourceUrl and photoUrl', () => {
@@ -183,6 +183,25 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       name: 'Heavyweight Pocket Tee',
       photo: { cutoutStatus: 'pending' },
     });
+  });
+
+  it('add_garment_from_link discards the fetched photo when the overrides are refused', async () => {
+    const fetched = sites.hits.length;
+    const refused = await callTool(t, token, 'add_garment_from_link', {
+      url: sites.url('/products/tee'),
+      destination: 'closet',
+      category: 'tops',
+      type: 'jeans',
+      photoUrl: sites.url('/img/worn.jpg'),
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.value.error).toMatch(/^jeans is not a type of tops: /);
+    // Fetched, then refused (checkedType throws): the pending photo is gone.
+    expect(sites.hits.slice(fetched)).toEqual([
+      '/products/tee',
+      '/img/worn.jpg',
+    ]);
+    expect(await t.db.$count(pendingPhoto)).toBe(0);
   });
 
   it.each(['', '   '])(

@@ -371,7 +371,10 @@ describe('POST /garments/link-imports', () => {
       brand: 'Field Day',
       // The form's own size rules (a letter size spelled out).
       size: 'Medium',
-      price: '64.00',
+      // The page's price is the listing (#1441), even in the closet.
+      listedPrice: '64.00',
+      currency: 'USD',
+      pricePaid: null,
       status: 'closet',
       photo: { cutoutStatus: 'pending', createdById: t.owner.id },
     });

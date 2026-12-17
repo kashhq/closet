@@ -542,6 +542,12 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     api: 'importGarmentFromLink',
     attribution: { stamps: ['garment'] },
   },
+  // Its closet and wishlist garments are the API's create; a suggestion is
+  // the agent's round, as suggest_garment's (#1441).
+  create_garment: {
+    api: 'createGarment',
+    attribution: { stamps: ['garment'] },
+  },
   create_outfit: {
     api: 'createOutfit',
     attribution: { stamps: ['outfit', 'calendarEntry'] },

@@ -912,7 +912,7 @@ export const ROUTES: Route[] = [
     request: (f, q) => ({
       method: 'POST',
       url: `/wardrobe/${f.wishlistId}/bought${q}`,
-      payload: { acquiredOn: f.today, price: '10' },
+      payload: { acquiredOn: f.today, pricePaid: '10' },
     }),
     expect: {
       owner: 'ok',
@@ -925,7 +925,7 @@ export const ROUTES: Route[] = [
       request: (f, q) => ({
         method: 'POST',
         url: `/api/v1/garments/${f.wishlistId}/purchases${q}`,
-        payload: { acquiredOn: f.today, price: '10' },
+        payload: { acquiredOn: f.today, pricePaid: '10' },
       }),
     },
   },

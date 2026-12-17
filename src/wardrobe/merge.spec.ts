@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FILLED_FIELDS,
+  MERGED_FIELDS,
   type MergeableGarment,
   mergedFields,
   mergedNotes,
   mergeRefusal,
 } from './merge';
 
-type Row = MergeableGarment & Record<(typeof FILLED_FIELDS)[number], unknown>;
+type Row = MergeableGarment & Record<(typeof MERGED_FIELDS)[number], unknown>;
 
 function row(id: number, fields: Partial<Row> = {}): Row {
   const empty = Object.fromEntries(
-    FILLED_FIELDS.map((field) => [field, null]),
-  ) as Record<(typeof FILLED_FIELDS)[number], unknown>;
+    MERGED_FIELDS.map((field) => [field, null]),
+  ) as Record<(typeof MERGED_FIELDS)[number], unknown>;
   return {
     ...empty,
     id,
@@ -40,6 +40,53 @@ describe('mergedFields', () => {
       name: 'Puffer',
       brand: 'Arc',
       warmth: 4,
+    });
+  });
+
+  it('moves a price with its own currency: the duplicate’s group only when the kept one’s is wholly empty', () => {
+    const checked = new Date('2026-12-01T10:00:00Z');
+    const listedEur = row(1, {
+      listedPrice: '80.00',
+      currency: 'EUR',
+      priceCheckedAt: checked,
+    });
+    const paidUsd = row(2, {
+      listedPrice: null,
+      regularPrice: '99.00',
+      currency: 'USD',
+      pricePaid: '60.00',
+      paidCurrency: 'USD',
+      rating: '4.50',
+      reviewCount: 12,
+    });
+    expect(mergedFields(listedEur, paidUsd, 'keep')).toMatchObject({
+      // The kept listing stays whole: never the duplicate's regular price
+      // or currency beside it.
+      listedPrice: '80.00',
+      regularPrice: null,
+      currency: 'EUR',
+      priceCheckedAt: checked,
+      pricePaid: '60.00',
+      paidCurrency: 'USD',
+      rating: '4.50',
+      reviewCount: 12,
+    });
+
+    const unpriced = row(3, { reviewCount: 3 });
+    expect(mergedFields(unpriced, listedEur, 'keep')).toMatchObject({
+      listedPrice: '80.00',
+      currency: 'EUR',
+      priceCheckedAt: checked,
+      pricePaid: null,
+      paidCurrency: null,
+    });
+    // A partly set group is the kept garment's: a review count without a
+    // rating never takes the duplicate's rating.
+    expect(mergedFields(unpriced, paidUsd, 'keep')).toMatchObject({
+      pricePaid: '60.00',
+      paidCurrency: 'USD',
+      rating: null,
+      reviewCount: 3,
     });
   });
 

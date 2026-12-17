@@ -34,6 +34,17 @@ export const LinkOverrideInput = {
 };
 
 /**
+ * One fetch spent from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
+ * routes.ts), else the 429: after the call is authorized (a refused call
+ * spends none), before anything is fetched.
+ */
+export async function spendLinkImport(ctx: ToolContext): Promise<void> {
+  if (!(await ctx.allowLinkImport())) {
+    throw new HttpError(429, t('refusal.rateLimit.linkImport'));
+  }
+}
+
+/**
  * A garment form readGarmentForm refused, as a tool's 400: each field with
  * the messages the form would show under it. Also update_garment's.
  */

@@ -1,3 +1,4 @@
+import { isCurrency } from '../../../wardrobe/money';
 import { Card } from '../../card';
 import { PostForm } from '../../form';
 import { shortDayLabel } from '../../date-labels';
@@ -68,8 +69,8 @@ function OrderItemCard({ item }: { item: ReviewItem }) {
       <div class="flex flex-wrap items-center gap-2 mt-1">
         {item.price && (
           <span class="font-medium text-sm">
-            {item.currency === null || item.currency === 'USD'
-              ? priceLabel(item.price)
+            {item.currency === null || isCurrency(item.currency)
+              ? priceLabel(item.price, item.currency ?? undefined)
               : `${item.price} ${item.currency}`}
           </span>
         )}

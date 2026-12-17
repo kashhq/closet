@@ -146,7 +146,8 @@ const ownerWriters: [string, (actor: Actor) => Promise<unknown>][] = [
     (a) =>
       buyWishlistItem(deps, a, address, {
         acquiredOn: null,
-        price: null,
+        pricePaid: null,
+        paidCurrency: null,
         archiveReplaced: true,
       }),
   ],

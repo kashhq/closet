@@ -32,6 +32,8 @@ import {
   PATTERNS,
   type PresetSource,
   propertyApplies,
+  SIZE_FITS,
+  type SizeFit,
   type Sleeve,
   SLEEVES,
   storedSet,
@@ -47,6 +49,7 @@ import {
   CARE_WASH,
   type CareLabel,
 } from '../../wardrobe/care';
+import { HOUSEHOLD_CURRENCY, isCurrency, toCents } from '../../wardrobe/money';
 import { normalizeCategory, normalizeSize } from './garment';
 
 /**
@@ -71,6 +74,19 @@ export const TEXT_MAX = 4000;
 export const SOURCE_URL_MAX = 2048;
 /** "$12,345,678.90" and a little room: numeric(10, 2) holds 8 digits before the point. */
 export const PRICE_INPUT_MAX = 20;
+/** An ISO 4217 code, three letters; room for a padded one to reach its message. */
+export const CURRENCY_INPUT_MAX = 8;
+export const RETAILER_MAX = 100;
+/** "1203A609-113", an ASIN, a style number. */
+export const STYLE_CODE_MAX = 60;
+/** "Charcoal/White/Gum". */
+export const COLOR_NAME_MAX = 100;
+/** "4.75", typed. */
+export const RATING_INPUT_MAX = 8;
+/** A review count as typed; integer's range is the cap (readCount). */
+export const REVIEW_COUNT_INPUT_MAX = 12;
+/** review_count is an integer column. */
+export const REVIEW_COUNT_MAX = 2_147_483_647;
 /** "Hole in the left elbow", "At the cobbler on Fulton St": a line, not a story. */
 export const CARE_NOTE_MAX = 200;
 
@@ -197,11 +213,32 @@ export const GarmentBody = Type.Object({
   // reason: forms cached before it post props=1 without its fields.
   careLabel: Type.Optional(Type.Literal('1')),
   sourceUrl: Type.Optional(Type.String({ maxLength: SOURCE_URL_MAX })),
-  price: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
-  // '1' from every form that renders the product link and price, for the
+  // The prices (#1441), read beside `product` and each only when posted:
+  // the page form posts the one it shows (the listed price on a wishlist
+  // form, the price paid otherwise) with its currency, so the others stay
+  // as stored. A form cached before #1441 posts `price`, which no column
+  // takes any more: its price edit is not saved.
+  listedPrice: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
+  regularPrice: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
+  currency: Type.Optional(Type.String({ maxLength: CURRENCY_INPUT_MAX })),
+  pricePaid: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
+  paidCurrency: Type.Optional(Type.String({ maxLength: CURRENCY_INPUT_MAX })),
+  // '1' from every form that renders the product link and a price, for the
   // same reason as props: forms cached before them (props=1 included) post
   // neither, and must not clear them.
   product: Type.Optional(Type.Literal('1')),
+  // The product's details (#1441), read only beside their marker `details`:
+  // no page form renders them yet (#1452), so a page's save leaves them
+  // as stored; formPost (MCP, the API) posts them.
+  retailer: Type.Optional(Type.String({ maxLength: RETAILER_MAX })),
+  styleCode: Type.Optional(Type.String({ maxLength: STYLE_CODE_MAX })),
+  colorName: Type.Optional(Type.String({ maxLength: COLOR_NAME_MAX })),
+  sizeFit: choice(SIZE_FITS),
+  rating: Type.Optional(Type.String({ maxLength: RATING_INPUT_MAX })),
+  reviewCount: Type.Optional(
+    Type.String({ maxLength: REVIEW_COUNT_INPUT_MAX }),
+  ),
+  details: Type.Optional(Type.Literal('1')),
   // A new garment's form prefilled from a link: the stored name of the
   // photo fetched with it, claimed on save (POST /wardrobe only; judged by
   // parseStoredName there, the one definition of a stored name).
@@ -246,12 +283,49 @@ export interface GarmentFormValues {
   dateAquired: string;
   notes: string;
   sourceUrl: string;
-  price: string;
+  prices: PriceFormValues;
+  details: DetailFormValues;
   properties: PropertyFormValues;
   care: CareFormValues;
   /** A wishlist item's replaced garment id, '' for none. */
   replaces: string;
 }
+
+/** The prices as the form shows them (strings as posted). */
+export interface PriceFormValues {
+  listedPrice: string;
+  regularPrice: string;
+  currency: string;
+  pricePaid: string;
+  paidCurrency: string;
+}
+
+export const BLANK_PRICES: PriceFormValues = {
+  listedPrice: '',
+  regularPrice: '',
+  currency: '',
+  pricePaid: '',
+  paidCurrency: '',
+};
+
+/** The product's details as the form shows them (strings as posted). */
+export interface DetailFormValues {
+  retailer: string;
+  styleCode: string;
+  colorName: string;
+  sizeFit: string;
+  rating: string;
+  reviewCount: string;
+}
+
+export const BLANK_DETAILS: DetailFormValues = {
+  retailer: '',
+  styleCode: '',
+  colorName: '',
+  sizeFit: '',
+  rating: '',
+  reviewCount: '',
+};
 
 /** The care fields as the form shows them (strings as posted). */
 export interface CareFormValues {
@@ -327,7 +401,8 @@ export const BLANK_GARMENT_VALUES: GarmentFormValues = {
   dateAquired: '',
   notes: '',
   sourceUrl: '',
-  price: '',
+  prices: BLANK_PRICES,
+  details: BLANK_DETAILS,
   properties: BLANK_PROPERTIES,
   care: BLANK_CARE,
   replaces: '',
@@ -339,7 +414,9 @@ export type GarmentField =
   | 'dateAquired'
   | 'fabricWeight'
   | 'sourceUrl'
-  | 'price'
+  | keyof PriceFormValues
+  | 'rating'
+  | 'reviewCount'
   | 'linkPhoto'
   | 'quantity';
 
@@ -362,8 +439,32 @@ export interface GarmentPropertyFields {
 export interface ProductFields {
   /** An http(s) URL (readSourceUrl). */
   sourceUrl: string | null;
-  /** numeric(10, 2) as text, always two decimals ('24.90'). */
-  price: string | null;
+}
+
+/**
+ * The prices as stored (#1441): numeric(10, 2) as text, always two
+ * decimals ('24.90'); each currency ISO 4217, set whenever a price of its
+ * pair is. Each is absent (left as stored) when the post leaves it out.
+ */
+export interface PriceFields {
+  listedPrice: string | null;
+  /** Never below the listed price (readPriceFields). */
+  regularPrice: string | null;
+  /** The listed and regular price's. */
+  currency: string | null;
+  pricePaid: string | null;
+  paidCurrency: string | null;
+}
+
+/** The product's details as stored (#1441). */
+export interface DetailFields {
+  retailer: string | null;
+  styleCode: string | null;
+  colorName: string | null;
+  sizeFit: SizeFit | null;
+  /** numeric(3, 2) as text ('4.70'), out of 5. */
+  rating: string | null;
+  reviewCount: number | null;
 }
 
 /** A garment's condition as stored: the note only with a problem. */
@@ -390,6 +491,8 @@ export interface GarmentFields
     Partial<GarmentPropertyFields>,
     Partial<CareLabel>,
     Partial<ProductFields>,
+    Partial<PriceFields>,
+    Partial<DetailFields>,
     Partial<CareFields> {
   name: string | null;
   category: string;
@@ -433,7 +536,21 @@ export function formValues(body: GarmentBody): GarmentFormValues {
     dateAquired: body.dateAquired ?? '',
     notes: body.notes ?? '',
     sourceUrl: body.sourceUrl ?? '',
-    price: body.price ?? '',
+    prices: {
+      listedPrice: body.listedPrice ?? '',
+      regularPrice: body.regularPrice ?? '',
+      currency: body.currency ?? '',
+      pricePaid: body.pricePaid ?? '',
+      paidCurrency: body.paidCurrency ?? '',
+    },
+    details: {
+      retailer: body.retailer ?? '',
+      styleCode: body.styleCode ?? '',
+      colorName: body.colorName ?? '',
+      sizeFit: body.sizeFit ?? '',
+      rating: body.rating ?? '',
+      reviewCount: body.reviewCount ?? '',
+    },
     properties: propertyFormValues(body),
     care: careFormValues(body),
     replaces: replacesShown(body.replaces),
@@ -480,7 +597,10 @@ export function formPost(values: GarmentFormValues): GarmentBody {
     careDryClean: choiceValue(CARE_DRY_CLEAN, properties.careDryClean),
     product: '1',
     sourceUrl: values.sourceUrl,
-    price: values.price,
+    ...values.prices,
+    details: '1',
+    ...values.details,
+    sizeFit: choiceValue(SIZE_FITS, values.details.sizeFit),
     care: '1',
     wishlist: '1',
     replaces: values.replaces === '' ? '' : Number(values.replaces),
@@ -690,7 +810,7 @@ function presetMaterials(text: string): Material[] {
 
 /**
  * A stored garment as its edit and clone forms show it to `audience`. The
- * price and notes must be there (#680): an edit's through
+ * prices and notes must be there (#680): an edit's through
  * withPrivateFields, which refuses a garment read without them (an omitted
  * field would be saved as cleared); a clone's through withoutUnread (a VIEW
  * grantee's starts without them).
@@ -709,7 +829,21 @@ export function storedFormValues(
     dateAquired: orEmpty(stored.acquiredOn),
     notes: orEmpty(stored.notes),
     sourceUrl: orEmpty(stored.sourceUrl),
-    price: orEmpty(stored.price),
+    prices: {
+      listedPrice: orEmpty(stored.listedPrice),
+      regularPrice: orEmpty(stored.regularPrice),
+      currency: orEmpty(stored.currency),
+      pricePaid: orEmpty(stored.pricePaid),
+      paidCurrency: orEmpty(stored.paidCurrency),
+    },
+    details: {
+      retailer: orEmpty(stored.retailer),
+      styleCode: orEmpty(stored.styleCode),
+      colorName: orEmpty(stored.colorName),
+      sizeFit: orEmpty(stored.sizeFit),
+      rating: orEmpty(stored.rating),
+      reviewCount: asText(stored.reviewCount),
+    },
     properties: storedPropertyValues(stored),
     care: storedCareValues(stored, audience),
     replaces: asText(stored.replacesGarmentId),
@@ -998,28 +1132,155 @@ export function readPrice(
 }
 
 /**
- * The product link and price as stored, or the messages for them; neither
- * (left as stored) when the posting form predates them (GarmentBody.product).
+ * The product link as stored, or its message; nothing (left as stored)
+ * when the posting form predates it (GarmentBody.product).
  */
 function readProductFields(
-  posted: Pick<GarmentBody, 'product' | 'sourceUrl' | 'price'>,
+  posted: Pick<GarmentBody, 'product' | 'sourceUrl'>,
 ):
   | { ok: true; fields: Partial<ProductFields> }
-  | { ok: false; errors: FieldErrors<'sourceUrl' | 'price'> } {
+  | { ok: false; errors: FieldErrors<'sourceUrl'> } {
   if (posted.product !== '1') return { ok: true, fields: {} };
   const sourceUrl = readSourceUrl(posted.sourceUrl);
-  const price = readPrice(posted.price);
-  if ('url' in sourceUrl && 'price' in price) {
-    return {
-      ok: true,
-      fields: { sourceUrl: sourceUrl.url, price: price.price },
-    };
+  return 'url' in sourceUrl
+    ? { ok: true, fields: { sourceUrl: sourceUrl.url } }
+    : { ok: false, errors: { sourceUrl: [sourceUrl.error] } };
+}
+
+/** A typed currency as stored ('EUR'; 'eur' reads as it), null when blank, or a message. */
+export function readCurrency(
+  posted: string,
+): { currency: string | null } | { error: Translated } {
+  const typed = posted.trim().toUpperCase();
+  if (!typed) return { currency: null };
+  return isCurrency(typed)
+    ? { currency: typed }
+    : { error: t('validation.CURRENCY_INVALID') };
+}
+
+type PriceField = keyof PriceFormValues;
+
+/**
+ * One currency and the prices it is of, as stored: each price only when
+ * posted, the currency whenever one of them is. A blank currency beside a
+ * price is the household's (a price always says its currency, as the
+ * column's check holds); beside none, null when every price of the pair
+ * was posted (all cleared), else left as stored, which a stored price
+ * still needs.
+ */
+function readPricePair(
+  posted: Partial<Record<PriceField, string>>,
+  prices: readonly PriceField[],
+  currencyField: PriceField,
+): {
+  fields: Partial<Record<PriceField, string | null>>;
+  errors: FieldErrors<PriceField>;
+} {
+  const fields: Partial<Record<PriceField, string | null>> = {};
+  const errors: FieldErrors<PriceField> = {};
+  const given = prices.filter((field) => posted[field] !== undefined);
+  for (const field of given) {
+    const price = readPrice(posted[field]);
+    if ('error' in price) errors[field] = [price.error];
+    else fields[field] = price.price;
   }
+  if (given.length === 0 && posted[currencyField] === undefined) {
+    return { fields, errors };
+  }
+  const currency = readCurrency(posted[currencyField] ?? '');
+  if ('error' in currency) {
+    errors[currencyField] = [currency.error];
+  } else if (currency.currency !== null) {
+    fields[currencyField] = currency.currency;
+  } else if (given.some((field) => fields[field])) {
+    fields[currencyField] = HOUSEHOLD_CURRENCY;
+  } else if (given.length === prices.length) {
+    fields[currencyField] = null;
+  }
+  return { fields, errors };
+}
+
+/**
+ * The prices as stored (#1441), or their messages; nothing (left as
+ * stored) when the posting form predates them (GarmentBody.product). A
+ * regular ("was") price below the listed one is refused when both are
+ * posted (equal is no sale): #1443's refresh clears it once the listing
+ * reaches it.
+ */
+function readPriceFields(
+  posted: Pick<GarmentBody, 'product' | PriceField>,
+):
+  | { ok: true; fields: Partial<PriceFields> }
+  | { ok: false; errors: FieldErrors<PriceField> } {
+  if (posted.product !== '1') return { ok: true, fields: {} };
+  const listing = readPricePair(
+    posted,
+    ['listedPrice', 'regularPrice'],
+    'currency',
+  );
+  const paid = readPricePair(posted, ['pricePaid'], 'paidCurrency');
+  const errors = { ...listing.errors, ...paid.errors };
+  const { listedPrice, regularPrice } = listing.fields;
+  if (
+    listedPrice &&
+    regularPrice &&
+    toCents(regularPrice) < toCents(listedPrice)
+  ) {
+    errors.regularPrice = [
+      t('validation.REGULAR_BELOW_LISTED', { listed: listedPrice }),
+    ];
+  }
+  return Object.keys(errors).length > 0
+    ? { ok: false, errors }
+    : { ok: true, fields: { ...listing.fields, ...paid.fields } };
+}
+
+// A rating as typed: 0 to 5, at most two decimals (numeric(3, 2)).
+const RATING = /^\d(?:\.\d{1,2})?$/;
+
+/**
+ * The product's details as stored (#1441), or their messages; nothing
+ * (left as stored) without their marker (GarmentBody.details).
+ */
+function readDetailFields(
+  posted: Pick<
+    GarmentBody,
+    | 'details'
+    | 'retailer'
+    | 'styleCode'
+    | 'colorName'
+    | 'sizeFit'
+    | 'rating'
+    | 'reviewCount'
+  >,
+):
+  | { ok: true; fields: Partial<DetailFields> }
+  | { ok: false; errors: FieldErrors<'rating' | 'reviewCount'> } {
+  if (posted.details !== '1') return { ok: true, fields: {} };
+  const errors: FieldErrors<'rating' | 'reviewCount'> = {};
+  const typedRating = posted.rating?.trim() ?? '';
+  const rating = Number(typedRating);
+  if (typedRating && !(RATING.test(typedRating) && rating <= 5)) {
+    errors.rating = [t('validation.RATING_RANGE')];
+  }
+  const typedCount = posted.reviewCount?.trim() ?? '';
+  const reviewCount = Number(typedCount);
+  if (
+    typedCount &&
+    !(/^\d+$/.test(typedCount) && reviewCount <= REVIEW_COUNT_MAX)
+  ) {
+    errors.reviewCount = [t('validation.REVIEW_COUNT_RANGE')];
+  }
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
   return {
-    ok: false,
-    errors: {
-      ...('error' in sourceUrl && { sourceUrl: [sourceUrl.error] }),
-      ...('error' in price && { price: [price.error] }),
+    ok: true,
+    fields: {
+      retailer: line(posted.retailer),
+      styleCode: line(posted.styleCode),
+      colorName: line(posted.colorName),
+      sizeFit: pick(SIZE_FITS, posted.sizeFit ?? ''),
+      rating: typedRating ? rating.toFixed(2) : null,
+      reviewCount: typedCount ? reviewCount : null,
     },
   };
 }
@@ -1055,6 +1316,8 @@ export function readGarmentForm(
       ? readCareLabel(propertyFormValues(body), category)
       : {};
   const product = readProductFields(body);
+  const prices = readPriceFields(body);
+  const details = readDetailFields(body);
   const care = readCareFields(body, audience);
   const errors = formErrors({
     category,
@@ -1062,6 +1325,8 @@ export function readGarmentForm(
     acquiredOn,
     properties,
     product,
+    prices,
+    details,
     care,
   });
   // (The date check repeats formErrors' to narrow acquiredOn for the store.)
@@ -1074,6 +1339,8 @@ export function readGarmentForm(
       ...(properties?.ok ? properties.fields : {}),
       ...careLabel,
       ...(product.ok && product.fields),
+      ...(prices.ok && prices.fields),
+      ...(details.ok && details.fields),
       ...(care.ok && care.fields),
       ...readReplaces(body),
       name: line(body.name),
@@ -1107,11 +1374,15 @@ function formErrors(read: {
   acquiredOn: IsoDate | null | undefined;
   properties: ReturnType<typeof readProperties> | undefined;
   product: ReturnType<typeof readProductFields>;
+  prices: ReturnType<typeof readPriceFields>;
+  details: ReturnType<typeof readDetailFields>;
   care: ReturnType<typeof readCareFields>;
 }): FieldErrors<GarmentField> {
-  const errors: FieldErrors<GarmentField> = read.product.ok
-    ? {}
-    : { ...read.product.errors };
+  const errors: FieldErrors<GarmentField> = {
+    ...(!read.product.ok && read.product.errors),
+    ...(!read.prices.ok && read.prices.errors),
+    ...(!read.details.ok && read.details.errors),
+  };
   if (!read.category) errors.category = [t('validation.CATEGORY_REQUIRED')];
   if (read.colors.errors.length > 0) errors.color = read.colors.errors;
   if (read.acquiredOn === undefined) {

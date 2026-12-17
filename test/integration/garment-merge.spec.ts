@@ -175,8 +175,19 @@ describe('merging a duplicate garment', () => {
   it('moves every reference, fills only the kept garment’s blanks, deletes the duplicate and logs once', async () => {
     const { keep, drop } = await pair('Puffer', {
       keep: { notes: 'Dry clean only' },
-      drop: { brand: 'Arc', notes: 'A gift', price: '120.00' },
+      drop: { brand: 'Arc', notes: 'A gift' },
     });
+    // The page form has no currency or retailer yet (#1452).
+    await asFixture(t.db, (tx) =>
+      tx
+        .update(garment)
+        .set({
+          pricePaid: '120.00',
+          paidCurrency: 'EUR',
+          retailer: 'Arc store',
+        })
+        .where(eq(garment.id, drop)),
+    );
     const repairDay = daysAgo(5);
     const { capsuleBoth, capsuleDrop, tripId } = await asFixture(
       t.db,
@@ -231,7 +242,9 @@ describe('merging a duplicate garment', () => {
     expect(await tombstoned('garment', drop)).toBe(1);
     expect(await garmentRow(t, keep)).toMatchObject({
       brand: 'Arc',
-      price: '120.00',
+      pricePaid: '120.00',
+      paidCurrency: 'EUR',
+      retailer: 'Arc store',
       notes: 'Dry clean only\n\nA gift',
     });
     expect(

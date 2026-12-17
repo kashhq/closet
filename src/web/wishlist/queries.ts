@@ -32,8 +32,9 @@ export interface WishlistItem {
   name: string | null;
   brand: string | null;
   category: string;
-  /** The listed price; absent without `private` (#680). */
-  price?: string | null;
+  /** The listing, in `currency`; absent without `private` (#680). */
+  listedPrice?: string | null;
+  currency?: string | null;
   sourceUrl: string | null;
   photo: SignablePhotoRef | null;
   /** The garment it would replace; null for none (or deleted since). */
@@ -44,7 +45,7 @@ const replacedGarment = alias(garment, 'replaced');
 
 /**
  * The wardrobe's wishlist, newest first, each item with the garment it
- * replaces, as its reader's role reads it (the price only with `private`).
+ * replaces, as its reader's role reads it (the listing only with `private`).
  * One statement, unpaged: a wishlist is a handful of things being
  * considered, not a closet (the grid's keyset paging is for hundreds).
  */
@@ -52,14 +53,14 @@ export async function wishlistItems(
   db: Db,
   { ownerId, role }: WardrobeRead,
 ): Promise<WishlistItem[]> {
-  const { price } = privateColumns(role);
+  const { listedPrice, currency } = privateColumns(role);
   const rows = await db
     .select({
       id: garment.id,
       name: garment.name,
       brand: garment.brand,
       category: garment.category,
-      ...(price && { price }),
+      ...(listedPrice && { listedPrice, currency }),
       sourceUrl: garment.sourceUrl,
       photo: photoRefJson,
       replaces: {

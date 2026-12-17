@@ -402,6 +402,8 @@ describe('order email import', () => {
       expect(body).toContain('value="Relaxed Linen Shirt"');
       expect(body).toContain('value="2026-09-26"');
       expect(body).toContain(text('orders.FROM_ORDER'));
+      // The order's price is what was paid (#1441), the closet form's price.
+      expect(body).toMatch(/name="pricePaid"[^>]*value="49.90"/);
       const linkPhoto = /name="linkPhoto" value="([^"]+)"/.exec(body)?.[1];
       expect(linkPhoto).toBeDefined();
 
@@ -410,7 +412,8 @@ describe('order email import', () => {
         name: 'Relaxed Linen Shirt',
         product: '1',
         sourceUrl: shirt.productUrl,
-        price: '49.90',
+        pricePaid: '49.90',
+        paidCurrency: 'USD',
         dateAquired: '2026-09-26',
         orderItem: String(shirt.id),
       };
@@ -435,7 +438,8 @@ describe('order email import', () => {
       expect(created).toMatchObject({
         status: 'closet',
         acquiredOn: '2026-09-26',
-        price: '49.90',
+        pricePaid: '49.90',
+        paidCurrency: 'USD',
       });
 
       // The same form again (a double tap, no photo left): refused, and

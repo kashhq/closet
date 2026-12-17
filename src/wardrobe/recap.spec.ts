@@ -21,7 +21,8 @@ function garment(fields: Partial<InsightGarment> = {}): InsightGarment {
     brand: null,
     colors: null,
     quantity: 1,
-    price: null,
+    pricePaid: null,
+    paidCurrency: null,
     repairCost: null,
     condition: 'good',
     photo: null,
@@ -131,9 +132,13 @@ describe('yearRecap', () => {
   });
 
   it('takes best value from the pieces worn in the year, by insights’ rule', () => {
-    const cheap = worn(10, { price: '10.00' }); // 1.00 a wear
-    const dear = worn(2, { price: '100.00' }); // 50.00 a wear
-    const idle = garment({ price: '1.00', wearDays: 100 }); // not worn this year
+    const cheap = worn(10, { pricePaid: '10.00', paidCurrency: 'USD' }); // 1.00 a wear
+    const dear = worn(2, { pricePaid: '100.00', paidCurrency: 'USD' }); // 50.00 a wear
+    const idle = garment({
+      pricePaid: '1.00',
+      paidCurrency: 'USD',
+      wearDays: 100,
+    }); // not worn this year
     const recap = yearRecap([cheap, dear, idle], [], YEAR_2025);
     // The cheaper half of the two worn: insights' best.
     expect(recap.bestValue.map((c) => [c.garment.id, c.perWear])).toEqual([

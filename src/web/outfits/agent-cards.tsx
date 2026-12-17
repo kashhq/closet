@@ -312,8 +312,12 @@ function SecondaryActions(props: {
 /** "Wool blazer ($280)": a piece to buy as the card's To buy line names it. */
 function toBuyText(piece: AgentPiece): string {
   const name = pieceName(piece);
-  return piece.price
-    ? t('outfits.agent.TO_BUY_PRICED', { name, price: priceLabel(piece.price) })
+  const { listedPrice, currency } = piece;
+  return listedPrice && currency
+    ? t('outfits.agent.TO_BUY_PRICED', {
+        name,
+        price: priceLabel(listedPrice, currency),
+      })
     : name;
 }
 
@@ -414,8 +418,11 @@ function pieceMark(piece: AgentPiece) {
   const marks = garmentMarks(piece, { ownerView: true });
   const [first] = marks;
   if (first === undefined) return undefined;
+  const { listedPrice, currency } = piece;
   const price =
-    first === 'to-buy' && piece.price ? priceLabel(piece.price) : undefined;
+    first === 'to-buy' && listedPrice && currency
+      ? priceLabel(listedPrice, currency)
+      : undefined;
   return { marks, price, label: price ?? markLabel(first) };
 }
 

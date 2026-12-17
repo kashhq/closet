@@ -82,7 +82,7 @@ describe('the agent inbox', () => {
     const id = await createWishlistItem(t, {
       name,
       category,
-      price,
+      listedPrice: price,
       brand,
       sourceUrl: `https://shop.example/${encodeURIComponent(name)}`,
     });

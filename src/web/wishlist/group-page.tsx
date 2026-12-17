@@ -337,7 +337,11 @@ function OptionCard(props: {
         <h2 class="font-semibold break-words">{pickName(pick)}</h2>
         {pick.brand && <p class="text-sm text-muted">{pick.brand}</p>}
       </div>
-      <PriceAgainstBudget price={pick.price} budget={need.budget} />
+      <PriceAgainstBudget
+        listedPrice={pick.listedPrice}
+        currency={pick.currency}
+        budget={need.budget}
+      />
       {pick.size && (
         <p class="text-sm" data-pick-size="">
           {t('agent.review.SIZE', { size: pick.size })}

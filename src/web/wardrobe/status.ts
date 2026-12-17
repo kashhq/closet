@@ -92,10 +92,14 @@ export function inScope(scope: GarmentScope): SQL {
   }
 }
 
-/** What "Bought it" records with the move: the day and the price paid. */
+/**
+ * What "Bought it" records with the move: the day and the price paid with
+ * its currency (both null: not known; the listing stays as it was, #1441).
+ */
 export interface Purchase {
   acquiredOn: IsoDate | null;
-  price: string | null;
+  pricePaid: string | null;
+  paidCurrency: string | null;
 }
 
 /** A status change: the machine's event, and for a purchase what it records. */
@@ -182,7 +186,8 @@ export function setGarmentsStatus(
           status: to,
           ...(change.event === 'buy' && {
             acquiredOn: change.acquiredOn,
-            price: change.price,
+            pricePaid: change.pricePaid,
+            paidCurrency: change.paidCurrency,
             boughtAt: sql`now()`,
           }),
         })
@@ -216,7 +221,8 @@ export function buyGarment(
     const bought = await setGarmentStatus(tx, id, ownerId, {
       event: 'buy',
       acquiredOn: purchase.acquiredOn,
-      price: purchase.price,
+      pricePaid: purchase.pricePaid,
+      paidCurrency: purchase.paidCurrency,
     });
     if (!bought.ok) return bought;
     if (!purchase.archiveReplaced) return { ok: true, archivedReplaced: null };

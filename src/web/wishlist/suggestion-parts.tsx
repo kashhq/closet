@@ -290,24 +290,26 @@ export function UndoForm(props: {
 }
 
 /**
- * "$280 · Within budget": the price against the need's budget; nothing when
- * unpriced. `compact` (a thumb's line) says only "Over budget", the
- * exception worth a word in a small space.
+ * "$280 · Within budget": the listed price, in its currency, against the
+ * need's budget (budgetFit: a price in another currency is not judged);
+ * nothing when unpriced. `compact` (a thumb's line) says only "Over
+ * budget", the exception worth a word in a small space.
  */
 export function PriceAgainstBudget(props: {
-  /** Absent for a reader without `private` (#680): nothing shows. */
-  price?: string | null;
+  /** Both absent for a reader without `private` (#680): nothing shows. */
+  listedPrice?: string | null;
+  currency?: string | null;
   budget: string | null;
   class?: string;
   compact?: boolean;
 }) {
-  const { price, budget } = props;
-  if (!price) return null;
-  const fit = budgetFit(price, budget);
+  const { listedPrice: price, currency, budget } = props;
+  if (!price || !currency) return null;
+  const fit = budgetFit(price, currency, budget);
   const said = props.compact ? fit === 'over' : fit !== 'unknown';
   return (
     <p class={props.class ?? 'text-sm'} data-budget={fit}>
-      <span class="font-medium">{priceLabel(price)}</span>
+      <span class="font-medium">{priceLabel(price, currency)}</span>
       {said && (
         <span class={fit === 'over' ? 'text-warning' : 'text-success'}>
           {' · '}

@@ -183,6 +183,13 @@ export const CONDITIONS = ['good', 'needs_repair', 'replace_soon'] as const;
 export type Condition = (typeof CONDITIONS)[number];
 
 /**
+ * How a garment's size runs against its label (#1441): every role has it.
+ * The advice itself ("go half a size up") stays in the notes.
+ */
+export const SIZE_FITS = ['runs_small', 'true_to_size', 'runs_large'] as const;
+export type SizeFit = (typeof SIZE_FITS)[number];
+
+/**
  * The only colours a garment may carry, in the order a colour set is stored
  * and shown. A garment's and a style profile's colours are
  * all text[] sets checked against this list (src/db/schema.ts), so adding

@@ -8,6 +8,7 @@ import {
   LENGTHS,
   MATERIALS,
   PATTERNS,
+  SIZE_FITS,
   SLEEVES,
   WARMTHS,
 } from '../../wardrobe/properties';
@@ -34,6 +35,7 @@ const SETS: [LabelledProperty, readonly (string | number)[]][] = [
   ['sleeve', SLEEVES],
   ['length', LENGTHS],
   ['condition', CONDITIONS],
+  ['sizeFit', SIZE_FITS],
   ['careWash', CARE_WASH],
   ['careBleach', CARE_BLEACH],
   ['careDry', CARE_DRY],

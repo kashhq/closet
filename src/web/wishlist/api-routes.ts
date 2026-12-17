@@ -11,7 +11,8 @@ import { GarmentParams, RowId } from '../schemas';
 import { actorOf, authorizeWardrobe } from '../sharing/access';
 import { garmentAddress } from '../wardrobe/garment-access';
 import { OwnerId } from '../wardrobe/garment-api-input';
-import { readPrice } from '../wardrobe/garment-input';
+import { readCurrency, readPrice } from '../wardrobe/garment-input';
+import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import { readInbox } from './inbox';
 import { buyWishlistItem } from './purchase';
 import {
@@ -268,18 +269,37 @@ export const wishlistApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
     },
     async (request) => {
       const { acquiredOn = null, archiveReplaced = false } = request.body;
-      // The price as the page's form stores it ("49.9" is 49.90).
-      const read = readPrice(request.body.price ?? undefined);
+      // The price as the page's form stores it ("49.9" is 49.90), in its
+      // currency (none given: the household's).
+      const read = readPrice(request.body.pricePaid ?? undefined);
       if ('error' in read) {
-        throw refusedBody({ price: [read.error] }, { price: '/price' });
+        throw refusedBody(
+          { pricePaid: [read.error] },
+          { pricePaid: '/pricePaid' },
+        );
       }
-      const { price } = read;
+      const currency = readCurrency(request.body.paidCurrency ?? '');
+      if ('error' in currency) {
+        throw refusedBody(
+          { paidCurrency: [currency.error] },
+          { paidCurrency: '/paidCurrency' },
+        );
+      }
+      const pricePaid = read.price;
       const actor = actorOf(request);
       const outcome = await buyWishlistItem(
         options,
         actor,
         garmentAddress(request),
-        { acquiredOn, price, archiveReplaced },
+        {
+          acquiredOn,
+          pricePaid,
+          paidCurrency:
+            pricePaid === null
+              ? null
+              : (currency.currency ?? HOUSEHOLD_CURRENCY),
+          archiveReplaced,
+        },
       );
       return outcome.archivedReplaced === null
         ? {}

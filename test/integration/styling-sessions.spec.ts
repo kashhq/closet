@@ -485,7 +485,8 @@ describe('styling sessions: the owner’s moves', () => {
     const buy = await setGarmentStatus(t.db, bought, agent.userId, {
       event: 'buy',
       acquiredOn: null,
-      price: null,
+      pricePaid: null,
+      paidCurrency: null,
     });
     expect(buy.ok).toBe(true);
     expect(

@@ -63,7 +63,7 @@ describe('suggestions', () => {
     const id = await createWishlistItem(t, {
       name,
       category: 'tops',
-      price: '120',
+      listedPrice: '120',
       sourceUrl: `https://shop.example/${encodeURIComponent(name)}`,
     });
     expect(

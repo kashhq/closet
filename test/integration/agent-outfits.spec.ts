@@ -124,7 +124,7 @@ describe('the agent’s outfits (#335)', () => {
     blazer = await createWishlistItem(t, {
       name: 'Wool blazer',
       category: 'outerwear',
-      price: '280',
+      listedPrice: '280',
     });
     knit = await createWishlistItem(t, { name: 'Grey knit', category: 'tops' });
   });

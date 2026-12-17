@@ -115,7 +115,7 @@ describe('incomplete outfits', () => {
     blazer = await createWishlistItem(t, {
       name: 'Wool blazer',
       category: 'outerwear',
-      price: '280',
+      listedPrice: '280',
     });
     incomplete = await savedId('With the blazer', [tee, jeans, blazer]);
     complete = await savedId('Tee and jeans', [tee, jeans]);

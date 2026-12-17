@@ -35,7 +35,7 @@ import {
   brandSizesSql,
 } from '../sizes/queries';
 import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
-import { priceJsonPair } from '../wardrobe/private-fields';
+import { listingJsonPairs } from '../wardrobe/private-fields';
 import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
 import { onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
@@ -62,7 +62,7 @@ import {
  * locked against one closet read, goesWithManyInputsSql). A grantee reads
  * the needs and the agent's notes (owner decision, 2026-10-05) but never the
  * owner's closet, so no unlocks and no decisions; a VIEW grantee no listed
- * price either (`private`, #680: priceJsonPair). "Still wanted" is
+ * price either (`private`, #680: listingJsonPairs). "Still wanted" is
  * wanted() and nothing else; every decision is decide()'s (decisions.ts).
  */
 
@@ -72,8 +72,10 @@ export interface AgentPick {
   name: string | null;
   brand: string | null;
   category: string;
-  /** The listed price, '49.90'; null when unknown, absent without `private`. */
-  price?: string | null;
+  /** The listing (listingJsonPairs): '49.90', null when unknown, absent without `private`. */
+  listedPrice?: string | null;
+  regularPrice?: string | null;
+  currency?: string | null;
   sourceUrl: string | null;
   photo: SignablePhotoRef | null;
   /** The agent's place for it among the need's options, 1 its pick; null: unranked. */
@@ -121,8 +123,10 @@ interface OwnItem {
   name: string | null;
   brand: string | null;
   category: string;
-  /** Absent without `private`. */
-  price?: string | null;
+  /** The listing; absent without `private`. */
+  listedPrice?: string | null;
+  regularPrice?: string | null;
+  currency?: string | null;
   sourceUrl: string | null;
   photo: SignablePhotoRef | null;
   /** A suggestion outside any need: "From the agent" (until phase 3's singles). */
@@ -186,7 +190,7 @@ const resolverGarment = resolver.columns;
 const replaced = aliased('replaced');
 const replacedGarment = replaced.columns;
 
-/** A pick as `viewer` reads it with `role`: its price only with `private`. */
+/** A pick as `viewer` reads it with `role`: its listing only with `private`. */
 const pickJson = (
   viewer: AgentViewer,
   role: WardrobeRole,
@@ -195,7 +199,7 @@ const pickJson = (
   'name', ${garment.name},
   'brand', ${garment.brand},
   'category', ${garment.category},
-  ${priceJsonPair(role)}
+  ${listingJsonPairs(role)}
   'sourceUrl', ${garment.sourceUrl},
   'photo', ${photoRefJson},
   'rank', ${garment.suggestionRank},
@@ -317,7 +321,7 @@ function ownItemsSql(
       'name', ${garment.name},
       'brand', ${garment.brand},
       'category', ${garment.category},
-      ${priceJsonPair(role)}
+      ${listingJsonPairs(role)}
       'sourceUrl', ${garment.sourceUrl},
       'photo', ${photoRefJson},
       'suggested', ${garment.suggestedAt} is not null,

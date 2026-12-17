@@ -73,24 +73,38 @@ export const fetchedLinkInput = () =>
 export const isoDate = () => z.iso.date();
 
 /**
- * A price in US dollars, as the tools take it: numeric(10, 2) holds 8
- * digits before the point. Posted to the form's readPrice as `toFixed(2)`.
+ * A price as the tools take it, in its field's currency: numeric(10, 2)
+ * holds 8 digits before the point. Posted to the form's readPrice as
+ * `toFixed(2)`.
  */
 export const priceInput = () => z.number().nonnegative().max(99_999_999);
 
 /**
- * priceInput in whole cents: a stored price (update_garment) is refused
- * rather than rounded by `toFixed(2)`. Exact up to the float error of the
- * number sent (0.1 + 0.2 is 30 cents; 19.999 is refused).
+ * At most two decimals, exact up to the float error of the number sent
+ * (0.1 + 0.2 is 0.30; 19.999 is not): a stored price or rating is refused
+ * rather than rounded by `toFixed(2)`.
  */
-export const centsPriceInput = () =>
-  priceInput().refine(
-    (dollars) => {
-      const cents = dollars * 100;
-      return Math.abs(cents - Math.round(cents)) <= cents * 4 * Number.EPSILON;
-    },
-    { message: 'At most two decimals (whole cents)' },
+function twoDecimals(value: number): boolean {
+  const hundredths = value * 100;
+  return (
+    Math.abs(hundredths - Math.round(hundredths)) <=
+    hundredths * 4 * Number.EPSILON
   );
+}
+
+/** priceInput in whole cents (twoDecimals): every garment price the tools write. */
+export const centsPriceInput = () =>
+  priceInput().refine(twoDecimals, {
+    message: 'At most two decimals (whole cents)',
+  });
+
+/** A rating out of 5, at most two decimals: numeric(3, 2). */
+export const ratingInput = () =>
+  z
+    .number()
+    .min(0)
+    .max(5)
+    .refine(twoDecimals, { message: 'At most two decimals' });
 
 /** A calendar entry's occasion (src/wardrobe/occasions.ts); all day when omitted. */
 export const occasionInput = z

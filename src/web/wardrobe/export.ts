@@ -32,9 +32,12 @@ export const EXPORT_PAGE_SIZE = 200;
  * need's id is exported, the JSON bundle's `optionGroups` holds the needs,
  * and the CSV names each garment's need in OPTION_GROUP_COLUMN), and the
  * sync's bookkeeping (#196a: the owner's revision and a client's create id,
- * meaningless outside this database; updated_at is exported).
+ * meaningless outside this database; updated_at is exported), and `price`,
+ * which 0084 copied into the listed and paid prices and nothing reads
+ * since (#1453 drops it).
  */
 export const OMITTED_COLUMNS: ReadonlySet<string> = new Set([
+  'price',
   'ownerId',
   'photoId',
   'addedByTokenId',

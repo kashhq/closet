@@ -472,6 +472,28 @@ export async function discardPendingPhoto(
 }
 
 /**
+ * A fetched photo nothing took (a link import's or a photo link's, after a
+ * refused or failed save), discarded so it stops counting against the
+ * user's pending photos. A failed discard is logged (reconciliation removes
+ * the photo a day later) and never thrown: the caller's refusal is still
+ * the answer. Used by garment-actions and link-import/save.
+ */
+export async function discardUnclaimedPhoto(
+  deps: WardrobeDeps,
+  fileName: string,
+  scope: PendingScope,
+): Promise<void> {
+  await discardPendingPhoto(deps, fileName, scope).catch(
+    (discardError: unknown) => {
+      deps.logger.error(
+        { err: discardError },
+        `Pending photo ${fileName} of user ${scope.userId} not discarded after a refused save`,
+      );
+    },
+  );
+}
+
+/**
  * A copy of `source` in the requester's own wardrobe with the posted fields
  * and its own copy of the photo set (bytes and row), owned by the requester.
  * The copy's cutout starts where the source's is (the bytes are the same);
@@ -489,15 +511,21 @@ export async function cloneGarment(
     ? await deps.photos.copy(source.photo, requesterId)
     : undefined;
   const entry = statusOfClone(source.status);
+  // A wishlist row records no purchase (#1441): a clone landing there
+  // never carries a price paid, whatever its form posted.
+  const stored: GarmentFields =
+    entry === 'wishlist'
+      ? { ...fields, pricePaid: null, paidCurrency: null }
+      : fields;
   if (!photo || !source.photo) {
-    return insertGarment(deps.db, requesterId, fields, null, entry, BY_PERSON);
+    return insertGarment(deps.db, requesterId, stored, null, entry, BY_PERSON);
   }
   const cutout = source.photo.cutoutStatus;
   const id = await commitWithPhoto(
     deps,
     { ...photo, ...initialCutoutState(cutout) },
     (tx, photoId) =>
-      insertGarment(tx, requesterId, fields, photoId, entry, BY_PERSON),
+      insertGarment(tx, requesterId, stored, photoId, entry, BY_PERSON),
   );
   if (cutout === 'pending') deps.cutouts.wake();
   return id;

@@ -215,7 +215,7 @@ describe('the duplicate check', () => {
       name: 'Another white tee',
       props: '1',
       product: '1',
-      price: 'lots',
+      pricePaid: 'lots',
       lookalikesDismissed: String(whiteTee),
       ...tee,
     });

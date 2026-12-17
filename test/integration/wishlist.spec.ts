@@ -113,7 +113,7 @@ describe('the wishlist', () => {
       name: 'Charcoal merino',
       category: 'tops',
       replaces: merino,
-      price: '79',
+      listedPrice: '79',
       sourceUrl: 'https://shop.example/charcoal',
     });
     beanie = await createWishlistItem(t, {
@@ -137,7 +137,9 @@ describe('the wishlist', () => {
       expect(await garmentRow(t, charcoal)).toMatchObject({
         status: 'wishlist',
         replacesGarmentId: merino,
-        price: '79.00',
+        listedPrice: '79.00',
+        currency: 'USD',
+        pricePaid: null,
         sourceUrl: 'https://shop.example/charcoal',
       });
       expect(await statusOf(beanie)).toBe('wishlist');
@@ -439,7 +441,11 @@ describe('the wishlist', () => {
       expect(form.body).toMatch(
         new RegExp(`name="acquiredOn"[^>]*value="${today()}"`),
       );
-      expect(form.body).toMatch(/name="price"[^>]*value="79.00"/);
+      expect(form.body).toMatch(/name="pricePaid"[^>]*value="79.00"/);
+      // In the listing's currency, posted back hidden (#1441).
+      expect(form.body).toMatch(
+        /type="hidden" name="paidCurrency" value="USD"/,
+      );
       expect(form.body).toMatch(
         /<input type="checkbox" name="archiveReplaced" value="1" class="checkbox checkbox-sm"\/>/,
       );
@@ -456,7 +462,7 @@ describe('the wishlist', () => {
       expect(form.body).not.toContain('archiveReplaced');
       const res = await post(
         `/wardrobe/${charcoal}/bought?ownerId=${ownerId}`,
-        { acquiredOn: today(), price: '70', archiveReplaced: '1' },
+        { acquiredOn: today(), pricePaid: '70', archiveReplaced: '1' },
         manager,
       );
       expect(res.statusCode).toBe(403);
@@ -467,10 +473,10 @@ describe('the wishlist', () => {
     it('re-renders a date or price it cannot read, writing nothing', async () => {
       const res = await post(`/wardrobe/${charcoal}/bought`, {
         acquiredOn: '2026-02-30',
-        price: 'cheap',
+        pricePaid: 'cheap',
       });
       expect(res.statusCode).toBe(400);
-      expect(res.body).toMatch(/name="price"[^>]*value="cheap"/);
+      expect(res.body).toMatch(/name="pricePaid"[^>]*value="cheap"/);
       // FormField's contract: the refused input is invalid and described by its announced message.
       expect(res.body).toContain(
         'aria-invalid="true" aria-describedby="bought-price-messages"',
@@ -488,18 +494,22 @@ describe('the wishlist', () => {
         name: 'Second jeans',
         category: 'bottoms',
         replaces: jeans,
-        price: '98',
+        listedPrice: '98',
       });
       const first = await post(`/wardrobe/${kept}/bought`, {
         acquiredOn: '2026-09-20',
-        price: '$90',
+        pricePaid: '$90',
+        paidCurrency: 'USD',
       });
       expect(first.statusCode).toBe(303);
       expect(first.headers.location).toBe(`/wardrobe/${kept}?bought=1`);
       expect(await garmentRow(t, kept)).toMatchObject({
         status: 'closet',
         acquiredOn: '2026-09-20',
-        price: '90.00',
+        pricePaid: '90.00',
+        paidCurrency: 'USD',
+        // The listing stays beside what was paid (#1441).
+        listedPrice: '98.00',
         // Kept as the record of what it replaced.
         replacesGarmentId: jeans,
       });
@@ -507,7 +517,7 @@ describe('the wishlist', () => {
 
       const bought = await post(`/wardrobe/${charcoal}/bought`, {
         acquiredOn: today(),
-        price: '79.00',
+        pricePaid: '79.00',
         archiveReplaced: '1',
       });
       expect(bought.statusCode).toBe(303);
@@ -532,6 +542,32 @@ describe('the wishlist', () => {
       expect(page.body).toContain('id="bought-toast"');
     });
 
+    // #1441: a blank price is a price paid not known, never the listing:
+    // cost per wear leaves the garment out rather than read the listing.
+    it('records a blank price as not known, keeping the listing apart', async () => {
+      const id = await createWishlistItem(t, {
+        name: 'Blank-price boots',
+        category: 'footwear',
+        listedPrice: '150',
+      });
+      const res = await post(`/wardrobe/${id}/bought`, {
+        acquiredOn: today(),
+        pricePaid: '',
+        paidCurrency: 'USD',
+      });
+      expect(res.statusCode).toBe(303);
+      expect(await garmentRow(t, id)).toMatchObject({
+        status: 'closet',
+        pricePaid: null,
+        paidCurrency: null,
+        listedPrice: '150.00',
+      });
+      await post(`/wardrobe/${id}/wear`, { worn: '1' });
+      const page = await get(`/wardrobe/${id}`);
+      expect(page.body).toContain('id="garment-wear-status"');
+      expect(page.body).not.toMatch(/\$[\d.,]+ a wear/);
+    });
+
     it('is a 409 once bought, and its form sends the person to the garment', async () => {
       const again = await post(`/wardrobe/${charcoal}/bought`, {
         acquiredOn: today(),
@@ -551,14 +587,14 @@ describe('the wishlist', () => {
       });
       const res = await post(
         `/wardrobe/${id}/bought?ownerId=${ownerId}`,
-        { acquiredOn: today(), price: '' },
+        { acquiredOn: today(), pricePaid: '' },
         manager,
       );
       expect(res.statusCode).toBe(303);
       expect(await garmentRow(t, id)).toMatchObject({
         status: 'closet',
         ownerId,
-        price: null,
+        pricePaid: null,
       });
       // A VIEW grantee may not.
       const viewed = await createWishlistItem(t, { name: 'Scarf' });

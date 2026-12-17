@@ -124,7 +124,7 @@ describe('MCP: the agent’s tools', () => {
     url: string,
     extra: Record<string, unknown> = {},
   ) {
-    return tool<{ id: number; price: string | null }>(
+    return tool<{ id: number; listedPrice: string | null }>(
       t,
       token,
       'suggest_garment',
@@ -256,7 +256,7 @@ describe('MCP: the agent’s tools', () => {
         (
           await post(`/wardrobe/${scarf}/bought`, {
             acquiredOn: t.today(),
-            price: '90',
+            pricePaid: '90',
           })
         ).statusCode,
       ).toBe(303);
@@ -272,8 +272,15 @@ describe('MCP: the agent’s tools', () => {
       const saved = await suggest(groupId, url, {
         note: 'Heavy wool, fits over a blazer',
         rank: 1,
-        price: 349,
+        listedPrice: 349,
         size: 'M',
+        // The full details (#1441), in their fields rather than the note.
+        materials: ['wool'],
+        warmth: 5,
+        retailer: 'Overcoat Co',
+        styleCode: 'OC-349',
+        rating: 4.7,
+        reviewCount: 680,
       });
       const row = await garmentRow(t, saved.id);
       expect(row).toMatchObject({
@@ -284,7 +291,14 @@ describe('MCP: the agent’s tools', () => {
         suggestionGroupId: groupId,
         suggestionNote: 'Heavy wool, fits over a blazer',
         suggestionRank: 1,
-        price: '349.00',
+        listedPrice: '349.00',
+        currency: 'USD',
+        materials: ['wool'],
+        warmth: 5,
+        retailer: 'Overcoat Co',
+        styleCode: 'OC-349',
+        rating: '4.70',
+        reviewCount: 680,
         size: 'Medium', // the form's own normalizing
         sourceUrl: url,
       });
@@ -578,7 +592,7 @@ describe('MCP: the agent’s tools', () => {
         (
           await post(`/wardrobe/${bag.id}/bought`, {
             acquiredOn: t.today(),
-            price: '55',
+            pricePaid: '55',
           })
         ).statusCode,
       ).toBe(303);

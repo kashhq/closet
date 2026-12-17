@@ -80,7 +80,7 @@ describe('year in review', () => {
         color: fields.color ?? [],
         dateAquired: fields.acquired ?? '',
         product: '1',
-        price: fields.price ?? '',
+        pricePaid: fields.price ?? '',
         sourceUrl: '',
       }),
       headers: {

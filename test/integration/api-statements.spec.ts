@@ -546,7 +546,7 @@ describe('API statements per route', () => {
     const need = (s: { needId: number }) => ({ id: s.needId });
     const pick = (s: { pickId: number }) => ({ id: s.pickId });
     const capsule = (s: { capsuleId: number }) => ({ id: s.capsuleId });
-    const purchase = () => ({ acquiredOn: t.today(), price: '80' });
+    const purchase = () => ({ acquiredOn: t.today(), pricePaid: '80' });
     const renamed = (s: { capsuleId: number }) => ({
       name: `Renamed ${s.capsuleId}`,
     });
