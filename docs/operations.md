@@ -97,30 +97,7 @@ COMMIT;
 
 Rolling forward again is a plain deploy: 0072 runs again and drops the column.
 
-**Rolling back past 0084 (#1441).** 0084 is an expand step: it adds the garment's listed, regular and paid prices with their currencies, the listing's check time, retailer, style code, colour name, size fit, rating and review count, and copies `price` into them (a wishlist row's into `listed_price`, an owned row's into `price_paid`, both `USD`). The image since never reads or writes `price`, so a price set or changed since lives only in the new columns. An older image reads and writes `price` alone, in dollars: copy each row's price back by the same rule (a price in another currency has no dollar value, so it is cleared rather than shown as dollars), then drop what 0084 added. The update is a synced write, so it takes every owner's lock first, in one statement (`src/db/reference.md`, Writing by hand), and the changes feed resends each row. What only the new columns hold (a regular price, a retailer, a rating, a listing beside a price paid) is lost. After rolling back every later migration the same way (Migrations and rollback, below):
-
-```sql
-BEGIN;
-SET LOCAL lock_timeout = '5s';
-SELECT id, set_config('closet.locked_owners',
-    coalesce(current_setting('closet.locked_owners', true), '') || ',' || id || ',', true)
-  FROM (SELECT id FROM "user" WHERE id IN (SELECT owner_id FROM garment)
-          ORDER BY id FOR NO KEY UPDATE OF "user") AS owner_row;
-UPDATE garment SET price = CASE
-    WHEN status = 'wishlist' THEN CASE WHEN currency = 'USD' THEN listed_price END
-    ELSE CASE WHEN paid_currency = 'USD' THEN price_paid END
-  END;
-ALTER TABLE garment
-  DROP COLUMN listed_price, DROP COLUMN regular_price, DROP COLUMN currency,
-  DROP COLUMN price_paid, DROP COLUMN paid_currency, DROP COLUMN price_checked_at,
-  DROP COLUMN retailer, DROP COLUMN style_code, DROP COLUMN color_name,
-  DROP COLUMN size_fit, DROP COLUMN rating, DROP COLUMN review_count;
--- 0084's row (its journal when): without this the older image refuses to boot (#651).
-DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1797483307816;
-COMMIT;
-```
-
-Dropping the columns drops their checks with them. Rolling forward again is a plain deploy: 0084 runs again and copies `price` once more. Once #1453 drops `price` (the contract step), rolling back past it is the pre-migration dump.
+**Rolling back past 0086 (#1453)** is the pre-migration dump. 0086 drops `garment.price`, the contract step of 0084 (#1441), which had copied it into `listed_price` (a wishlist row's) and `price_paid` (an owned row's), so an older image would find no column to read; there are no down steps for 0086 or 0084.
 
 Deploy now, data fixes and production's paths: homelab `stacks/closet/README.md`.
 

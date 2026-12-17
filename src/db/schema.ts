@@ -787,10 +787,6 @@ export const garment = pgTable(
     // "View product". Written by the garment form and the seed; link import
     // (#6) fills both from the page.
     sourceUrl: text('source_url'),
-    // Expand step of 0084 (#1441): nothing reads or writes it since; its
-    // values moved to listed_price (a wishlist row's) and price_paid (an owned
-    // row's). The contract step drops it once 0084 has deployed (#1453).
-    price: numeric('price', { precision: 10, scale: 2 }),
     // The prices, each a string in TypeScript ('24.90') so no cent is lost
     // to a float, and every one `private` (#680, src/web/wardrobe/
     // private-fields.ts). What the product lists for now, and its regular
@@ -931,7 +927,6 @@ export const garment = pgTable(
       sql`${table.length} in (${sqlList(LENGTHS)})`,
     ),
     check('garment_source_url_check', sql`${table.sourceUrl} ~* '^https?://'`),
-    check('garment_price_check', sql`${table.price} >= 0`),
     check('garment_listed_price_check', sql`${table.listedPrice} >= 0`),
     check('garment_regular_price_check', sql`${table.regularPrice} >= 0`),
     check('garment_price_paid_check', sql`${table.pricePaid} >= 0`),

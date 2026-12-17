@@ -359,7 +359,7 @@ describe('Bought it', () => {
     expect((await garmentRow(t, old))?.status).toBe('archived');
     expect(await garmentRow(t, item)).toMatchObject({
       status: 'closet',
-      price: null,
+      pricePaid: null,
     });
   });
 

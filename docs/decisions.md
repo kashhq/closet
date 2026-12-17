@@ -2305,3 +2305,9 @@ Consequence: a new place that shows a listed price renders `ListedPrice`, never 
 Why: #1450: a round began with about 8 reads, and an agent facing empty fields kept its own copy of the profile, which drifted from Closet's.
 Decision: one read tool (the only new one, #1449's rule) composing the tools' own reads and answer builders, refactored only to expose them; the capsules' to-buy pieces come from `capsuleToBuySql` correlated per capsule (`capsuleOverviewSql`), not a get_capsule per capsule. The feedback is read with its `until`, never acknowledged. `missing` names empty fields with a question each. `ownerId` reaches only the closet and capsules, as the composed tools scope it. No deltas, no photos.
 Consequence: 10 statements (13 is its tools' sum less their token reads); the demo persona's answer stays under 64,000 bytes (`mcp-styling-context.spec.ts`), and a tool whose answer changes changes the context's with it.
+
+## 2026-12-17 — garment.price dropped (0086, contract step of 0084)
+
+Why: #1453: 0084 (#1441) copied `garment.price` into `listed_price` and `price_paid` and nothing has read or written it since; production ran 973e928 (0084 included) before this shipped.
+Decision: 0086 drops the column and `garment_price_check`; the export's omitted `price`, the guard's `price` and the "never writes garment.price" spec go with it.
+Consequence: rolling back past 0086 (or 0084) is the pre-migration dump; `docs/operations.md`'s 0084 down steps are gone, so the 2026-12-17 entry's rollback pointer now means the dump.
