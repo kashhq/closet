@@ -252,14 +252,46 @@ export async function checkSuggestionRoom(
   url: string,
   sessionId: number,
 ): Promise<void> {
+  const open = await openPickOrRoom(db, actor, groupId, url, sessionId);
+  if (open) throw sameProductRefusal(open);
+}
+
+/**
+ * checkSuggestionRoom for a retry (suggest_garment's `options`, #1442):
+ * the same refusals, but the product already an open option of this very
+ * need is answered, not refused, so a round cut short by the rate limit
+ * completes without duplicates. Checked before a full need's refusal,
+ * which that option may be what fills.
+ */
+export async function openPickOrRoom(
+  db: Db,
+  actor: Actor,
+  groupId: number,
+  url: string,
+  sessionId: number,
+): Promise<SuggestedProduct | undefined> {
   const room = await suggestionRoom(db, actor.userId, groupId, url, sessionId);
   if (room.session?.reason === 'session')
     throw pickSessionRefusal(room.session);
   if (room.group === 'missing') throw new NotFound('need');
   if (room.session) throw pickSessionRefusal(room.session);
   if (room.group === 'closed') throw new HttpError(409, decided());
+  const open = openPickOf(room.same, groupId);
+  if (open) return open;
   if (room.group === 'full') throw new HttpError(409, full());
   if (room.same) throw sameProductRefusal(room.same);
+  return undefined;
+}
+
+/**
+ * The product, if it is one of need `groupId`'s open options: asked only
+ * of an open need, where a pick not set aside is one.
+ */
+function openPickOf(
+  same: SuggestedProduct | undefined,
+  groupId: number,
+): SuggestedProduct | undefined {
+  return same && !same.dismissed && same.groupId === groupId ? same : undefined;
 }
 
 /**

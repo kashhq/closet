@@ -11,9 +11,12 @@ import {
   NEED_NOTE_MAX,
   PICK_NOTE_MAX,
 } from '../../../wardrobe/suggestions';
+import { describeError } from '../../errors';
 import { proposeOutfitTo } from '../../outfits/outfit-actions';
 import { agentOutfitsSql } from '../../outfits/proposals';
 import { OUTFIT_GARMENTS_MAX, OUTFIT_NAME_MAX } from '../../outfits/queries';
+import { MCP_LINK_IMPORT_LIMIT } from '../../security/rate-limit';
+import type { Actor } from '../../sharing/access';
 import { findGarment } from '../../wardrobe/queries';
 import {
   checkSuggestionRoom,
@@ -21,6 +24,7 @@ import {
   finishAgentRound,
   logSuggestedPick,
   markSuggestedPick,
+  openPickOrRoom,
   updateNeed,
   withdrawSuggestion,
 } from '../../wishlist/suggestion-actions';
@@ -41,7 +45,11 @@ import {
   LinkOverrideInput,
   spendLinkImport,
 } from './link-import';
-import { sessionIdInput, sessionScopeInput } from './sessions';
+import {
+  SESSION_REQUIRED,
+  sessionIdInput,
+  sessionScopeInput,
+} from './sessions';
 
 /** What the write actions take (#712): the tool's database and the Web logger its op line goes to. */
 const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
@@ -188,6 +196,243 @@ const needNote = () =>
     .describe(
       'Why the wardrobe needs it, naming the closet pieces it pairs with: shown behind a tap.',
     );
+
+/** One product suggest_garment takes: the call's own fields, or one of its `options` (#1442). */
+const SuggestOptionInput = z.object({
+  url: fetchedLinkInput(),
+  groupId: rowId().describe('The need, from create_option_group.'),
+  sessionId: sessionIdInput(),
+  note: z
+    .string()
+    .trim()
+    .min(1)
+    .max(PICK_NOTE_MAX)
+    .optional()
+    .describe(
+      `Why this option, in at most ${PICK_NOTE_MAX} characters: material, fit and sizing, price against the budget, what it pairs with.`,
+    ),
+  rank: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_OPTIONS_PER_GROUP)
+    .optional()
+    .describe('Your place for it among the need’s options: 1 is your pick.'),
+  ...GarmentDetailsInput,
+  size: GarmentDetailsInput.size.describe(
+    'The size to buy (XL is stored as X-Large); null clears what the page gave.',
+  ),
+  ...LinkOverrideInput,
+});
+
+type SuggestOption = z.output<typeof SuggestOptionInput>;
+
+/**
+ * The most `options` one call takes (owner decision on #1442): one window
+ * of the link-import budget, which stays MCP_LINK_IMPORT_LIMIT, so a call
+ * never asks for more fetches than a minute allows.
+ */
+export const OPTIONS_PER_CALL = MCP_LINK_IMPORT_LIMIT.max;
+
+/** The one-option form names its product, need and session; the schema's refinement and run read it alike. */
+function isOneOption(args: Partial<SuggestOption>): args is SuggestOption {
+  return (
+    args.url !== undefined &&
+    args.groupId !== undefined &&
+    args.sessionId !== undefined
+  );
+}
+
+/** The product a pick keeps and is judged by ("suggested before"): a sourceUrl over `url`. */
+const productOf = (option: SuggestOption) => option.sourceUrl ?? option.url;
+
+/**
+ * One option's link import (suggest_garment's one product, and each of its
+ * `options`): the fetch spent from the budget, then the garment on the
+ * wishlist marked as the pick in its own transaction, then its op line.
+ * The caller has judged the need's room first, so a refused option spends
+ * neither the budget nor a fetch.
+ */
+async function addSuggestedOption(
+  ctx: ToolContext,
+  actor: Actor,
+  option: SuggestOption,
+) {
+  const {
+    url,
+    groupId,
+    sessionId,
+    note,
+    rank,
+    sourceUrl,
+    photoUrl,
+    ...details
+  } = option;
+  await spendLinkImport(ctx);
+  const provenance = {
+    tokenId: ctx.tokenId,
+    groupId,
+    note: note ?? null,
+    rank: rank ?? null,
+  };
+  const saved = await addGarmentFromLink(
+    ctx,
+    { ownerId: ctx.userId, isOwner: true },
+    {
+      url,
+      destination: 'wishlist',
+      changes: { ...detailsChanges(details), sourceUrl },
+      photoUrl,
+    },
+    {
+      // In the garment's transaction, judged again under the owner
+      // lock: a need decided or filled during the fetch, or the same
+      // link marked by a call alongside, rolls the garment back.
+      withGarment: (tx, garmentId) =>
+        markSuggestedPick(
+          tx,
+          actor,
+          garmentId,
+          provenance,
+          productOf(option),
+          sessionId,
+        ),
+    },
+  );
+  logSuggestedPick({ logger: ctx.webLogger }, actor, saved.id, provenance);
+  return saved;
+}
+
+type OptionAnswer =
+  | { index: number; status: 'created' | 'existing'; garmentId: number }
+  | { index: number; status: 'refused' | 'rate_limited'; error: string };
+
+/** The option the budget ran out on: its answer, and the seconds until the window ends. */
+interface RateLimited {
+  answer: OptionAnswer;
+  retryAfterSeconds: number;
+}
+
+/**
+ * One of suggest_garment's `options` tried: `existing` before any spend
+ * (openPickOrRoom), else the one-product path. A 4xx refusal is this
+ * option's answer, a 429 the budget's end; a 5xx or an unexpected error is
+ * thrown, ending the call.
+ */
+async function tryOption(
+  ctx: ToolContext,
+  actor: Actor,
+  index: number,
+  option: SuggestOption,
+): Promise<OptionAnswer | RateLimited> {
+  try {
+    const open = await openPickOrRoom(
+      ctx.db,
+      actor,
+      option.groupId,
+      productOf(option),
+      option.sessionId,
+    );
+    if (open) return { index, status: 'existing', garmentId: open.id };
+    const saved = await addSuggestedOption(ctx, actor, option);
+    return { index, status: 'created', garmentId: saved.id };
+  } catch (error) {
+    const { status, message, retryAfterSeconds, unexpected } =
+      describeError(error);
+    if (unexpected || status >= 500) throw error;
+    if (status !== 429) return { index, status: 'refused', error: message };
+    return {
+      answer: { index, status: 'rate_limited', error: message },
+      retryAfterSeconds:
+        retryAfterSeconds ?? MCP_LINK_IMPORT_LIMIT.timeWindow / 1000,
+    };
+  }
+}
+
+/**
+ * suggest_garment's `options` (#1442): each the one-product path, one after
+ * another, each in its own transaction, answered by its index. Idempotent:
+ * an option already open in its need answers `existing` before any fetch,
+ * so a retry after a partial round completes it without duplicates. A
+ * refusal is that option's alone; once the link-import budget is spent the
+ * rest are `rate_limited` untried, with the seconds until its window ends.
+ * A 5xx or an unexpected error ends the call as the one-product form's
+ * would: what committed before it stays, and the retry finds it.
+ */
+async function suggestOptions(
+  ctx: ToolContext,
+  options: readonly SuggestOption[],
+) {
+  const actor = actorOf(ctx);
+  const answers: OptionAnswer[] = [];
+  let limited: RateLimited | undefined;
+  for (const [index, option] of options.entries()) {
+    if (limited) {
+      answers.push({ ...limited.answer, index });
+      continue;
+    }
+    const tried = await tryOption(ctx, actor, index, option);
+    if ('answer' in tried) limited = tried;
+    answers.push('answer' in tried ? tried.answer : tried);
+  }
+  logUnsaved(ctx, answers);
+  return {
+    options: answers,
+    ...(limited && { retryAfterSeconds: limited.retryAfterSeconds }),
+  };
+}
+
+/**
+ * The options not in place, at debug: each created one logged its own op
+ * line, and a door logs no outcome at info (guards.conf [op-logs]); the
+ * call's Mcp line says ok, the answer says which were refused.
+ */
+function logUnsaved(ctx: ToolContext, answers: readonly OptionAnswer[]) {
+  const unsaved = answers.flatMap((answer) =>
+    'error' in answer
+      ? [
+          `option ${answer.index} ${answer.status}${answer.status === 'refused' ? ` (${answer.error})` : ''}`,
+        ]
+      : [],
+  );
+  if (unsaved.length === 0) return;
+  ctx.webLogger.debug(
+    `Suggested options by user ${ctx.userId} (MCP, token ${ctx.tokenId}): ${answers.length - unsaved.length} of ${answers.length} in place; ${unsaved.join(', ')}`,
+  );
+}
+
+/** suggest_garment's one product, answered with the garment as it was saved. */
+async function suggestOneOption(ctx: ToolContext, option: SuggestOption) {
+  // The need's room before the rate limit and the fetch, so a refused
+  // call spends neither.
+  const actor = actorOf(ctx);
+  await checkSuggestionRoom(
+    ctx.db,
+    actor,
+    option.groupId,
+    productOf(option),
+    option.sessionId,
+  );
+  const saved = await addSuggestedOption(ctx, actor, option);
+  const suggested = (await findGarment(ctx.db, saved.id, {
+    ownerId: ctx.userId,
+    role: 'OWN',
+  }))!;
+  return {
+    id: suggested.id,
+    groupId: option.groupId,
+    name: suggested.name,
+    brand: suggested.brand,
+    category: suggested.category,
+    type: suggested.type,
+    listedPrice: suggested.listedPrice,
+    regularPrice: suggested.regularPrice,
+    currency: suggested.currency,
+    size: suggested.size,
+    notices: saved.notices,
+    confidence: saved.confidence,
+  };
+}
 
 export const suggestionTools = [
   defineTool({
@@ -376,106 +621,65 @@ export const suggestionTools = [
 
   defineTool({
     name: 'suggest_garment',
-    title: 'Suggest a product for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before") and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). A product whose shop refuses automated fetches is create_garment's, with destination \`suggestion\`. Rate limited with the link imports, 10 a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer.`,
-    input: z.object({
-      url: fetchedLinkInput(),
-      groupId: rowId().describe('The need, from create_option_group.'),
-      sessionId: sessionIdInput(),
-      note: z
-        .string()
-        .trim()
-        .min(1)
-        .max(PICK_NOTE_MAX)
-        .optional()
-        .describe(
-          `Why this option, in at most ${PICK_NOTE_MAX} characters: material, fit and sizing, price against the budget, what it pairs with.`,
-        ),
-      rank: z
-        .number()
-        .int()
-        .min(1)
-        .max(MAX_OPTIONS_PER_GROUP)
-        .optional()
-        .describe(
-          'Your place for it among the need’s options: 1 is your pick.',
-        ),
-      ...GarmentDetailsInput,
-      size: GarmentDetailsInput.size.describe(
-        'The size to buy (XL is stored as X-Large); null clears what the page gave.',
-      ),
-      ...LinkOverrideInput,
-    }),
+    title: 'Suggest products for a need',
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before") and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). A product whose shop refuses automated fetches is create_garment's, with destination \`suggestion\`. Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute. A shop that refuses automated fetches answers \`blocked-by-site\`: suggest the product from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, groupId and sessionId), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` once the minute's link imports are spent, the rest left untried, with \`retryAfterSeconds\`. To finish the round, wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice.`,
+    input: SuggestOptionInput.partial()
+      .extend({
+        options: z
+          .array(SuggestOptionInput)
+          .min(1)
+          .max(OPTIONS_PER_CALL)
+          .optional()
+          .describe(
+            `Several products, up to ${OPTIONS_PER_CALL}, each with one product's fields; given instead of them.`,
+          ),
+      })
+      .superRefine(({ options, ...one }, check) => {
+        if (options !== undefined) {
+          if (Object.values(one).some((value) => value !== undefined)) {
+            check.addIssue({
+              code: 'custom',
+              path: ['options'],
+              message:
+                'Give one product’s fields or options, not both: each option has its own.',
+            });
+          }
+          return;
+        }
+        if (one.url === undefined) {
+          check.addIssue({
+            code: 'custom',
+            path: ['url'],
+            message: 'Give url (one product) or options (several).',
+          });
+        }
+        if (one.groupId === undefined) {
+          check.addIssue({
+            code: 'custom',
+            path: ['groupId'],
+            message: 'Give groupId: the need, from create_option_group.',
+          });
+        }
+        if (one.sessionId === undefined) {
+          check.addIssue({
+            code: 'custom',
+            path: ['sessionId'],
+            message: SESSION_REQUIRED,
+          });
+        }
+      }),
     writes: true,
+    // One product suggested before is refused; `options` answers it
+    // `existing` (#1442).
     idempotent: false,
     openWorld: true,
-    async run(args, ctx) {
-      const {
-        url,
-        groupId,
-        sessionId,
-        note,
-        rank,
-        sourceUrl,
-        photoUrl,
-        ...details
-      } = args;
-      // The need's room before the rate limit and the fetch, so a refused
-      // call spends neither.
-      const actor = actorOf(ctx);
-      // The product is the link the garment keeps: a sourceUrl over `url`.
-      const product = sourceUrl ?? url;
-      await checkSuggestionRoom(ctx.db, actor, groupId, product, sessionId);
-      await spendLinkImport(ctx);
-      const provenance = {
-        tokenId: ctx.tokenId,
-        groupId,
-        note: note ?? null,
-        rank: rank ?? null,
-      };
-      const saved = await addGarmentFromLink(
-        ctx,
-        { ownerId: ctx.userId, isOwner: true },
-        {
-          url,
-          destination: 'wishlist',
-          changes: { ...detailsChanges(details), sourceUrl },
-          photoUrl,
-        },
-        {
-          // In the garment's transaction, judged again under the owner
-          // lock: a need decided or filled during the fetch, or the same
-          // link marked by a call alongside, rolls the garment back.
-          withGarment: (tx, garmentId) =>
-            markSuggestedPick(
-              tx,
-              actor,
-              garmentId,
-              provenance,
-              product,
-              sessionId,
-            ),
-        },
-      );
-      logSuggestedPick({ logger: ctx.webLogger }, actor, saved.id, provenance);
-      const suggested = (await findGarment(ctx.db, saved.id, {
-        ownerId: ctx.userId,
-        role: 'OWN',
-      }))!;
-      return {
-        id: suggested.id,
-        groupId,
-        name: suggested.name,
-        brand: suggested.brand,
-        category: suggested.category,
-        type: suggested.type,
-        listedPrice: suggested.listedPrice,
-        regularPrice: suggested.regularPrice,
-        currency: suggested.currency,
-        size: suggested.size,
-        notices: saved.notices,
-        confidence: saved.confidence,
-      };
+    async run({ options, ...one }, ctx) {
+      if (options !== undefined) return suggestOptions(ctx, options);
+      // The refinement lets no call through without them.
+      if (!isOneOption(one)) {
+        throw new Error('suggest_garment called without a product');
+      }
+      return suggestOneOption(ctx, one);
     },
   }),
 

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { garment, pendingPhoto } from '../../src/db/schema';
 import { t as text } from '../../src/web/i18n';
@@ -257,5 +257,190 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
     expect(refused.isError).toBe(true);
     expect(refused.value.error).toContain(`garment ${own}`);
     expect(sites.hits.length).toBe(fetched);
+  });
+
+  /**
+   * #1442: suggest_garment's `options`, a round in one call, answered per
+   * item. Its own account, so its ten fetches a minute are its own: the
+   * mixed batch spends two, the round eight, the retry two more after the
+   * clock moves past the window.
+   */
+  describe('suggest_garment with options', () => {
+    let rounds: { token: string; cookie: string; session: number };
+    type Answers = {
+      options: {
+        index: number;
+        status: string;
+        garmentId?: number;
+        error?: string;
+      }[];
+      retryAfterSeconds?: number;
+    };
+    const page = (slug: string) => {
+      sites.serve(
+        `/products/${slug}`,
+        html(`<!doctype html><html><head><title>${slug}</title>
+        <meta property="og:image" content="${sites.url('/img/tee.jpg')}">
+        </head><body></body></html>`),
+      );
+      return sites.url(`/products/${slug}`);
+    };
+    const need = async (name: string) =>
+      (
+        await tool<{ id: number }>(t, rounds.token, 'create_option_group', {
+          sessionId: rounds.session,
+          name,
+        })
+      ).id;
+    const option = (groupId: number, url: string) => ({
+      url,
+      groupId,
+      sessionId: rounds.session,
+    });
+    const picksOf = (groupId: number) =>
+      t.db
+        .select({ id: garment.id, sourceUrl: garment.sourceUrl })
+        .from(garment)
+        .where(eq(garment.suggestionGroupId, groupId))
+        .orderBy(garment.id);
+
+    beforeAll(async () => {
+      const cookie = await t.register('rounds@example.com');
+      const token = await createAccessToken(t, { cookie });
+      rounds = { token, cookie, session: await startSession(t, token) };
+    });
+
+    it('answers each option: created, and refused for a set-aside product or an unknown need', async () => {
+      const setAside = page('set-aside-coat');
+      const own = await createWishlistItem(t, {
+        name: 'Set-aside coat',
+        category: 'outerwear',
+        sourceUrl: setAside,
+        cookie: rounds.cookie,
+      });
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ dismissedAt: new Date(), dismissedReason: 'style' })
+          .where(eq(garment.id, own)),
+      );
+      const coats = await need('A wool coat');
+      const [first, second] = [page('coat-1'), page('coat-2')];
+      const answer = await tool<Answers>(t, rounds.token, 'suggest_garment', {
+        options: [
+          option(coats, first),
+          option(coats, setAside),
+          option(2_000_000_000, page('coat-3')),
+          option(coats, second),
+        ],
+      });
+      const picks = await picksOf(coats);
+      expect(picks.map((pick) => pick.sourceUrl)).toEqual([first, second]);
+      expect(answer).toEqual({
+        options: [
+          { index: 0, status: 'created', garmentId: picks[0].id },
+          {
+            index: 1,
+            status: 'refused',
+            error: expect.stringContaining(`garment ${own}`),
+          },
+          {
+            index: 2,
+            status: 'refused',
+            error: text('refusal.notFound.need'),
+          },
+          { index: 3, status: 'created', garmentId: picks[1].id },
+        ],
+      });
+    });
+
+    it('refuses at the schema eleven options, or options beside one product, fetching nothing', async () => {
+      const coats = await need('A rain coat');
+      const fetched = sites.hits.length;
+      const eleven = await callTool(t, rounds.token, 'suggest_garment', {
+        options: Array.from({ length: 11 }, (_, n) =>
+          option(coats, page(`rain-${n}`)),
+        ),
+      });
+      expect(eleven.isError).toBe(true);
+      expect(eleven.value.error).toMatch(/options/);
+      const both = await callTool(t, rounds.token, 'suggest_garment', {
+        ...option(coats, page('rain-both')),
+        options: [option(coats, page('rain-other'))],
+      });
+      expect(both.isError).toBe(true);
+      expect(both.value.error).toContain('not both');
+      expect(sites.hits.length).toBe(fetched);
+      expect(await picksOf(coats)).toEqual([]);
+    });
+
+    it('is not a read-only token’s', async () => {
+      const readOnly = await createAccessToken(t, {
+        cookie: rounds.cookie,
+        scope: { readOnly: true, ownWardrobeOnly: false },
+      });
+      const coats = await need('A pea coat');
+      const refused = await callTool(t, readOnly, 'suggest_garment', {
+        options: [option(coats, page('pea-1'))],
+      });
+      expect(refused.isError).toBe(true);
+      expect(refused.value.error).toContain('Tool suggest_garment not found');
+      expect(await picksOf(coats)).toEqual([]);
+    });
+
+    it('leaves the rest rate_limited once the budget is spent, and a retry completes the round without duplicates', async () => {
+      // Two of the minute's ten went on the mixed batch: eight remain.
+      const [boots, scarves] = [await need('Boots'), await need('A scarf')];
+      const round = [
+        ...['boot-1', 'boot-2', 'boot-3', 'boot-4', 'boot-5'].map((slug) =>
+          option(boots, page(slug)),
+        ),
+        ...['scarf-1', 'scarf-2', 'scarf-3', 'scarf-4', 'scarf-5'].map((slug) =>
+          option(scarves, page(slug)),
+        ),
+      ];
+      const cut = await tool<Answers>(t, rounds.token, 'suggest_garment', {
+        options: round,
+      });
+      expect(cut.options.map((answer) => answer.status)).toEqual([
+        ...Array<string>(8).fill('created'),
+        'rate_limited',
+        'rate_limited',
+      ]);
+      expect(cut.options[9].error).toBe(text('refusal.rateLimit.linkImport'));
+      expect(cut.retryAfterSeconds).toBeGreaterThan(0);
+      expect(cut.retryAfterSeconds).toBeLessThanOrEqual(60);
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+      let retried: Answers;
+      const fetched = sites.hits.length;
+      try {
+        vi.setSystemTime(Date.now() + cut.retryAfterSeconds! * 1000);
+        retried = await tool<Answers>(t, rounds.token, 'suggest_garment', {
+          options: round,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      const picks = [...(await picksOf(boots)), ...(await picksOf(scarves))];
+      expect(picks.map((pick) => pick.sourceUrl)).toEqual(
+        round.map((one) => one.url),
+      );
+      expect(retried.options).toEqual(
+        picks.map((pick, index) => ({
+          index,
+          status: index < 8 ? 'existing' : 'created',
+          garmentId: pick.id,
+        })),
+      );
+      expect(retried.retryAfterSeconds).toBeUndefined();
+      // Only the two new products were fetched (each page and its photo).
+      expect(sites.hits.slice(fetched)).toEqual([
+        '/products/scarf-4',
+        '/img/tee.jpg',
+        '/products/scarf-5',
+        '/img/tee.jpg',
+      ]);
+    });
   });
 });

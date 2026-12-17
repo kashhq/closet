@@ -35,12 +35,17 @@ export const LinkOverrideInput = {
 
 /**
  * One fetch spent from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
- * routes.ts), else the 429: after the call is authorized (a refused call
- * spends none), before anything is fetched.
+ * routes.ts), else the 429 with the seconds until the window ends: after
+ * the call is authorized (a refused call spends none), before anything is
+ * fetched. suggest_garment's `options` read the 429 as its items'
+ * `rate_limited`.
  */
 export async function spendLinkImport(ctx: ToolContext): Promise<void> {
-  if (!(await ctx.allowLinkImport())) {
-    throw new HttpError(429, t('refusal.rateLimit.linkImport'));
+  const turn = await ctx.allowLinkImport();
+  if (!turn.allowed) {
+    throw new HttpError(429, t('refusal.rateLimit.linkImport'), {
+      retryAfterSeconds: turn.retryAfterSeconds,
+    });
   }
 }
 

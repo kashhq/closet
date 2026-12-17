@@ -15,6 +15,7 @@ import {
   createNeed,
   makeDecision,
   markSuggestedPick,
+  openPickOrRoom,
   type OwnerDecision,
   requireNeed,
 } from './suggestion-actions';
@@ -180,6 +181,7 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
   const same = {
     id: 12,
     sourceUrl: 'https://shop.example/tee',
+    groupId: NEED,
     dismissed: true,
     dismissedReason: 'style' as const,
   };
@@ -217,6 +219,30 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
     await expect(
       checkSuggestionRoom(noStatements, owner, NEED, same.sourceUrl, SESSION),
     ).rejects.toMatchObject({ statusCode: 409, message });
+  });
+
+  it('answers an open option of the same need on a retry, before the need is full, and refuses it as a new pick', async () => {
+    const open = { ...same, dismissed: false, dismissedReason: null };
+    vi.mocked(suggestionRoom).mockResolvedValue({
+      group: 'full',
+      same: open,
+      session: null,
+    });
+    await expect(
+      openPickOrRoom(noStatements, owner, NEED, open.sourceUrl, SESSION),
+    ).resolves.toBe(open);
+    await expect(
+      checkSuggestionRoom(noStatements, owner, NEED, open.sourceUrl, SESSION),
+    ).rejects.toMatchObject({ statusCode: 409, message: /suggested/ });
+    // Another need's option is the same product suggested before.
+    vi.mocked(suggestionRoom).mockResolvedValue({
+      group: 'room',
+      same: { ...open, groupId: NEED + 1 },
+      session: null,
+    });
+    await expect(
+      openPickOrRoom(noStatements, owner, NEED, open.sourceUrl, SESSION),
+    ).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it('rolls a pick back with the refusal markSuggestedProduct answers', async () => {
