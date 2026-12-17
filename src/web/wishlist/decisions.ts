@@ -761,6 +761,8 @@ function openOptionsSql(groupId: number): SQL<number> {
 export interface SuggestedProduct {
   id: number;
   sourceUrl: string;
+  /** The need it was suggested for; null for the owner's own item or a lone (legacy) suggestion. */
+  groupId: number | null;
   /** Set aside: never proposed again, with its reason (null for a migrated rejection). */
   dismissed: boolean;
   dismissedReason: DismissReason | null;
@@ -772,6 +774,7 @@ export function suggestedProductsSql(ownerId: number): SQL<SuggestedProduct[]> {
     select coalesce(json_agg(json_build_object(
       'id', ${garment.id},
       'sourceUrl', ${garment.sourceUrl},
+      'groupId', ${garment.suggestionGroupId},
       'dismissed', ${garment.dismissedAt} is not null,
       'dismissedReason', ${garment.dismissedReason}
     ) order by ${garment.id}), '[]')

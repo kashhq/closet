@@ -59,11 +59,16 @@ export interface ToolContext {
    */
   tokenId: number;
   /**
-   * add_garment_from_link's budget (MCP_LINK_IMPORT_LIMIT, per user): false
-   * when this call would pass it.
+   * One fetch from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
+   * per user), counted when allowed; refused past it, with the seconds
+   * until the window ends. Spent only through spendLinkImport.
    */
-  allowLinkImport(): Promise<boolean>;
+  allowLinkImport(): Promise<LinkImportTurn>;
 }
+
+export type LinkImportTurn =
+  | { allowed: true }
+  | { allowed: false; retryAfterSeconds: number };
 
 export interface ClosetTool<Input extends z.ZodObject> {
   name: string;
