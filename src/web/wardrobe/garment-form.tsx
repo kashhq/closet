@@ -3,9 +3,11 @@ import {
   QUANTITY_MAX,
   WASH_AFTER_CHOICES,
 } from '../../wardrobe/availability';
-import { CONDITIONS } from '../../wardrobe/properties';
+import { fromCents, toCents } from '../../wardrobe/money';
+import { CONDITIONS, SIZE_FITS } from '../../wardrobe/properties';
 import type { FieldErrors } from '../auth/validation';
 import { t } from '../i18n';
+import { FIELD_GRID } from '../layout/columns';
 import { FormPage } from '../layout/form-page';
 import {
   FieldMessages,
@@ -60,14 +62,21 @@ import {
   CARE_NOTE_MAX,
   type CareFormValues,
   CATEGORY_MAX,
+  COLOR_NAME_MAX,
+  CURRENCY_INPUT_MAX,
+  type DetailFormValues,
   formAudience,
   type GarmentField,
   type GarmentFormValues,
   NAME_MAX,
   PRICE_INPUT_MAX,
   type PriceFormValues,
+  RATING_INPUT_MAX,
+  RETAILER_MAX,
+  REVIEW_COUNT_INPUT_MAX,
   SIZE_MAX,
   SOURCE_URL_MAX,
+  STYLE_CODE_MAX,
   TEXT_MAX,
 } from './garment-input';
 
@@ -429,7 +438,8 @@ function OwnershipFields(props: {
 /**
  * The collapsed "More details": the other properties, washing, and the
  * closet's care, condition and acquired date (not on a wishlist form: those
- * come with "Bought it"), then the product link, price and notes.
+ * come with "Bought it"), then the product link, its prices and details,
+ * and notes.
  */
 function MoreDetails(props: {
   model: GarmentFormModel;
@@ -489,10 +499,10 @@ function MoreDetails(props: {
           type="url"
           errors={errors.sourceUrl}
         />
-        <PriceField
-          model={model}
-          edited={savesWishlistItem(model.mode) ? 'listedPrice' : 'pricePaid'}
-        />
+        <PriceFields model={model} />
+        {/* The save writes the details only when this is posted (see GarmentBody.details). */}
+        <input type="hidden" name="details" value="1" />
+        <DetailFields values={values.details} errors={errors} />
         <TextArea
           name="notes"
           label={t('NOTES')}
@@ -504,43 +514,155 @@ function MoreDetails(props: {
   );
 }
 
+/** A well-formed price at two decimals ('139.5' as '139.50'); anything else as typed. */
+function twoDecimals(price: string): string {
+  return /^\d+(\.\d+)?$/.test(price) ? fromCents(toCents(price)) : price;
+}
+
 /**
- * The one price the form edits until #1452 brings the rest: a wishlist
- * item's listed price, anything else's price paid, each in its stored
- * currency (the household's for a new one). Every other price and currency
- * is posted back hidden as it stands, so the reader sees whole pairs (a
- * regular price below a new listed one is refused, its message shown here)
- * and a link import's listing reaches a closet garment too.
+ * The prices (#1441, #1452), each with its currency (blank is the
+ * household's, readCurrency): the listing (the listed price, its regular
+ * "was" price and their currency) and, for a garment the closet keeps, the
+ * price paid first, what it is there. A wishlist item is not bought: its
+ * price paid goes back hidden as it stands (an agent's update_garment can
+ * set one), so the reader sees the pair whole.
  */
-function PriceField(props: {
-  model: GarmentFormModel;
-  edited: 'listedPrice' | 'pricePaid';
-}) {
-  const { model, edited } = props;
+function PriceFields({ model }: { model: GarmentFormModel }) {
   const { prices, care } = model.values;
   const { errors = {} } = model;
-  const messages = [
-    ...(errors[edited] ?? []),
-    ...(edited === 'listedPrice'
-      ? [...(errors.regularPrice ?? []), ...(errors.currency ?? [])]
-      : (errors.paidCurrency ?? [])),
-  ];
-  const hidden = PRICE_FIELDS.filter((field) => field !== edited);
+  const field = (
+    name: keyof PriceFormValues,
+    label: string,
+    placeholder = t('PRICE_PLACEHOLDER'),
+  ) => (
+    <TextField
+      name={name}
+      label={label}
+      value={twoDecimals(prices[name])}
+      maxlength={PRICE_INPUT_MAX}
+      placeholder={placeholder}
+      inputmode="decimal"
+      errors={errors[name]}
+      cell
+    />
+  );
+  const currency = (name: 'currency' | 'paidCurrency', label: string) => (
+    <TextField
+      name={name}
+      label={label}
+      value={prices[name]}
+      maxlength={CURRENCY_INPUT_MAX}
+      placeholder={t('CURRENCY_PLACEHOLDER')}
+      errors={errors[name]}
+      cell
+    />
+  );
+  const listing = (
+    <div class={FIELD_GRID}>
+      {field('listedPrice', t('LISTED_PRICE'))}
+      {field(
+        'regularPrice',
+        t('REGULAR_PRICE'),
+        t('REGULAR_PRICE_PLACEHOLDER'),
+      )}
+      {currency('currency', t('CURRENCY'))}
+    </div>
+  );
+  if (savesWishlistItem(model.mode)) {
+    return (
+      <>
+        <input type="hidden" name="pricePaid" value={prices.pricePaid} />
+        <input type="hidden" name="paidCurrency" value={prices.paidCurrency} />
+        {listing}
+      </>
+    );
+  }
   return (
     <>
-      {hidden.map((field) => (
-        <input type="hidden" name={field} value={prices[field]} />
-      ))}
-      <TextField
-        name={edited}
-        label={Number(care.quantity) > 1 ? t('PRICE_PER_PIECE') : t('PRICE')}
-        value={prices[edited]}
-        maxlength={PRICE_INPUT_MAX}
-        placeholder={t('PRICE_PLACEHOLDER')}
-        inputmode="decimal"
-        errors={messages.length > 0 ? messages : undefined}
-      />
+      <div class={FIELD_GRID}>
+        {field(
+          'pricePaid',
+          Number(care.quantity) > 1 ? t('PRICE_PER_PIECE') : t('PRICE_PAID'),
+        )}
+        {currency('paidCurrency', t('PAID_CURRENCY'))}
+      </div>
+      {listing}
     </>
+  );
+}
+
+/**
+ * The product's details (#1452): where it is sold, the maker's style code
+ * and colour name, how its sizes run, and its rating at the shop.
+ */
+function DetailFields(props: {
+  values: DetailFormValues;
+  errors: FieldErrors<GarmentField>;
+}) {
+  const { values, errors } = props;
+  return (
+    <div class={FIELD_GRID}>
+      <TextField
+        name="retailer"
+        label={t('RETAILER')}
+        value={values.retailer}
+        maxlength={RETAILER_MAX}
+        placeholder={t('RETAILER_PLACEHOLDER')}
+        cell
+      />
+      <TextField
+        name="styleCode"
+        label={t('STYLE_CODE')}
+        value={values.styleCode}
+        maxlength={STYLE_CODE_MAX}
+        placeholder={t('STYLE_CODE_PLACEHOLDER')}
+        cell
+      />
+      <TextField
+        name="colorName"
+        label={t('COLOR_NAME')}
+        value={values.colorName}
+        maxlength={COLOR_NAME_MAX}
+        placeholder={t('COLOR_NAME_PLACEHOLDER')}
+        cell
+      />
+      <FormField id="garment-sizeFit" label={t('SIZE_FIT')} class="min-w-0">
+        <select
+          id="garment-sizeFit"
+          name="sizeFit"
+          class="select select-bordered w-full"
+        >
+          <option value="" selected={values.sizeFit === ''}>
+            {t('SIZE_FIT_UNKNOWN')}
+          </option>
+          {SIZE_FITS.map((fit) => (
+            <option value={fit} selected={values.sizeFit === fit}>
+              {valueLabel('sizeFit', fit)}
+            </option>
+          ))}
+        </select>
+      </FormField>
+      <TextField
+        name="rating"
+        label={t('RATING')}
+        value={values.rating}
+        maxlength={RATING_INPUT_MAX}
+        placeholder={t('RATING_PLACEHOLDER')}
+        inputmode="decimal"
+        errors={errors.rating}
+        cell
+      />
+      <TextField
+        name="reviewCount"
+        label={t('REVIEW_COUNT')}
+        value={values.reviewCount}
+        maxlength={REVIEW_COUNT_INPUT_MAX}
+        placeholder={t('REVIEW_COUNT_PLACEHOLDER')}
+        inputmode="numeric"
+        errors={errors.reviewCount}
+        cell
+      />
+    </div>
   );
 }
 
@@ -566,6 +688,8 @@ function moreDetailsOpen(
     errors.dateAquired,
     errors.sourceUrl,
     ...PRICE_FIELDS.map((field) => errors[field]),
+    errors.rating,
+    errors.reviewCount,
   ].some((messages) => messages !== undefined);
   const linkFilled = link !== undefined && values.sourceUrl !== '';
   return wishlist || refused || linkFilled;
@@ -634,14 +758,21 @@ function TextField(props: {
   maxlength: number;
   placeholder: string;
   type?: 'text' | 'url';
-  inputmode?: 'decimal';
+  inputmode?: 'decimal' | 'numeric';
   errors?: string[];
   /** htmx attributes a typed value sends somewhere (the brand's size hint). */
   refresh?: Record<string, string>;
+  /** A cell of a FIELD_GRID: it may shrink below its input's own width. */
+  cell?: boolean;
 }) {
   const id = `garment-${props.name}`;
   return (
-    <FormField id={id} label={props.label} messages={props.errors}>
+    <FormField
+      id={id}
+      label={props.label}
+      messages={props.errors}
+      class={props.cell ? 'min-w-0' : undefined}
+    >
       <input
         {...inputAttributes(id, 'w-full', props.errors)}
         type={props.type ?? 'text'}

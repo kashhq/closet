@@ -36,6 +36,19 @@ export function fromCents(cents: number): string {
   return (cents / 100).toFixed(2);
 }
 
+/**
+ * Whether a listing is on sale: a regular ("was") price above the listed
+ * one. Equal is no sale (#1441 allows it, so a refresh can move the
+ * listing up to the regular price without a message). Used by every place
+ * a listed price shows (ListedPrice, src/web/wardrobe/listed-price.tsx).
+ */
+export function isOnSale(
+  listedPrice: string,
+  regularPrice: string | null | undefined,
+): boolean {
+  return regularPrice != null && toCents(regularPrice) > toCents(listedPrice);
+}
+
 /** What is still to spend on a list of pieces to buy (spendOf). */
 export interface Spend {
   /** One sum per currency, never converted or summed across: the household's first, then by code. */

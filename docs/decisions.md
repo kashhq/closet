@@ -2294,6 +2294,12 @@ Why: #1449: the owner's agent asked for features Closet already had (a decision 
 Decision: the instructions (`src/web/mcp/instructions.ts`) add a task-to-tool map, the source-of-truth rule (read the profile, sizes and fields from Closet every conversation, ask when empty, keep no copy, details in fields) and the feedback rule (a reason changes the next round, one example), paid for by cutting what the tool descriptions already say: 5266 bytes before, 4957 after. Every sentence must change what the agent does: the text loads on every connect.
 Consequence: `instructions.spec.ts` fails on any snake_case word in them that is not a registered tool or a listed value, so a renamed tool fails the unit tier until the text follows.
 
+## 2026-12-17 — A sale is a regular price above the listed one, drawn in one place
+
+Why: #1452 shows #1441's regular ("was") price; #1441 lets it equal the listed price (no check), so #1443's refresh can move the listing up without a message.
+Decision: `isOnSale` (`src/wardrobe/money.ts`, in cents) is the one test: above is a sale, equal or none is not. `ListedPrice` (`src/web/wardrobe/listed-price.tsx`) is the one rendering of a listing, its regular price in `<s>` with a hidden "was"; the garment page and `PriceAgainstBudget` (every option card) use it. Rating and review count are not private (#680 names only prices and notes): a VIEW grantee sees them on the need page, never a price. No "price as of" label until the owner decides #1443.
+Consequence: a new place that shows a listed price renders `ListedPrice`, never `priceLabel` alone, or a sale reads as full price there; the one exception is an agent outfit's to-buy badge and line (`agent-cards.tsx`), a word on a tile with no room for two prices.
+
 ## 2026-12-17 — get_styling_context: one composed read with what is missing
 
 Why: #1450: a round began with about 8 reads, and an agent facing empty fields kept its own copy of the profile, which drifted from Closet's.

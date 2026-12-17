@@ -184,6 +184,8 @@ export const PLACEHOLDER_KINDS = {
   'agent.WITHDRAWN_BY': { agent: 'data' },
   'agent.undo.NEED_FULL': { max: 'data' },
   'agent.OPTIONS': { count: 'data' },
+  'agent.RATING': { rating: 'data' },
+  'agent.REVIEWS': { count: 'data' },
   'agent.UP_TO': { price: 'data' },
   'agent.NEW_MORE': { count: 'data' },
   'agent.FROM': { agent: 'data' },

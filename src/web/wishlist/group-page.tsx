@@ -27,6 +27,7 @@ import {
   FromAgent,
   NeedFacts,
   NotForMe,
+  OptionRating,
   PriceAgainstBudget,
   ProductPhoto,
   reasonText,
@@ -339,9 +340,11 @@ function OptionCard(props: {
       </div>
       <PriceAgainstBudget
         listedPrice={pick.listedPrice}
+        regularPrice={pick.regularPrice}
         currency={pick.currency}
         budget={need.budget}
       />
+      <OptionRating rating={pick.rating} reviewCount={pick.reviewCount} />
       {pick.size && (
         <p class="text-sm" data-pick-size="">
           {t('agent.review.SIZE', { size: pick.size })}

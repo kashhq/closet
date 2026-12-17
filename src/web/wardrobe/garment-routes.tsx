@@ -64,6 +64,7 @@ import {
   readGarmentForm,
   storedFormValues,
   withPresets,
+  withStoredUnposted,
 } from './garment-input';
 import { GarmentParams, OwnerQuery } from '../schemas';
 import { BY_PERSON } from '../write-origin';
@@ -449,7 +450,13 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           subject: withShownPhoto(stored, options.cutouts.enabled),
           suggestionsFrom: access.ownerId,
           viewOwner,
-          values: form.values,
+          values: withStoredUnposted(
+            form.values,
+            request.body,
+            storedFormValues(withPrivateFields(stored), {
+              owner: access.isOwner,
+            }),
+          ),
           errors: form.errors,
           repairs: repairPanel(
             stored,

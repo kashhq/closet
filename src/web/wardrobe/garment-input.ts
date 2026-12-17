@@ -214,10 +214,10 @@ export const GarmentBody = Type.Object({
   careLabel: Type.Optional(Type.Literal('1')),
   sourceUrl: Type.Optional(Type.String({ maxLength: SOURCE_URL_MAX })),
   // The prices (#1441), read beside `product` and each only when posted:
-  // the page form posts the one it shows (the listed price on a wishlist
-  // form, the price paid otherwise) with its currency, so the others stay
-  // as stored. A form cached before #1441 posts `price`, which no column
-  // takes any more: its price edit is not saved.
+  // the page form posts them all (since #1452; a form cached between
+  // #1441 and it posted one price with the others hidden), so a price an
+  // older form left out stays as stored. A form cached before #1441 posts
+  // `price`, which no column takes any more: its price edit is not saved.
   listedPrice: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
   regularPrice: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
   currency: Type.Optional(Type.String({ maxLength: CURRENCY_INPUT_MAX })),
@@ -227,9 +227,10 @@ export const GarmentBody = Type.Object({
   // same reason as props: forms cached before them (props=1 included) post
   // neither, and must not clear them.
   product: Type.Optional(Type.Literal('1')),
-  // The product's details (#1441), read only beside their marker `details`:
-  // no page form renders them yet (#1452), so a page's save leaves them
-  // as stored; formPost (MCP, the API) posts them.
+  // The product's details (#1441), read only beside their marker `details`,
+  // which the page form posts in "More details" since #1452 and formPost
+  // (MCP, the API) always: a form cached before it posts none, and its
+  // save leaves them as stored.
   retailer: Type.Optional(Type.String({ maxLength: RETAILER_MAX })),
   styleCode: Type.Optional(Type.String({ maxLength: STYLE_CODE_MAX })),
   colorName: Type.Optional(Type.String({ maxLength: COLOR_NAME_MAX })),
@@ -554,6 +555,30 @@ export function formValues(body: GarmentBody): GarmentFormValues {
     properties: propertyFormValues(body),
     care: careFormValues(body),
     replaces: replacesShown(body.replaces),
+  };
+}
+
+/**
+ * An edit's refused form (formValues(body)) with what the post never
+ * carried taken from the stored garment instead: a form cached before the
+ * prices (#1441) or the details (#1452) posts none of them, its save would
+ * have left them as stored, and the re-render, which posts them all, must
+ * not turn that into clearing them. Details go with their marker; each
+ * price with its own field.
+ */
+export function withStoredUnposted(
+  values: GarmentFormValues,
+  body: GarmentBody,
+  stored: GarmentFormValues,
+): GarmentFormValues {
+  const prices = { ...values.prices };
+  for (const name of Object.keys(prices) as (keyof PriceFormValues)[]) {
+    if (body[name] === undefined) prices[name] = stored.prices[name];
+  }
+  return {
+    ...values,
+    prices,
+    details: body.details === '1' ? values.details : stored.details,
   };
 }
 
