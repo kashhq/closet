@@ -27,11 +27,10 @@ import { setLookPieces } from '../../inspiration/look-actions';
 import { addLinkedInspiration } from '../../inspiration/writes';
 import {
   LinkImportError,
-  REFUSALS,
-  reasonLedMessage,
+  linkImportRefusal,
 } from '../../wardrobe/link-import/import';
 import { actorOf, defineTool, type ToolContext } from '../tool';
-import { rowId } from './common';
+import { fetchedLinkInput, rowId } from './common';
 
 /**
  * Saved looks (#22d; src/web/inspiration/AGENTS.md): the caller's own,
@@ -206,7 +205,7 @@ export const inspirationTools = [
     title: 'Save a look from a link',
     description:
       "WRITES: saves a look from a link (a lookbook page, a post, an image link) to your Inspiration, as the app's paste does: the page is fetched, its title becomes the look's and its first readable photo is kept. A site that refuses the fetch, or a page with no readable photo, still saves the link: `unread` names why (`blocked-by-site`: the site refuses automated fetches, most social sites do; the owner can add a screenshot in the app). A link the server never fetches (a private address, an unusual port) is refused with its reason first. Then tag it with set_inspiration_pieces. Rate limited with add_garment_from_link: 10 a minute.",
-    input: z.object({ url: z.url({ protocol: /^https?$/ }).max(2048) }),
+    input: z.object({ url: fetchedLinkInput() }),
     writes: true,
     idempotent: false,
     openWorld: true,
@@ -231,10 +230,7 @@ export const inspirationTools = [
         if (!(error instanceof LinkImportError)) throw error;
         // Only a link never fetched gets here (a 400 of REFUSALS): the
         // reason leads, as add_garment_from_link's.
-        throw new HttpError(
-          REFUSALS[error.reason].status,
-          reasonLedMessage(error.reason),
-        );
+        throw linkImportRefusal(error);
       }
       const look = await findInspiration(ctx.db, saved.id, ctx.userId);
       return { ...lookOut(look), unread: saved.unread ?? null };

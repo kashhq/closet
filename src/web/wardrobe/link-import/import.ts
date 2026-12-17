@@ -80,12 +80,42 @@ export function reasonLedMessage(reason: LinkImportRefusal): Translated {
   return reasonLed(reason, t(REFUSALS[reason].message));
 }
 
+/**
+ * Which link a refusal is of: the link itself, or a photo link fetched as
+ * nothing but an image (fetchLinkPhoto: the page's photo choice, an agent's
+ * `photoUrl`), so a caller that gave both is told which one failed.
+ */
+export type RefusedLink = 'link' | 'photo';
+
 /** A refusal of the link import's (REFUSALS says what the user is told). */
 export class LinkImportError extends Error {
-  constructor(readonly reason: LinkImportRefusal) {
-    super(`Link import refused: ${reason}`);
+  constructor(
+    readonly reason: LinkImportRefusal,
+    readonly of: RefusedLink = 'link',
+  ) {
+    super(`Link import refused: ${reason} (${of})`);
     this.name = 'LinkImportError';
   }
+}
+
+/**
+ * A refusal as an API or agent caller is answered (saveGarmentFromLink,
+ * replaceGarmentPhotoFromLink): a 400 for a link the server will not fetch,
+ * a 422 for a site that gave nothing usable (the page's 502 would be a 5xx
+ * without detail on the API), the message reason-led and, for a photo
+ * link, saying so.
+ */
+export function linkImportRefusal({ reason, of }: LinkImportError): HttpError {
+  const { status, message } = REFUSALS[reason];
+  return new HttpError(
+    status < 500 ? status : 422,
+    of === 'photo'
+      ? reasonLed(
+          reason,
+          t('linkImport.PHOTO_LINK_REFUSED', { message: t(message) }),
+        )
+      : reasonLedMessage(reason),
+  );
 }
 
 /**
@@ -173,24 +203,51 @@ export type LinkImport =
 /**
  * What `url` gives the garment form, the pending photo stored for `userId`
  * (the user fetching; the save gives the `file` row to the wardrobe's
- * owner). Throws
- * LinkImportError for a link the fetcher refused or an image that cannot
- * be read.
+ * owner). With `photoUrl` (an agent's override, #1440) that image is the
+ * pending photo instead (fetchLinkPhoto), and the page's own photos are
+ * not fetched. Throws LinkImportError for a link the fetcher refused or an
+ * image that cannot be read; nothing is kept then.
  */
 export async function importLink(
   deps: LinkImportDeps,
   url: string,
   userId: number,
+  photoUrl?: string,
 ): Promise<LinkImport> {
   const resource = await fetchOrRefuse(deps, url, ['html', 'image']);
   if (resource.kind === 'image') {
-    return { kind: 'image', photo: await storePhoto(deps, resource, userId) };
+    return {
+      kind: 'image',
+      photo:
+        photoUrl === undefined
+          ? await storePhoto(deps, resource, userId)
+          : await fetchLinkPhoto(deps, photoUrl, userId),
+    };
   }
   const product = extractProduct(
     pageText(resource),
     resource.url,
     URL.parse(url) ?? resource.url,
   );
+  const kept =
+    photoUrl === undefined
+      ? await pagePhotos(deps, resource, product, userId)
+      : await linkedPhoto(deps, resource, product, photoUrl, userId);
+  return { kind: 'page', product, ...kept };
+}
+
+type PagePhotos = Pick<
+  Extract<LinkImport, { kind: 'page' }>,
+  'photo' | 'choices'
+>;
+
+/** The page's own photos: the choices, the first readable one kept as pending. */
+async function pagePhotos(
+  deps: LinkImportDeps,
+  page: FetchedResource,
+  product: ExtractedProduct,
+  userId: number,
+): Promise<PagePhotos> {
   // A title-only read (an app shell, or a redirect to the shop's home page)
   // has no photo of the garment: its og:image is the shop's logo.
   const { choices, first } = await previewChoices(
@@ -201,14 +258,24 @@ export async function importLink(
   );
   const photo = first ? await storePhoto(deps, first, userId) : undefined;
   deps.logger.info(
-    `Link import from ${resource.url.hostname}: ${product.source ?? 'nothing'} extracted (${product.confidence})${resource.truncated ? ' from the page cut at the cap' : ''}, ${choices.length} of ${product.images.length} photos read${photo ? `, ${photo} pending` : ''}`,
+    `Link import from ${page.url.hostname}: ${product.source ?? 'nothing'} extracted (${product.confidence})${page.truncated ? ' from the page cut at the cap' : ''}, ${choices.length} of ${product.images.length} photos read${photo ? `, ${photo} pending` : ''}`,
   );
-  return {
-    kind: 'page',
-    product,
-    photo,
-    choices: choices.length > 1 ? choices : [],
-  };
+  return { photo, choices: choices.length > 1 ? choices : [] };
+}
+
+/** The photo link's image kept as pending instead of the page's; no choices. */
+async function linkedPhoto(
+  deps: LinkImportDeps,
+  page: FetchedResource,
+  product: ExtractedProduct,
+  photoUrl: string,
+  userId: number,
+): Promise<PagePhotos> {
+  const photo = await fetchLinkPhoto(deps, photoUrl, userId);
+  deps.logger.info(
+    `Link import from ${page.url.hostname}: ${product.source ?? 'nothing'} extracted (${product.confidence}), the photo link's ${photo} pending`,
+  );
+  return { photo, choices: [] };
 }
 
 /**
@@ -233,28 +300,35 @@ export async function readProductPage(
 }
 
 /**
- * The photo at `url` (a choice the form offered, or any image link) stored
- * as a pending photo for `userId`; its stored name.
+ * The photo at `url` (a choice the form offered, an agent's `photoUrl`, or
+ * any image link) stored as a pending photo for `userId`; its stored name.
+ * Refusals are the photo link's (`of: 'photo'`).
  */
 export async function fetchLinkPhoto(
   deps: LinkImportDeps,
   url: string,
   userId: number,
 ): Promise<string> {
-  return storePhoto(deps, await fetchOrRefuse(deps, url, ['image']), userId);
+  return storePhoto(
+    deps,
+    await fetchOrRefuse(deps, url, ['image'], 'photo'),
+    userId,
+    'photo',
+  );
 }
 
 async function fetchOrRefuse(
   { fetcher }: LinkImportDeps,
   url: string,
   accept: readonly ('html' | 'image')[],
+  of: RefusedLink = 'link',
 ): Promise<FetchedResource> {
   try {
     return await fetcher.fetch(url, { accept });
   } catch (error) {
     // The fetcher logged the refusal with its hosts.
     if (error instanceof OutboundFetchError) {
-      throw new LinkImportError(error.reason);
+      throw new LinkImportError(error.reason, of);
     }
     throw error;
   }
@@ -268,6 +342,7 @@ async function storePhoto(
   deps: LinkImportDeps,
   resource: FetchedResource,
   userId: number,
+  of: RefusedLink = 'link',
 ): Promise<string> {
   let fileName: string;
   try {
@@ -278,7 +353,7 @@ async function storePhoto(
   } catch (error) {
     // Photos' refusals of the bytes themselves (unreadable, too many pixels).
     if (error instanceof HttpError && error.statusCode < 500) {
-      throw new LinkImportError('unreadable-image');
+      throw new LinkImportError('unreadable-image', of);
     }
     throw error;
   }

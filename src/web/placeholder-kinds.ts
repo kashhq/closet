@@ -148,6 +148,7 @@ export const PLACEHOLDER_KINDS = {
   TAG_PROMPT: { count: 'data' },
   'linkImport.REASON_LED': { reason: 'data', message: 'copy' },
   'linkImport.PRICE_CURRENCY': { currency: 'data' },
+  'linkImport.PHOTO_LINK_REFUSED': { message: 'copy' },
   'linkImport.CHOICE_ALT': { number: 'data' },
   QUANTITY_VALUE: { quantity: 'data' },
   QUANTITY_BADGE: { quantity: 'data' },
