@@ -30,6 +30,7 @@ const NOT_FOUND_MESSAGE = {
   need: 'refusal.notFound.need',
   orderItem: 'refusal.notFound.orderItem',
   outfit: 'refusal.notFound.outfit',
+  outfitPhotos: 'refusal.notFound.outfitPhotos',
   outfitRule: 'refusal.notFound.outfitRule',
   question: 'refusal.notFound.question',
   repair: 'refusal.notFound.repair',

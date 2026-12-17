@@ -344,6 +344,7 @@
       "session": "Session not found",
       "orderItem": "Order item not found",
       "outfit": "Outfit not found",
+      "outfitPhotos": "Outfit has no photos",
       "outfitRule": "Outfit rule not found",
       "question": "Question not found",
       "repair": "Repair not found",

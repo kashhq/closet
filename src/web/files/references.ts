@@ -1,4 +1,4 @@
-import { eq, type SQL, sql } from 'drizzle-orm';
+import { eq, inArray, type SQL, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
 import { file, garment, inspiration, selfie } from '../../db/schema';
@@ -34,17 +34,43 @@ export async function publicPhoto(
   q: Queryable,
   fileName: string,
 ): Promise<StoredPhoto | undefined> {
-  const [row] = await q
-    .select({
-      variantKey: file.variantKey,
-      selfieId: selfie.id,
-      inspirationId: inspiration.id,
-    })
-    .from(file)
-    .leftJoin(selfie, eq(selfie.photoId, file.id))
-    .leftJoin(inspiration, eq(inspiration.photoId, file.id))
-    .where(eq(file.fileName, fileName))
-    .limit(1);
-  if (row?.selfieId != null || row?.inspirationId != null) return undefined;
-  return { fileName, variantKey: row?.variantKey ?? null };
+  return (await publicPhotos(q, [fileName])).get(fileName);
+}
+
+/**
+ * publicPhoto for several names in one statement (an outfit's garments):
+ * the public ones by name, a private one left out of the map.
+ */
+export async function publicPhotos(
+  q: Queryable,
+  fileNames: readonly string[],
+): Promise<Map<string, StoredPhoto>> {
+  const rows =
+    fileNames.length === 0
+      ? []
+      : await q
+          .select({
+            fileName: file.fileName,
+            variantKey: file.variantKey,
+            selfieId: selfie.id,
+            inspirationId: inspiration.id,
+          })
+          .from(file)
+          .leftJoin(selfie, eq(selfie.photoId, file.id))
+          .leftJoin(inspiration, eq(inspiration.photoId, file.id))
+          .where(inArray(file.fileName, [...fileNames]));
+  const privateNames = new Set(
+    rows
+      .filter((row) => row.selfieId != null || row.inspirationId != null)
+      .map((row) => row.fileName),
+  );
+  const keys = new Map(rows.map((row) => [row.fileName, row.variantKey]));
+  return new Map(
+    fileNames
+      .filter((fileName) => !privateNames.has(fileName))
+      .map((fileName) => [
+        fileName,
+        { fileName, variantKey: keys.get(fileName) ?? null },
+      ]),
+  );
 }

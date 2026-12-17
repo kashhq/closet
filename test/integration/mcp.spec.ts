@@ -340,6 +340,7 @@ describe('the MCP endpoint', () => {
           'get_garment_photo',
           'get_inspiration',
           'get_outfit',
+          'get_outfit_preview',
           'get_sizes',
           'get_style_profile',
           'get_suggestion_feedback',
