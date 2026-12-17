@@ -22,6 +22,22 @@ export function todayAfterWear(entryId: number): string {
   return `${TODAY_PATH}?${WORE_FLAG}=${entryId}`;
 }
 
+/**
+ * The one-shot flags a housekeeping proposal's decision (#1384) lands on
+ * Today with: how many garments its confirm archived, or that it was
+ * dismissed; each says its toast.
+ */
+export const ARCHIVED_FLAG = 'archived';
+export const DISMISSED_FLAG = 'dismissed';
+
+export function todayAfterProposal(
+  decided: { archived: number } | 'dismissed',
+): string {
+  return decided === 'dismissed'
+    ? `${TODAY_PATH}?${DISMISSED_FLAG}=1`
+    : `${TODAY_PATH}?${ARCHIVED_FLAG}=${decided.archived}`;
+}
+
 export function todayIdeasUrl(occasion: Occasion, page: number): string {
   return `${TODAY_IDEAS_PATH}?occasion=${occasion}&page=${page}`;
 }

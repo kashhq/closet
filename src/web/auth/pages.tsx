@@ -14,6 +14,7 @@ import {
   sharingSummary,
 } from '../sharing/pages';
 import type { ShareView } from '../sharing/queries';
+import { HOUSEKEEPING_PATH } from '../housekeeping/urls';
 import { REQUESTS_PATH } from '../requests/urls';
 import { SHARING_SECTION_ID } from '../sharing/urls';
 import { SIZES_SECTION_ID } from '../sizes/urls';
@@ -360,12 +361,18 @@ export function ProfilePage(props: ProfileProps) {
       name="profile"
       bar={{
         title: t('PROFILE'),
-        // Not a setting (SETTINGS_ROWS): what the user asked their agent
-        // (#1286). In the bar, since a row would break the two screens.
+        // Not settings (SETTINGS_ROWS): what the user asked their agent
+        // (#1286) and what it proposes (#1384; Today shows the pending ones
+        // with its PR B). In the bar, since a row would break the two screens.
         actions: (
-          <a href={REQUESTS_PATH} class="btn btn-ghost btn-sm">
-            {t('requests.SHORT')}
-          </a>
+          <>
+            <a href={HOUSEKEEPING_PATH} class="btn btn-ghost btn-sm">
+              {t('housekeeping.SHORT')}
+            </a>
+            <a href={REQUESTS_PATH} class="btn btn-ghost btn-sm">
+              {t('requests.SHORT')}
+            </a>
+          </>
         ),
       }}
       body={{ gap: 4 }}

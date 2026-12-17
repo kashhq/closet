@@ -8,6 +8,7 @@ import {
 } from '../../wardrobe/merge';
 import type { GarmentStatus } from '../../wardrobe/status';
 import type { Queryable } from '../../db/client';
+import type { Logger } from '../../logger';
 import type { WriteOrigin } from '../write-origin';
 import type { GarmentDetail } from './queries';
 import { mergeGarmentRows } from './merge';
@@ -47,7 +48,11 @@ import {
   linkImportRefusal,
 } from './link-import/import';
 import { addRepair, deleteRepair, type NewRepair } from './repairs';
-import { setGarmentStatus, type StatusOutcome } from './status';
+import {
+  setGarmentsStatus,
+  setGarmentStatus,
+  type StatusOutcome,
+} from './status';
 import {
   cloneGarment,
   createGarment,
@@ -304,6 +309,100 @@ export async function bulkSetGarments(
     skipped: result.skipped,
     asked: ids.length,
   });
+  return result;
+}
+
+/** What an archive of several garments did: each id named, by what became of it. */
+export interface ArchivedGarments {
+  /** Moved from the closet to the archive. */
+  archived: number[];
+  /** In the wardrobe but not in the closet (archived already, or a wishlist item): left as it was. */
+  notInCloset: number[];
+  /** Named but not in the wardrobe (unknown, or another's): counted, never told apart. */
+  unseen: number;
+}
+
+/**
+ * Where an archive of several came from, on its op line: select mode's
+ * Archive (`all`: "Select all N"), or a housekeeping proposal the owner
+ * confirmed (#1384: the proposal, the agent token that made it, and how
+ * many of its garments the owner left unticked).
+ */
+export type ArchiveSource =
+  | { kind: 'select'; all: boolean }
+  | {
+      kind: 'proposal';
+      proposalId: number;
+      proposedByToken: number | null;
+      unticked: number;
+    };
+
+/**
+ * Archives the garments `ids` of the wardrobe `ownerId` (authorized by the
+ * caller: ownership) through setGarmentsStatus, the one status writer, in
+ * `db` (a savepoint inside a caller's transaction: a confirmed proposal's).
+ * What the machine refuses stays as it is. Logs nothing: the caller logs
+ * logGarmentsArchived once its transaction committed (archiveGarments does).
+ */
+export async function archiveGarmentsIn(
+  db: Queryable,
+  ownerId: number,
+  ids: readonly number[],
+): Promise<ArchivedGarments> {
+  const outcomes =
+    ids.length > 0
+      ? await setGarmentsStatus(db, ids, ownerId, { event: 'archive' })
+      : new Map<number, StatusOutcome>();
+  const archived: number[] = [];
+  const notInCloset: number[] = [];
+  for (const [id, outcome] of outcomes) {
+    (outcome.ok ? archived : notInCloset).push(id);
+  }
+  return {
+    archived,
+    notInCloset,
+    unseen: new Set(ids).size - outcomes.size,
+  };
+}
+
+/** The one `garments.archived` line, whichever surface or source archived them. */
+export function logGarmentsArchived(
+  logger: Logger,
+  actor: Actor,
+  ownerId: number,
+  result: ArchivedGarments,
+  source: ArchiveSource,
+): void {
+  logOp(logger, actor, 'garments.archived', {
+    ownerId,
+    archived: result.archived.length,
+    notInCloset: result.notInCloset.length,
+    unseen: result.unseen,
+    ...(source.kind === 'select'
+      ? { all: source.all || undefined }
+      : {
+          proposalId: source.proposalId,
+          proposedByToken: source.proposedByToken,
+          unticked: source.unticked,
+        }),
+  });
+}
+
+/**
+ * Select mode's Archive (#677) over the wardrobe `ownerId` (authorized by
+ * the caller: ownership, even for a MANAGE grantee): archiveGarmentsIn,
+ * then its line. A housekeeping proposal's confirm (#1384) runs the two
+ * halves around its own transaction.
+ */
+export async function archiveGarments(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  ownerId: number,
+  ids: readonly number[],
+  source: ArchiveSource,
+): Promise<ArchivedGarments> {
+  const result = await archiveGarmentsIn(db, ownerId, ids);
+  logGarmentsArchived(logger, actor, ownerId, result, source);
   return result;
 }
 

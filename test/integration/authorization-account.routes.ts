@@ -12,8 +12,9 @@ import {
 } from './authorization-matrix';
 
 const agentRequestBody = (f: Fixture) => f.agentRequestBody;
+const housekeepingReason = (f: Fixture) => f.housekeepingReason;
 
-// The authorization matrix (authorization-matrix.ts): the style profile, sizes, agent access, sharing and the requests to the agent.
+// The authorization matrix (authorization-matrix.ts): the style profile, sizes, agent access, sharing and the requests to the agent and its housekeeping proposals.
 export const ROUTES: Route[] = [
   {
     // The style profile (#34): everyone's own; the owner's notes never
@@ -612,6 +613,83 @@ export const ROUTES: Route[] = [
       request: (f) => ({
         method: 'POST',
         url: `/api/v1/agent-requests/${f.answeredRequestId}/seen`,
+      }),
+    },
+  },
+  // A housekeeping proposal (#1384) is its owner's alone: a grantee of
+  // either permission is a stranger to it, and only the owner archives.
+  {
+    name: 'GET /housekeeping/:id',
+    kind: 'read',
+    ok: 200,
+    secret: housekeepingReason,
+    shows: true,
+    vias: ['own'],
+    request: (f) => ({
+      method: 'GET',
+      url: `/housekeeping/${f.housekeepingProposalId}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f) => ({
+        method: 'GET',
+        url: `/api/v1/housekeeping-proposals/${f.housekeepingProposalId}`,
+      }),
+    },
+  },
+  {
+    name: 'POST /housekeeping/:id/confirm',
+    kind: 'write',
+    ok: 303,
+    secret: housekeepingReason,
+    vias: ['own'],
+    request: (f) => ({
+      method: 'POST',
+      url: `/housekeeping/${f.housekeepingProposalId}/confirm`,
+      payload: { garmentIds: String(f.garmentId) },
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f) => ({
+        method: 'POST',
+        url: `/api/v1/housekeeping-proposals/${f.housekeepingProposalId}/confirm`,
+        payload: { garmentIds: [f.garmentId] },
+      }),
+    },
+  },
+  {
+    name: 'POST /housekeeping/:id/dismiss',
+    kind: 'write',
+    ok: 303,
+    secret: housekeepingReason,
+    vias: ['own'],
+    request: (f) => ({
+      method: 'POST',
+      url: `/housekeeping/${f.housekeepingProposalId}/dismiss`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f) => ({
+        method: 'POST',
+        url: `/api/v1/housekeeping-proposals/${f.housekeepingProposalId}/dismiss`,
       }),
     },
   },

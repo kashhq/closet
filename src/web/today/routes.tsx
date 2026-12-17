@@ -44,8 +44,14 @@ const IdeasQuery = Type.Object({
 
 // URL state, so lenient: a malformed or repeated `wore` (`?wore=1&wore=2`
 // arrives as an array) is no flag or the first valid one, never a 400.
+const Flag = Type.Optional(
+  Type.Union([Type.String(), Type.Array(Type.String())]),
+);
 const TodayQuery = Type.Object({
-  wore: Type.Optional(Type.Union([Type.String(), Type.Array(Type.String())])),
+  wore: Flag,
+  // A housekeeping proposal's decision (#1384, todayAfterProposal).
+  archived: Flag,
+  dismissed: Flag,
 });
 
 function parseEntryId(
@@ -55,6 +61,16 @@ function parseEntryId(
     .flat()
     .find((candidate) => /^\d{1,9}$/.test(candidate));
   return id === undefined ? undefined : Number(id);
+}
+
+/** The toast a housekeeping proposal's decision landed with, if any (the archive's count first). */
+function parseProposal(query: {
+  archived?: string | string[];
+  dismissed?: string | string[];
+}): { archived: number } | 'dismissed' | undefined {
+  const archived = parseEntryId(query.archived);
+  if (archived !== undefined) return { archived };
+  return query.dismissed === undefined ? undefined : 'dismissed';
 }
 
 const WearBody = Type.Object({
@@ -103,6 +119,7 @@ export const todayRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           timeZone={config.timeZone}
           now={now}
           wore={parseEntryId(request.query.wore)}
+          proposal={parseProposal(request.query)}
         />,
       );
     },

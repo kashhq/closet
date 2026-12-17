@@ -1,6 +1,6 @@
 # Merging a duplicate garment
 
-Part of the Wardrobe (`AGENTS.md` in this directory); #1439. Owner only, on every surface; no MCP tool (the agent's propose-and-confirm is #1384's).
+Part of the Wardrobe (`AGENTS.md` in this directory); #1439. Owner only, on every surface; no MCP tool (the agent's propose-and-confirm is #1384's PR C, `src/web/housekeeping/AGENTS.md`).
 
 - **The pieces**: the rule is `src/wardrobe/merge.ts` (pure: `mergedFields`, `mergeRefusal`); the writer `merge.ts` here (`mergeGarmentRows`: one `ownerTransaction`, both rows locked in id order in the statement after the owner lock, the kept row written, every reference moved, the duplicate deleted through `deleteGarment`); the action `mergeGarments` in `garment-actions.ts` (the `'own'` check first, typed refusals, the unlink after commit, the one `garment.merged` line). Pages: `merge-routes.tsx` + `merge-page.tsx`, `GET /wardrobe/:id/merge` (the picker: the category's owned garments, near-duplicates first), `?into=` (the confirm step, judged as the post judges it: `mergePair`) and `POST /wardrobe/:id/merge` (a `PostForm`, 303 to the kept garment with `?merged=1`). API: `POST /api/v1/garments/{id}/merge` (`mergeGarment`).
 - **Direction**: the addressed garment (`:id`) is the duplicate and goes; `into` is kept, so its id, URL and history are the merged garment's.
@@ -11,5 +11,5 @@ Part of the Wardrobe (`AGENTS.md` in this directory); #1439. Owner only, on ever
 ## Gotchas
 
 - **A garment may settle several needs.** Two that each settled one ("Bought a different one") leave both needs' `resolved_garment_id` on the kept garment; nothing refuses it. A reader going from a garment to its need goes through `needSettledBySql` (`src/web/wishlist/queries.ts`: the first decided), never a bare scalar subquery ("more than one row returned").
-- **A new table that names a garment joins `repoint`**, or a merge does to it what its foreign key's ON DELETE does (a cascade loses the duplicate's rows).
+- **A new table that names a garment joins `repoint`**, or a merge does to it what its foreign key's ON DELETE does (a cascade loses the duplicate's rows). The one deliberate exception: a housekeeping proposal's item (`housekeeping_proposal_item`, #1384) for the duplicate cascades away, since a proposal about a garment merged away has nothing left to ask (decisions 2026-12-17; `garment-merge.spec.ts`).
 - **Whatever raced the merge ends as it would against a delete.** An outbox replay for the duplicate is a 404 (`docs/decisions.md` 2026-12-16): merges are online-only and owner-initiated, so nothing queues behind one for long. A wear that waited on the merge's owner lock read the garment in its pre-wait snapshot; the foreign key's own check sees it gone, and `setWoreToday` answers that violation `not-found`. A cutout job on the losing photo finds its row gone and deletes what it stored (`Photos.writeCutout`); a moved photo's job lands on the kept garment (`garment-merge.spec.ts`).

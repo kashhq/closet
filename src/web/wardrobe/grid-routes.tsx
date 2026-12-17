@@ -26,15 +26,15 @@ import {
   garmentGuard,
   taggedGarmentIn,
 } from './garment-access';
-import { bulkSetGarments, tagGarment } from './garment-actions';
+import {
+  archiveGarments,
+  bulkSetGarments,
+  tagGarment,
+} from './garment-actions';
 import { washGarments } from '../wears/wear-actions';
 import { type GridFilters, gridIds, gridPage, nextToTag } from './queries';
 import { type GridContextPart, gridContext } from './grid-context';
-import {
-  type GarmentScope,
-  setGarmentsStatus,
-  type StatusOutcome,
-} from './status';
+import type { GarmentScope } from './status';
 import {
   TAG_CARD_ID,
   TagCard,
@@ -190,11 +190,6 @@ function selectionParams(selection: {
 }): Record<string, string | undefined> {
   const selected = idListValue(selection.ids);
   return { selected: selected.length <= SELECTED_MAX_LENGTH ? selected : '' };
-}
-
-/** A verb's log line says when the selection was "Select all" (the filters', not ids). */
-function allNote(selection: { all: boolean }): string {
-  return selection.all ? ' (all of the filters)' : '';
 }
 
 /** The capsule `id` names among the wardrobe's own, or a 404 like an unknown id. */
@@ -417,30 +412,27 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   );
 
   // Archive: the owner's alone, as a garment's own Archive (a MANAGE
-  // grantee is refused). setGarmentsStatus moves what the machine lets go
-  // (an archived garment stays, uncounted). The archived leave the grid,
-  // so select mode comes back with nothing checked: a kept `all` would
-  // select what is left.
+  // grantee is refused). archiveGarments moves what the machine lets go
+  // (an archived garment stays, uncounted) and logs the one
+  // `garments.archived` line a confirmed housekeeping proposal logs too.
+  // The archived leave the grid, so select mode comes back with nothing
+  // checked: a kept `all` would select what is left.
   app.post(
     '/wardrobe/bulk/archive',
     { schema: { querystring: GridQuery, body: SelectionBody } },
     async (request, reply) => {
       const { access, viewOwner } = await authorize(request, 'own');
       const selection = await selected(access, request);
-      const { ids } = selection;
-      const outcomes =
-        ids.length > 0
-          ? await setGarmentsStatus(db, ids, access.ownerId, {
-              event: 'archive',
-            })
-          : new Map<number, StatusOutcome>();
-      const archived = [...outcomes.values()].filter((move) => move.ok).length;
-      logger.info(
-        `Bulk archive by user ${sessionUserId(request)} in wardrobe ${access.ownerId}: ${archived} archived, ${ids.length} selected${allNote(selection)}`,
+      const result = await archiveGarments(
+        { db, logger },
+        actorOf(request),
+        access.ownerId,
+        selection.ids,
+        { kind: 'select', all: selection.all },
       );
       return reply.redirect(
         backToSelection(viewOwner, selection.search, undefined, {
-          bulkArchived: archived,
+          bulkArchived: result.archived.length,
         }),
         303,
       );

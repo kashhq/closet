@@ -25,6 +25,7 @@ const NOT_FOUND_MESSAGE = {
   draft: 'refusal.notFound.draft',
   garment: 'refusal.notFound.garment',
   garmentPhoto: 'refusal.notFound.garmentPhoto',
+  housekeepingProposal: 'refusal.notFound.housekeepingProposal',
   inspiration: 'refusal.notFound.inspiration',
   inspirationPiece: 'refusal.notFound.inspirationPiece',
   need: 'refusal.notFound.need',
