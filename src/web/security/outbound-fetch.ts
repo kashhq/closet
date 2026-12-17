@@ -218,13 +218,14 @@ type Resolve = (hostname: string) => Promise<ResolvedAddress[]>;
 
 /** Which destinations a fetch may connect to. */
 export interface DestinationPolicy {
-  allowsAddress: (address: string) => boolean;
+  /** Each resolved address, with the port `allowsPort` already passed. */
+  allowsAddress: (address: string, port: number) => boolean;
   allowsPort: (port: number, protocol: 'http:' | 'https:') => boolean;
 }
 
 /** Production: public addresses, default ports. */
 export const PUBLIC_DESTINATIONS: DestinationPolicy = {
-  allowsAddress: isPublicAddress,
+  allowsAddress: (address) => isPublicAddress(address),
   allowsPort: (port, protocol) => port === (protocol === 'https:' ? 443 : 80),
 };
 
@@ -234,7 +235,8 @@ export interface OutboundFetcherOptions {
   resolve?: Resolve;
   /**
    * Defaults to PUBLIC_DESTINATIONS. Only the specs pass another, to reach
-   * a loopback alias standing in for the internet on a random port.
+   * their stand-in servers on 127.0.0.1, admitted by exact address and port
+   * (`test/support/stand-in-internet.ts`).
    */
   destinations?: DestinationPolicy;
   /**
@@ -348,7 +350,7 @@ export function createOutboundFetcher(
       : await resolveName(host, signal);
     // Every answer must pass: a name that also points inside the network
     // is refused outright rather than hoping the connect picks the right one.
-    if (!addresses.every((a) => destinations.allowsAddress(a.address))) {
+    if (!addresses.every((a) => destinations.allowsAddress(a.address, port))) {
       throw new OutboundFetchError(
         'blocked-address',
         `${host} is not on the public internet`,

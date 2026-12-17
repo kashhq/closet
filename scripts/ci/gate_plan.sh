@@ -94,12 +94,6 @@ gate_plan_extra() {
   # test tier without node_modules.
   if [ "$db$e2e" != 00 ] && ! devkit_group_ran quick; then job deps ci-deps; fi
 
-  # 21 integration specs bind 127.0.0.2 (test/integration/link-sites.ts); without the alias
-  # they fail with EADDRNOTAVAIL, which reads like a code failure.
-  if [ "$db" = 1 ] && [ "$(uname -s)" = Darwin ] && ! ifconfig lo0 | grep -q 'inet 127\.0\.0\.2 '; then
-    note "127.0.0.2 missing on lo0 (sudo ifconfig lo0 alias 127.0.0.2); the db job will fail"
-  fi
-
   if [ "$db" = 1 ]; then
     job db ci-db PG_CONTAINER="$PG_CONTAINER"
   else

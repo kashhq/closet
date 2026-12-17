@@ -263,8 +263,8 @@ export interface TestAppOptions {
   migrated?: boolean;
   /**
    * The outbound fetcher's test-only options (AppOptions.outboundFetch): a
-   * scripted resolver and a loopback alias standing in for the internet
-   * (test/integration/link-sites.ts, which serves it).
+   * scripted resolver and a policy admitting the stand-in shop's 127.0.0.1
+   * ports (test/integration/link-sites.ts, which serves it).
    */
   outboundFetch?: AppOptions['outboundFetch'];
   /**

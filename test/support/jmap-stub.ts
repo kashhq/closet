@@ -4,20 +4,15 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import type { AppOptions } from '../../src/app';
-import { isPublicAddress } from '../../src/web/security/public-address';
-import type {
-  DestinationPolicy,
-  ResolvedAddress,
-} from '../../src/web/security/outbound-fetch';
+import type { ResolvedAddress } from '../../src/web/security/outbound-fetch';
+import { STAND_IN_IP, standInInternet } from './stand-in-internet';
 
 /**
  * A stand-in for Fastmail's JMAP API (#25), so no spec ever reaches the
- * real service: an HTTP server on the loopback alias 127.0.0.2 (Linux
- * routes all of 127/8 to lo; macOS needs `sudo ifconfig lo0 alias
- * 127.0.0.2`), reached as `jmap.test` through a scripted resolver and an
- * address policy that admits that one address, like the weather's stub.
+ * real service: an HTTP server on 127.0.0.1, reached as `jmap.test` through
+ * a scripted resolver and an address policy that admits that address on
+ * its port alone (stand-in-internet.ts), like the weather's stub.
  * Hand `options` to createTestApp (`orderMail`).
  *
  * It answers what the order mail asks (RFC 8620/8621, the parts closet
@@ -29,7 +24,6 @@ import type {
  * `calls` records each method called, in order, for the specs to count.
  */
 
-const STUB_IP = '127.0.0.2';
 const STUB_HOST = 'jmap.test';
 const ACCOUNT_ID = 'u1a2b3c4';
 const INBOX_ID = 'mb-inbox';
@@ -69,14 +63,9 @@ export interface JmapStub {
 
 type BodyFailure = number | 'shape' | 'method';
 
-const TEST_INTERNET: DestinationPolicy = {
-  allowsAddress: (address) => address === STUB_IP || isPublicAddress(address),
-  allowsPort: () => true,
-};
-
 function resolve(hostname: string): Promise<ResolvedAddress[]> {
   return hostname === STUB_HOST
-    ? Promise.resolve([{ address: STUB_IP, family: 4 }])
+    ? Promise.resolve([{ address: STAND_IN_IP, family: 4 }])
     : Promise.reject(
         Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
           code: 'ENOTFOUND',
@@ -187,16 +176,13 @@ export async function startJmapStub(token: string): Promise<JmapStub> {
       res.end();
     });
   });
-  await new Promise<void>((done, fail) => {
-    server.once('error', fail);
-    server.listen(0, STUB_IP, done);
-  });
-  const { port } = server.address() as AddressInfo;
+  const internet = standInInternet({ publicInternet: true });
+  const port = await internet.listen(server);
   origin = `http://${STUB_HOST}:${port}`;
   return {
     options: {
       sessionUrl: `${origin}/jmap/session`,
-      fetch: { resolve, destinations: TEST_INTERNET },
+      fetch: { resolve, destinations: internet.destinations },
     },
     deliver: (email) => inbox.push(email),
     calls,

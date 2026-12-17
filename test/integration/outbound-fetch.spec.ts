@@ -16,8 +16,8 @@ import {
 } from 'node:http2';
 import { createServer as createHttpsServer } from 'node:https';
 import {
-  type AddressInfo,
   createServer as createTcpServer,
+  type Server as NetServer,
   type Socket,
 } from 'node:net';
 import {
@@ -40,7 +40,6 @@ import {
   vi,
 } from 'vitest';
 import { H2_SESSION_CHANNEL } from '../../src/web/security/outbound-dial';
-import { isPublicAddress } from '../../src/web/security/public-address';
 import {
   BYTE_LIMITS,
   createOutboundFetcher,
@@ -68,27 +67,40 @@ import {
 } from '../support/h2-wire';
 import { captureLogs } from '../support/log-capture';
 import {
+  listenOnLoopback,
+  STAND_IN_IP,
+  standInInternet,
+} from '../support/stand-in-internet';
+import {
   selfSignedCertificate,
   type TestCertificate,
 } from '../support/tls-certificate';
 import { startLinkSites } from './link-sites';
 
 /**
- * The SSRF guard against real sockets. Everything listens on loopback, which
- * the guard refuses, so the specs that need a reachable "internet" widen the
- * policy to one loopback alias, 127.0.0.2 (Linux routes all of 127/8 to lo),
- * and keep 127.0.0.1 as the private address that must never be reached.
+ * The SSRF guard against real sockets. Everything listens on 127.0.0.1,
+ * which the guard refuses, so the specs that need a reachable "internet"
+ * widen the policy to 127.0.0.1 on the ports of the stand-in servers alone
+ * (test/support/stand-in-internet.ts). A private server listens on
+ * 127.0.0.1 too, on a port no policy admits: the same address, refused.
  * Names resolve through a scripted resolver; no spec touches real DNS.
  */
 
-const PUBLIC_IP = '127.0.0.2';
+const internet = standInInternet({ publicInternet: true });
+/** The public internet, plus 127.0.0.1 on a stand-in's port; any port passes. */
+const TEST_INTERNET = internet.destinations;
+/** 127.0.0.1 named as private: refused on every port but a stand-in's. */
 const PRIVATE_IP = '127.0.0.1';
+/**
+ * A private address no stand-in listens on, for a name that must be
+ * refused on a stand-in's own port, where 127.0.0.1 is admitted.
+ */
+const PRIVATE_ELSEWHERE_IP = '10.0.0.1';
 
-/** The public internet, plus 127.0.0.2 standing in for it; any port. */
-const TEST_INTERNET: DestinationPolicy = {
-  allowsAddress: (address) => address === PUBLIC_IP || isPublicAddress(address),
-  allowsPort: () => true,
-};
+/** Whether a server stands in for the internet or is a private one. */
+type Reach = 'stand-in' | 'private';
+const listenAs = (server: NetServer, reach: Reach): Promise<number> =>
+  reach === 'stand-in' ? internet.listen(server) : listenOnLoopback(server);
 /** The production address rules on any port (the servers' ports are random). */
 const PRODUCTION_ADDRESSES_ANY_PORT: DestinationPolicy = {
   allowsAddress: PUBLIC_DESTINATIONS.allowsAddress,
@@ -107,16 +119,15 @@ interface TestServer {
 }
 
 async function listen(
-  host: string,
   handler: RequestListener,
-  port = 0,
+  reach: Reach,
 ): Promise<TestServer> {
   const hits: Hit[] = [];
   const server: Server = createServer((req, res) => {
     hits.push({ path: req.url ?? '', headers: req.headers });
     handler(req, res);
   });
-  return started(server, host, port, hits);
+  return started(server, reach, hits);
 }
 
 interface TlsTestServer extends TestServer {
@@ -125,7 +136,7 @@ interface TlsTestServer extends TestServer {
   reset(): void;
 }
 
-/** An HTTPS server on 127.0.0.2 presenting `certificate`. */
+/** An HTTPS stand-in presenting `certificate`. */
 async function listenTls(
   certificate: TestCertificate,
   handler: RequestListener,
@@ -140,7 +151,7 @@ async function listenTls(
     latest = socket;
   });
   return {
-    ...(await started(server, PUBLIC_IP, 0, hits)),
+    ...(await started(server, 'stand-in', hits)),
     server,
     reset: () => latest?.resetAndDestroy(),
   };
@@ -148,16 +159,12 @@ async function listenTls(
 
 async function started(
   server: Server,
-  host: string,
-  port: number,
+  reach: Reach,
   hits: Hit[],
 ): Promise<TestServer> {
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, resolve);
-  });
+  const port = await listenAs(server, reach);
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     hits,
     close: () =>
       new Promise((resolve) => {
@@ -192,7 +199,7 @@ interface H2TestServer {
 async function listenH2(
   certificate: TestCertificate,
   handler: H2Handler,
-  host: string,
+  reach: Reach,
 ): Promise<H2TestServer> {
   const hits: H2Hit[] = [];
   const open = new Set<Http2Session>();
@@ -224,12 +231,9 @@ async function listenH2(
     open.add(session);
     session.once('close', () => open.delete(session));
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, host, resolve);
-  });
+  const port = await listenAs(server, reach);
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     hits,
     get connections() {
       return connections;
@@ -325,8 +329,9 @@ async function expectRefused(
 
 describe('outbound fetch (SSRF guard)', () => {
   const servers: TestServer[] = [];
-  const serve = async (host: string, handler: RequestListener, port = 0) => {
-    const server = await listen(host, handler, port);
+  /** A stand-in server: reachable through TEST_INTERNET. */
+  const serve = async (handler: RequestListener) => {
+    const server = await listen(handler, 'stand-in');
     servers.push(server);
     return server;
   };
@@ -337,8 +342,8 @@ describe('outbound fetch (SSRF guard)', () => {
   beforeAll(async () => {
     subscribe(H2_SESSION_CHANNEL, recordClientSession);
     privateServer = await listen(
-      PRIVATE_IP,
       html('<title>Router admin</title>'),
+      'private',
     );
   });
 
@@ -359,8 +364,8 @@ describe('outbound fetch (SSRF guard)', () => {
 
   describe('a page on the public internet', () => {
     it('is fetched from the address that was checked, with the name as Host', async () => {
-      const shop = await serve(PUBLIC_IP, html('<title>Tee</title>'));
-      const dns = scriptedResolver({ 'shop.test': PUBLIC_IP });
+      const shop = await serve(html('<title>Tee</title>'));
+      const dns = scriptedResolver({ 'shop.test': STAND_IN_IP });
       const { logger } = captureLogs();
       const fetcher = createOutboundFetcher({
         logger,
@@ -387,7 +392,7 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('sends no cookie or credentials, and names itself', async () => {
-      const shop = await serve(PUBLIC_IP, (req, res) => {
+      const shop = await serve((req, res) => {
         if (req.url === '/start') {
           res.writeHead(302, {
             location: '/end',
@@ -400,7 +405,7 @@ describe('outbound fetch (SSRF guard)', () => {
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -417,7 +422,7 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('decodes a gzipped body', async () => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(200, {
           'content-type': 'text/html',
           'content-encoding': 'gzip',
@@ -426,7 +431,7 @@ describe('outbound fetch (SSRF guard)', () => {
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -439,13 +444,13 @@ describe('outbound fetch (SSRF guard)', () => {
 
     it('reads an image as an image', async () => {
       const png = Buffer.from('89504e470d0a1a0a', 'hex');
-      const cdn = await serve(PUBLIC_IP, (_req, res) => {
+      const cdn = await serve((_req, res) => {
         res.writeHead(200, { 'content-type': 'image/png' });
         res.end(png);
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'cdn.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'cdn.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -459,11 +464,11 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('logs the host only, never the path or query', async () => {
-      const shop = await serve(PUBLIC_IP, html('ok'));
+      const shop = await serve(html('ok'));
       const { logger, logs } = captureLogs();
       const fetcher = createOutboundFetcher({
         logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -527,22 +532,26 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('a name with any private address among its answers', async () => {
+      // On the shop's port its first answer is admitted: only the second,
+      // private one can be why the name is refused.
+      const shop = await serve(html('<title>Tee</title>'));
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
         resolve: () =>
           Promise.resolve([
-            { address: PUBLIC_IP, family: 4 },
-            { address: PRIVATE_IP, family: 4 },
+            { address: STAND_IN_IP, family: 4 },
+            { address: PRIVATE_ELSEWHERE_IP, family: 4 },
           ]),
         destinations: TEST_INTERNET,
       });
 
       await expectRefused(
-        fetcher.fetch(`http://split.test:${privateServer.port}/`, {
+        fetcher.fetch(`http://split.test:${shop.port}/`, {
           accept: ['html'],
         }),
         'blocked-address',
       );
+      expect(shop.hits).toEqual([]);
     });
 
     it.each([
@@ -554,7 +563,7 @@ describe('outbound fetch (SSRF guard)', () => {
       ['http://shop.test:8080/', 'port-not-allowed'],
       ['https://shop.test:80/', 'port-not-allowed'],
     ] as const)('%s (%s)', async (url, reason) => {
-      const dns = scriptedResolver({ 'shop.test': PUBLIC_IP });
+      const dns = scriptedResolver({ 'shop.test': STAND_IN_IP });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
         resolve: dns.resolve,
@@ -579,7 +588,7 @@ describe('outbound fetch (SSRF guard)', () => {
 
   describe('redirects', () => {
     it('refuses a redirect to a private address', async () => {
-      const shop = await serve(PUBLIC_IP, (req, res) => {
+      const shop = await serve((req, res) => {
         const to =
           req.url === '/literal'
             ? `http://${PRIVATE_IP}:${privateServer.port}/`
@@ -590,7 +599,7 @@ describe('outbound fetch (SSRF guard)', () => {
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
         resolve: scriptedResolver({
-          'shop.test': PUBLIC_IP,
+          'shop.test': STAND_IN_IP,
           'internal.test': PRIVATE_IP,
         }).resolve,
         destinations: TEST_INTERNET,
@@ -608,8 +617,8 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('keeps a fetch that names its hosts on them, redirects included', async () => {
-      const other = await serve(PUBLIC_IP, html('<title>Elsewhere</title>'));
-      const api = await serve(PUBLIC_IP, (req, res) => {
+      const other = await serve(html('<title>Elsewhere</title>'));
+      const api = await serve((req, res) => {
         if (req.url === '/away') {
           res.writeHead(302, { location: `http://other.test:${other.port}/` });
           res.end();
@@ -621,8 +630,8 @@ describe('outbound fetch (SSRF guard)', () => {
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
         resolve: scriptedResolver({
-          'api.test': PUBLIC_IP,
-          'other.test': PUBLIC_IP,
+          'api.test': STAND_IN_IP,
+          'other.test': STAND_IN_IP,
         }).resolve,
         destinations: TEST_INTERNET,
       });
@@ -647,7 +656,7 @@ describe('outbound fetch (SSRF guard)', () => {
 
     it("sends a fixed API's credential and JSON body to its hosts, and follows no redirect with them (#25)", async () => {
       const bodies: string[] = [];
-      const api = await serve(PUBLIC_IP, (req, res) => {
+      const api = await serve((req, res) => {
         const chunks: Buffer[] = [];
         req.on('data', (chunk: Buffer) => chunks.push(chunk));
         req.on('end', () => {
@@ -664,7 +673,7 @@ describe('outbound fetch (SSRF guard)', () => {
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'api.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'api.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
       const request = {
@@ -699,11 +708,8 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it("asks a fetch's mayFollow of every hop after the first, before resolving it (#698)", async () => {
-      const elsewhere = await serve(
-        PUBLIC_IP,
-        html('<title>Cancelled</title>'),
-      );
-      const shop = await serve(PUBLIC_IP, (req, res) => {
+      const elsewhere = await serve(html('<title>Cancelled</title>'));
+      const shop = await serve((req, res) => {
         const to =
           req.url === '/click'
             ? '/products/tee'
@@ -712,8 +718,8 @@ describe('outbound fetch (SSRF guard)', () => {
         res.end();
       });
       const { resolve, calls } = scriptedResolver({
-        'shop.test': PUBLIC_IP,
-        'elsewhere.test': PUBLIC_IP,
+        'shop.test': STAND_IN_IP,
+        'elsewhere.test': STAND_IN_IP,
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
@@ -744,13 +750,13 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('refuses a redirect to another scheme', async () => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(301, { location: 'file:///etc/passwd' });
         res.end();
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -761,7 +767,7 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('follows three and refuses the fourth', async () => {
-      const shop = await serve(PUBLIC_IP, (req, res) => {
+      const shop = await serve((req, res) => {
         const step = Number(req.url!.slice(1));
         if (step === 99) return html('done')(req, res);
         res.writeHead(307, { location: `/${step + 1}` });
@@ -769,7 +775,7 @@ describe('outbound fetch (SSRF guard)', () => {
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -795,13 +801,15 @@ describe('outbound fetch (SSRF guard)', () => {
 
   describe('DNS rebinding', () => {
     it('connects to the address it checked, never to a second answer', async () => {
-      // The name answers public first and private on every later lookup. A
-      // fetcher that checked one answer and let the socket resolve again
-      // would land on the private server, which listens on the same port.
-      const shop = await serve(PUBLIC_IP, html('<title>Public</title>'));
-      const internal = await serve(PRIVATE_IP, html('internal'), shop.port);
+      // The name answers the shop first and a private address on every
+      // later lookup. A fetcher that checked one answer and let the socket
+      // resolve again would look the name up twice and dial 10.0.0.1, so the
+      // page would not be the shop's (nothing listens there). The private
+      // answer is not 127.0.0.1: on the shop's port the policy admits that.
+      const shop = await serve(html('<title>Public</title>'));
       const dns = scriptedResolver({
-        'rebind.test': (call) => (call === 1 ? PUBLIC_IP : PRIVATE_IP),
+        'rebind.test': (call) =>
+          call === 1 ? STAND_IN_IP : PRIVATE_ELSEWHERE_IP,
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
@@ -816,17 +824,20 @@ describe('outbound fetch (SSRF guard)', () => {
       expect(page.body.toString()).toBe('<title>Public</title>');
       expect(dns.calls).toEqual(['rebind.test']);
       expect(shop.hits).toHaveLength(1);
-      expect(internal.hits).toEqual([]);
     });
 
     it('checks the name again on a redirect back to itself', async () => {
-      const shop = await serve(PUBLIC_IP, (req, res) => {
+      // The second hop's lookup answers a private address (not 127.0.0.1,
+      // which the shop's port admits). A fetcher that reused the first hop's
+      // answer would follow the shop's endless redirect to too-many-redirects,
+      // never `blocked-address`.
+      const shop = await serve((_req, res) => {
         res.writeHead(302, { location: '/again' });
         res.end();
       });
-      const internal = await serve(PRIVATE_IP, html('internal'), shop.port);
       const dns = scriptedResolver({
-        'rebind.test': (call) => (call === 1 ? PUBLIC_IP : PRIVATE_IP),
+        'rebind.test': (call) =>
+          call === 1 ? STAND_IN_IP : PRIVATE_ELSEWHERE_IP,
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
@@ -838,7 +849,8 @@ describe('outbound fetch (SSRF guard)', () => {
         fetcher.fetch(`http://rebind.test:${shop.port}/`, { accept: ['html'] }),
         'blocked-address',
       );
-      expect(internal.hits).toEqual([]);
+      expect(dns.calls).toEqual(['rebind.test', 'rebind.test']);
+      expect(shop.hits).toHaveLength(1);
     });
 
     it('keeps the name for TLS (SNI) while connecting to the checked address', async () => {
@@ -851,11 +863,8 @@ describe('outbound fetch (SSRF guard)', () => {
           callback(new Error('no certificate in this test'));
         },
       });
-      await new Promise<void>((resolve) =>
-        tlsServer.listen(0, PUBLIC_IP, resolve),
-      );
-      const { port } = tlsServer.address() as AddressInfo;
-      const dns = scriptedResolver({ 'secure.test': PUBLIC_IP });
+      const port = await internet.listen(tlsServer);
+      const dns = scriptedResolver({ 'secure.test': STAND_IN_IP });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
         resolve: dns.resolve,
@@ -879,7 +888,7 @@ describe('outbound fetch (SSRF guard)', () => {
     const fetcherFor = (timeoutMs?: number) =>
       createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
         timeoutMs,
       });
@@ -890,7 +899,7 @@ describe('outbound fetch (SSRF guard)', () => {
       let written = 0;
       let closed = false;
       const chunk = Buffer.alloc(64 * 1024, 'a');
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(200, { 'content-type': 'text/html' });
         res.on('close', () => {
           closed = true;
@@ -913,7 +922,7 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('refuses a declared length past the cap without reading the body', async () => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(200, {
           'content-type': 'image/jpeg',
           'content-length': String(BYTE_LIMITS.image + 1),
@@ -931,7 +940,7 @@ describe('outbound fetch (SSRF guard)', () => {
 
     it('counts the decoded bytes of a compressed body', async () => {
       const bomb = gzipSync(Buffer.alloc(BYTE_LIMITS.image + 1024));
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(200, {
           'content-type': 'image/jpeg',
           'content-encoding': 'gzip',
@@ -956,7 +965,7 @@ describe('outbound fetch (SSRF guard)', () => {
       ['a binary stream', 'application/octet-stream', ['image']],
       ['no content type', undefined, ['html', 'image']],
     ] as const)('refuses %s', async (_label, contentType, accept) => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(200, contentType ? { 'content-type': contentType } : {});
         res.end('body');
       });
@@ -968,7 +977,7 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('refuses an error status', async () => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(404, { 'content-type': 'text/html' });
         res.end('gone');
       });
@@ -993,14 +1002,14 @@ describe('outbound fetch (SSRF guard)', () => {
     ] as const)(
       'tells a site that blocks automated fetches: %s',
       async (_label, status, headers) => {
-        const shop = await serve(PUBLIC_IP, (_req, res) => {
+        const shop = await serve((_req, res) => {
           res.writeHead(status, { 'content-type': 'text/html', ...headers });
           res.end('<title>Just a moment...</title>');
         });
         const { logger, logs } = captureLogs();
         const fetcher = createOutboundFetcher({
           logger,
-          resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+          resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
           destinations: TEST_INTERNET,
         });
 
@@ -1022,7 +1031,7 @@ describe('outbound fetch (SSRF guard)', () => {
     );
 
     it('gives up on a server that never answers', async () => {
-      const shop = await serve(PUBLIC_IP, () => {
+      const shop = await serve(() => {
         // Never responds.
       });
 
@@ -1037,7 +1046,7 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('bounds the whole fetch, not each read: a trickling body times out', async () => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeHead(200, { 'content-type': 'text/html' });
         const drip = setInterval(() => {
           if (res.destroyed) clearInterval(drip);
@@ -1075,7 +1084,7 @@ describe('outbound fetch (SSRF guard)', () => {
     };
     const fetcherFor = (
       resolve = scriptedResolver({
-        [DOCS_HOST]: PUBLIC_IP,
+        [DOCS_HOST]: STAND_IN_IP,
         'intranet.test': PRIVATE_IP,
       }).resolve,
     ) =>
@@ -1188,7 +1197,7 @@ describe('outbound fetch (SSRF guard)', () => {
       const capMs = 250;
       const slowDns = (): Promise<ResolvedAddress[]> =>
         new Promise((done) => {
-          setTimeout(() => done([{ address: PUBLIC_IP, family: 4 }]), 100);
+          setTimeout(() => done([{ address: STAND_IN_IP, family: 4 }]), 100);
         });
       const docs = await serveDocs((_req, res) => {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -1272,9 +1281,10 @@ describe('outbound fetch (SSRF guard)', () => {
           type: 'text/html; charset=utf-8',
           body: '<title>Tee</title>',
         });
-        // A second lookup of either name would answer the private address.
+        // A second lookup of either name would answer a private address,
+        // refused (127.0.0.1 would not be: the shop's ports admit it).
         const rebinding = (call: number) =>
-          call === 1 ? PUBLIC_IP : PRIVATE_IP;
+          call === 1 ? STAND_IN_IP : PRIVATE_ELSEWHERE_IP;
         const dns = scriptedResolver({
           'shop.test': rebinding,
           'www.shop.test': rebinding,
@@ -1331,7 +1341,7 @@ describe('outbound fetch (SSRF guard)', () => {
         const { logger, logs } = captureLogs();
         const fetcher = createOutboundFetcher({
           logger,
-          resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+          resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
           destinations: TEST_INTERNET,
           // Untrusted: the production roots, as no `tls` option gives.
           ...(trusted && { tls: { ca: [certificate.cert] } }),
@@ -1367,7 +1377,7 @@ describe('outbound fetch (SSRF guard)', () => {
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
         tls: { ca: [certificate.cert] },
       });
@@ -1391,13 +1401,10 @@ describe('outbound fetch (SSRF guard)', () => {
           closed = true;
         });
       });
-      await new Promise<void>((resolve) =>
-        silent.listen(0, PUBLIC_IP, resolve),
-      );
-      const { port } = silent.address() as AddressInfo;
+      const port = await internet.listen(silent);
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
         timeoutMs: 300,
       });
@@ -1416,14 +1423,14 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     it('skips a 1xx informational answer for the response after it', async () => {
-      const shop = await serve(PUBLIC_IP, (_req, res) => {
+      const shop = await serve((_req, res) => {
         res.writeEarlyHints({ link: '</style.css>; rel=preload' }, () => {
           html('<title>Tee</title>')(_req, res);
         });
       });
       const fetcher = createOutboundFetcher({
         logger: captureLogs().logger,
-        resolve: scriptedResolver({ 'shop.test': PUBLIC_IP }).resolve,
+        resolve: scriptedResolver({ 'shop.test': STAND_IN_IP }).resolve,
         destinations: TEST_INTERNET,
       });
 
@@ -1455,19 +1462,19 @@ describe('outbound fetch (SSRF guard)', () => {
     });
 
     /** An h2 server (HTTP/1.1 to a client offering only that) on `host`. */
-    const serveH2 = async (handler: H2Handler, host = PUBLIC_IP) => {
-      const server = await listenH2(certificate, handler, host);
+    const serveH2 = async (handler: H2Handler, reach: Reach = 'stand-in') => {
+      const server = await listenH2(certificate, handler, reach);
       h2Servers.push(server);
       return server;
     };
     const serveHostile = async (answer: (exchange: H2Exchange) => void) => {
-      const server = await listenHostileH2(PUBLIC_IP, certificate, answer);
+      const server = await listenHostileH2(internet, certificate, answer);
       h2Servers.push(server);
       return server;
     };
     const fetcherFor = (
       timeoutMs?: number,
-      table: Record<string, string> = { 'shop.test': PUBLIC_IP },
+      table: Record<string, string> = { 'shop.test': STAND_IN_IP },
     ) => {
       const { logger, logs } = captureLogs();
       const fetcher = createOutboundFetcher({
@@ -1563,7 +1570,7 @@ describe('outbound fetch (SSRF guard)', () => {
           res.end(JSON.stringify({ echo: JSON.parse(body) as unknown }));
         });
       });
-      const { fetcher } = fetcherFor(undefined, { 'other.test': PUBLIC_IP });
+      const { fetcher } = fetcherFor(undefined, { 'other.test': STAND_IN_IP });
 
       const answer = await fetcher.fetch(
         `https://other.test:${api.port}/jmap`,
@@ -1641,14 +1648,14 @@ describe('outbound fetch (SSRF guard)', () => {
         // The target is a real h2 server, so a connection would be seen.
         const elsewhere = await serveH2(
           h2Html('<title>Router</title>'),
-          PRIVATE_IP,
+          'private',
         );
         const shop = await serveH2((_req, res) => {
           res.writeHead(302, { location: `${target()}:${elsewhere.port}/` });
           res.end();
         });
         const { fetcher } = fetcherFor(undefined, {
-          'shop.test': PUBLIC_IP,
+          'shop.test': STAND_IN_IP,
           'intranet.test': PRIVATE_IP,
           'other.test': PRIVATE_IP,
         });

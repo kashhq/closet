@@ -28,7 +28,6 @@ In full: `docs/conventions.md#tooling-gotchas`. The web layer's are rules under 
 - **Every line is ours** (MIT, #1225): outside code or text comes in only under an MIT-compatible licence, credited in `scripts/third-party-notices.ts`; `make upstream-check` (minutes, no tier) must stay at 0, and `make docs-check` refuses the original project's name.
 - **`npm install <package>` skips our `postinstall`**, so `patches/` are unapplied and the drift test fails; run `npx patch-package` or `npm ci`.
 - **Regenerate `package-lock.json` only with Node 22 / npm 10**: npm 11 prunes entries the Docker build's `npm ci` needs.
-- **macOS needs `sudo ifconfig lo0 alias 127.0.0.2`** before the integration tier or `npm run check`, or about 22 specs fail with EADDRNOTAVAIL.
 - **`devkit/` is untracked** (pinned in `.devkit-rev`): a fresh worktree runs `make install` before `npm test` or ESLint can find `devkit/lint/`; never edit it (`make devkit-check` fails).
 - **`public/build.json` lingers after `npm run build`**: stale styles in `start:dev`; set `NODE_ENV=development` in `.env.local` or delete it.
 

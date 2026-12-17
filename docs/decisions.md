@@ -2133,3 +2133,9 @@ Consequence: the tests, the browser run and the 390 px screenshots run only on t
 Why: devkit #594's layer-check fails on any import cycle, and closet had one: calendar/queries → week-plan/queries (`removeUnheldOutfits`) → outfits/queries → calendar/queries (`insertEntry`).
 Decision: `removeUnheldOutfits` moves to `src/web/outfits/references.ts`, beside `outfitIsHeld`, whose doc already named it as its consumer. It deletes outfits by the outfit-holding rule, so the outfits area owns it; calendar, replace, plan and week-plan/queries import it from there. The edge `calendar → week-plan` is gone, not hidden: no re-export, no lazy import. `.devkit-rev` moves to 6741957 so layer-check enforces it.
 Consequence: `import_cycles=0`. A new caller that deletes outfits nothing holds imports `outfits/references`, never a feature's queries.
+
+## 2026-12-16 — The specs' stand-in internet is 127.0.0.1, admitted by address and port
+
+Why: the stand-ins (link-sites, the weather, JMAP and OAuth client stubs, outbound-fetch.spec) listened on a second loopback address, which Linux routes but macOS needs `sudo ifconfig lo0 alias` for on every boot, or about 22 specs failed with EADDRNOTAVAIL (#1401).
+Decision: `DestinationPolicy.allowsAddress(address, port)` takes the checked port (production's `PUBLIC_DESTINATIONS` ignores it). Every stand-in listens on 127.0.0.1 through `standInInternet()` (`test/support/stand-in-internet.ts`), whose policy admits 127.0.0.1 on its servers' ports alone; a private probe is 127.0.0.1 on another port, still `blocked-address`. The rebinding specs' second DNS answer is an RFC 1918 address, refused, since 127.0.0.1 on the shop's own port is admitted; `intranet.test` resolves there too.
+Consequence: no sudo step on any machine and no alias check in the gate plan. A spec must not name 127.0.0.1 as "private" on a stand-in's port: there it is reachable.

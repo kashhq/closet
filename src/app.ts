@@ -144,7 +144,7 @@ export interface AppOptions {
   errors?: ErrorTracker;
   /**
    * The outbound fetcher's test-only options (a scripted resolver, a
-   * loopback alias standing in for the internet, the TLS fixture's
+   * policy admitting the stand-in servers' 127.0.0.1 ports, the TLS fixture's
    * certificate): the link import's specs pass them; production never does
    * (AGENTS.md Gotchas).
    */
