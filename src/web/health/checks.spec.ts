@@ -551,6 +551,7 @@ describe('the probe leftover sweep', () => {
   it("runs on the first probe of a directory, removing every process's probe files and nothing else, and not on a later one", async () => {
     const { fs, calls } = fakeFs([
       '.write-probe-1-3',
+      '.write-probe-decoy-1-3-x',
       '.write-probe-7b0c2f4e-0d3a-4c5e-9f1a-2b3c4d5e6f70-1',
       '.closet-storage',
       'a1b2.webp',
@@ -565,14 +566,21 @@ describe('the probe leftover sweep', () => {
     });
     // Only the small probe directory, never the share (#901).
     expect(calls.lists).toEqual(['/sweep/first/.closet-probe']);
-    expect(calls.removed.filter((path) => path.includes('1-3'))).toEqual([
-      '/sweep/first/.closet-probe/.write-probe-1-3',
-    ]);
-    expect(
-      calls.removed.filter((path) => path.includes('7b0c2f4e')),
-    ).toHaveLength(1);
+    // The whole removed list, never a substring: this process's own probe
+    // file carries a random uuid that can contain any digits ("1-3").
+    const directory = '/sweep/first/.closet-probe';
+    const swept = [
+      `${directory}/.write-probe-1-3`,
+      `${directory}/.write-probe-decoy-1-3-x`,
+      `${directory}/.write-probe-7b0c2f4e-0d3a-4c5e-9f1a-2b3c4d5e6f70-1`,
+    ];
+    expect(calls.removed.slice(0, 3)).toEqual(swept);
+    expect(calls.removed).toHaveLength(4);
+    expect(calls.removed[3]).toMatch(
+      /^\/sweep\/first\/\.closet-probe\/\.write-probe-[0-9a-f-]{36}-\d+$/,
+    );
     expect(logs.records).toMatchObject([
-      { level: 'info', directory: 'DATA_PATH', removed: 2 },
+      { level: 'info', directory: 'DATA_PATH', removed: 3 },
     ]);
     expect(JSON.stringify(logs.records)).not.toContain('/sweep/first');
 
