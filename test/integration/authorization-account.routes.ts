@@ -693,4 +693,28 @@ export const ROUTES: Route[] = [
       }),
     },
   },
+  {
+    name: 'POST /housekeeping/:id/merges/:item',
+    kind: 'write',
+    ok: 303,
+    secret: housekeepingReason,
+    vias: ['own'],
+    request: (f) => ({
+      method: 'POST',
+      url: `/housekeeping/${f.mergeProposalId}/merges/0`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f) => ({
+        method: 'POST',
+        url: `/api/v1/housekeeping-proposals/${f.mergeProposalId}/merges/0`,
+      }),
+    },
+  },
 ];

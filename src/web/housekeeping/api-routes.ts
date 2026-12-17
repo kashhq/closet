@@ -1,6 +1,7 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import { REPROPOSE_BLOCK_DAYS } from '../../wardrobe/housekeeping';
+import type { WardrobeDeps } from '../wardrobe/writes';
 import { apiResponses } from '../api/contract';
 import type { ApiOptions } from '../api/plugin';
 import { idCursor, ListCursor, ListLimit, readIdCursor } from '../api/resource';
@@ -8,6 +9,7 @@ import { RowId } from '../schemas';
 import { actorOf } from '../sharing/access';
 import {
   listProposals,
+  mergeProposedPair,
   PROPOSALS_PAGE_SIZE,
   requireProposal,
   transitionProposal,
@@ -18,6 +20,8 @@ import {
   HousekeepingProposalList,
   HousekeepingProposalOutcome,
   HousekeepingProposalResource,
+  MergeProposedPair,
+  PairParams,
   toProposalResource,
 } from './proposal-resource';
 
@@ -42,9 +46,11 @@ const TAGS = ['housekeeping proposals'];
  */
 export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
   app,
-  { db, logger },
+  { db, logger, photos, cutouts },
   done,
 ) => {
+  const wardrobeDeps: WardrobeDeps = { db, logger, photos, cutouts };
+
   app.get(
     PROPOSALS_PATH,
     {
@@ -133,6 +139,30 @@ export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         id: request.params.id,
         reason: request.body?.reason ?? null,
       }),
+  );
+
+  app.post(
+    `${PROPOSAL_PATH}/merges/:item`,
+    {
+      schema: {
+        operationId: 'mergeHousekeepingPair',
+        tags: TAGS,
+        summary: 'Merges one pair of a merge proposal',
+        description:
+          "`item` is the pair's `position` in `items`. Its duplicate (`garmentId`) is merged into the garment kept (`intoGarmentId`) as POST /garments/{id}/merge merges it, and the proposal is `confirmed` once no pair waits. Two categories, notes too long to join or a wishlist item is the merge's 409, and that pair is recorded refused. A pair merged or refused already answers `changed: false`; one whose garment was deleted is a 404; a dismissed or expired proposal a 409, as is one that is not a merge.",
+        params: PairParams,
+        body: MergeProposedPair,
+        response: apiResponses({ 200: HousekeepingProposalOutcome }),
+      },
+    },
+    async (request) => {
+      const { id, item } = request.params;
+      return mergeProposedPair(wardrobeDeps, actorOf(request), {
+        id,
+        position: item,
+        photo: request.body?.photo ?? 'keep',
+      });
+    },
   );
 
   done();

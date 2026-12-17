@@ -10221,11 +10221,16 @@
         "title": "HousekeepingProposalItem",
         "type": "object",
         "required": [
+          "position",
           "garmentId",
           "category",
           "garmentStatus"
         ],
         "properties": {
+          "position": {
+            "description": "Its place in the agent's order: a merge pair's address (POST .../merges/{item})",
+            "type": "integer"
+          },
           "garmentId": {
             "type": "integer"
           },
@@ -10245,16 +10250,19 @@
             ]
           },
           "intoGarmentId": {
-            "description": "A merge: the garment it would be merged into",
+            "description": "A merge: the garment it would be merged into (kept)",
             "type": "integer"
           },
           "decision": {
-            "description": "Once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed)",
+            "description": "An archive once confirmed: `done` (archived), `unticked` (you kept it) or `not_in_closet` (archived already when you confirmed). A merge pair the merge refused when you reviewed it: `refused_wishlist`, `refused_category` or `refused_notes`; a pair merged has left (its duplicate is gone) and is in `outcome.merged`",
             "type": "string",
             "enum": [
               "done",
               "unticked",
-              "not_in_closet"
+              "not_in_closet",
+              "refused_wishlist",
+              "refused_category",
+              "refused_notes"
             ]
           }
         }
@@ -10278,11 +10286,12 @@
             "type": "integer"
           },
           "action": {
-            "description": "What it proposes: archive the garments (merge: to come)",
+            "description": "What it proposes: `archive` the garments, or `merge` each duplicate into the garment kept (`bought`: to come)",
             "type": "string",
             "enum": [
               "archive",
-              "merge"
+              "merge",
+              "bought"
             ]
           },
           "reason": {
@@ -10320,13 +10329,8 @@
             "type": "string"
           },
           "outcome": {
-            "description": "What the confirm did, counted when it ran",
+            "description": "What it did: an archive's confirm, counted when it ran; a merge's pairs merged, as each was (kept when the rest is dismissed)",
             "type": "object",
-            "required": [
-              "archived",
-              "unticked",
-              "notInCloset"
-            ],
             "properties": {
               "archived": {
                 "type": "integer"
@@ -10336,6 +10340,32 @@
               },
               "notInCloset": {
                 "type": "integer"
+              },
+              "merged": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "position",
+                    "garmentId",
+                    "intoGarmentId"
+                  ],
+                  "properties": {
+                    "position": {
+                      "type": "integer"
+                    },
+                    "garmentId": {
+                      "description": "The duplicate, gone with the merge",
+                      "type": "integer"
+                    },
+                    "intoGarmentId": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           },
@@ -10412,7 +10442,7 @@
             ]
           },
           "changed": {
-            "description": "False when it was there already (confirmed, or dismissed)",
+            "description": "False when it was there already (confirmed, or dismissed; a merge pair decided)",
             "type": "boolean"
           },
           "archived": {
@@ -10431,6 +10461,27 @@
                 "maxLength": 1000,
                 "description": "Why not, for your agent, up to 500 characters; stored trimmed, blank is none",
                 "type": "string"
+              }
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "MergeHousekeepingPair": {
+        "title": "MergeHousekeepingPair",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "photo": {
+                "description": "Whose photo the kept garment shows when both have one: `keep` (its own, the default) or `drop` (the duplicate's)",
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "drop"
+                ]
               }
             }
           },
@@ -20304,6 +20355,80 @@
             },
             "in": "path",
             "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the proposal is after the call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HousekeepingProposalOutcome"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/housekeeping-proposals/{id}/merges/{item}": {
+      "post": {
+        "operationId": "mergeHousekeepingPair",
+        "summary": "Merges one pair of a merge proposal",
+        "tags": [
+          "housekeeping proposals"
+        ],
+        "description": "`item` is the pair's `position` in `items`. Its duplicate (`garmentId`) is merged into the garment kept (`intoGarmentId`) as POST /garments/{id}/merge merges it, and the proposal is `confirmed` once no pair waits. Two categories, notes too long to join or a wishlist item is the merge's 409, and that pair is recorded refused. A pair merged or refused already answers `changed: false`; one whose garment was deleted is a 404; a dismissed or expired proposal a 409, as is one that is not a merge.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeHousekeepingPair"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "minimum": 0,
+              "maximum": 32767,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "item",
             "required": true
           }
         ],

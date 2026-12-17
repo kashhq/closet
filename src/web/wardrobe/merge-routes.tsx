@@ -2,6 +2,8 @@ import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebo
 import { Type } from '@sinclair/typebox';
 import { PHOTO_CHOICES } from '../../wardrobe/merge';
 import { literals } from '../api/resource';
+import { reviewablePair } from '../housekeeping/proposal-actions';
+import { proposalUrl } from '../housekeeping/urls';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
 import { GarmentParams, OwnerQuery, RowId } from '../schemas';
@@ -14,10 +16,16 @@ import { MergeConfirmPage, MergePickPage } from './merge-page';
 import { garmentUrl } from './urls';
 import type { WardrobeDeps } from './writes';
 
-/** `?into=`: the confirm step for the garment picked (absent: the picker). */
+/**
+ * `?into=`: the confirm step for the garment picked (absent: the picker);
+ * with `proposal` and `item`, the step of an agent's merge proposal's pair
+ * (#1384), which must be that pair.
+ */
 const MergeQuery = Type.Object({
   ...OwnerQuery.properties,
   into: Type.Optional(RowId),
+  proposal: Type.Optional(RowId),
+  item: Type.Optional(Type.Integer({ minimum: 0, maximum: 32_767 })),
 });
 
 /**
@@ -67,6 +75,22 @@ export const mergeRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           />,
         );
       }
+      const { proposal, item } = request.query;
+      const review =
+        proposal === undefined || item === undefined
+          ? undefined
+          : { proposal, item };
+      if (review) {
+        // The pair as the proposal names it; one decided already (merged
+        // on another tap) goes back to the proposal.
+        const found = await reviewablePair(db, actor, {
+          id: review.proposal,
+          position: review.item,
+          garmentId: address.id,
+          intoId: into,
+        });
+        if (!found) return reply.redirect(proposalUrl(review.proposal), 303);
+      }
       const { garment, keep } = await mergePair(db, actor, address, into);
       return renderPage(
         reply,
@@ -75,6 +99,7 @@ export const mergeRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           drop={garment}
           keep={keep}
           reach={await mergeReach(db, garment.id)}
+          review={review}
         />,
       );
     },

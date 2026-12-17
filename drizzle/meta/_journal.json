@@ -617,6 +617,13 @@
       "when": 1797530736886,
       "tag": "0087_housekeeping-proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797533700688,
+      "tag": "0088_housekeeping-merge-bought",
+      "breakpoints": true
     }
   ]
 }

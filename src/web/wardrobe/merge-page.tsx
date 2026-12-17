@@ -3,11 +3,12 @@ import { t } from '../i18n';
 import { FormPage } from '../layout/form-page';
 import { PageShell } from '../layout/page-shell';
 import { GarmentThumb } from '../layout/parts';
+import { pairReviewPostUrl, proposalUrl } from '../housekeeping/urls';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from './garment';
 import type { MergeCandidate, MergeReach } from './merge';
 import type { GarmentDetail } from './queries';
-import { garmentUrl } from './urls';
+import { garmentUrl, mergeUrl, type ProposalPair } from './urls';
 
 /**
  * "Merge into…" (#1439), from the duplicate's ⋯ menu, owner only: the
@@ -16,11 +17,6 @@ import { garmentUrl } from './urls';
  * the merge (a PostForm: disabled offline, never queued). The page the
  * owner starts on is the one that goes; the garment they pick is kept.
  */
-
-/** The picker's and the confirm step's address. */
-export function mergeUrl(id: number, into?: number): string {
-  return garmentUrl(id, undefined, '/merge', { into });
-}
 
 function garmentName(garment: { name: string | null; category: string }) {
   return garment.name ?? categoryLabel(garment.category);
@@ -149,26 +145,32 @@ function GarmentLines(props: {
 /**
  * The confirm step: the duplicate and the garment kept, what moves, and
  * whose photo the kept garment shows when both have one (the kept one's
- * by default).
+ * by default). From an agent's merge proposal (`review`, #1384) it comes
+ * back to the proposal and posts to its pair, which names the garments.
  */
 export function MergeConfirmPage(props: {
   ctx: ViewContext;
   drop: GarmentDetail;
   keep: GarmentDetail;
   reach: MergeReach;
+  review?: ProposalPair;
 }) {
-  const { ctx, drop, keep, reach } = props;
+  const { ctx, drop, keep, reach, review } = props;
   const names = { drop: garmentName(drop), keep: garmentName(keep) };
   return (
     <FormPage
       ctx={ctx}
       title={t('merge.CONFIRM_TITLE')}
-      back={mergeUrl(drop.id)}
-      action={garmentUrl(drop.id, undefined, '/merge')}
+      back={review ? proposalUrl(review.proposal) : mergeUrl(drop.id)}
+      action={
+        review
+          ? pairReviewPostUrl(review.proposal, review.item)
+          : garmentUrl(drop.id, undefined, '/merge')
+      }
       submitLabel={t('merge.SUBMIT')}
       intro={<p class="text-muted">{t('merge.CONFIRM_INTRO', names)}</p>}
     >
-      <input type="hidden" name="into" value={String(keep.id)} />
+      {!review && <input type="hidden" name="into" value={String(keep.id)} />}
       <dl class="flex flex-col gap-3">
         <PairRow label={t('merge.REMOVED')} garment={drop} />
         <PairRow label={t('merge.KEPT')} garment={keep} />

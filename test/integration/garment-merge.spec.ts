@@ -452,6 +452,29 @@ describe('merging a duplicate garment', () => {
     expect(items).toEqual([{ garmentId: keep }]);
   });
 
+  // #1384 C1: the owner merging a proposed pair themselves takes the pair
+  // with it, so the proposal's review of it finds the garment gone.
+  it('drops a merge proposal’s pair the owner merged outside it, whose review is then the garment’s 404', async () => {
+    const { keep, drop } = await pair('Merged meanwhile');
+    const token = await mintToken(t, ownerId, 'Merge pair housekeeping');
+    if (!token.created) throw new Error('No token');
+    const proposalId = await insertProposal(t.db, {
+      ownerId,
+      tokenId: token.id,
+      action: 'merge',
+      reason: 'The same tee twice',
+      items: [{ garmentId: drop, intoGarmentId: keep }],
+    });
+    await merged(drop, keep);
+    const review = await t.inject({
+      method: 'POST',
+      url: `/housekeeping/${proposalId}/merges/0`,
+      ...form({}),
+    });
+    expect(review.statusCode, review.body).toBe(404);
+    expect(review.body).toContain('Garment not found');
+  });
+
   async function setReplaces(id: number, replaces: number) {
     await asFixture(t.db, (tx) =>
       tx
