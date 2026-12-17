@@ -38,16 +38,12 @@ export async function expectNoZoomingFields(page: Page): Promise<void> {
  * Every visible control takes a fingertip MIN_TARGET_PX across: tapMisses
  * (tap-area.ts, the page audit's measure too) hit tests a disc on each, so
  * the theme's hit areas and labels count, and an ancestor's clipping or a
- * neighbour's area over it counts against. `controls` narrows the check to a
- * selector (a scenario for one feature's links), the whole page by default.
+ * neighbour's area over it counts against.
  */
-export async function expectTouchTargets(
-  page: Page,
-  controls: string = CONTROLS,
-): Promise<void> {
+export async function expectTouchTargets(page: Page): Promise<void> {
   await page.evaluate(`window.closetTapMisses = ${String(tapMisses)}`);
-  const small = await page.locator(controls).evaluateAll((found, min) => {
-    const shown = found.filter((el) =>
+  const small = await page.locator(CONTROLS).evaluateAll((controls, min) => {
+    const shown = controls.filter((el) =>
       el.checkVisibility({ visibilityProperty: true }),
     );
     const misses = (

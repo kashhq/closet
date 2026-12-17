@@ -933,6 +933,16 @@ const pages: Step[] = [
     request: (f) => get(`/wardrobe/${f.ids.wishlistId}`),
     expect: 200,
   }),
+  // A decided need's page: its Previous and Next, View product and Bought a
+  // different one were under 44 px (#1463).
+  http({
+    ...WISHLIST,
+    name: 'Decided need',
+    kind: 'page',
+    route: 'GET /wardrobe/wishlist/needs/:id',
+    request: (f) => get(`/wardrobe/wishlist/needs/${f.ids.decidedNeedId}`),
+    expect: 200,
+  }),
   http({
     ...WISHLIST,
     name: 'Wishlist form',
