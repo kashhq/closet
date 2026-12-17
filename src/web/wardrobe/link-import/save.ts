@@ -52,6 +52,13 @@ export interface LinkOverrides {
 export interface LinkSaveOptions {
   /** More rows the save writes with the garment (suggest_garment's provenance, #337). */
   withGarment?: WithGarment;
+  /**
+   * The saved garment must carry a product link (suggest_garment's "suggested
+   * before" is judged by it): an image link without `changes.sourceUrl` is
+   * refused after the fetch (only the response says it is an image), the
+   * photo discarded.
+   */
+  requireProductLink?: boolean;
 }
 
 /** Who saves, for the log lines: the surface's name. */
@@ -98,7 +105,7 @@ export async function saveGarmentFromLink(
   overrides: LinkOverrides,
   surface: LinkSaveSurface,
   madeBy: WriteOrigin,
-  { withGarment }: LinkSaveOptions = {},
+  { withGarment, requireProductLink }: LinkSaveOptions = {},
 ): Promise<LinkSave> {
   const { logger } = deps;
   let imported: LinkImport;
@@ -128,6 +135,7 @@ export async function saveGarmentFromLink(
       surface,
       madeBy,
       withGarment,
+      requireProductLink,
     });
     return saved;
   } finally {
@@ -152,11 +160,13 @@ async function saveFetched(
     surface,
     madeBy,
     withGarment,
+    requireProductLink,
   }: {
     overrides: LinkOverrides;
     surface: LinkSaveSurface;
     madeBy: WriteOrigin;
     withGarment: WithGarment | undefined;
+    requireProductLink: boolean | undefined;
   },
 ): Promise<LinkSave> {
   const { logger } = deps;
@@ -171,6 +181,16 @@ async function saveFetched(
     throw new HttpError(422, reasonLed('title-only', message), {
       validation: [{ path: 'body/name', message }],
     });
+  }
+  if (
+    requireProductLink &&
+    imported.kind === 'image' &&
+    overrides.changes.sourceUrl == null
+  ) {
+    logger.warn(
+      `Link import by user ${userId} (${surface}) was an image and no product link was given: nothing saved`,
+    );
+    throw new HttpError(400, t('linkImport.IMAGE_NEEDS_SOURCE_URL'));
   }
   const form = importedForm(imported, overrides.url);
   const photo = form.link.photo;

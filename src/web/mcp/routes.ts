@@ -15,6 +15,7 @@ import { MCP_LIMIT, MCP_LINK_IMPORT_LIMIT } from '../security/rate-limit';
 import { requestOrigin } from '../security/origin';
 import { registerTools, scopedTools, type ToolContext } from './tool';
 import { mcpTools } from './tools';
+import { OPTIONS_PER_CALL } from './tools/suggestions';
 
 // Array elements and object keys one tool call's arguments may hold, checked
 // by the SDK before any schema runs (GHSA-46jr-4wx8-v453: unbounded input
@@ -36,7 +37,7 @@ const INSTRUCTIONS = [
   "2. Read the wardrobe: get_style_profile (styles, budget band, palette, the week's occasions), get_wardrobe (the whole closet; search_garments filters it), wardrobe_stats (what is worn, what idles), get_sizes (the owner's size per brand) and get_garment_photo for the pieces you need to see.",
   '3. Find real gaps: get_closet_coverage with the targets you have in mind. Propose only what is missing or partly owned; pieces in replace_soon condition are gaps.',
   '4. start_session for this piece of work (a title and a brief), or continue an open one from list_sessions; every write below passes its id as sessionId. Then create_option_group per need: its name in plain words ("A navy blazer"), the budget, and a note naming the closet pieces it pairs with.',
-  `5. Give every need 2 to ${MAX_OPTIONS_PER_GROUP} real products before you finish: suggest_garment per product URL, each with note (why: fit and sizing advice, price against the budget, what it pairs with; short, it is shown on the option), rank (1 is your pick), the listed price with its currency (and the regular price on a sale) and the size to buy. Research each one; do not just collect links. A shop that refuses automated fetches (blocked-by-site): create_garment with destination suggestion and the product's link and details. For the photo, pass photoUrl with a product-only image (a flat-lay or ghost mannequin) over an on-model shot when the page has one. list_suggestions' stillLooking lists the needs still without one.`,
+  `5. Give every need 2 to ${MAX_OPTIONS_PER_GROUP} real products before you finish: suggest_garment per product URL, each with note (why: fit and sizing advice, price against the budget, what it pairs with; short, it is shown on the option), rank (1 is your pick), the listed price with its currency (and the regular price on a sale) and the size to buy. Research each one; do not just collect links. A shop that refuses automated fetches (blocked-by-site): create_garment with destination suggestion and the product's link and details. For the photo, pass photoUrl with a product-only image (a flat-lay or ghost mannequin) over an on-model shot when the page has one. Several at once: suggest_garment's options (up to ${OPTIONS_PER_CALL}); when some come back rate_limited, send the same options again after retryAfterSeconds. list_suggestions' stillLooking lists the needs still without one.`,
   '6. goes_with_closet on each option: how it pairs with the closet, and what it would duplicate.',
   '7. suggest_outfit a few outfits for each occasion of the week, mixing closet garments with your options so that every option is in at least one; outfits of closet garments only are welcome too. The owner judges a piece by what it does with their closet, so outfits come first for them.',
   "8. finish_round once for each session you worked on, at the end, with a one-line summary, any questions for the owner, and feedbackUntil, the `until` of this conversation's get_suggestion_feedback: the owner gets one card on Today and one notification, and what you were told is not told again. Call it even when you suggested nothing new: your questions are kept on their own, and with none it only ends the round.",
@@ -153,7 +154,9 @@ export const mcpRoutes: FastifyPluginCallback<
         // `isAllowed` is the plugin's allow list; the count is isExceeded.
         allowLinkImport: async () => {
           const verdict = await linkImportLimit(request);
-          return verdict.isAllowed || !verdict.isExceeded;
+          if (verdict.isAllowed || !verdict.isExceeded)
+            return { allowed: true };
+          return { allowed: false, retryAfterSeconds: verdict.ttlInSeconds };
         },
       };
       const { granted, withheld } = scopedTools(tools, auth.scope);
