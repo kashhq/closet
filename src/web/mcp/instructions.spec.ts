@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { CONDITIONS } from '../../wardrobe/properties';
+import { OWNER_DISMISS_REASONS } from '../../wardrobe/suggestions';
+import { INSTRUCTIONS, READ_ONLY_INSTRUCTIONS } from './instructions';
+import { mcpTools } from './tools';
+
+/*
+ * Every snake_case word the instructions name is a registered tool (#1449):
+ * the agent finds tools by these names, so a misspelled or renamed tool
+ * sends it looking for one that is not there. The few that are not tools
+ * are values a tool takes or answers.
+ */
+const NOT_TOOLS = new Set<string>([
+  ...OWNER_DISMISS_REASONS,
+  ...CONDITIONS,
+  // suggest_garment's options answer for an option past the link budget.
+  'rate_limited',
+]);
+
+// Every tool, the weather's included: a name only it has still exists.
+const REGISTERED = new Set(mcpTools({ weather: true }).map(({ name }) => name));
+
+function unknownNames(text: string): string[] {
+  const named = new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g));
+  return [...named].filter(
+    (name) => !REGISTERED.has(name) && !NOT_TOOLS.has(name),
+  );
+}
+
+describe('the server instructions', () => {
+  it.each([
+    ['INSTRUCTIONS', INSTRUCTIONS],
+    ['READ_ONLY_INSTRUCTIONS', READ_ONLY_INSTRUCTIONS],
+  ])('%s name only registered tools', (_label, text) => {
+    expect(unknownNames(text)).toEqual([]);
+  });
+
+  it('catches a misspelled tool name', () => {
+    expect(
+      unknownNames(
+        INSTRUCTIONS.replace('get_closet_coverage', 'get_closet_coverge'),
+      ),
+    ).toEqual(['get_closet_coverge']);
+  });
+});

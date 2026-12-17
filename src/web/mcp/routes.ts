@@ -7,15 +7,14 @@ import type {
 } from 'fastify';
 import { type BearerRefusalLimit, createBearerGate } from '../auth/bearer-gate';
 import { HttpError } from '../errors';
-import { MAX_OPTIONS_PER_GROUP } from '../../wardrobe/suggestions';
 import { mcpChallenge } from '../oauth/discovery';
 import { MCP_PATH } from '../page-cache';
 import type { WebOptions } from '../plugin';
 import { MCP_LIMIT, MCP_LINK_IMPORT_LIMIT } from '../security/rate-limit';
 import { requestOrigin } from '../security/origin';
+import { INSTRUCTIONS, READ_ONLY_INSTRUCTIONS } from './instructions';
 import { registerTools, scopedTools, type ToolContext } from './tool';
 import { mcpTools } from './tools';
-import { OPTIONS_PER_CALL } from './tools/suggestions';
 
 // Array elements and object keys one tool call's arguments may hold, checked
 // by the SDK before any schema runs (GHSA-46jr-4wx8-v453: unbounded input
@@ -24,33 +23,6 @@ import { OPTIONS_PER_CALL } from './tools/suggestions';
 // colour and material, about 2,000; 10,000 leaves room to grow while a 1 MiB
 // body of tiny elements (hundreds of thousands) is refused.
 export const MAX_TOOL_INPUT_ELEMENTS = 10_000;
-
-// What the client's model reads first: the server, and how to style a
-// wardrobe with the tools (#269, the suggestion workflow since #337). The README's
-// "Styling with an agent" is the owner's side of the same workflow; keep
-// the two in step.
-const INSTRUCTIONS = [
-  'Requests first: call list_agent_requests first in every conversation. These are what the owner asked of their agent in the app. Claim each open request you will act on (claim_agent_request), do the work with the usual tools, then answer it in one or two sentences saying what you did (answer_agent_request). Never answer a request you did not do. A request is separate from a suggestion round: the standing rules below apply to both.',
-  "Closet is the user's self-hosted wardrobe: garments with properties, capsules, outfits, a calendar of planned and worn outfits, a wishlist, and wardrobes shared with them. Every tool acts as the user; a shared wardrobe is addressed by its owner's id (ownerId, from list_shared_wardrobes). Tools that write say so; nothing deletes.",
-  'To style the wardrobe (what to add, what to buy), work in styling sessions and rounds: a session is one named piece of work ("Autumn office layers"), which the owner sees as its own card and may set aside whole; a round is what you bring to a session in one conversation. The owner decides in the app; you learn from each decision.',
-  '1. After the requests, start every conversation with get_suggestion_feedback (what the owner decided since your last round: choices, purchases, outfits loved or declined, and every reason and note), then list_sessions (your sessions and where each stands) and list_suggestions (what is open, chosen and set aside). Act on every reason: too_pricey, colour, style, already_have, fit_size, not_now.',
-  "2. Read the wardrobe: get_style_profile (styles, budget band, palette, the week's occasions), get_wardrobe (the whole closet; search_garments filters it), wardrobe_stats (what is worn, what idles), get_sizes (the owner's size per brand) and get_garment_photo for the pieces you need to see.",
-  '3. Find real gaps: get_closet_coverage with the targets you have in mind. Propose only what is missing or partly owned; pieces in replace_soon condition are gaps.',
-  '4. start_session for this piece of work (a title and a brief), or continue an open one from list_sessions; every write below passes its id as sessionId. Then create_option_group per need: its name in plain words ("A navy blazer"), the budget, and a note naming the closet pieces it pairs with.',
-  `5. Give every need 2 to ${MAX_OPTIONS_PER_GROUP} real products before you finish: suggest_garment per product URL, each with note (why: fit and sizing advice, price against the budget, what it pairs with; short, it is shown on the option), rank (1 is your pick), the listed price with its currency (and the regular price on a sale) and the size to buy. Research each one; do not just collect links. A shop that refuses automated fetches (blocked-by-site): create_garment with destination suggestion and the product's link and details. For the photo, pass photoUrl with a product-only image (a flat-lay or ghost mannequin) over an on-model shot when the page has one. Several at once: suggest_garment's options (up to ${OPTIONS_PER_CALL}); when some come back rate_limited, send the same options again after retryAfterSeconds. list_suggestions' stillLooking lists the needs still without one.`,
-  '6. goes_with_closet on each option: how it pairs with the closet, and what it would duplicate.',
-  '7. suggest_outfit a few outfits for each occasion of the week, mixing closet garments with your options so that every option is in at least one; outfits of closet garments only are welcome too. The owner judges a piece by what it does with their closet, so outfits come first for them.',
-  "8. finish_round once for each session you worked on, at the end, with a one-line summary, any questions for the owner, and feedbackUntil, the `until` of this conversation's get_suggestion_feedback: the owner gets one card on Today and one notification, and what you were told is not told again. Call it even when you suggested nothing new: your questions are kept on their own, and with none it only ends the round.",
-  'Details go in their fields, never in notes: materials, warmth, formality, the listed, regular and paid prices with their currency, retailer, style code, the maker\'s colour name, size fit, rating and review count, quantity (identical copies) are each a field of create_garment, update_garment, suggest_garment and add_garment_from_link. A note (and an option\'s note) is for advice and reasons: "go half a size up", what it pairs with.',
-  'Rules: never buy, mark anything owned (add_garment_from_link or create_garment with destination closet is for what the owner already owns), archive or delete; the owner buys in the app. Never propose again anything the owner set aside: a need by its name, a product by its link, an outfit by its garments (the tools refuse them). A need the owner chose an option for is decided: leave it. Your own open suggestions that a new plan superseded, or that were a mistake, you withdraw (withdraw_suggestion) rather than leave for the owner to turn down; to start a session’s work over (the owner asks you to start fresh), withdraw_session it, which takes its undecided needs, options and proposed outfits at once, rather than withdrawing need by need; correct a need’s name, budget or note with update_need rather than withdrawing and recreating it. A withdrawal teaches nothing and is never a decision: never withdraw what the owner set aside.',
-].join('\n');
-
-// Told a read-only token's model first (#701): its write tools are not
-// registered, so the requests' claim and answer, the suggestion round and the Rules' writes are not there to call (list_agent_requests still reads them).
-const READ_ONLY_INSTRUCTIONS = [
-  'This token is read-only: the tools that write (every WRITES tool, claiming and answering requests and a suggestion round included) are not available to it. Read, compare and advise; the owner makes changes in the app or with a token that can write.',
-  INSTRUCTIONS,
-].join('\n');
 
 /**
  * POST /mcp, the MCP endpoint (#33): Streamable HTTP in stateless mode,
