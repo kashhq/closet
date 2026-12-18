@@ -466,6 +466,20 @@ describe('MCP statements per tool (#172)', () => {
       6,
     ],
     ['goes_with_closet', () => ({ garmentId: ids.wishlist }), 2],
+    // #1475: a candidate reads the same statement, without the item.
+    [
+      'goes_with_closet',
+      () => ({
+        candidate: {
+          category: 'outerwear',
+          type: 'parka',
+          colors: ['blue'],
+          warmth: 5,
+          listedPrice: 450,
+        },
+      }),
+      2,
+    ],
     [
       'pick_outfit',
       () => ({

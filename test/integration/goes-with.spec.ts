@@ -1,6 +1,6 @@
 import { count } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { outfit } from '../../src/db/schema';
+import { outfit, outfitRule } from '../../src/db/schema';
 import {
   createTestApp,
   recordQueries,
@@ -413,6 +413,7 @@ describe('goes with my closet', () => {
         best: { id: number; name: string; outfits: number | null }[];
       }[];
       nearDuplicates: { id: number; replacesIt: boolean }[];
+      violations: { kind: string }[];
       note: string;
     }
 
@@ -462,6 +463,113 @@ describe('goes with my closet', () => {
           replacesIt: true,
         }),
       ]);
+    });
+
+    // #1475: a product judged before it is saved, by the same search.
+    it('judges a candidate as it judges the same item saved, writing nothing', async () => {
+      const saved = await tool<Answer>(t, token, 'goes_with_closet', {
+        garmentId: sweater,
+      });
+      const outfits = await t.db.$count(outfit);
+      const candidate = await tool<Answer>(t, token, 'goes_with_closet', {
+        candidate: {
+          name: 'Christmas sweater',
+          category: 'tops',
+          type: 'sweater',
+          colors: ['red', 'green'],
+          formality: 3,
+          materials: ['wool'],
+          brand: 'Fair Isle Co',
+        },
+      });
+      expect(candidate.item).toEqual({
+        id: null,
+        name: 'Christmas sweater',
+        category: 'tops',
+      });
+      expect(candidate.outfits).toEqual(saved.outfits);
+      expect(
+        candidate.pairsWith.map((r) => [r.role, r.goWithIt, r.inCloset]),
+      ).toEqual(saved.pairsWith.map((r) => [r.role, r.goWithIt, r.inCloset]));
+      expect(candidate.violations).toEqual([]);
+      expect(await t.db.$count(outfit)).toBe(outfits);
+    });
+
+    it('names the outfit rules and the budget band a candidate breaks', async () => {
+      const rule = await post('/auth/profile/style/rules', {
+        kind: 'never',
+        a: 'color:white',
+        b: 'color:beige',
+      });
+      expect(rule.statusCode, rule.body).toBe(303);
+      const profile = await post('/auth/profile/style', { budget: 'budget' });
+      expect(profile.statusCode, profile.body).toBe(303);
+      try {
+        const tee = {
+          category: 'tops',
+          type: 't-shirt',
+          colors: ['white'],
+          formality: 2,
+        };
+        const dear = await tool<Answer>(t, token, 'goes_with_closet', {
+          candidate: { ...tee, listedPrice: 80 },
+        });
+        expect(dear.nearDuplicates).toEqual([
+          expect.objectContaining({ id: closet['White tee'] }),
+        ]);
+        expect(dear.violations).toEqual([
+          {
+            kind: 'rule',
+            sentence: 'Never beige with white',
+            garments: [expect.objectContaining({ id: closet['Khaki chinos'] })],
+          },
+          {
+            kind: 'budget',
+            sentence: 'Over your budget band (Budget): up to 50.00 USD a piece',
+            band: 'budget',
+            listedPrice: '80.00',
+            currency: 'USD',
+          },
+        ]);
+        // A saved item's own listed price, the same way.
+        const pricey = await wishlistIn('Pricey tee', {
+          category: 'tops',
+          type: 't-shirt',
+          color: ['black'],
+          listedPrice: '75',
+        });
+        const saved = await tool<Answer>(t, token, 'goes_with_closet', {
+          garmentId: pricey,
+        });
+        expect(saved.violations).toEqual([
+          expect.objectContaining({ kind: 'budget', listedPrice: '75.00' }),
+        ]);
+        // Another currency is never converted, so never over the band.
+        const euros = await tool<Answer>(t, token, 'goes_with_closet', {
+          candidate: { ...tee, listedPrice: 80, currency: 'EUR' },
+        });
+        expect(euros.violations.map((v) => v.kind)).toEqual(['rule']);
+      } finally {
+        const [{ id }] = await t.db
+          .select({ id: outfitRule.id })
+          .from(outfitRule);
+        await post(`/auth/profile/style/rules/${id}/delete`, {});
+        await post('/auth/profile/style', { budget: '' });
+      }
+    });
+
+    it('takes exactly one of garmentId and candidate, and refuses a candidate the form would', async () => {
+      for (const args of [
+        {},
+        { garmentId: sweater, candidate: { category: 'tops' } },
+      ]) {
+        const answer = await callTool(t, token, 'goes_with_closet', args);
+        expect(answer.isError, JSON.stringify(args)).toBe(true);
+      }
+      const refused = await callTool(t, token, 'goes_with_closet', {
+        candidate: { category: 'tops', regularPrice: 10, listedPrice: 20 },
+      });
+      expect(refused.isError).toBe(true);
     });
 
     it('refuses anything but the caller’s own wishlist item', async () => {

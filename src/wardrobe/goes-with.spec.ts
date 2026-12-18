@@ -8,7 +8,9 @@ import {
   OUTFIT_COUNT_CAP,
   outfitCount,
   PARTNERS_PER_ROLE,
+  ruleViolations,
 } from './goes-with';
+import type { OutfitRule } from './outfit-rules';
 import {
   builtInCategoriesOf,
   type Formality,
@@ -357,5 +359,61 @@ describe('nearDuplicates', () => {
     const unsaved = { category: 'tops', type: 'sweater', colors: item.colors };
     const same = lookalike(1, 'tops', 'sweater', ['grey', 'blue']);
     expect(nearDuplicates(unsaved, [same])).toEqual([same]);
+  });
+});
+
+// goes_with_closet's violations (#1475): what the owner's rules take away.
+describe('ruleViolations', () => {
+  const whiteWithBeige: OutfitRule = {
+    kind: 'never',
+    a: { by: 'color', color: 'white' },
+    b: { by: 'color', color: 'beige' },
+  };
+
+  it('names each never-rule and avoided pair with the garments it rules out', () => {
+    const item = garment('top', { colors: ['white'] });
+    const beige = garment('bottom', { colors: ['beige'] });
+    const plain = garment('bottom');
+    const avoided = garment('footwear');
+    const shoes = garment('footwear');
+    const layer = garment('layer', { colors: ['beige'] });
+    const result = ruleViolations({
+      ...request(
+        item,
+        [beige, plain, avoided, shoes, layer],
+        [[item.id, avoided.id]],
+      ),
+      rules: [whiteWithBeige],
+    });
+    expect(result.map((v) => [v.rule, ids(v.garments)])).toEqual([
+      [whiteWithBeige, [beige.id, layer.id]],
+      [
+        {
+          kind: 'never',
+          a: { by: 'garment', garmentId: item.id },
+          b: { by: 'garment', garmentId: avoided.id },
+        },
+        [avoided.id],
+      ],
+    ]);
+  });
+
+  it('names none it does not break, and no always-rule', () => {
+    const item = garment('top');
+    const result = ruleViolations({
+      ...request(item, [
+        garment('bottom', { colors: ['beige'] }),
+        garment('footwear'),
+      ]),
+      rules: [
+        whiteWithBeige,
+        {
+          kind: 'always',
+          a: { by: 'category', category: 'tops', type: null },
+          b: { by: 'color', color: 'beige' },
+        },
+      ],
+    });
+    expect(result).toEqual([]);
   });
 });

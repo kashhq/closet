@@ -35,6 +35,13 @@ describe('the server instructions', () => {
     expect(unknownNames(text)).toEqual([]);
   });
 
+  // #1475: the agent saved a product to learn whether it fit, then withdrew it.
+  it('checks a candidate with goes_with_closet before suggest_garment', () => {
+    expect(INSTRUCTIONS).toContain(
+      '6. goes_with_closet: check a candidate before suggest_garment',
+    );
+  });
+
   // #1384 PR C2: before it, an agent told "I bought it" could only add a
   // closet garment, a duplicate of the wishlist row.
   it('sends a purchase the owner reports to a bought proposal, never a new closet garment', () => {

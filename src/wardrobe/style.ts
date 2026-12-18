@@ -29,7 +29,20 @@ export type Style = (typeof STYLES)[number];
 /**
  * What a typical piece costs, in the household's currency (US dollars):
  * budget under $50, mid $50 to $150, premium $150 to $400, luxury above.
- * The bounds are the labels' words, not rules anything enforces.
+ * Nothing enforces the bounds; goes_with_closet names a candidate priced
+ * over its band's ceiling (BUDGET_CEILINGS, #1475).
  */
 export const BUDGET_BANDS = ['budget', 'mid', 'premium', 'luxury'] as const;
 export type BudgetBand = (typeof BUDGET_BANDS)[number];
+
+/**
+ * The most a piece of each band costs, in the household's currency (a
+ * price as budgetFit takes it); luxury has no ceiling. The labels'
+ * (`style.budget.*`) and get_style_profile's words say the same.
+ */
+export const BUDGET_CEILINGS: Readonly<Record<BudgetBand, string | null>> = {
+  budget: '50.00',
+  mid: '150.00',
+  premium: '400.00',
+  luxury: null,
+};

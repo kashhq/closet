@@ -9,6 +9,7 @@ import {
 import {
   type ActivewearGap,
   activewearGap,
+  DEFAULT_OCCASION,
   occasionDemands,
   type Occasion,
 } from '../../wardrobe/occasions';
@@ -17,13 +18,17 @@ import { type PickedLocation, zonedIn } from '../../weather/location';
 import {
   isActivewearFor,
   matchGarment,
+  daysMiss,
+  type WarmthMiss,
   type WeatherNeeds,
   weatherNeeds,
   withRainGear,
 } from '../../weather/match';
 import { normalsOn, typicalDay } from '../../weather/normals';
 import type { TemperatureUnit } from '../../weather/temperature';
-import { addDays, type IsoDate } from '../../calendar-date';
+import { addDays, type IsoDate, todayIn } from '../../calendar-date';
+import { budgetFit } from '../../wardrobe/suggestions';
+import { BUDGET_CEILINGS, type BudgetBand } from '../../wardrobe/style';
 import {
   type CapsuleDetail,
   capsuleNamesSql,
@@ -56,22 +61,31 @@ import {
   nearDuplicates,
   type OutfitCount,
   outfitCount,
+  type RuleViolation,
+  ruleViolations,
 } from '../../wardrobe/goes-with';
 import {
   type ClosetGarment,
   generatorMemorySql,
   type GoesWithInputs,
   goesWithInputs,
+  goesWithInputsSql,
   closetKindsSql,
   ideaPoolSql,
+  type ListedPrice,
   type ManyGoesWithInputs,
   type PoolGarment,
   readGeneratorMemory,
+  readGoesWithInputs,
   readPool,
   styledGarment,
   styledGarmentsSql,
+  type UnsavedFields,
+  unsavedGarment,
   type WishlistGarment,
+  wishlistPriceSql,
 } from './queries';
+import { styleProfileSql } from '../style/queries';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
 import { garmentNotFound } from '../wardrobe/garment-access';
@@ -597,14 +611,163 @@ export function judgeGoesWithCloset({
   rules,
 }: GoesWithInputs): GoesWithCloset | undefined {
   if (!item) return undefined;
+  return judged(item, item.replacesGarmentId, { closet, avoid, rules });
+}
+
+/** The closet's side of a judgement: what an item is judged against. */
+type ClosetSide = Omit<GoesWithInputs, 'item'>;
+
+/**
+ * The one judgement of an item, saved or not (goesWithCloset, the
+ * candidate of checkGoesWithCloset): the search seeded by its id, so a
+ * saved item answers as its page does, and its near-duplicates.
+ */
+function judged<I extends ClosetGarment>(
+  item: I,
+  replacesGarmentId: number | null,
+  { closet, avoid, rules }: ClosetSide,
+): GoesWith<ClosetGarment> & { item: I; nearDuplicates: NearDuplicate[] } {
   return {
     item,
     ...goesWith({ item, closet, avoid, rules, seed: item.id }),
     nearDuplicates: nearDuplicates(item, closet).map((garment) => ({
       ...garment,
-      replaced: garment.id === item.replacesGarmentId,
+      replaced: garment.id === replacesGarmentId,
     })),
   };
+}
+
+/** A product not saved, as goes_with_closet's candidate describes it (#1475). */
+export type GoesWithCandidate = UnsavedFields & ListedPrice;
+
+/** What checkGoesWithCloset judges: a wishlist item of the actor's, or a candidate. */
+export type GoesWithSubject =
+  | { garmentId: number }
+  | { candidate: GoesWithCandidate };
+
+/** Something about the item the owner's profile or the forecast says no to. */
+export type GoesWithViolation =
+  | ({ kind: 'rule' } & RuleViolation<ClosetGarment>)
+  | {
+      kind: 'budget';
+      band: BudgetBand;
+      ceiling: string;
+      listedPrice: string;
+      currency: string;
+    }
+  | { kind: 'warmth'; miss: WarmthMiss | 'mixed'; days: number };
+
+export interface CheckedGoesWith extends GoesWith<ClosetGarment> {
+  /** The wishlist item, or the candidate as a garment of id 0 (unsavedGarment). */
+  item: ClosetGarment;
+  nearDuplicates: NearDuplicate[];
+  violations: GoesWithViolation[];
+}
+
+/**
+ * goes_with_closet (#1475): "Goes with my closet" for a wishlist item of
+ * the actor's (as goesWithCloset; not one is the same 404) or a candidate
+ * product built in memory, nothing written, judged by the same search; and
+ * what it violates: the never-rules and avoided pairs it breaks with what
+ * it would otherwise go with (ruleViolations), a listed price in the
+ * household's currency over the profile's budget band (budgetFit: another
+ * currency is never converted, so never judged), and, with the weather on,
+ * a warmth no day of the owner's forecast suits for the default occasion
+ * (warmthMiss). One statement (and a forecast fetch when none is cached).
+ */
+export async function checkGoesWithCloset(
+  deps: { db: Queryable; weather: WeatherService | undefined },
+  actor: Actor,
+  subject: GoesWithSubject,
+  now: Date,
+): Promise<CheckedGoesWith> {
+  const { weather } = deps;
+  const itemId = 'garmentId' in subject ? subject.garmentId : null;
+  const row = await selectScalars(deps.db, {
+    inputs: goesWithInputsSql(actor.userId, itemId),
+    price: itemId === null ? undefined : wishlistPriceSql(actor.userId, itemId),
+    profile: styleProfileSql(actor.userId),
+    weather: weather
+      ? weatherWithForecastSql(actor.userId, now, weather.timeZone)
+      : undefined,
+  });
+  const { item: saved, ...side } = readGoesWithInputs(row.inputs);
+  const { item, price, replaces } = subjectOf(subject, saved, row.price);
+  const days =
+    weather && row.weather !== undefined
+      ? await forecastNeeds(weather, row.weather, now)
+      : [];
+  return {
+    ...judged(item, replaces, side),
+    violations: [
+      ...ruleViolations({ item, ...side, seed: item.id }).map((violation) => ({
+        kind: 'rule' as const,
+        ...violation,
+      })),
+      ...budgetViolation(row.profile?.budget ?? null, price),
+      ...warmthViolation(item, days),
+    ],
+  };
+}
+
+/** The garment judged, its price and what it replaces: the candidate built, or the item read (else the 404). */
+function subjectOf(
+  subject: GoesWithSubject,
+  saved: WishlistGarment | undefined,
+  savedPrice: ListedPrice | null | undefined,
+): { item: ClosetGarment; price: ListedPrice; replaces: number | null } {
+  if ('candidate' in subject) {
+    const { candidate } = subject;
+    return {
+      item: unsavedGarment(candidate),
+      price: candidate,
+      replaces: null,
+    };
+  }
+  if (!saved || !savedPrice) throw new NotFound('wishlistItem');
+  return { item: saved, price: savedPrice, replaces: saved.replacesGarmentId };
+}
+
+/** The owner's forecast from today on, as the default occasion's needs a day (offset included). */
+async function forecastNeeds(
+  weather: WeatherService,
+  column: WeatherWithForecastJson | null,
+  now: Date,
+): Promise<WeatherNeeds[]> {
+  const { settings, cached } = await userWeatherFrom(
+    weather,
+    readWeatherWithForecast(column, now),
+    now,
+  );
+  if (!cached) return [];
+  const today = todayIn(weather.timeZone, now);
+  const last = addDays(today, FORECAST_DAYS - 1);
+  return cached.forecast.days
+    .filter((day) => day.day >= today && day.day <= last)
+    .flatMap(
+      (day) => weatherNeeds(day, DEFAULT_OCCASION, settings.offset) ?? [],
+    );
+}
+
+/** A listed price over the band's ceiling; luxury, no band, no price or another currency is none. */
+function budgetViolation(
+  band: BudgetBand | null,
+  { listedPrice, currency }: ListedPrice,
+): GoesWithViolation[] {
+  const ceiling = band && BUDGET_CEILINGS[band];
+  if (!band || !ceiling || listedPrice === null || currency === null) return [];
+  return budgetFit(listedPrice, currency, ceiling) === 'over'
+    ? [{ kind: 'budget', band, ceiling, listedPrice, currency }]
+    : [];
+}
+
+/** A warmth that no forecast day suits (daysMiss). */
+function warmthViolation(
+  item: ClosetGarment,
+  days: readonly WeatherNeeds[],
+): GoesWithViolation[] {
+  const miss = daysMiss(days, item.weather);
+  return miss ? [{ kind: 'warmth', miss, days: days.length }] : [];
 }
 
 /**

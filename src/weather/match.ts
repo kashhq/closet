@@ -442,6 +442,84 @@ export function assessOutfit(
   };
 }
 
+/** WARMTHS' warmest: the most any other piece of the outfit can bring. */
+const WARMEST = 5;
+
+/** Why no outfit with a garment fits a day: it is too light or too warm whatever it is worn with. */
+export type WarmthMiss = 'too-cold' | 'too-warm';
+
+/**
+ * Whether a garment's warmth can be part of an outfit that fits `needs`,
+ * whatever else the outfit holds: assessOutfit's bounds with every other
+ * piece at its most forgiving (a top under the warmest layer LAYER_SPREAD
+ * lets it take for the cool hours, and without it for the warm ones; a
+ * layer over the warmest top, or the lightest it may go over). Null when
+ * it fits; a role the matching does not judge (an accessory, a bag) always
+ * does. goes_with_closet's check of a purchase across the forecast (#1475).
+ */
+export function warmthMiss(
+  needs: WeatherNeeds,
+  garment: MatchGarment,
+): WarmthMiss | null {
+  const warmth = garment.warmth;
+  const miss = (cold: number, warm: number): WarmthMiss | null => {
+    if (cold > 0) return 'too-cold';
+    return warm > 0 ? 'too-warm' : null;
+  };
+  const limb = (tolerance: { below: number; above: number }) =>
+    miss(
+      needs.limbs - tolerance.below - warmth,
+      warmth - (needs.limbsCeiling + tolerance.above),
+    );
+  switch (garment.role) {
+    case 'top':
+    case 'one-piece': {
+      const layer = Math.min(WARMEST, warmth + LAYER_SPREAD);
+      const torso = miss(
+        needs.torso - TOLERANCE.torso.below - (warmth + layer),
+        warmth - (needs.torsoWithoutLayer + TOLERANCE.torso.above),
+      );
+      return garment.role === 'top' ? torso : (torso ?? limb(TOLERANCE.legs));
+    }
+    case 'layer': {
+      // One top has to satisfy every torso bound at once (a wide swing can
+      // leave the cool hours asking for more than the warm ones allow).
+      const coldFloor = needs.torso - TOLERANCE.torso.below - warmth;
+      const floor = Math.max(1, coldFloor, warmth - LAYER_SPREAD);
+      const ceiling = Math.min(
+        WARMEST,
+        needs.torso + TOLERANCE.torso.aboveWithLayer - warmth,
+        needs.torsoWithoutLayer + TOLERANCE.torso.above,
+      );
+      const layerTooWarm =
+        warmth -
+        (torsoTarget(needs.feelsLike.min) - TEE_WARMTH + TOLERANCE.layer.above);
+      return miss(coldFloor - ceiling, Math.max(layerTooWarm, floor - ceiling));
+    }
+    case 'bottom':
+      return limb(TOLERANCE.legs);
+    case 'footwear':
+      return limb(TOLERANCE.feet);
+    default:
+      return null;
+  }
+}
+
+/**
+ * Why no day of `days` suits the garment (warmthMiss on each): too warm on
+ * every one, too light on every one, or `mixed`; null when one suits it or
+ * there are no days.
+ */
+export function daysMiss(
+  days: readonly WeatherNeeds[],
+  garment: MatchGarment,
+): WarmthMiss | 'mixed' | null {
+  const misses = days.map((needs) => warmthMiss(needs, garment));
+  const [first] = misses;
+  if (!first || misses.includes(null)) return null;
+  return misses.every((miss) => miss === first) ? first : 'mixed';
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
