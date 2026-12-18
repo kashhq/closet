@@ -63,7 +63,8 @@ export type Profiled =
 
 /**
  * The userinfo claims a sign-up reads, as the provider sent them; each is
- * undefined when absent or not a string (a boolean for `emailVerified`).
+ * undefined when absent or not a string; `emailVerified` is undefined only
+ * when absent, and false for any value but true (or "true").
  * Unnormalized: sign-up.ts decides what makes an account.
  */
 export interface SsoProfile {
@@ -221,12 +222,16 @@ const stringClaim = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
 
 function profileOf(claims: oidc.UserInfoResponse): SsoProfile {
+  // Typed boolean by the library, but the JSON is the provider's.
+  const verified: unknown = claims.email_verified;
   return {
     email: stringClaim(claims.email),
+    // Present and anything but true (some providers send "false" as a
+    // string) is unverified: a sign-up refuses it rather than fail open.
     emailVerified:
-      typeof claims.email_verified === 'boolean'
-        ? claims.email_verified
-        : undefined,
+      verified === undefined
+        ? undefined
+        : verified === true || verified === 'true',
     givenName: stringClaim(claims.given_name),
     familyName: stringClaim(claims.family_name),
     name: stringClaim(claims.name),

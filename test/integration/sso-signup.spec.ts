@@ -235,6 +235,10 @@ describe('SSO sign-up', () => {
       'an unverified email',
       { email: 'unverified@example.com', email_verified: false },
     ],
+    [
+      'an email marked unverified as a string',
+      { email: 'unverified@example.com', email_verified: 'false' },
+    ],
     ['a malformed email', { email: 'not-an-address' }],
   ])('refuses %s as no_email, creating nothing', async (_label, profile) => {
     const before = await counts();
