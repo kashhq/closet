@@ -7,6 +7,7 @@ import {
   type Idea,
   type IdeaGarment,
   type IdeaRequest,
+  judgeOutfit,
   keyOf,
   MAX_ACCENT_COLORS,
   neutralFor,
@@ -688,6 +689,45 @@ describe('generateIdeas', () => {
       ['footwear', [1]],
       ['none', [2]],
     ]);
+  });
+});
+
+describe('judgeOutfit (#1476)', () => {
+  it('scores an outfit exactly as the idea of those garments was scored', () => {
+    const pool = [
+      ...closet(),
+      garment('top', { formality: 1, idleDays: null }),
+      garment('layer', { warmth: 4, formality: 4 }),
+    ];
+    const judgement = {
+      needs: needsAt(4),
+      formality: OCCASION_HINTS.work.formality,
+    };
+    const { ideas } = page({ pool, ...judgement, limit: 20 });
+    expect(ideas.length).toBeGreaterThan(5);
+    for (const idea of ideas) {
+      // Handed over in any order: it is listed top to toe.
+      expect(judgeOutfit([...idea.garments].reverse(), judgement)).toEqual(
+        idea,
+      );
+    }
+  });
+
+  it('flags a never-rule among its garments, as locked garments flag an idea', () => {
+    const [tee, jeans, shoes] = [
+      garment('top'),
+      garment('bottom'),
+      garment('footwear'),
+    ];
+    const judged = judgeOutfit([tee, jeans, shoes], {
+      avoid: [[tee.id, jeans.id]],
+    });
+    expect(judged.problems).toEqual(['breaks-rule']);
+    expect(judged.brokenRules).toEqual([avoidedPairRule(tee.id, jeans.id)]);
+    expect(judged).toEqual(
+      page({ pool: [shoes], locked: [tee, jeans], avoid: [[tee.id, jeans.id]] })
+        .ideas[0],
+    );
   });
 });
 

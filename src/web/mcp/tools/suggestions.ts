@@ -12,7 +12,9 @@ import {
   PICK_NOTE_MAX,
 } from '../../../wardrobe/suggestions';
 import { describeError } from '../../errors';
-import { proposeOutfitTo } from '../../outfits/outfit-actions';
+import { type IsoDate, todayIn } from '../../../calendar-date';
+import { DEFAULT_OCCASION, type Occasion } from '../../../wardrobe/occasions';
+import { dryRunProposal, proposeOutfitTo } from '../../outfits/outfit-actions';
 import { type AgentOutfit, agentOutfitsSql } from '../../outfits/proposals';
 import { OUTFIT_GARMENTS_MAX, OUTFIT_NAME_MAX } from '../../outfits/queries';
 import { MCP_LINK_IMPORT_LIMIT } from '../../security/rate-limit';
@@ -38,7 +40,8 @@ import {
   type SetAsideRow,
 } from '../../wishlist/inbox';
 import { actorOf, defineTool, type ToolContext } from '../tool';
-import { fetchedLinkInput, rowId } from './common';
+import { fetchedLinkInput, isoDate, occasionInput, rowId } from './common';
+import { dayOut, ideaOut } from './gallery';
 import { detailsChanges, GarmentDetailsInput } from './garment-details';
 import {
   addGarmentFromLink,
@@ -501,6 +504,44 @@ function staleOptionsOut(
 }
 
 /**
+ * suggest_outfit with dryRun (#1476): dryRunProposal's checks and the Ideas
+ * tab's score, answered as suggest_outfits answers an idea (dayOut,
+ * ideaOut). A refusal is part of the answer, never the tool error.
+ */
+async function dryRunOutfit(
+  ctx: ToolContext,
+  input: {
+    garmentIds: number[];
+    sessionId: number;
+    date: IsoDate | undefined;
+    occasion: Occasion;
+  },
+) {
+  const now = new Date();
+  const today = todayIn(ctx.timeZone, now);
+  const day = input.date ?? today;
+  const { refusal, alreadyProposed, judged } = await dryRunProposal(
+    { ...deps(ctx), weather: ctx.weather },
+    actorOf(ctx),
+    { ...input, today, day },
+    now,
+  );
+  return {
+    dryRun: true,
+    wouldPropose: refusal === null && alreadyProposed === null,
+    alreadyProposed,
+    refusal: refusal && {
+      status: refusal.statusCode,
+      message: refusal.message,
+    },
+    day,
+    occasion: input.occasion,
+    ...dayOut(input.occasion, judged.weather),
+    outfit: { ...ideaOut(judged.idea), coloursGo: judged.coloursGo },
+  };
+}
+
+/**
  * get_suggestion_feedback's read, a pure one: the token's cursor is only
  * read (finish_round moves it). get_styling_context reads it too.
  */
@@ -751,27 +792,61 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing.`,
-    input: z.object({
-      garmentIds: z
-        .array(rowId())
-        .min(2)
-        .max(OUTFIT_GARMENTS_MAX)
-        .describe('The garments, in the order the outfit lists them.'),
-      note: z
-        .string()
-        .trim()
-        .min(1)
-        .max(PICK_NOTE_MAX)
-        .optional()
-        .describe('One line: why it works and when to wear it.'),
-      name: z.string().trim().min(1).max(OUTFIT_NAME_MAX).optional(),
-      sessionId: sessionIdInput(),
-    }),
+    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing. dryRun: true writes nothing and refuses nothing: it answers whether the call would propose (wouldPropose), the refusal the real call would give (refusal, with its status), or the outfit it already is in this session (alreadyProposed), and scores the outfit as suggest_outfits scores an idea for date and occasion (today, all-day when omitted): its fit to the forecast and the occasion's formality, problems, fits, brokenRules (your outfit rules and clashes it breaks, in the app's words) and the garments it brings back into rotation, plus coloursGo (within the two accent colours and one patterned piece ideas keep). A dry run needs no room in the session, only an open one of yours; date and occasion are for a dry run only.`,
+    input: z
+      .object({
+        garmentIds: z
+          .array(rowId())
+          .min(2)
+          .max(OUTFIT_GARMENTS_MAX)
+          .describe('The garments, in the order the outfit lists them.'),
+        note: z
+          .string()
+          .trim()
+          .min(1)
+          .max(PICK_NOTE_MAX)
+          .optional()
+          .describe('One line: why it works and when to wear it.'),
+        name: z.string().trim().min(1).max(OUTFIT_NAME_MAX).optional(),
+        sessionId: sessionIdInput(),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe(
+            'Check and score the outfit without proposing it: nothing is written.',
+          ),
+        date: isoDate()
+          .optional()
+          .describe(
+            'A dry run: the day it is scored for, YYYY-MM-DD. Omit for today.',
+          ),
+        occasion: occasionInput,
+      })
+      // One object, not a union: MCP clients refuse a top-level union schema.
+      .refine(
+        (args) =>
+          args.dryRun === true ||
+          (args.date === undefined && args.occasion === undefined),
+        {
+          path: ['dryRun'],
+          message: 'date and occasion score a dry run: give dryRun: true.',
+        },
+      ),
     writes: true,
     // A retry answers the outfit it proposed (alreadyProposed).
     idempotent: true,
-    async run({ garmentIds, note, name, sessionId }, ctx) {
+    async run(
+      { garmentIds, note, name, sessionId, dryRun, date, occasion },
+      ctx,
+    ) {
+      if (dryRun) {
+        return dryRunOutfit(ctx, {
+          garmentIds,
+          sessionId,
+          date,
+          occasion: occasion ?? DEFAULT_OCCASION,
+        });
+      }
       const proposed = await proposeOutfitTo(
         deps(ctx),
         actorOf(ctx),

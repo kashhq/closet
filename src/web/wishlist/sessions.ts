@@ -165,6 +165,23 @@ export function namedSessionSql(ownerId: number, sessionId: number): SQL {
     )`;
 }
 
+/**
+ * The named session's state alone, null when it is not the owner's, as a
+ * scalar subquery: suggest_outfit's dry run (#1476) judges it with
+ * sessionRefused as the writer would, but never the room, since a preview
+ * fills nothing.
+ */
+export function sessionStateSql(
+  ownerId: number,
+  sessionId: number,
+): SQL<SessionState | null> {
+  return sql<SessionState | null>`(
+    select ${stylingSession.state} from ${stylingSession}
+    where ${stylingSession.id} = ${sessionId}::int
+      and ${stylingSession.ownerId} = ${ownerId}
+  )`;
+}
+
 /** The writer's insert may go ahead as far as the named session goes: open, with room. */
 export const SESSION_WRITABLE = sql`exists (select from session_named where state = 'open' and room)`;
 
