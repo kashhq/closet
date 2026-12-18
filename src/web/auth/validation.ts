@@ -91,8 +91,13 @@ export function hasErrors(errors: FieldErrors<string>): boolean {
 // is a login name here, never mailed.
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Whether `email` passes as a login name (also SSO sign-up's claim check). */
+export function isEmailShaped(email: string): boolean {
+  return EMAIL_SHAPE.test(email.trim());
+}
+
 function emailErrors(email: string): Translated[] {
-  return EMAIL_SHAPE.test(email.trim()) ? [] : [t('validation.IS_EMAIL')];
+  return isEmailShaped(email) ? [] : [t('validation.IS_EMAIL')];
 }
 
 function newPasswordErrors(password: string): Translated[] {

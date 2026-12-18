@@ -1,19 +1,21 @@
-import { and, asc, eq, or } from 'drizzle-orm';
+import { and, asc, eq, or, sql } from 'drizzle-orm';
 import type { Db, Queryable } from '../../db/client';
 import { user, userIdentity } from '../../db/schema';
 import {
   type AccountRow,
   accountColumns,
   endSessionsIn,
+  insertUser,
 } from '../auth/queries';
 
 /**
  * Linked identities (SSO rule 2): an account's identities at identity
  * providers, keyed by (issuer, subject), never by email. An unknown
- * identity opens nothing (findIdentityAccount is the sign-in's only
- * lookup, and nothing inserts at sign-in); a link is made by the CLI
- * (`npm run user:sso`) or by its own account at a fresh step-up
- * (routes.tsx), one identity per account per issuer.
+ * identity opens nothing unless SSO_SIGNUP creates its account
+ * (createIdentityAccount, a new account only: never one found by email);
+ * otherwise a link is made by the CLI (`npm run user:sso`) or by its own
+ * account at a fresh step-up (routes.tsx), one identity per account per
+ * issuer. Every writer of an identity takes lockIdentity first.
  */
 
 /**
@@ -22,7 +24,7 @@ import {
  * undefined for an identity no account has.
  */
 export async function findIdentityAccount(
-  db: Db,
+  db: Queryable,
   issuer: string,
   subject: string,
 ): Promise<AccountRow | undefined> {
@@ -82,6 +84,7 @@ export function linkIdentity(
       .where(eq(user.id, link.userId))
       .for('no key update');
     if (!locked) return 'no-account';
+    await lockIdentity(tx, link.issuer, link.subject);
     const inserted = await tx
       .insert(userIdentity)
       .values(link)
@@ -90,6 +93,79 @@ export function linkIdentity(
     if (inserted.length > 0) return 'linked';
     return classifyClash(tx, link);
   });
+}
+
+/**
+ * The advisory lock every writer of the identity (issuer, subject) takes
+ * turns on, held to the transaction's end: two first sign-ins of one
+ * person, or a sign-up beside a CLI link, never both insert it. Taken
+ * after any account row lock (linkIdentity), never before one.
+ */
+function lockIdentity(tx: Queryable, issuer: string, subject: string) {
+  return tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`closet:sso-identity:${issuer}\n${subject}`}))`,
+  );
+}
+
+/**
+ * What a sign-up's write came to. `created`: a new account with this
+ * identity; `linked-meanwhile`: the identity found an account after all
+ * (another first sign-in of the same person, or a link, committed while
+ * this one waited), which the sign-in then opens; `email-taken`: an
+ * account holds the address, so nothing was written (an email is never
+ * a link key).
+ */
+export type SignUpOutcome =
+  | { outcome: 'created' | 'linked-meanwhile'; account: AccountRow }
+  | { outcome: 'email-taken' };
+
+/**
+ * A new account for an identity no account has (SSO_SIGNUP, sign-up.ts),
+ * and its link, in one transaction: lockIdentity, the lookup again, then
+ * insertUser (whose not-exists check refuses a taken address) and the
+ * identity. **Never fold the lookup into the lock's statement**: a
+ * statement's snapshot predates its lock wait (#189), so the loser of a
+ * race would not see the winner's identity. `email` must already be
+ * normalized. A taken address that only the unique index caught aborts the
+ * transaction (insertUser answers undefined), so its commit is a rollback,
+ * as wanted: nothing follows it here.
+ */
+export function createIdentityAccount(
+  db: Db,
+  account: NewIdentityAccount,
+): Promise<SignUpOutcome> {
+  return db.transaction((tx) => createIdentityAccountIn(tx, account));
+}
+
+export interface NewIdentityAccount {
+  issuer: string;
+  subject: string;
+  email: string;
+  passwordHash: string;
+  name: { firstName?: string; lastName?: string };
+}
+
+/**
+ * createIdentityAccount's statements in the caller's transaction:
+ * exported for the race's spec, which holds it open (interleave).
+ */
+export async function createIdentityAccountIn(
+  tx: Queryable,
+  account: NewIdentityAccount,
+): Promise<SignUpOutcome> {
+  const { issuer, subject } = account;
+  await lockIdentity(tx, issuer, subject);
+  const existing = await findIdentityAccount(tx, issuer, subject);
+  if (existing) return { outcome: 'linked-meanwhile', account: existing };
+  const created = await insertUser(
+    tx,
+    account.email,
+    account.passwordHash,
+    account.name,
+  );
+  if (!created) return { outcome: 'email-taken' };
+  await tx.insert(userIdentity).values({ userId: created.id, issuer, subject });
+  return { outcome: 'created', account: created };
 }
 
 /** Why linkIdentity's insert found a row in its way. */

@@ -2265,6 +2265,8 @@
     "USE_PASSWORD": "Use password instead",
     "SIGNED_OUT": "Signed out: your session ended. Sign in again to carry on.",
     "REFUSED_UNKNOWN_IDENTITY": "That SSO sign-in isn't linked to an account here. Use your password instead.",
+    "REFUSED_EMAIL_TAKEN": "Your SSO email already belongs to an account here, and SSO never signs in to an account by its email. Ask the owner to link your SSO sign-in to that account.",
+    "REFUSED_NO_EMAIL": "Your SSO account has no verified email address, which a new account here needs. Ask the owner to add one, then sign in again.",
     "REFUSED_UNAVAILABLE": "SSO sign-in can't be reached right now. Try again, or use your password.",
     "REFUSED_DENIED": "SSO sign-in was cancelled.",
     "REFUSED_FAILED": "SSO sign-in didn't complete. Try again.",
