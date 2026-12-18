@@ -14,12 +14,7 @@ import { ACCOUNT_LIMIT, SIGN_IN_LIMIT } from '../security/rate-limit';
 import { viewContext } from '../view-context';
 import { redeemBreakGlassCode } from './break-glass';
 import type { Identified, IdentityProvider } from './idp';
-import {
-  findIdentityAccount,
-  hasIdentity,
-  linkIdentity,
-  subjectPrefix,
-} from './queries';
+import { findIdentityAccount, hasIdentity, linkIdentity } from './queries';
 import {
   BreakGlassPage,
   linkPageOutcomeOf,
@@ -27,21 +22,18 @@ import {
   type SsoRefusal,
   SsoLinkPage,
 } from './pages';
+import { finishSsoConsent } from '../oauth/consent-sso';
+import { freshStepUp, identityLabel, startRoundTrip } from './round-trip';
 import type { SsoPurpose } from './transaction';
+import { NotServed } from '../refusals';
 import {
   BREAK_GLASS_PATH,
+  SSO_PATH_PREFIX,
   SSO_CALLBACK_PATH,
   SSO_LINK_PATH,
   SSO_REFUSAL_PARAM,
   SSO_START_PATH,
 } from './urls';
-
-/**
- * A step-up's `auth_time` may be this much older than the round trip's
- * start (whole seconds on both sides, and two hosts' clocks): SSO rule 3's
- * check, as finplat's oidc_login.
- */
-const AUTH_TIME_SKEW_SECONDS = 5;
 
 /** Every answer here is a sign-in step: never stored, never in the access line whole. */
 const SIGN_IN_STEP = { public: true, secretPath: true } as const;
@@ -86,9 +78,10 @@ function noStore(reply: FastifyReply): FastifyReply {
  */
 export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   app,
-  { db, tokens, logger, sso, ssoTransactions, config },
+  options,
   done,
 ) => {
+  const { db, tokens, logger, sso, ssoTransactions, config } = options;
   const siteOrigin = new URL(config.siteUrl).origin;
   const siteHost = new URL(config.siteUrl).host;
 
@@ -132,8 +125,22 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   done();
 
   function registerProviderRoutes(idp: IdentityProvider) {
-    const who = (subject: string) =>
-      `issuer ${idp.issuer}, sub ${subjectPrefix(subject)}, client ${idp.clientId}`;
+    // Never on the public MCP host (PD-0015: a sign-in or consent round
+    // trip is the tailnet's), whatever a gate in front forwards.
+    const mcpHost = config.oauth && new URL(config.oauth.resource).host;
+    app.addHook('onRequest', (request, _reply, next) => {
+      const onMcpHost =
+        mcpHost !== undefined &&
+        mcpHost !== siteHost &&
+        request.host === mcpHost;
+      next(
+        onMcpHost && request.url.startsWith(SSO_PATH_PREFIX)
+          ? new NotServed({ logDetail: 'an SSO path on the MCP host' })
+          : undefined,
+      );
+    });
+
+    const who = (subject: string) => identityLabel(idp, subject);
 
     /**
      * The callback's URL as the provider built it: the registered redirect
@@ -152,15 +159,14 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       purpose: SsoPurpose,
       stepUp: boolean,
     ): Promise<URL | undefined> => {
-      const secrets = idp.newSecrets();
-      const url = await idp.authorizationUrl(secrets, { stepUp });
-      if (!(url instanceof URL)) return undefined;
-      ssoTransactions.begin(reply, {
-        secrets,
+      const url = await startRoundTrip(
+        idp,
+        ssoTransactions,
+        reply,
         purpose,
-        requestedAt: Math.floor(Date.now() / 1000),
-      });
-      return url;
+        stepUp,
+      );
+      return url instanceof URL ? url : undefined;
     };
 
     // A sign-in starts on SITE_URL's origin, the only one the provider
@@ -224,6 +230,13 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         if (purpose.kind === 'link') {
           return finishLink(request, reply, identified, {
             userId: purpose.userId,
+            requestedAt: transaction.requestedAt,
+          });
+        }
+        if (purpose.kind === 'consent') {
+          return finishSsoConsent(options, idp, reply, request, {
+            identified,
+            choices: purpose.consent,
             requestedAt: transaction.requestedAt,
           });
         }
@@ -292,10 +305,7 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         return back('failed');
       }
       const { authTime, subject } = identified;
-      if (
-        authTime === undefined ||
-        authTime < requestedAt - AUTH_TIME_SKEW_SECONDS
-      ) {
+      if (!freshStepUp(authTime, requestedAt)) {
         logger.warn(
           `SSO link refused for user ${userId}: auth_time ${authTime ?? 'missing'} is before the step-up began (${requestedAt}), ${who(subject)}`,
         );

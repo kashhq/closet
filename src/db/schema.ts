@@ -265,6 +265,14 @@ export const user = pgTable(
     // "Sign out everywhere" and a new password bump it, ending every session
     // issued before (#700). A counter, never a time: nothing compares clocks.
     sessionVersion: integer('session_version').default(0).notNull(),
+    // The credential epoch (#1484, draft PD-0026): every OAuth code and
+    // every token row (agent, grant, device) is stamped with it at mint, and
+    // is in force only while it still equals this. Bumped, never set, by
+    // bumpedCredentialEpoch in the writers that end an account's
+    // credentials (a new password, Sign out everywhere, unlinking an SSO
+    // identity), each under the account's row lock; never by a sign-in, a
+    // link or break-glass. A counter, never a time.
+    credentialEpoch: integer('credential_epoch').default(0).notNull(),
     // When the owner last opened their wishlist: suggestions newer than it
     // are "new from the agent" (src/wardrobe/suggestions.ts). Never rendered into
     // a cached page; null: never opened since suggestions came.
@@ -436,6 +444,10 @@ export const personalAccessToken = pgTable(
     // refused refresh says so. Null for every other token.
     accessExpiresAt: timestamp('access_expires_at', { withTimezone: true }),
     refreshTokenHash: varchar('refresh_token_hash', { length: 64 }),
+    // The account's credential_epoch when this was minted (mintToken): in
+    // force only while they are equal (tokenEpochCurrentSql). 0 for every
+    // row from before 0091, as every account's epoch was then.
+    credentialEpoch: integer('credential_epoch').default(0).notNull(),
   },
   (table) => [
     unique('personal_access_token_token_hash_unique').on(table.tokenHash),
@@ -512,9 +524,11 @@ export const oauthAuthorizationCode = pgTable(
     name: text('name').notNull(),
     readOnly: boolean('read_only').notNull(),
     ownWardrobeOnly: boolean('own_wardrobe_only').notNull(),
-    passwordFingerprint: varchar('password_fingerprint', {
-      length: 8,
-    }).notNull(),
+    // The account's credential_epoch in the statement that verified who
+    // consented (grantConsent): the exchange mints only while it is still
+    // the account's (#1484; replaced the password fingerprint stamp). The
+    // default is only for the rows 0091 found.
+    credentialEpoch: integer('credential_epoch').default(0).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),

@@ -496,7 +496,7 @@ export const authRoutes: FastifyPluginCallbackTypebox<
       });
       setSessionCookie(reply, tokens.issue(bumped));
       logger.info(
-        `User ${id} signed out everywhere: sessions before version ${bumped.sessionVersion}, ${revokedTokens.device} device tokens and ${revokedDevices} other push devices revoked`,
+        `User ${id} signed out everywhere: sessions before version ${bumped.sessionVersion} and credentials before epoch ${bumped.credentialEpoch} ended, ${revokedTokens.device} device tokens and ${revokedDevices} other push devices revoked`,
       );
       return reply.redirect(`${PROFILE_PATH}?signedOutEverywhere=1`, 302);
     },

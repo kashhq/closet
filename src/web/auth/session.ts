@@ -181,13 +181,14 @@ export function createSessionResolver(deps: {
       auth: { user },
       stamp: { fingerprint: claims.pwf, version: claims.sv },
       account:
-        row.password === undefined
+        row.password === undefined || row.credentialEpoch === undefined
           ? undefined
           : {
               ...user,
               password: row.password,
               sessionEpoch: row.sessionEpoch,
               sessionVersion: row.sessionVersion,
+              credentialEpoch: row.credentialEpoch,
             },
       share:
         shareOf === undefined

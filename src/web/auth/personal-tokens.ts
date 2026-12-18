@@ -15,7 +15,6 @@ import {
   sharePermissionSql,
 } from '../sharing/access';
 import type { SessionUser } from './session';
-import { passwordFingerprintSql } from './tokens';
 
 /**
  * Personal access tokens (#33): the bearer credentials, of two kinds (#189):
@@ -32,7 +31,9 @@ import { passwordFingerprintSql } from './tokens';
  * password revokes every token of both kinds (revokeTokensStatement, in
  * updatePasswordHash), as it ends every session; so does a database
  * restore (maintenance:after-restore, #908). Sign out everywhere revokes
- * the device tokens only (#700): an agent token is not a sign-in.
+ * the device tokens (#700), and its credential-epoch bump puts every agent
+ * token and grant out of force as well (#1484, tokenEpochCurrentSql), as an
+ * SSO unlink's does.
  */
 
 /** Characters of the token the profile shows: the fixed prefix and four more. */
@@ -165,10 +166,22 @@ const listingColumns = {
   oauthClientId: personalAccessToken.oauthClientId,
 };
 
+/**
+ * Whether the token row in scope is still stamped with its account's
+ * credential epoch (#1484, draft PD-0026): the one test, beside revoked_at,
+ * of a token in force for every reader of rows (the lists, the cap, the
+ * refresh) and, on its joined row, authenticateToken. A bump (a new
+ * password, Sign out everywhere, an SSO unlink) puts every row stamped
+ * before it out of force without touching one, so a credential kind added
+ * later cannot be missed by the bump.
+ */
+export const tokenEpochCurrentSql = sql<boolean>`${personalAccessToken.credentialEpoch} = (select ${user.credentialEpoch} from ${user} where ${user.id} = ${personalAccessToken.userId})`;
+
 const inForce = (userId: number) =>
   and(
     eq(personalAccessToken.userId, userId),
     isNull(personalAccessToken.revokedAt),
+    tokenEpochCurrentSql,
   );
 
 /**
@@ -255,13 +268,13 @@ export interface NewToken {
   /** Agent Access's choice; a device sign-in's is FULL_SCOPE. */
   scope: TokenScope;
   /**
-   * What the caller verified the user's password against, rechecked under
-   * the lock: a password changed after the check refuses the mint. The full
-   * hash, from the row read that did it (sessionAccount on a page), or an
-   * OAuth code's fingerprint stamp (`right(password, 8)`, read in the
-   * statement that checked the password at consent, #1291).
+   * What the caller verified, rechecked under the lock: the full password
+   * hash from the row read that checked it (sessionAccount on a page), or
+   * an OAuth code's credential-epoch stamp (read in the statement that
+   * verified who consented, #1484). A password changed, or an epoch bumped,
+   * since refuses the mint.
    */
-  verified: { password: string } | { passwordFingerprint: string };
+  verified: { password: string } | { credentialEpoch: number };
   /** An OAuth grant's (the token exchange's, src/web/oauth/grants.ts). */
   oauth?: OAuthMint;
   /**
@@ -352,7 +365,7 @@ export async function mintToken(
   const [account] = await tx
     .select({
       password: user.password,
-      fingerprint: passwordFingerprintSql,
+      credentialEpoch: user.credentialEpoch,
     })
     .from(user)
     .where(eq(user.id, userId))
@@ -361,7 +374,7 @@ export async function mintToken(
     account !== undefined &&
     ('password' in verified
       ? account.password === verified.password
-      : account.fingerprint === verified.passwordFingerprint);
+      : account.credentialEpoch === verified.credentialEpoch);
   if (!unchanged) return { created: false, reason: 'password-changed' };
   let tokens = await listTokens(tx, userId, kind);
   // A reconnect replaces its own grant: it never counts against the cap.
@@ -411,6 +424,8 @@ export async function mintToken(
       // The app's clock, not the column's default: idleExpired judges it
       // against the app's `now`, beside last_used_at, which it stamps.
       createdAt: now,
+      // Read under the lock above, which every bump takes too.
+      credentialEpoch: account.credentialEpoch,
       ...scope,
       ...(oauth && {
         oauthClientId: oauth.clientId,
@@ -490,7 +505,11 @@ export function revokeTokensStatement(
     .set({ revokedAt: new Date() })
     .where(
       and(
-        inForce(userId),
+        // Every unrevoked row, its epoch whatever it is: a new password
+        // bumps the epoch in the statement before this one (#1484), and
+        // its rows still go, so their pages and counts say so.
+        eq(personalAccessToken.userId, userId),
+        isNull(personalAccessToken.revokedAt),
         only.kind === undefined
           ? undefined
           : eq(personalAccessToken.kind, only.kind),
@@ -579,6 +598,8 @@ export async function authenticateToken(
       lastUsedAt: personalAccessToken.lastUsedAt,
       oauthClientId: personalAccessToken.oauthClientId,
       accessExpiresAt: personalAccessToken.accessExpiresAt,
+      // Stamped and current, compared on this one row (tokenEpochCurrentSql's test).
+      epochCurrent: sql<boolean>`${personalAccessToken.credentialEpoch} = ${user.credentialEpoch}`,
       readOnly: personalAccessToken.readOnly,
       ownWardrobeOnly: personalAccessToken.ownWardrobeOnly,
       userId: user.id,
@@ -623,11 +644,12 @@ function refusalOf(
     lastUsedAt: Date | null;
     oauthClientId: string | null;
     accessExpiresAt: Date | null;
+    epochCurrent: boolean;
   },
   kind: TokenKind,
   now: Date,
 ): TokenRefusal | undefined {
-  if (row.revokedAt !== null || idleExpired(row, now)) {
+  if (row.revokedAt !== null || !row.epochCurrent || idleExpired(row, now)) {
     return { refused: 'revoked' };
   }
   if (row.kind !== kind) return { refused: 'wrong kind' };

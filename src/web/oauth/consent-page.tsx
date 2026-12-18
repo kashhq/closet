@@ -23,9 +23,20 @@ import { AUTHORIZE_PATH } from './discovery';
  * redirect's host is the headline, the line the user must read (MCP's
  * MUST); the client's name is only what it calls itself, attributed and
  * never in Closet's voice, since its document is self-asserted. Read-only
- * and own-wardrobe-only by default whatever the client asked. Email and
- * password every time: no session is read or kept.
+ * and own-wardrobe-only by default whatever the client asked. No session is
+ * read or kept. With SSO on (#1484) Allow confirms at the identity provider
+ * ("Allow: you'll confirm with SSO"), the email and password collapsed
+ * beneath for an account not yet linked (rule-7 debt); off, the email and
+ * password every time.
  */
+
+/** Why the page is shown again. */
+export type ConsentRefusal =
+  | 'credentials'
+  | 'full'
+  | 'sso-required'
+  | 'sso-unavailable'
+  | 'sso-too-large';
 export interface ConsentFormState {
   email?: string;
   name?: string;
@@ -39,7 +50,9 @@ export function ConsentPage(props: {
   /** The signed request (consent-token.ts), the POST's one trusted input. */
   field: string;
   form: ConsentFormState;
-  refusal?: 'credentials' | 'full';
+  refusal?: ConsentRefusal;
+  /** SSO is on: Allow goes to the identity provider first. */
+  sso: boolean;
 }) {
   const { request, form } = props;
   const redirectHost = new URL(request.redirectUri).hostname;
@@ -88,8 +101,21 @@ export function ConsentPage(props: {
       {props.refusal === 'full' && (
         <ErrorAlert message={t('oauth.FULL', { max: MAX_ACTIVE_TOKENS })} />
       )}
+      {props.refusal === 'sso-required' && (
+        <ErrorAlert message={t('oauth.SSO_REQUIRED')} />
+      )}
+      {props.refusal === 'sso-unavailable' && (
+        <ErrorAlert message={t('oauth.SSO_UNAVAILABLE')} />
+      )}
+      {props.refusal === 'sso-too-large' && (
+        <ErrorAlert message={t('oauth.SSO_TOO_LARGE')} />
+      )}
       <PostForm action={AUTHORIZE_PATH} class="flex flex-col gap-3">
-        <ConsentField field={props.field} decision="allow" />
+        {/* With SSO the two Allow buttons say which: no hidden decision. */}
+        <ConsentField
+          field={props.field}
+          decision={props.sso ? undefined : 'allow'}
+        />
         <Card variant="content" bodyClass="p-4 gap-4">
           <fieldset class="flex flex-col gap-2">
             <legend class="mb-2 text-sm font-semibold">
@@ -123,27 +149,86 @@ export function ConsentPage(props: {
             />
           </label>
         </Card>
-        <Card variant="inset" class="p-4">
-          <Fieldset
-            legend={t('oauth.CONFIRM', { appName: props.ctx.appName })}
-            bare
-          >
-            <Field
-              id="email"
-              label={t('EMAIL')}
-              type="email"
-              autocomplete="username"
-              value={form.email}
-            />
-            <Field
-              id="password"
-              label={t('PASSWORD')}
-              type="password"
-              autocomplete="current-password"
-            />
-          </Fieldset>
-        </Card>
-        <SubmitButton label={t('oauth.ALLOW')} />
+        {props.sso ? (
+          <>
+            {/* The fields' `required` is the password's: SSO needs none
+                (an empty name is the client's, server side). */}
+            <button
+              type="submit"
+              name="decision"
+              value="allow-sso"
+              class="btn btn-primary"
+              formnovalidate
+            >
+              {t('oauth.ALLOW_SSO')}
+            </button>
+            <details
+              class="collapse-arrow collapse"
+              open={
+                props.refusal === 'credentials' ||
+                props.refusal === 'sso-required'
+              }
+            >
+              <summary class="collapse-title text-sm text-muted">
+                {t('sso.USE_PASSWORD')}
+              </summary>
+              <div class="collapse-content flex flex-col gap-3">
+                <Card variant="inset" class="p-4">
+                  <Fieldset
+                    legend={t('oauth.CONFIRM', { appName: props.ctx.appName })}
+                    bare
+                  >
+                    <Field
+                      id="email"
+                      label={t('EMAIL')}
+                      type="email"
+                      autocomplete="username"
+                      value={form.email}
+                    />
+                    <Field
+                      id="password"
+                      label={t('PASSWORD')}
+                      type="password"
+                      autocomplete="current-password"
+                    />
+                  </Fieldset>
+                </Card>
+                <button
+                  type="submit"
+                  name="decision"
+                  value="allow"
+                  class="btn btn-outline"
+                >
+                  {t('oauth.ALLOW')}
+                </button>
+              </div>
+            </details>
+          </>
+        ) : (
+          <>
+            <Card variant="inset" class="p-4">
+              <Fieldset
+                legend={t('oauth.CONFIRM', { appName: props.ctx.appName })}
+                bare
+              >
+                <Field
+                  id="email"
+                  label={t('EMAIL')}
+                  type="email"
+                  autocomplete="username"
+                  value={form.email}
+                />
+                <Field
+                  id="password"
+                  label={t('PASSWORD')}
+                  type="password"
+                  autocomplete="current-password"
+                />
+              </Fieldset>
+            </Card>
+            <SubmitButton label={t('oauth.ALLOW')} />
+          </>
+        )}
       </PostForm>
       {/* Its own form: Allow's fields are required, and Deny needs none. */}
       <PostForm action={AUTHORIZE_PATH}>
@@ -156,11 +241,16 @@ export function ConsentPage(props: {
   );
 }
 
-function ConsentField(props: { field: string; decision: 'allow' | 'deny' }) {
+function ConsentField(props: {
+  field: string;
+  decision: 'allow' | 'deny' | undefined;
+}) {
   return (
     <>
       <input type="hidden" name="consent" value={props.field} />
-      <input type="hidden" name="decision" value={props.decision} />
+      {props.decision && (
+        <input type="hidden" name="decision" value={props.decision} />
+      )}
     </>
   );
 }

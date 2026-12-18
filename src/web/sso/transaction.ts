@@ -34,12 +34,33 @@ const TRANSACTION_AUDIENCE = 'sso-transaction';
 export const TRANSACTION_LIFETIME_SECONDS = 10 * 60;
 
 /**
- * What the round trip is for: `sign-in`, or `link` (a signed-in account
- * adding its identity at a fresh step-up, which `userId` names).
+ * What the round trip is for: `sign-in`, `link` (a signed-in account
+ * adding its identity at a fresh step-up, which `userId` names), or
+ * `consent` (an OAuth client's Allow, confirmed at a fresh step-up: the
+ * consent page's signed field, src/web/oauth/consent-token.ts, and the
+ * person's choices on it; #1484).
  */
 export type SsoPurpose =
   | { kind: 'sign-in'; returnTo: string }
-  | { kind: 'link'; userId: number };
+  | { kind: 'link'; userId: number }
+  | { kind: 'consent'; consent: ConsentChoices };
+
+/** What an SSO consent carries through the round trip. */
+export interface ConsentChoices {
+  /** The consent page's signed field, verified again at the callback. */
+  field: string;
+  name: string;
+  writes: boolean;
+  ownWardrobeOnly: boolean;
+}
+
+/**
+ * The longest sealed transaction set as a cookie: browsers keep a cookie
+ * of 4096 bytes, name and attributes included. Only a consent's can come
+ * near it (its field carries the client's URLs); begin() refuses past it,
+ * so a cookie the browser would drop silently never leaves.
+ */
+const TRANSACTION_MAX = 3800;
 
 export interface SsoTransaction {
   secrets: AuthorizationSecrets;
@@ -56,12 +77,23 @@ const TransactionClaims = Type.Object({
   at: Type.Integer(),
   rt: Type.Optional(Type.String()),
   uid: Type.Optional(Type.Integer()),
+  cf: Type.Optional(
+    Type.Object({
+      f: Type.String(),
+      n: Type.String(),
+      w: Type.Boolean(),
+      o: Type.Boolean(),
+    }),
+  ),
 });
 type TransactionClaims = Static<typeof TransactionClaims>;
 
 export interface SsoTransactions {
-  /** Seals `transaction` into the cookie on `reply`. */
-  begin(reply: FastifyReply, transaction: SsoTransaction): void;
+  /**
+   * Seals `transaction` into the cookie on `reply`; false, setting nothing,
+   * when it would not fit a cookie (TRANSACTION_MAX).
+   */
+  begin(reply: FastifyReply, transaction: SsoTransaction): boolean;
   /**
    * The transaction of the callback's `state`, or undefined (none, expired,
    * forged, another round trip's); its cookie is cleared on `reply` either
@@ -96,9 +128,7 @@ export function createSsoTransactions(
         no: secrets.nonce,
         cv: secrets.codeVerifier,
         at: requestedAt,
-        ...(purpose.kind === 'sign-in'
-          ? { rt: purpose.returnTo }
-          : { uid: purpose.userId }),
+        ...purposeClaims(purpose),
       };
       const sealed = jwt.sign(claims, secret, {
         algorithm: 'HS256',
@@ -106,10 +136,12 @@ export function createSsoTransactions(
         issuer,
         expiresIn: TRANSACTION_LIFETIME_SECONDS,
       });
+      if (sealed.length > TRANSACTION_MAX) return false;
       reply.setCookie(transactionCookieName(secrets.state), sealed, {
         ...cookieOptions(reply.request),
         maxAge: TRANSACTION_LIFETIME_SECONDS,
       });
+      return true;
     },
 
     end(request, reply, state) {
@@ -135,18 +167,49 @@ export function createSsoTransactions(
   };
 }
 
+/** A purpose's claims: exactly one of `rt`, `uid` and `cf`. */
+function purposeClaims(
+  purpose: SsoPurpose,
+): Pick<TransactionClaims, 'rt' | 'uid' | 'cf'> {
+  switch (purpose.kind) {
+    case 'sign-in':
+      return { rt: purpose.returnTo };
+    case 'link':
+      return { uid: purpose.userId };
+    case 'consent': {
+      const { field, name, writes, ownWardrobeOnly } = purpose.consent;
+      return { cf: { f: field, n: name, w: writes, o: ownWardrobeOnly } };
+    }
+  }
+}
+
 /** The claims as a transaction, or undefined for a garbled (or forged) set. */
 function transactionOf(claims: jwt.JwtPayload): SsoTransaction | undefined {
   if (!Value.Check(TransactionClaims, claims)) return undefined;
-  const { st, no, cv, at, rt, uid } = claims;
-  // Exactly one purpose.
-  if ((rt === undefined) === (uid === undefined)) return undefined;
+  const { st, no, cv, at, rt, uid, cf } = claims;
+  const purpose = purposeOf(rt, uid, cf);
+  if (!purpose) return undefined;
   return {
     secrets: { state: st, nonce: no, codeVerifier: cv },
     requestedAt: at,
-    purpose:
-      uid === undefined
-        ? { kind: 'sign-in', returnTo: rt ?? '/' }
-        : { kind: 'link', userId: uid },
+    purpose,
   };
+}
+
+/** The one purpose the claims name, or undefined for none or several. */
+function purposeOf(
+  rt: string | undefined,
+  uid: number | undefined,
+  cf: TransactionClaims['cf'],
+): SsoPurpose | undefined {
+  const named = [rt, uid, cf].filter((claim) => claim !== undefined).length;
+  if (named !== 1) return undefined;
+  if (rt !== undefined) return { kind: 'sign-in', returnTo: rt };
+  if (uid !== undefined) return { kind: 'link', userId: uid };
+  return (
+    cf && {
+      kind: 'consent',
+      consent: { field: cf.f, name: cf.n, writes: cf.w, ownWardrobeOnly: cf.o },
+    }
+  );
 }

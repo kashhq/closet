@@ -638,6 +638,20 @@
       "when": 1797608703084,
       "tag": "0090_sso-identities",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797610499255,
+      "tag": "0091_credential-epoch",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797610499996,
+      "tag": "0092_drop-code-password-fingerprint",
+      "breakpoints": true
     }
   ]
 }
