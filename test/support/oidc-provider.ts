@@ -5,7 +5,7 @@ import type { IdentityProviderOptions } from '../../src/web/sso/idp';
 
 /**
  * An OIDC identity provider in memory, for the SSO specs: discovery, JWKS
- * and the token endpoint answered through openid-client's customFetch
+ * and the token and userinfo endpoints answered through openid-client's customFetch
  * (AppOptions.sso), so no request leaves the process. `signIn` plays the
  * person at the provider: it reads the authorization URL closet built and
  * answers the callback URL the provider would redirect to. What the ID
@@ -25,6 +25,12 @@ export interface SignInAs {
   azp?: string;
   /** The provider sends the browser back with this error instead. */
   error?: string;
+  /**
+   * What the userinfo endpoint answers for this sign-in's access token
+   * besides `sub` (email, email_verified, names); `sub` itself may be
+   * overridden to play a provider answering for someone else.
+   */
+  profile?: Record<string, unknown>;
 }
 
 interface IssuedCode {
@@ -32,6 +38,7 @@ interface IssuedCode {
   redirectUri: string;
   challenge: string;
   claims: Record<string, unknown>;
+  userinfo: Record<string, unknown>;
 }
 
 export interface OidcProvider {
@@ -42,6 +49,8 @@ export interface OidcProvider {
   down: boolean;
   /** Each authorization request closet sent, as its parameters. */
   requests: URLSearchParams[];
+  /** How many userinfo requests closet made (only a sign-up reads it). */
+  userinfoCalls: number;
   /** The callback path and query the browser comes back with. */
   signIn(authorizationUrl: string, as: SignInAs): string;
 }
@@ -58,6 +67,8 @@ export function createOidcProvider(): OidcProvider {
     use: 'sig',
   };
   const codes = new Map<string, IssuedCode>();
+  /** Each access token the token endpoint issued, to its userinfo claims. */
+  const accessTokens = new Map<string, Record<string, unknown>>();
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
       status,
@@ -67,6 +78,7 @@ export function createOidcProvider(): OidcProvider {
   const provider: OidcProvider = {
     down: false,
     requests: [],
+    userinfoCalls: 0,
     env: {
       SSO_ISSUER: OIDC_ISSUER,
       SSO_CLIENT_ID: OIDC_CLIENT_ID,
@@ -100,6 +112,7 @@ export function createOidcProvider(): OidcProvider {
           ...(as.authTime === null ? {} : { auth_time: as.authTime ?? now }),
           ...(as.azp === undefined ? {} : { azp: as.azp }),
         },
+        userinfo: { sub: as.subject, ...as.profile },
       });
       back.searchParams.set('code', code);
       back.searchParams.set('iss', OIDC_ISSUER);
@@ -115,6 +128,7 @@ export function createOidcProvider(): OidcProvider {
         issuer: OIDC_ISSUER,
         authorization_endpoint: `${OIDC_ISSUER}/api/oidc/authorization`,
         token_endpoint: `${OIDC_ISSUER}/api/oidc/token`,
+        userinfo_endpoint: `${OIDC_ISSUER}/api/oidc/userinfo`,
         jwks_uri: `${OIDC_ISSUER}/jwks.json`,
         response_types_supported: ['code'],
         subject_types_supported: ['public'],
@@ -125,6 +139,7 @@ export function createOidcProvider(): OidcProvider {
     }
     if (pathname === '/jwks.json') return json({ keys: [jwk] });
     if (pathname === '/api/oidc/token') return token(init);
+    if (pathname === '/api/oidc/userinfo') return userinfo(init);
     return json({ error: 'not_found' }, 404);
   }
 
@@ -155,12 +170,23 @@ export function createOidcProvider(): OidcProvider {
       issuer: OIDC_ISSUER,
       expiresIn: 300,
     });
+    const accessToken = randomBytes(16).toString('hex');
+    accessTokens.set(accessToken, issued.userinfo);
     return json({
-      access_token: randomBytes(16).toString('hex'),
+      access_token: accessToken,
       token_type: 'Bearer',
       expires_in: 300,
       id_token: idToken,
     });
+  }
+
+  /** The userinfo endpoint: the bearer access token's claims, as JSON. */
+  function userinfo(init: CustomFetchOptions) {
+    provider.userinfoCalls += 1;
+    const value = new Headers(init.headers).get('authorization') ?? '';
+    const claims = accessTokens.get(value.replace(/^Bearer /, ''));
+    if (!claims) return json({ error: 'invalid_token' }, 401);
+    return json(claims);
   }
 
   return provider;

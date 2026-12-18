@@ -207,8 +207,10 @@ describe('SSO', () => {
         '/auth/login?sso=unknown_identity',
       );
       expect(sessionOf(stranger)).toBeUndefined();
-      // Refused, never provisioned: no account, no identity.
+      // Sign-up off: refused, never provisioned (no account, no identity),
+      // and the provider's userinfo is never read.
       expect(await t.db.select().from(userIdentity)).toEqual(before);
+      expect(idp.userinfoCalls).toBe(0);
     });
 
     it.each<[string, SignInAs]>([

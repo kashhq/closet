@@ -219,12 +219,14 @@ function identityProvider(
   const sso = logger.child({ logger: 'Sso' });
   const { SSO_ISSUER, SSO_CLIENT_ID, SSO_CLIENT_SECRET } = config;
   if (!SSO_ISSUER || !SSO_CLIENT_ID || !SSO_CLIENT_SECRET) {
-    sso.info('SSO off: SSO_ISSUER is unset');
+    sso.info(
+      `SSO off: SSO_ISSUER is unset${config.SSO_SIGNUP ? ' (SSO_SIGNUP has no effect)' : ''}`,
+    );
     return undefined;
   }
   const redirectUri = ssoRedirectUri(config.SITE_URL);
   sso.info(
-    `SSO on: issuer ${SSO_ISSUER}, client ${SSO_CLIENT_ID}, redirect URI ${redirectUri}`,
+    `SSO on: issuer ${SSO_ISSUER}, client ${SSO_CLIENT_ID}, redirect URI ${redirectUri}, sign-up ${config.SSO_SIGNUP ? 'on' : 'off'}`,
   );
   return createIdentityProvider(
     {
@@ -232,6 +234,7 @@ function identityProvider(
       clientId: SSO_CLIENT_ID,
       clientSecret: SSO_CLIENT_SECRET,
       redirectUri,
+      signUp: config.SSO_SIGNUP,
     },
     options,
   );

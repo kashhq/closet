@@ -167,6 +167,13 @@ const ConfigSchema = Type.Object({
   SSO_ISSUER: Type.Optional(NonEmpty()),
   SSO_CLIENT_ID: Type.Optional(NonEmpty()),
   SSO_CLIENT_SECRET: Type.Optional(NonEmpty()),
+  // With SSO on, an identity no account is linked to gets a new account at
+  // its first sign-in (src/web/sso/sign-up.ts), its email and name read from
+  // the provider's userinfo (scopes `email` and `profile` are then asked
+  // for). The gate is the provider's: whoever it lets sign in to this client
+  // may have an account. Independent of REGISTRATION (the password form);
+  // inert with SSO off.
+  SSO_SIGNUP: Type.Boolean({ default: false }),
   // Full-size PNG under public/assets/ for Open Graph previews and the
   // share-link watermark. The manifest and apple-touch-icon use its
   // <stem>-192.png and <stem>-512.png siblings, which must exist beside it

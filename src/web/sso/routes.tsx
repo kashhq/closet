@@ -27,6 +27,7 @@ import {
   type SsoRefusal,
   SsoLinkPage,
 } from './pages';
+import { signUp } from './sign-up';
 import type { SsoPurpose } from './transaction';
 import {
   BREAK_GLASS_PATH,
@@ -240,17 +241,20 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             302,
           );
         }
-        const account = await findIdentityAccount(
+        const linked = await findIdentityAccount(
           db,
           idp.issuer,
           identified.subject,
         );
-        if (!account) {
+        if (!linked && !idp.signUp) {
           logger.warn(
             `SSO sign-in refused: no account is linked to ${who(identified.subject)}`,
           );
           return reply.redirect(refusedUrl('unknown_identity', returnTo), 302);
         }
+        const account =
+          linked ?? (await signUpAccount(identified, returnTo, reply));
+        if (!account) return reply;
         // A new token is a new session (rule 1's rotation): whatever this
         // browser held, expired or another account's, is replaced.
         const replaced = startSession(
@@ -265,6 +269,52 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         return reply.redirect(returnTo, 302);
       },
     );
+
+    /**
+     * SSO_SIGNUP's half of the callback (sign-up.ts): the new account for
+     * an identity no account has, or undefined once the refusal's redirect
+     * is set on `reply`. Logs the outcome by user id and the identity's
+     * prefix, never the email.
+     */
+    const signUpAccount = async (
+      identified: Extract<Identified, { ok: true }>,
+      returnTo: string,
+      reply: FastifyReply,
+    ) => {
+      const { subject } = identified;
+      const result = await signUp(db, {
+        issuer: idp.issuer,
+        subject,
+        readProfile: identified.readProfile,
+      });
+      if (result.ok) {
+        logger.info(
+          result.outcome === 'created'
+            ? `User ${result.account.id} created by SSO sign-up (${who(subject)})`
+            : `SSO sign-up found user ${result.account.id} linked meanwhile (${who(subject)})`,
+        );
+        return result.account;
+      }
+      switch (result.refusal) {
+        case 'email_taken':
+          logger.warn(
+            `SSO sign-up refused: the email belongs to an account here, never linked by email (${who(subject)}); link it with user:sso if it is theirs`,
+          );
+          break;
+        case 'no_email':
+          logger.warn(
+            `SSO sign-up refused: the provider sent no verified email (${who(subject)})`,
+          );
+          break;
+        default:
+          logger.info(
+            `SSO sign-up refused (${result.refusal}: ${result.detail}): userinfo failed (${who(subject)})`,
+          );
+      }
+      const refusal = result.refusal === 'invalid' ? 'failed' : result.refusal;
+      reply.redirect(refusedUrl(refusal, returnTo), 302);
+      return undefined;
+    };
 
     /**
      * The step-up link's callback half: the session that began it, a

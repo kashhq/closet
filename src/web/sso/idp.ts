@@ -4,10 +4,12 @@ import * as oidc from 'openid-client';
  * The identity provider as closet's one OIDC client sees it (SSO rule 1):
  * every protocol step goes through openid-client (panva), never
  * hand-written token code. Authorization code + PKCE S256, a nonce and a
- * state, client_secret_basic, scope `openid` alone (the subject is the
- * identity; nothing else is read), and the ID token's `iss`, `aud`, `exp`,
+ * state, client_secret_basic, and the ID token's `iss`, `aud`, `exp`,
  * `iat`, signature and nonce checked by the library; `azp`, when present,
- * checked here. Logs nothing: the routes log each outcome (routes.tsx).
+ * checked here. The scope is `openid` alone (the subject is the identity),
+ * plus `email profile` with sign-up on, whose claims are read from the
+ * userinfo endpoint and only for an identity no account has (readProfile).
+ * Logs nothing: the routes log each outcome (routes.tsx).
  */
 
 /** The provider settings, from SSO_ISSUER, SSO_CLIENT_ID and SSO_CLIENT_SECRET. */
@@ -17,6 +19,11 @@ export interface SsoSettings {
   clientSecret: string;
   /** `<SITE_URL origin>/auth/sso/callback`, exactly as registered. */
   redirectUri: string;
+  /**
+   * SSO_SIGNUP: an unknown identity gets an account (sign-up.ts), so the
+   * authorization asks for `email profile` too.
+   */
+  signUp: boolean;
 }
 
 /** What the browser carries through the round trip (the transaction cookie). */
@@ -41,12 +48,38 @@ export type Identified =
       subject: string;
       /** The ID token's `auth_time`, when it has one (whole seconds). */
       authTime: number | undefined;
+      /**
+       * The person's claims from the userinfo endpoint, on this round
+       * trip's access token (held here, never handed out): one more call,
+       * made only for a sign-up. Its `sub` must be the ID token's.
+       */
+      readProfile: () => Promise<Profiled>;
     }
   | { ok: false; failure: IdpFailure; detail: string };
+
+export type Profiled =
+  | { ok: true; profile: SsoProfile }
+  | { ok: false; failure: IdpFailure; detail: string };
+
+/**
+ * The userinfo claims a sign-up reads, as the provider sent them; each is
+ * undefined when absent or not a string; `emailVerified` is undefined only
+ * when absent, and false for any value but true (or "true").
+ * Unnormalized: sign-up.ts decides what makes an account.
+ */
+export interface SsoProfile {
+  email: string | undefined;
+  emailVerified: boolean | undefined;
+  givenName: string | undefined;
+  familyName: string | undefined;
+  name: string | undefined;
+}
 
 export interface IdentityProvider {
   readonly issuer: string;
   readonly clientId: string;
+  /** SSO_SIGNUP (SsoSettings.signUp). */
+  readonly signUp: boolean;
   /** A fresh state, nonce and PKCE verifier for one round trip. */
   newSecrets(): AuthorizationSecrets;
   /**
@@ -109,6 +142,7 @@ export function createIdentityProvider(
   return {
     issuer: settings.issuer,
     clientId: settings.clientId,
+    signUp: settings.signUp,
     newSecrets: () => ({
       state: oidc.randomState(),
       nonce: oidc.randomNonce(),
@@ -124,7 +158,7 @@ export function createIdentityProvider(
       }
       return oidc.buildAuthorizationUrl(config, {
         redirect_uri: settings.redirectUri,
-        scope: 'openid',
+        scope: settings.signUp ? 'openid email profile' : 'openid',
         state: secrets.state,
         nonce: secrets.nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(
@@ -153,19 +187,54 @@ export function createIdentityProvider(
         if (claims.azp !== undefined && claims.azp !== settings.clientId) {
           return { ok: false, failure: 'invalid', detail: 'azp mismatch' };
         }
+        const subject = claims.sub;
         return {
           ok: true,
-          subject: claims.sub,
+          subject,
           authTime:
             typeof claims.auth_time === 'number' &&
             Number.isInteger(claims.auth_time)
               ? claims.auth_time
               : undefined,
+          readProfile: async () => {
+            try {
+              // The subject check is the library's: a userinfo answer for
+              // anyone else is refused (OIDC Core 5.3.2).
+              const userinfo = await oidc.fetchUserInfo(
+                config,
+                tokens.access_token,
+                subject,
+              );
+              return { ok: true, profile: profileOf(userinfo) };
+            } catch (error) {
+              return { ok: false, ...describeFailure(error) };
+            }
+          },
         };
       } catch (error) {
         return { ok: false, ...describeFailure(error) };
       }
     },
+  };
+}
+
+const stringClaim = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+function profileOf(claims: oidc.UserInfoResponse): SsoProfile {
+  // Typed boolean by the library, but the JSON is the provider's.
+  const verified: unknown = claims.email_verified;
+  return {
+    email: stringClaim(claims.email),
+    // Present and anything but true (some providers send "false" as a
+    // string) is unverified: a sign-up refuses it rather than fail open.
+    emailVerified:
+      verified === undefined
+        ? undefined
+        : verified === true || verified === 'true',
+    givenName: stringClaim(claims.given_name),
+    familyName: stringClaim(claims.family_name),
+    name: stringClaim(claims.name),
   };
 }
 

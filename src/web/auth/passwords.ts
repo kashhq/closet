@@ -1,4 +1,5 @@
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { PASSWORD_HASH_ROUNDS_PRODUCTION } from '../../config';
 import type { Db } from '../../db/client';
 import { markSecretChecked } from '../../metrics/request-timing';
@@ -50,6 +51,19 @@ export function passwordHashing(): {
 
 export function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, rounds);
+}
+
+/**
+ * The hash of a password nobody knows, for an account that signs in some
+ * other way (SSO sign-up, src/web/sso/sign-up.ts): a real bcrypt hash of 32
+ * random bytes thrown away, so the column stays NOT NULL and every path
+ * that reads it (a sign-in's comparison, the fingerprint a token carries,
+ * a step-up) behaves as for a wrong password, with no sentinel any of
+ * them must know. The account gets a password only by
+ * `npm run user:set-password`.
+ */
+export function unknowablePasswordHash(): Promise<string> {
+  return hashPassword(randomBytes(32).toString('base64url'));
 }
 
 /** Whether `password` is the one behind `hash`; false, at the same cost, when there is no account. */

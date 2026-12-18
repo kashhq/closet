@@ -18,13 +18,18 @@ import { BREAK_GLASS_PATH, SSO_LINK_PATH } from './urls';
 /**
  * Why an SSO sign-in came back to the login page (`?sso=`, the login page
  * words it). `unknown_identity`: the provider knows the person, no account
- * here is linked to them; `unavailable`: the provider could not be reached;
+ * here is linked to them (and SSO_SIGNUP is off); `email_taken`: sign-up
+ * found their email on an account here, which it never links;
+ * `no_email`: sign-up had no verified address to make the account with;
+ * `unavailable`: the provider could not be reached;
  * `denied`: it sent the person back without signing them in (they
  * cancelled); `failed`: anything else (an expired or replayed round trip, a
  * check that failed).
  */
 export const SSO_REFUSALS = [
   'unknown_identity',
+  'email_taken',
+  'no_email',
   'unavailable',
   'denied',
   'failed',
@@ -33,6 +38,8 @@ export type SsoRefusal = (typeof SSO_REFUSALS)[number];
 
 const REFUSAL_MESSAGES = {
   unknown_identity: 'sso.REFUSED_UNKNOWN_IDENTITY',
+  email_taken: 'sso.REFUSED_EMAIL_TAKEN',
+  no_email: 'sso.REFUSED_NO_EMAIL',
   unavailable: 'sso.REFUSED_UNAVAILABLE',
   denied: 'sso.REFUSED_DENIED',
   failed: 'sso.REFUSED_FAILED',
