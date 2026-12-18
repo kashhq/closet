@@ -465,6 +465,15 @@ describe('weather matching', () => {
       expect(warmthMiss(winter, g('accessory', 1))).toBeNull();
     });
 
+    it('finds no layer fit when no single top meets both torso bounds', () => {
+      // 6 to 22 °C: the cool hours want a top of 4 or more under a warmth-1
+      // layer, the warm hours a top of 3 or less.
+      const swing = needs(day(6, 22), 'all-day');
+      expect(swing.torso).toBe(6);
+      expect(swing.torsoWithoutLayer).toBe(2);
+      expect(warmthMiss(swing, g('layer', 1))).not.toBeNull();
+    });
+
     it('names a miss only when no day suits the garment', () => {
       expect(daysMiss([summer, summer], SWEATER)).toBe('too-warm');
       expect(daysMiss([winter, winter], TANK)).toBe('too-cold');

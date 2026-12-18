@@ -482,17 +482,19 @@ export function warmthMiss(
       return garment.role === 'top' ? torso : (torso ?? limb(TOLERANCE.legs));
     }
     case 'layer': {
-      const lightestTop = Math.max(1, warmth - LAYER_SPREAD);
-      return miss(
-        needs.torso - TOLERANCE.torso.below - (warmth + WARMEST),
-        Math.max(
-          warmth -
-            (torsoTarget(needs.feelsLike.min) -
-              TEE_WARMTH +
-              TOLERANCE.layer.above),
-          warmth + lightestTop - (needs.torso + TOLERANCE.torso.aboveWithLayer),
-        ),
+      // One top has to satisfy every torso bound at once (a wide swing can
+      // leave the cool hours asking for more than the warm ones allow).
+      const coldFloor = needs.torso - TOLERANCE.torso.below - warmth;
+      const floor = Math.max(1, coldFloor, warmth - LAYER_SPREAD);
+      const ceiling = Math.min(
+        WARMEST,
+        needs.torso + TOLERANCE.torso.aboveWithLayer - warmth,
+        needs.torsoWithoutLayer + TOLERANCE.torso.above,
       );
+      const layerTooWarm =
+        warmth -
+        (torsoTarget(needs.feelsLike.min) - TEE_WARMTH + TOLERANCE.layer.above);
+      return miss(coldFloor - ceiling, Math.max(layerTooWarm, floor - ceiling));
     }
     case 'bottom':
       return limb(TOLERANCE.legs);
