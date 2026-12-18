@@ -42,6 +42,13 @@ describe('the server instructions', () => {
     );
   });
 
+  // #1476: the agent learned only from the owner that an outfit broke a rule or fit no weather.
+  it('dry-runs an outfit before suggest_outfit proposes it', () => {
+    expect(INSTRUCTIONS).toMatch(
+      /7\. suggest_outfit [^\n]*Dry-run an outfit before proposing it \(dryRun: true/,
+    );
+  });
+
   // #1384 PR C2: before it, an agent told "I bought it" could only add a
   // closet garment, a duplicate of the wishlist row.
   it('sends a purchase the owner reports to a bought proposal, never a new closet garment', () => {

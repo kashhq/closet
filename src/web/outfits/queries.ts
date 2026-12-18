@@ -13,7 +13,7 @@ import {
 } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Db, Queryable } from '../../db/client';
-import { selectScalars } from '../../db/select-scalars';
+import { type ScalarValues, selectScalars } from '../../db/select-scalars';
 import {
   file,
   garment,
@@ -61,16 +61,21 @@ import {
   type NamedSessionRow,
   type SessionRefusal,
   sessionRefused,
+  sessionStateSql,
   SESSION_WRITABLE,
 } from '../wishlist/sessions';
 import type { OutfitList } from './outfit-list';
 import { OUTFIT_PAGE_SIZE } from './page-size';
-import { adoptProposal, cascadeRowsSql } from './reactions';
+import { adoptProposal, type CascadeRow, cascadeRowsSql } from './reactions';
 import {
+  type GoneGarment,
+  goneOf,
   offeredIntoSql,
   OutfitGarmentsGone,
+  proposedGarmentsSql,
   slotMayNameSql,
   slotRefusals,
+  slotRefusalsOf,
 } from './gone-garments';
 import {
   keptOutfit,
@@ -1197,20 +1202,8 @@ export function proposeOutfit(
       await insertSlots(tx, saved.id, ownerId, input.slots);
       return { ok: true, id: saved.id, slots: input.slots.length };
     }
-    if (saved.reaction === null) {
-      return { ok: false, reason: 'owners', id: saved.id };
-    }
-    if (saved.reaction !== 'declined') {
-      if (saved.otherSession) {
-        return {
-          ok: false,
-          reason: 'other-session',
-          id: saved.id,
-          session: saved.otherSession,
-        };
-      }
-      return { ok: true, id: saved.id, alreadyProposed: saved.reaction };
-    }
+    const met = metProposal(saved);
+    if (met !== 'declined') return met;
     // The withdrawal cascade's own row (locked), so a piece still withdrawn
     // is judged by the rule that withdrew the outfit.
     const {
@@ -1218,27 +1211,158 @@ export function proposeOutfit(
     } = await selectScalars(tx, {
       declined: cascadeRowsSql(ownerId, sql`${saved.id}::int`),
     });
-    if (!isNoSignal(declined.dismissedReason)) {
-      return {
-        ok: false,
-        reason: 'declined',
-        id: saved.id,
-        dismissedReason: declined.dismissedReason,
-      };
-    }
-    // Proposed again holding a piece the agent withdrew, it would wait on
-    // the owner for what was taken back (#1383): refused as a new outfit
-    // naming that pick is (insertSlots).
-    const withdrawn = piecesStillWithdrawn(declined);
-    if (withdrawn.length > 0) {
+    const again = declinedAgain(saved.id, declined);
+    if ('reason' in again) return again;
+    if (again.withdrawn.length > 0) {
       throw new OutfitGarmentsGone(
-        await slotRefusals(tx, ownerId, withdrawn, false),
+        await slotRefusals(tx, ownerId, again.withdrawn, false),
         `outfit ${saved.id} proposed again`,
       );
     }
     await reproposeWithoutSignal(tx, saved.id, proposal);
     return { ok: true, id: saved.id, slots: input.slots.length };
   });
+}
+
+/** An outfit of the proposal's garments, as its statement found it (insertOutfitOnce, proposalPreviewColumns). */
+type MetOutfit = Pick<ProposedOnce, 'id' | 'reaction' | 'otherSession'>;
+
+/**
+ * What a proposal meeting an outfit of its garments answers: the owner's
+ * own refuses it; one proposed and not declined is the answer in its own
+ * session (nothing written) and refused naming it in another (#1364);
+ * `declined` asks declinedAgain. proposeOutfit's and its preview's one
+ * judgement.
+ */
+function metProposal(
+  saved: MetOutfit,
+): Exclude<ProposeOutcome, SessionRefusal | { slots: number }> | 'declined' {
+  if (saved.reaction === null) {
+    return { ok: false, reason: 'owners', id: saved.id };
+  }
+  if (saved.reaction === 'declined') return 'declined';
+  if (saved.otherSession) {
+    return {
+      ok: false,
+      reason: 'other-session',
+      id: saved.id,
+      session: saved.otherSession,
+    };
+  }
+  return { ok: true, id: saved.id, alreadyProposed: saved.reaction };
+}
+
+/**
+ * A declined proposal of these garments, proposed again: refused when the
+ * owner declined it with a reason (never again); else the pieces the agent
+ * withdrew that it still holds, which refuse it as a new outfit naming
+ * them would (#1383: it would wait on the owner for what was taken back),
+ * none meaning it is proposed again (reproposeWithoutSignal).
+ */
+function declinedAgain(
+  id: number,
+  declined: Pick<CascadeRow, 'dismissedReason' | 'pieces' | 'withdrawnPieces'>,
+): Extract<ProposeOutcome, { reason: 'declined' }> | { withdrawn: number[] } {
+  if (!isNoSignal(declined.dismissedReason)) {
+    return {
+      ok: false,
+      reason: 'declined',
+      id,
+      dismissedReason: declined.dismissedReason,
+    };
+  }
+  return { withdrawn: piecesStillWithdrawn(declined) };
+}
+
+/** What suggest_outfit's dry run reads beside the score, in its statement (proposalPreviewColumns). */
+export type ProposalPreviewRow = ScalarValues<
+  ReturnType<typeof proposalPreviewColumns>
+>;
+
+/**
+ * What proposeOutfitTo would judge, as selectScalars columns, reading
+ * where it would write (#1476): the garments with whether a new outfit
+ * may name them (newOutfitSlots, insertSlots), the session's state
+ * (namedSessionSql's, without the room: a preview fills nothing), the
+ * outfit these garments already are (sameGarmentsOutfit, with the other
+ * session it is filed in) and, were it declined, its cascade row. Nothing
+ * locked: no owner lock, no row lock, so a write may change it before the
+ * real proposal, which judges again. Keys `proposed`, `session`,
+ * `existing`, `declined` are taken.
+ */
+export function proposalPreviewColumns(
+  db: Queryable,
+  ownerId: number,
+  garmentIds: readonly number[],
+  sessionId: number,
+) {
+  const same = sameGarmentsOutfit(db, ownerId, garmentIds);
+  return {
+    proposed: proposedGarmentsSql(ownerId, garmentIds),
+    session: sessionStateSql(ownerId, sessionId),
+    existing: sql<MetOutfit | null>`(
+      select json_build_object(
+        'id', same.id,
+        'reaction', same.reaction,
+        'otherSession', (
+          select json_build_object('id', ${stylingSession.id}, 'title', ${stylingSession.title})
+          from ${stylingSession}
+          where ${stylingSession.id} = same.session_id
+            and ${stylingSession.id} <> ${sessionId}::int
+        )
+      )
+      from (${same}) as same
+    )`,
+    declined: cascadeRowsSql(ownerId, sql`select id from (${same}) as same`, {
+      lock: false,
+    }),
+  };
+}
+
+/**
+ * A proposal's dry run (#1476): what proposeOutfit would answer, or a
+ * garment it would refuse (`gone`, as newOutfitSlots and insertSlots throw
+ * OutfitGarmentsGone), judged in its order from proposalPreviewColumns'
+ * row by the same judgements (goneOf, sessionRefused, metProposal,
+ * declinedAgain, slotRefusalsOf). `proposes`: a new outfit (null) or the
+ * declined one proposed again (its id).
+ */
+export type ProposalPreview =
+  | { ok: true; proposes: number | null }
+  | { ok: true; id: number; alreadyProposed: LookReaction }
+  | Exclude<ProposeOutcome, { ok: true }>
+  | { ok: false; reason: 'gone'; gone: GoneGarment[] };
+
+export function previewProposal(
+  garmentIds: readonly number[],
+  row: ProposalPreviewRow,
+): ProposalPreview {
+  const found = new Map(row.proposed.map((g) => [g.id, g]));
+  const gone = (refused: GoneGarment[]): ProposalPreview => ({
+    ok: false,
+    reason: 'gone',
+    gone: refused,
+  });
+  const notHeld = goneOf(found, garmentIds, 'wardrobe');
+  if (notHeld.length > 0) return gone(notHeld);
+  const session = sessionRefused({
+    sessionState: row.session,
+    sessionRoom: true,
+  });
+  if (session) return session;
+  if (row.existing) {
+    const met = metProposal(row.existing);
+    if (met !== 'declined') return met;
+    const again = declinedAgain(row.existing.id, row.declined[0]);
+    if ('reason' in again) return again;
+    if (again.withdrawn.length > 0) {
+      return gone(slotRefusalsOf(found, again.withdrawn, false));
+    }
+    return { ok: true, proposes: row.existing.id };
+  }
+  const refused = row.proposed.filter((g) => !g.mayName).map((g) => g.id);
+  if (refused.length > 0) return gone(slotRefusalsOf(found, refused, false));
+  return { ok: true, proposes: null };
 }
 
 /**

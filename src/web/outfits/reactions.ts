@@ -102,9 +102,15 @@ export type CascadeRow = ReactionRow & CascadeLook;
  * `in (...)`), locked FOR UPDATE, as one JSON list in id order: a column
  * of the caller's statement (selectScalars). The row lock keeps a
  * reaction and an edit of the same outfit apart. `extra`: more fields of
- * the locked row (cascadeRowsSql's).
+ * the locked row (cascadeRowsSql's). `lock` false reads the rows without
+ * the lock: a preview that writes nothing (proposalPreviewColumns).
  */
-function lockedRowsSql<T>(ownerId: number, ids: SQL, extra?: SQL): SQL<T[]> {
+function lockedRowsSql<T>(
+  ownerId: number,
+  ids: SQL,
+  extra?: SQL,
+  lock = true,
+): SQL<T[]> {
   return sql<T[]>`(
     select coalesce(json_agg(json_build_object(
       'id', locked.id,
@@ -125,7 +131,7 @@ function lockedRowsSql<T>(ownerId: number, ids: SQL, extra?: SQL): SQL<T[]> {
         ${ownersOutfit(outfit.id)} as owners
       from ${outfit}
       where ${eq(outfit.ownerId, ownerId)} and ${outfit.id} in (${ids})
-      for update of ${outfit}
+      ${lock ? sql`for update of ${outfit}` : sql``}
     ) as locked
   )`;
 }
@@ -138,9 +144,14 @@ export function reactionRowsSql(ownerId: number, ids: SQL): SQL<ReactionRow[]> {
  * reactionRowsSql's rows of the agent's outfits in `ids`, with what a
  * withdrawal's cascade judges (CascadeLook): the reason, the session and
  * whether it is open, the wishlist pieces and those of them
- * withdrawn. Used by decideMany and transitionSession.
+ * withdrawn. Used by decideMany, transitionSession and proposeOutfit;
+ * suggest_outfit's dry run reads them unlocked (`lock` false).
  */
-export function cascadeRowsSql(ownerId: number, ids: SQL): SQL<CascadeRow[]> {
+export function cascadeRowsSql(
+  ownerId: number,
+  ids: SQL,
+  { lock = true }: { lock?: boolean } = {},
+): SQL<CascadeRow[]> {
   const pieces = (which: SQL) => sql`(
     select coalesce(json_agg(distinct ${garment.id}), '[]')
     from ${outfitSlot}
@@ -160,6 +171,7 @@ export function cascadeRowsSql(ownerId: number, ids: SQL): SQL<CascadeRow[]> {
       ),
       'pieces', ${pieces(sql`true`)},
       'withdrawnPieces', ${pieces(sql`${garment.dismissedReason} = 'withdrawn'`)}`,
+    lock,
   );
 }
 

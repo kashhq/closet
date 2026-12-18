@@ -2,9 +2,11 @@ import type { SQL } from 'drizzle-orm';
 import type { Db, Queryable } from '../../db/client';
 import { seededRandom } from '../../random';
 import {
+  colorsGoTogether,
   generateIdeas,
   type Idea,
   inOutfitOrderByCategory,
+  judgeOutfit,
 } from '../../wardrobe/generator';
 import {
   type ActivewearGap,
@@ -84,10 +86,12 @@ import {
   ideaPoolSql,
   type ListedPrice,
   type ManyGoesWithInputs,
+  outfitGarmentsSql,
   type PoolGarment,
   readGeneratorMemory,
   readGoesWithInputs,
   readPool,
+  ruleMemorySql,
   styledGarment,
   styledGarmentsSql,
   type UnsavedFields,
@@ -95,7 +99,7 @@ import {
   type WishlistGarment,
   wishlistPriceSql,
 } from './queries';
-import { styleProfileSql } from '../style/queries';
+import { readOutfitRules, styleProfileSql } from '../style/queries';
 import { weekTemplateSql } from '../week-plan/template';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
@@ -409,6 +413,75 @@ export async function ideasWith(
   const locked = row.lockable ? readPool(row.lockable) : [];
   if (locked.length !== wanted.length) throw garmentNotFound();
   return ideasFrom(deps, ownerId, { ...ask, locked }, row, now);
+}
+
+/** What an outfit chosen whole is scored for: a day and occasion of the person's own. */
+export type OutfitAsk = Pick<IdeasInput, 'today' | 'day' | 'occasion'>;
+
+/**
+ * judgedOutfit's reads, as selectScalars columns for the caller's own
+ * statement (suggest_outfit's dry run reads its proposal checks beside
+ * them, proposalPreview): the garments, the owner's rules and avoided
+ * pairs, and the day's weather row as ideasFor reads it. Keys `scored`,
+ * `avoid`, `rules`, `weather` are taken.
+ */
+export function judgedOutfitColumns(
+  deps: { weather: WeatherService | undefined },
+  ownerId: number,
+  ask: OutfitAsk & { garmentIds: readonly number[] },
+  now: Date,
+) {
+  return {
+    scored: outfitGarmentsSql(ownerId, ask.garmentIds, ask.today),
+    ...ruleMemorySql(ownerId),
+    weather: weatherColumn(deps, ownerId, ask, now),
+  };
+}
+
+/** judgedOutfitColumns' row, as selectScalars answers it. */
+export type JudgedOutfitRow = ScalarValues<
+  ReturnType<typeof judgedOutfitColumns>
+>;
+
+/** An outfit chosen whole, scored as an idea of the Ideas tab, and the weather it met. */
+export interface JudgedOutfit {
+  /** Over the owner's own garments among those named: another's is never read. */
+  idea: Idea<PoolGarment>;
+  /** colorsGoTogether: within the accent colour and pattern limits every idea keeps. */
+  coloursGo: boolean;
+  weather: IdeasWeather | null;
+}
+
+/**
+ * The Ideas tab's judgement of an outfit the caller chose whole (#1476):
+ * the day's weather with the closet's rain gear and the occasion's
+ * demands, as ideasFrom reads them, then judgeOutfit, the per-idea score
+ * every idea gets. From judgedOutfitColumns' row.
+ */
+export async function judgedOutfitFrom(
+  deps: { db: Queryable; weather: WeatherService | undefined },
+  ownerId: number,
+  ask: OutfitAsk,
+  row: JudgedOutfitRow,
+  now: Date,
+): Promise<JudgedOutfit> {
+  const garments = readPool(row.scored);
+  const weather = await withClosetRainGear(
+    deps.db,
+    ownerId,
+    await weatherFrom(deps, ask, row.weather, now),
+    undefined,
+  );
+  return {
+    idea: judgeOutfit(garments, {
+      needs: weather?.needs ?? null,
+      ...occasionDemands(ask.occasion),
+      avoid: row.avoid,
+      rules: readOutfitRules(row.rules),
+    }),
+    coloursGo: colorsGoTogether(garments),
+    weather,
+  };
 }
 
 /** What the aimed day's weather is read for: IdeasInput's day, occasion and place. */

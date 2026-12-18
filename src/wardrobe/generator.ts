@@ -312,8 +312,37 @@ export function generateIdeas<G extends IdeaGarment>(
   });
 }
 
+/**
+ * What an idea is judged by beside its garments (judge, ideaOf): the
+ * day's weather, the occasion's formality and activity, and the owner's
+ * rules and avoided pairs.
+ */
+export type IdeaJudgement = Pick<
+  IdeaRequest,
+  'needs' | 'formality' | 'active' | 'avoid' | 'rules'
+>;
+
+/**
+ * An outfit chosen whole (suggest_outfit's dry run, #1476), scored as
+ * every idea is (judge, then ideaOf): the weather and formality score and
+ * problems, the rotation's rested garments, and the never-rules among its
+ * garments, which flag it 'breaks-rule' as locked garments flag every idea
+ * (each garment is chosen, as a lock is). Garments in OUTFIT_ORDER. Not a
+ * draw: the colour and pattern limits and the always-rules are what the
+ * generator draws by, never a score (colorsGoTogether judges the former).
+ */
+export function judgeOutfit<G extends IdeaGarment>(
+  garments: readonly G[],
+  judgement: IdeaJudgement,
+): Idea<G> {
+  return ideaOf(
+    { garments: [...garments], ...judge(garments, judgement) },
+    compileRules(rulesOf(judgement)).brokenAmong(garments),
+  );
+}
+
 /** The owner's rules, then the avoided pairs as never-rules: one list (outfit-rules.ts). */
-function rulesOf(request: IdeaRequest<IdeaGarment>): OutfitRule[] {
+function rulesOf(request: Pick<IdeaRequest, 'rules' | 'avoid'>): OutfitRule[] {
   return [
     ...(request.rules ?? []),
     ...(request.avoid ?? []).map(([a, b]) => avoidedPairRule(a, b)),
@@ -999,7 +1028,7 @@ function ideaOf<G extends IdeaGarment>(
 
 function judge(
   garments: readonly IdeaGarment[],
-  request: IdeaRequest<IdeaGarment>,
+  request: Pick<IdeaRequest, 'needs' | 'formality' | 'active'>,
 ): { score: number; problems: IdeaProblem[] } {
   const problems: IdeaProblem[] = [];
   let score = 0;

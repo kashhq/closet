@@ -9,6 +9,7 @@ import {
   weekTemplate,
 } from '../../src/db/schema';
 import { MAX_OPTIONS_PER_GROUP } from '../../src/wardrobe/suggestions';
+import { avoidPair } from '../../src/web/gallery/queries';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import {
   markSuggestion,
@@ -462,6 +463,90 @@ describe('MCP: the agent’s tools', () => {
       expect(await t.db.select({ id: outfit.id }).from(outfit)).toHaveLength(
         before.length,
       );
+    });
+
+    it('dryRun answers what the proposal would do and the Ideas score, writing nothing (#1476)', async () => {
+      const shirt = await createGarment(t, {
+        name: 'Striped shirt',
+        category: 'tops',
+      });
+      const chinos = await createGarment(t, {
+        name: 'Khaki chinos',
+        category: 'bottoms',
+      });
+      expect(await avoidPair(t.db, t.owner.id, shirt, chinos)).toBe('added');
+      const groupId = await need('A rain jacket');
+      const jacket = await suggest(groupId, await product('Rain jacket'), {
+        category: 'outerwear',
+      });
+      const dryRun = (garmentIds: number[], as = token, at = session) =>
+        tool<{
+          wouldPropose: boolean;
+          alreadyProposed: { id: number; reaction: string } | null;
+          refusal: { status: number; message: string } | null;
+          occasion: string;
+          formality: unknown;
+          outfit: {
+            garmentIds: number[];
+            fits: boolean;
+            problems: string[];
+            brokenRules: string[];
+            coloursGo: boolean;
+          };
+        }>(t, as, 'suggest_outfit', {
+          sessionId: at,
+          garmentIds,
+          dryRun: true,
+          occasion: 'work',
+        });
+      const before = await t.db.select({ id: outfit.id }).from(outfit);
+
+      // An option with closet garments, top to toe, the clash flagged as
+      // the Ideas card flags it.
+      const clash = await dryRun([shoes, chinos, shirt, jacket.id]);
+      expect(clash).toMatchObject({
+        wouldPropose: true,
+        alreadyProposed: null,
+        refusal: null,
+        occasion: 'work',
+        outfit: {
+          garmentIds: [jacket.id, shirt, chinos, shoes],
+          fits: false,
+          brokenRules: [expect.stringContaining('Striped shirt')],
+        },
+      });
+      expect(clash.outfit.problems).toContain('breaks-rule');
+
+      // The real proposal's refusals, as its status and words.
+      await post(`/wardrobe/${jacket.id}/dismiss`, { reason: 'colour' });
+      const aside = await dryRun([jacket.id, tee, jeans]);
+      expect(aside.wouldPropose).toBe(false);
+      expect(aside.refusal?.status).toBe(409);
+      const theirs = await dryRun([tee, jeans], strangerToken, strangerSession);
+      expect(theirs.refusal?.status).toBe(404);
+
+      // A proposal in this session is the answer, as the real call's.
+      const proposed = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
+        garmentIds: [shirt, jeans, shoes],
+      });
+      const again = await dryRun([shoes, shirt, jeans]);
+      expect(again).toMatchObject({
+        wouldPropose: false,
+        alreadyProposed: { id: proposed.id, reaction: 'proposed' },
+        refusal: null,
+      });
+      expect(await t.db.select({ id: outfit.id }).from(outfit)).toHaveLength(
+        before.length + 1,
+      );
+
+      // A day and an occasion score a dry run only.
+      const unscored = await callTool(t, token, 'suggest_outfit', {
+        sessionId: session,
+        garmentIds: [tee, shoes],
+        occasion: 'work',
+      });
+      expect(unscored.isError).toBe(true);
     });
   });
 

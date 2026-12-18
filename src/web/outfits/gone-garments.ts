@@ -91,7 +91,7 @@ export interface GoneGarment {
 }
 
 /** An owner's garment as a save judges it: what it may hold, and the slot it fills. */
-interface NamedGarment {
+export interface NamedGarment {
   id: number;
   name: string | null;
   category: string;
@@ -141,8 +141,36 @@ export async function goneGarments(
   );
 }
 
+/** A garment a new outfit names, and whether its slot may name it (slotMayNameSql). */
+export interface ProposedGarment extends NamedGarment {
+  mayName: boolean;
+}
+
+/**
+ * `ownerId`'s garments among `garmentIds` as namedGarments reads them, each
+ * with whether a new outfit's slot may name it (slotMayNameSql: a new
+ * outfit is held by nothing, so a piece offered to style with is
+ * welcome), as a scalar subquery: suggest_outfit's dry run reads in one
+ * statement what newOutfitSlots and insertSlots would each judge
+ * (proposalPreviewColumns). Nothing locked.
+ */
+export function proposedGarmentsSql(
+  ownerId: number,
+  garmentIds: readonly number[],
+): SQL<ProposedGarment[]> {
+  return sql<ProposedGarment[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${garment.id}, 'name', ${garment.name},
+      'category', ${garment.category}, 'status', ${garment.status},
+      'mayName', ${slotMayNameSql({ outfitId: undefined, offered: true })}
+    ) order by ${garment.id}), '[]')
+    from ${garment}
+    where ${and(eq(garment.ownerId, ownerId), inArray(garment.id, [...new Set(garmentIds)]))}
+  )`;
+}
+
 /** goneGarments over garments already read (namedGarments). */
-function goneOf(
+export function goneOf(
   found: ReadonlyMap<number, NamedGarment>,
   garmentIds: readonly number[],
   holdable: Holdable,
@@ -170,7 +198,19 @@ export async function slotRefusals(
   refusedIds: readonly number[],
   heldOutfit: boolean,
 ): Promise<GoneGarment[]> {
-  const found = await namedGarments(db, ownerId, refusedIds);
+  return slotRefusalsOf(
+    await namedGarments(db, ownerId, refusedIds),
+    refusedIds,
+    heldOutfit,
+  );
+}
+
+/** slotRefusals over garments already read (namedGarments, proposedGarmentsSql). */
+export function slotRefusalsOf(
+  found: ReadonlyMap<number, NamedGarment>,
+  refusedIds: readonly number[],
+  heldOutfit: boolean,
+): GoneGarment[] {
   return [...new Set(refusedIds)].flatMap((id): GoneGarment[] => {
     const row = found.get(id);
     if (!row) return [{ id }];

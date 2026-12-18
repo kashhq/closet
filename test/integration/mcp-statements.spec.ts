@@ -596,6 +596,19 @@ describe('MCP statements per tool (#172)', () => {
       }),
       7,
     ],
+    // #1476: the proposal's checks and the Ideas score in one statement,
+    // no transaction, no lock.
+    [
+      'suggest_outfit',
+      () => ({
+        garmentIds: lookSet(),
+        sessionId: ids.session,
+        dryRun: true,
+        date: day(1),
+        occasion: 'work',
+      }),
+      2,
+    ],
     // begin, owner lock, the round (the previous one's end, the counts and
     // the insert in one), commit; the cursor's update is one more, left out
     // with the last-use mark (LAST_USED matches both). The counted repeat
@@ -737,6 +750,47 @@ describe('MCP statements per tool (#172)', () => {
         wake.mockRestore();
       },
     );
+
+    it('suggest_outfit’s dryRun writes nothing, a new set or one proposed already (#1476)', async () => {
+      // Every closet garment with the wishlist item: a set no case proposes (lookSet's are pairs).
+      const set = [ids.garment, ids.other, ids.copies, ids.wishlist];
+      const dryRun = () =>
+        callTool(t, tokens[0], 'suggest_outfit', {
+          garmentIds: set,
+          sessionId: ids.session,
+          dryRun: true,
+        });
+      for (const propose of [false, true]) {
+        if (propose) {
+          const proposed = await callTool(t, tokens[0], 'suggest_outfit', {
+            garmentIds: set,
+            sessionId: ids.session,
+          });
+          expect(proposed.isError, JSON.stringify(proposed.value)).toBe(false);
+        }
+        const before = await tableDigests();
+        const { statements } = await recordStatements(async () => {
+          const answer = await dryRun();
+          expect(answer.isError, JSON.stringify(answer.value)).toBe(false);
+          expect(answer.value.wouldPropose).toBe(!propose);
+          await t.weather!.settled();
+        });
+        expect(await tableDigests()).toEqual(before);
+        // Nothing written but a location cache, and no lock taken.
+        expect(
+          statements
+            .filter(
+              (statement) =>
+                !LAST_USE_MARK.test(statement.sql) &&
+                (writtenTables(statement.sql).some(
+                  (table) => !WEATHER_CACHES.has(table),
+                ) ||
+                  /\bfor (no key )?(update|share)\b/i.test(statement.sql)),
+            )
+            .map((statement) => statement.sql),
+        ).toEqual([]);
+      }
+    });
 
     it('a read-only token’s use is marked once its last mark is a minute old, and nothing else is written', async () => {
       const stale = new Date(Date.now() - 61_000);
