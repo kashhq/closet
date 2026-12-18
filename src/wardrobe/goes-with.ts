@@ -6,7 +6,7 @@ import {
   OUTFIT_ORDER,
 } from './generator';
 import { brandKey } from './brands';
-import type { OutfitRule } from './outfit-rules';
+import { avoidedPairRule, compileRules, type OutfitRule } from './outfit-rules';
 import { type GarmentColor, type GarmentRole, isDrawnType } from './properties';
 
 /**
@@ -250,6 +250,52 @@ function layerChecks<G extends IdeaGarment>(
       Number(b.atFormality) - Number(a.atFormality) ||
       a.garment.id - b.garment.id,
   );
+}
+
+/** A never-rule (an avoided pair among them) the item breaks with closet garments it would otherwise be worn with. */
+export interface RuleViolation<G> {
+  rule: OutfitRule;
+  /** Those garments, best first (partnersIn's order, then the layers by id). */
+  garments: G[];
+}
+
+/**
+ * The owner's never-rules and avoided pairs (as avoidedPairRule) that the
+ * item breaks with the closet garments it would go with were there no
+ * rules (#1475, goes_with_closet's violations): one search with the rules
+ * and pairs left out finds those partners, and the closet's layers (which
+ * a search without a forecast never draws) are each one too. In the
+ * rules' order, avoided pairs after. An always-rule is not one: the
+ * generator keeps it where a garment can, and it is moot where none can.
+ */
+export function ruleViolations<G extends IdeaGarment>(
+  request: GoesWithRequest<G>,
+): RuleViolation<G>[] {
+  const rules = [
+    ...request.rules.filter((rule) => rule.kind === 'never'),
+    ...request.avoid.map(([a, b]) => avoidedPairRule(a, b)),
+  ];
+  if (rules.length === 0) return [];
+  const { item } = request;
+  const free = outfitsWith({ ...request, avoid: [], rules: [] });
+  const partners = partnersIn(free, item.id).map((p) => p.garment);
+  const layers =
+    item.role === 'layer'
+      ? []
+      : request.closet.filter(
+          (g) => g.role === 'layer' && isDrawnType(g.category, g.type),
+        );
+  const compiled = compileRules(rules);
+  const broken = new Map<OutfitRule, G[]>();
+  for (const partner of [...partners, ...layers]) {
+    for (const rule of compiled.brokenAmong([item, partner])) {
+      broken.set(rule, [...(broken.get(rule) ?? []), partner]);
+    }
+  }
+  return rules.flatMap((rule) => {
+    const garments = broken.get(rule);
+    return garments ? [{ rule, garments }] : [];
+  });
 }
 
 /** What near-duplicate detection compares. */

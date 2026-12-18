@@ -4,6 +4,7 @@ import type { GarmentRole, Warmth } from '../wardrobe/properties';
 import { type DayForecast, diurnalPhase } from './forecast';
 import {
   assessOutfit,
+  daysMiss,
   limbTarget,
   type MatchGarment,
   matchGarment,
@@ -12,6 +13,7 @@ import {
   torsoTarget,
   type WeatherNeeds,
   weatherNeeds,
+  warmthMiss,
   withRainGear,
 } from './match';
 
@@ -439,6 +441,37 @@ describe('weather matching', () => {
       expect(
         matchGarment({ ...fields, category: 'hats I knit', type: null }),
       ).toMatchObject({ role: 'none', warmth: 1 });
+    });
+  });
+
+  // goes_with_closet's warmth check (#1475): a garment fits a day when some
+  // outfit with it does, the rest of the outfit at its most forgiving.
+  describe('warmthMiss and daysMiss', () => {
+    const summer = needs(JULY, 'all-day');
+    const winter = needs(JANUARY, 'all-day');
+
+    it('judges a garment as the best outfit with it would be judged', () => {
+      expect(warmthMiss(summer, TEE)).toBeNull();
+      expect(warmthMiss(summer, SWEATER)).toBe('too-warm');
+      expect(warmthMiss(summer, PARKA)).toBe('too-warm');
+      // A tee goes under a parka in January; a tank is too light for any layer.
+      expect(warmthMiss(winter, TEE)).toBeNull();
+      expect(warmthMiss(winter, TANK)).toBe('too-cold');
+      expect(warmthMiss(winter, PARKA)).toBeNull();
+      expect(warmthMiss(winter, SHORTS)).toBe('too-cold');
+      expect(warmthMiss(winter, JEANS)).toBeNull();
+      expect(warmthMiss(summer, SANDALS)).toBeNull();
+      expect(warmthMiss(winter, SANDALS)).toBe('too-cold');
+      expect(warmthMiss(winter, g('accessory', 1))).toBeNull();
+    });
+
+    it('names a miss only when no day suits the garment', () => {
+      expect(daysMiss([summer, summer], SWEATER)).toBe('too-warm');
+      expect(daysMiss([winter, winter], TANK)).toBe('too-cold');
+      expect(daysMiss([summer, winter], SWEATER)).toBeNull();
+      // A light vest: any layer is too warm in July, and this one too light in January.
+      expect(daysMiss([summer, winter], g('layer', 1))).toBe('mixed');
+      expect(daysMiss([], SWEATER)).toBeNull();
     });
   });
 });

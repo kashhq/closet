@@ -42,6 +42,7 @@ import {
   outfitRulesSql,
   readOutfitRules,
 } from '../style/queries';
+import { listingJsonPairs } from '../wardrobe/private-fields';
 import { inCloset, onWishlist, ownedGarment } from '../wardrobe/status';
 import { availableGarment, wearsSinceWashSql } from '../wears/queries';
 
@@ -413,6 +414,21 @@ function drawnGarment([
   };
 }
 
+/** The fields of a garment that is not saved, as goes-with judges it (unsavedGarment). */
+export type UnsavedFields = Omit<DrawnRow, 'id' | 'photo'>;
+
+/**
+ * A garment that is not saved (goes_with_closet's candidate, #1475) as a
+ * drawn one: id 0, which no row has, so no avoided pair or rule naming a
+ * garment matches it, and no photo.
+ */
+export function unsavedGarment(fields: UnsavedFields): ClosetGarment {
+  return {
+    ...poolGarment({ ...fields, id: 0, photo: null, idleDays: null }),
+    idleDays: null,
+  };
+}
+
 /**
  * The owner's whole closet (inCloset), dirty and away included, within a
  * capsule when given, as a scalar subquery: "Goes with my closet" judges a
@@ -466,6 +482,29 @@ function wishlistGarmentSql(
   )`;
 }
 
+/** A listed price and its currency: the price as text (numeric in JSON would be a number). */
+export interface ListedPrice {
+  listedPrice: string | null;
+  currency: string | null;
+}
+
+/**
+ * The owner's wishlist item `itemId`'s listed price, or null when it is
+ * not one of their wishlist items: goes_with_closet's budget check (#1475),
+ * a column beside goesWithInputsSql.
+ */
+export function wishlistPriceSql(
+  ownerId: number,
+  itemId: number,
+): SQL<ListedPrice | null> {
+  // The owner's own read: listingJsonPairs keeps the private fields' one spelling.
+  return sql<ListedPrice | null>`(
+    select json_build_object(${listingJsonPairs('OWN')} 'id', ${garment.id})
+    from ${garment}
+    where ${and(eq(garment.ownerId, ownerId), eq(garment.id, itemId), onWishlist())}
+  )`;
+}
+
 /**
  * What "Goes with my closet" (#18b; goesWithCloset, goesWithCount in
  * ideas.ts) judges: the owner's wishlist item as the generator locks it
@@ -496,10 +535,13 @@ export interface GoesWithInputsJson {
  */
 export function goesWithInputsSql(
   ownerId: number,
-  itemId: number,
+  /** Null for a candidate not saved (goes_with_closet's, #1475): the closet's side alone. */
+  itemId: number | null,
 ): SQL<GoesWithInputsJson> {
+  const item =
+    itemId === null ? sql`null` : wishlistGarmentSql(ownerId, itemId);
   return sql<GoesWithInputsJson>`json_build_object(
-    'item', ${wishlistGarmentSql(ownerId, itemId)},
+    'item', ${item},
     'closet', ${closetGarmentsSql(ownerId)},
     'avoid', ${avoidedPairsSql(ownerId)},
     'rules', ${outfitRulesSql(ownerId)}
