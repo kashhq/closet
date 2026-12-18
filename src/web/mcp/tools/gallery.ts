@@ -1,5 +1,10 @@
 import * as z from 'zod';
-import { DEFAULT_OCCASION, OCCASION_HINTS } from '../../../wardrobe/occasions';
+import {
+  DEFAULT_OCCASION,
+  OCCASION_HINTS,
+  type Occasion,
+} from '../../../wardrobe/occasions';
+import type { Idea } from '../../../wardrobe/generator';
 import { todayIn } from '../../../calendar-date';
 import { OUTFIT_COUNT_CAP } from '../../../wardrobe/goes-with';
 import { needsWaterResistance } from '../../../weather/match';
@@ -12,13 +17,14 @@ import {
   IDEAS_PAGE_SIZE,
   ideaName,
   ideasPage,
+  type IdeasWeather,
   ideasScope,
   MAX_IDEAS_PAGE,
   MAX_SEED,
 } from '../../gallery/ideas';
 import { pickGarments } from '../../gallery/pick';
 import { OUTFIT_NAME_MAX } from '../../outfits/queries';
-import type { ClosetGarment } from '../../gallery/queries';
+import type { ClosetGarment, PoolGarment } from '../../gallery/queries';
 import { t } from '../../i18n';
 import {
   brokenRuleLabels,
@@ -112,6 +118,50 @@ function violationOut(violation: GoesWithViolation, item: ClosetGarment) {
   }
 }
 
+/**
+ * What a day and occasion ask of an outfit, as suggest_outfits answers it
+ * and suggest_outfit's dry run scores by: the occasion's formality and,
+ * with a forecast for the day, its weather.
+ */
+export function dayOut(occasion: Occasion, weather: IdeasWeather | null) {
+  const needs = weather?.needs;
+  return {
+    formality: OCCASION_HINTS[occasion].formality,
+    weather: needs
+      ? {
+          feelsLikeC: {
+            min: round1(needs.feelsLike.min),
+            max: round1(needs.feelsLike.max),
+          },
+          needsLayer: needs.layer,
+          needsWaterResistance: needsWaterResistance(needs),
+          takeUmbrella: needs.umbrella,
+        }
+      : null,
+  };
+}
+
+/** An idea as suggest_outfits answers it, and suggest_outfit's dry run the outfit it scores. */
+export function ideaOut(idea: Idea<PoolGarment>) {
+  return {
+    name: ideaName(idea.garments),
+    garmentIds: idea.garments.map((g) => g.id),
+    garments: idea.garments.map((g) => ({
+      id: g.id,
+      name: g.name,
+      category: g.category,
+      daysUnworn: g.idleDays,
+    })),
+    // As the Ideas card: a flagged idea (breaks-rule) does not fit.
+    fits: idea.problems.length === 0,
+    problems: idea.problems,
+    brokenRules: brokenRuleLabels(idea),
+    rotation: idea.garments
+      .filter((g) => idea.rested.includes(g.id))
+      .map((g) => g.name ?? g.category),
+  };
+}
+
 const WARMTH_SENTENCES = {
   'too-warm': 'goesWith.VIOLATION_TOO_WARM',
   'too-cold': 'goesWith.VIOLATION_TOO_COLD',
@@ -188,7 +238,6 @@ export const galleryTools = [
         },
         now,
       );
-      const needs = result.weather?.needs;
       return {
         day,
         occasion,
@@ -199,35 +248,8 @@ export const galleryTools = [
         // (the closet has none: set garment types) or 'none-available'
         // (none clean and at home that day).
         emptyReason: result.emptyReason ?? null,
-        formality: OCCASION_HINTS[occasion].formality,
-        weather: needs
-          ? {
-              feelsLikeC: {
-                min: round1(needs.feelsLike.min),
-                max: round1(needs.feelsLike.max),
-              },
-              needsLayer: needs.layer,
-              needsWaterResistance: needsWaterResistance(needs),
-              takeUmbrella: needs.umbrella,
-            }
-          : null,
-        ideas: result.ideas.map((idea) => ({
-          name: ideaName(idea.garments),
-          garmentIds: idea.garments.map((g) => g.id),
-          garments: idea.garments.map((g) => ({
-            id: g.id,
-            name: g.name,
-            category: g.category,
-            daysUnworn: g.idleDays,
-          })),
-          // As the Ideas card: a flagged idea (breaks-rule) does not fit.
-          fits: idea.problems.length === 0,
-          problems: idea.problems,
-          brokenRules: brokenRuleLabels(idea),
-          rotation: idea.garments
-            .filter((g) => idea.rested.includes(g.id))
-            .map((g) => g.name ?? g.category),
-        })),
+        ...dayOut(occasion, result.weather),
+        ideas: result.ideas.map(ideaOut),
       };
     },
   }),

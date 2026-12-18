@@ -13,7 +13,15 @@ import { type ShareableIdAfter, setPublicShare } from '../share/queries';
 import type { Actor } from '../sharing/access';
 import { categoryLabel } from '../wardrobe/garment';
 import { namedSessionRefusal } from '../wishlist/session-actions';
-import { newOutfitSlots } from './gone-garments';
+import { selectScalars } from '../../db/select-scalars';
+import {
+  type JudgedOutfit,
+  judgedOutfitColumns,
+  judgedOutfitFrom,
+  type OutfitAsk,
+} from '../gallery/ideas';
+import type { WeatherService } from '../weather/service';
+import { newOutfitSlots, OutfitGarmentsGone } from './gone-garments';
 import { type OutfitContext, outfitContext } from './page-context';
 import {
   type CreateResult,
@@ -24,6 +32,9 @@ import {
   type OutfitGarment,
   type OutfitInput,
   type OutfitProposalInput,
+  previewProposal,
+  type ProposalPreview,
+  proposalPreviewColumns,
   proposeOutfit,
   type SaveResult,
   type ToolOutfit,
@@ -368,28 +379,92 @@ export async function proposeOutfitTo(
     });
     return proposed;
   }
-  if (proposed.reason === 'session') throw namedSessionRefusal(proposed);
-  if (proposed.reason === 'other-session') {
-    throw new HttpError(
-      409,
-      t('refusal.outfit.otherSession', {
-        id: proposed.id,
-        title: proposed.session.title,
-        sessionId: proposed.session.id,
-      }),
-    );
+  throw proposalRefusal(proposed);
+}
+
+/** A proposal refused, in the words proposeOutfitTo throws and its dry run answers. */
+function proposalRefusal(
+  refused: Extract<ProposalPreview, { ok: false }>,
+): HttpError {
+  switch (refused.reason) {
+    case 'gone':
+      return new OutfitGarmentsGone(refused.gone, 'outfit proposed');
+    case 'session':
+      return namedSessionRefusal(refused);
+    case 'other-session':
+      return new HttpError(
+        409,
+        t('refusal.outfit.otherSession', {
+          id: refused.id,
+          title: refused.session.title,
+          sessionId: refused.session.id,
+        }),
+      );
+    case 'owners':
+      return new HttpError(
+        409,
+        t('refusal.outfit.ownersAlready', { id: refused.id }),
+      );
+    case 'declined':
+      return new HttpError(
+        409,
+        t('refusal.outfit.declined', {
+          id: refused.id,
+          reason: refused.dismissedReason ?? t('refusal.outfit.noReason'),
+        }),
+      );
   }
-  if (proposed.reason === 'owners') {
-    throw new HttpError(
-      409,
-      t('refusal.outfit.ownersAlready', { id: proposed.id }),
-    );
-  }
-  throw new HttpError(
-    409,
-    t('refusal.outfit.declined', {
-      id: proposed.id,
-      reason: proposed.dismissedReason ?? t('refusal.outfit.noReason'),
-    }),
+}
+
+/** suggest_outfit's dry run: what the proposal would do, and the Ideas tab's score of the outfit. */
+export interface ProposalDryRun {
+  /** What would refuse it, as the real call's tool error would say; null when it would go ahead. */
+  refusal: HttpError | null;
+  /** The outfit it already is in this session: the real call answers it, writing nothing. */
+  alreadyProposed: { id: number; reaction: LookReaction } | null;
+  judged: JudgedOutfit;
+}
+
+/**
+ * suggest_outfit with dryRun (#1476): every check proposeOutfitTo makes
+ * (the garments, the session, the outfit they already are, the slots),
+ * judged by the same functions from one read (proposalPreviewColumns,
+ * previewProposal), and the outfit scored as the Ideas tab scores an
+ * idea for the day and occasion (judgedOutfitColumns, judgedOutfitFrom:
+ * judgeOutfit), in the same statement. Writes nothing and takes no lock;
+ * the session needs no room (a preview fills nothing), only to be the
+ * owner's and open. A garment that is not the actor's is left out of the
+ * score, as the refusal says. One debug line; no op line, as nothing
+ * changed.
+ */
+export async function dryRunProposal(
+  deps: { db: Db; logger: Logger; weather: WeatherService | undefined },
+  actor: Actor,
+  input: OutfitAsk & { garmentIds: readonly number[]; sessionId: number },
+  now: Date,
+): Promise<ProposalDryRun> {
+  const { db } = deps;
+  const ownerId = actor.userId;
+  const row = await selectScalars(db, {
+    ...proposalPreviewColumns(db, ownerId, input.garmentIds, input.sessionId),
+    ...judgedOutfitColumns(deps, ownerId, input, now),
+  });
+  const preview = previewProposal(input.garmentIds, row);
+  const judged = await judgedOutfitFrom(deps, ownerId, input, row, now);
+  const alreadyProposed =
+    'alreadyProposed' in preview
+      ? { id: preview.id, reaction: preview.alreadyProposed }
+      : null;
+  let outcome = 'would propose';
+  if (!preview.ok) outcome = `refused (${preview.reason})`;
+  else if (alreadyProposed)
+    outcome = `already proposed as ${alreadyProposed.id}`;
+  deps.logger.debug(
+    `Outfit proposal dry run by user ${ownerId} (session ${input.sessionId}): ${outcome}, score ${judged.idea.score}`,
   );
+  return {
+    refusal: preview.ok ? null : proposalRefusal(preview),
+    alreadyProposed,
+    judged,
+  };
 }

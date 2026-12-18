@@ -315,6 +315,24 @@ export function styledGarmentsSql(
   );
 }
 
+/**
+ * An outfit's garments chosen whole, any of the owner's whatever their
+ * status (a closet garment, dirty or away, a wishlist piece, an archived
+ * one), as the generator judges them: suggest_outfit's dry run scores what
+ * the agent named (judgeOutfit, #1476), and the proposal's own checks say
+ * which of them a proposal may hold. Another's or no garment is left out.
+ */
+export function outfitGarmentsSql(
+  ownerId: number,
+  garmentIds: readonly number[],
+  today: IsoDate,
+): SQL<PoolRow[]> {
+  return poolJsonSql(
+    and(inArray(garment.id, [...garmentIds]), eq(garment.ownerId, ownerId)),
+    today,
+  );
+}
+
 /** styledGarmentsSql alone, in one statement: the gallery's `?with=`. */
 async function styledGarments(
   db: Db,
@@ -681,11 +699,16 @@ function avoidedPairsSql(ownerId: number): SQL<[number, number][]> {
  * signed-in owner: a grantee's ideas (browseIdea) read none of it.
  */
 export function generatorMemorySql(ownerId: number) {
-  return {
-    saved: savedSlotsSql(ownerId),
-    avoid: avoidedPairsSql(ownerId),
-    rules: outfitRulesSql(ownerId),
-  };
+  return { saved: savedSlotsSql(ownerId), ...ruleMemorySql(ownerId) };
+}
+
+/**
+ * The rules an idea is judged by (generatorMemorySql without the saved
+ * outfits, which only the draws read): an outfit chosen whole is scored
+ * by them alone (judgeOutfit).
+ */
+export function ruleMemorySql(ownerId: number) {
+  return { avoid: avoidedPairsSql(ownerId), rules: outfitRulesSql(ownerId) };
 }
 
 export function readGeneratorMemory(row: {
