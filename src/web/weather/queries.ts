@@ -641,6 +641,15 @@ export async function recordFailedNormals(
     });
 }
 
+function rainGearScopeWhere(scope: RainGearScope): SQL | undefined {
+  if (scope === 'available') return availableGarment();
+  if (scope === 'closet') return inCloset();
+  return and(
+    inCloset(),
+    sql`${garment.id} in ${listGarmentIdsSql(scope.tripId)}`,
+  );
+}
+
 /**
  * What keeps the rain off beside an outfit (a water-resistant hat or cap,
  * `MatchGarment.rainGear`), as the matching reads it. By default the
@@ -648,12 +657,16 @@ export async function recordFailedNormals(
  * hat is in the house whatever the filter). For a trip (`tripId`), the gear
  * on its packing list instead: planned to come, so a hat in the wash or
  * marked away still counts, but one that left the closet (archived) does
- * not.
+ * not. For `'closet'`, the whole closet whatever its state (dirty or away
+ * included): what closet coverage counts, since it is about what the owner
+ * has, not what is clean today.
  */
+export type RainGearScope = 'available' | 'closet' | { tripId: number };
+
 async function rainGearIn(
   db: Queryable,
   ownerId: number,
-  tripId: number | undefined,
+  scope: RainGearScope,
 ): Promise<MatchGarment[]> {
   const rows = await db
     .select({
@@ -668,9 +681,7 @@ async function rainGearIn(
       and(
         eq(garment.ownerId, ownerId),
         eq(garment.waterResistant, true),
-        tripId === undefined
-          ? availableGarment()
-          : and(inCloset(), sql`${garment.id} in ${listGarmentIdsSql(tripId)}`),
+        rainGearScopeWhere(scope),
       ),
     );
   return rows.map(matchGarment).filter((g) => g.rainGear);
@@ -684,18 +695,18 @@ async function rainGearIn(
  * weather resource, trips, the calendar, the MCP tools, the week planner)
  * reads it here and applies it with `withRainGear`, so `takeUmbrella` is
  * one answer on all of them. A trip's days (the forecast, and the ideas
- * `for=trip:ID`) pass its `tripId`: the one place the scope is chosen
- * (rainGearIn).
+ * `for=trip:ID`) pass `{ tripId }`, closet coverage `'closet'`: the one
+ * place the scope is chosen (rainGearIn).
  */
 export async function rainGearFor(
   db: Queryable,
   ownerId: number,
   needs: Iterable<WeatherNeeds | null | undefined>,
-  tripId?: number,
+  scope: RainGearScope = 'available',
 ): Promise<MatchGarment[]> {
   for (const day of needs) {
     if (day && needsWaterResistance(day)) {
-      return rainGearIn(db, ownerId, tripId);
+      return rainGearIn(db, ownerId, scope);
     }
   }
   return [];

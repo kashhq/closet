@@ -2342,6 +2342,12 @@ Why: #1478: the agent kept its own list of what was incomplete or catalogued twi
 Decision: `missing` is `GridFilters.missing` (gridWhere, so the API's GET /garments takes it too; the grid page has no control yet). `likelyDuplicates` narrows candidates in SQL (`GridFilters.lookalikes`) and groups them with `lookalikeGroups` over the form's `nearDuplicates` + `sameBrand`: no second rule, groups unpaged, answered as `{ groups }`. A group links pairs, so an unbranded garment can join two named brands; each merge is still a pair. Stale options live in list_suggestions (search_garments never reads the wishlist), from `readInbox`'s rows: `ageDays` is computed by Postgres against `suggested_at`, which Postgres stamped, so a shifted JS clock never ages them.
 Consequence: `GridFilters.lookalikes` is never a grid count (it ignores the brand); a grid control for duplicates would need the judge.
 
+## 2026-12-18 — get_closet_coverage: over-represented groups and uncovered situations
+
+Why: #1477: coverage said what was missing against the agent's targets, not what the closet has too much of, nor which situations of the owner's weeks it cannot dress.
+Decision: "Can anything dress this" is the generator's page of one (`dressSituations`, `limit: 1`): a fit stops the draws at once, a miss spends them once and its near miss's problems say what is lacking; no second scorer and no full pages. Situations are the template's occasions on each forecast day, grouped by `weatherBand` (the needs fields the matching reads), so 16 days cost a handful of draws runs. The pool is Goes-with's whole closet (coverage is what is owned, not what is clean), saved outfits not skipped. Over-represented: a target's copies past 2 × its quantity, else more than 2 garments of one `nearDuplicates` kind; one rule per group, the target's first.
+Consequence: a new field `assessOutfit` or the generator reads of `WeatherNeeds` joins `weatherBand`, or days it tells apart share a band. The thresholds are `OVER_TARGET_FACTOR` and `LOOKALIKE_GROUP_MAX`, named in the tool's description.
+
 ## 2026-12-18 — suggest_outfit dryRun: the writer's judgements over an unlocked read, the Ideas tab's scorer
 
 Why: #1476: the agent learned only from the owner's reaction that an outfit broke a rule or fit no weather (owner: extend tools, no new ones).

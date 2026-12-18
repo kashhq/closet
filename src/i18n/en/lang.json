@@ -1683,6 +1683,22 @@
     "VIOLATION_TOO_COLD": "Too light for every day of the next {days} days",
     "VIOLATION_NO_DAY": "Suits none of the next {days} days: too warm on some, too light on others"
   },
+  "coverage": {
+    "lacking": {
+      "too-cold": "Nothing warm enough on top (a top with a layer) at formality {formality} for a feels-like low of {min} °C",
+      "too-warm": "Nothing light enough on top at formality {formality} for a feels-like high of {max} °C",
+      "needs-layer": "No layer that comes off at formality {formality} for a day from {min} °C to {max} °C",
+      "legs-too-cold": "No bottoms warm enough at formality {formality} for {min} °C",
+      "legs-too-warm": "No bottoms light enough at formality {formality} for {max} °C",
+      "feet-too-cold": "No shoes warm enough at formality {formality} for {min} °C",
+      "feet-too-warm": "No shoes light enough at formality {formality} for {max} °C",
+      "needs-water-resistance": "Nothing waterproof (a layer, shoes or a hat) at formality {formality} for the rain",
+      "too-casual": "Nothing dressy enough: the occasion asks formality {formality}",
+      "too-dressy": "Nothing casual enough: the occasion asks formality {formality}"
+    },
+    "NO_ACTIVEWEAR": "No activewear for it: workout bottoms and shoes (set their types, or buy some)",
+    "NO_OUTFIT": "No outfit can be made for it: a top, bottoms and shoes (or a dress and shoes) that go together and keep your outfit rules"
+  },
   "styling": {
     "TITLE": "Styling",
     "DOCK": "Styling",

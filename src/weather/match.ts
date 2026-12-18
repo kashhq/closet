@@ -233,6 +233,26 @@ export function needsWaterResistance(needs: WeatherNeeds): boolean {
   return needs.rain && !needs.umbrella;
 }
 
+/**
+ * What of `needs` the matching reads (assessOutfit, warmthMiss and the
+ * generator's activewear rule), as a key: two days whose needs share it
+ * dress alike, so get_closet_coverage judges each band once, not each day
+ * (#1477). The occasion is not in it: the caller keys by that too. A field
+ * a new rule reads joins the key, or two days it tells apart share a band.
+ */
+export function weatherBand(needs: WeatherNeeds): string {
+  return [
+    needs.torso,
+    needs.torsoWithoutLayer,
+    torsoTarget(needs.feelsLike.min),
+    needs.limbs,
+    needs.limbsCeiling,
+    needs.layer,
+    needsWaterResistance(needs),
+    needs.feelsLike.min < COLD_SNAP,
+  ].join('|');
+}
+
 /** A garment as the matching sees it: its role and the warmth it counts for. */
 export interface MatchGarment {
   role: GarmentRole;

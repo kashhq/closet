@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import type { DayForecast } from '../weather/forecast';
+import { weatherBand, weatherNeeds } from '../weather/match';
 import {
   type ClosetPiece,
+  dressSituations,
+  LOOKALIKE_GROUP_MAX,
   matchesTarget,
   matchPlan,
+  OVER_TARGET_FACTOR,
+  overRepresented,
   type PlanTarget,
 } from './coverage';
+import type { IdeaGarment } from './generator';
+import type { Occasion } from './occasions';
+import { builtInCategoriesOf, type GarmentRole } from './properties';
 
 let nextId = 1;
 
@@ -230,5 +239,157 @@ describe('matchPlan', () => {
     );
     expect(match.fulfilledBy).toHaveLength(2);
     expect(match.have).toBe(2);
+  });
+});
+
+describe('overRepresented', () => {
+  const runner = (fields: Partial<ClosetPiece> = {}) =>
+    piece({
+      category: 'footwear',
+      type: 'sneakers',
+      colors: ['black'],
+      ...fields,
+    });
+
+  it('flags a target’s matches past twice its quantity, counted in copies', () => {
+    const tees = [piece(), piece({ quantity: 2 })];
+    const wanted = target({ type: 't-shirt' });
+    expect(overRepresented([wanted], tees)).toEqual([
+      {
+        target: wanted.id,
+        allowed: OVER_TARGET_FACTOR,
+        counted: 3,
+        garmentIds: tees.map((g) => g.id),
+      },
+    ]);
+    // Two copies for one wanted is a spare, not too many.
+    expect(overRepresented([wanted], [piece({ quantity: 2 })])).toEqual([]);
+    expect(
+      overRepresented([target({ type: 't-shirt', quantity: 2 })], tees),
+    ).toEqual([]);
+  });
+
+  it('flags more garments of one kind than the default when no target names them', () => {
+    const runners = [runner(), runner(), runner({ quantity: 3 })];
+    const white = runner({ colors: ['white'] });
+    expect(overRepresented([], [...runners, white])).toEqual([
+      {
+        target: null,
+        allowed: LOOKALIKE_GROUP_MAX,
+        counted: 3,
+        garmentIds: runners.map((g) => g.id),
+      },
+    ]);
+    // Two of a kind is the default's most; no colours is never a kind.
+    expect(overRepresented([], runners.slice(0, 2))).toEqual([]);
+    const untagged = [1, 2, 3].map(() => runner({ colors: [] }));
+    expect(overRepresented([], untagged)).toEqual([]);
+  });
+
+  it('leaves a kind a target names to the target, never judged twice', () => {
+    const runners = [runner(), runner(), runner()];
+    const pairs = target({ category: 'footwear', quantity: 2 });
+    expect(overRepresented([pairs], runners)).toEqual([]);
+    const one = target({ category: 'footwear' });
+    expect(overRepresented([one], runners)).toEqual([
+      expect.objectContaining({ target: one.id, counted: 3 }),
+    ]);
+  });
+});
+
+describe('dressSituations', () => {
+  function drawn(role: GarmentRole): IdeaGarment {
+    return {
+      id: nextId++,
+      role,
+      category: builtInCategoriesOf(role)[0],
+      type: null,
+      colors: ['black'],
+      pattern: 'solid',
+      formality: 2,
+      weather: { role, warmth: 2, waterResistant: false, rainGear: false },
+      idleDays: null,
+    };
+  }
+
+  /** A day at `feelsLike` °C every hour, rainy or not. */
+  function day(date: string, feelsLike: number, rain = false): DayForecast {
+    const chance = rain ? 80 : 0;
+    return {
+      day: date,
+      code: 1,
+      high: feelsLike,
+      low: feelsLike,
+      precipitationChance: chance,
+      hours: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        feelsLike,
+        precipitationChance: chance,
+        code: 1,
+      })),
+    };
+  }
+
+  const on = (occasion: Occasion, forecast: DayForecast) => ({
+    occasion,
+    day: forecast.day,
+    needs: weatherNeeds(forecast, occasion, 0)!,
+  });
+
+  const casual = {
+    pool: (['top', 'bottom', 'footwear'] as const).map((role) => drawn(role)),
+    avoid: [],
+    rules: [],
+  };
+
+  it('judges days the matching reads alike once, and finds an outfit that fits', () => {
+    const mild = [day('2026-12-01', 21), day('2026-12-02', 21.5)];
+    const [first, second] = mild.map((d) => on('all-day', d));
+    expect(weatherBand(first.needs)).toBe(weatherBand(second.needs));
+    const situations = dressSituations([first, second], casual);
+    expect(situations).toHaveLength(1);
+    expect(situations[0]).toMatchObject({
+      days: ['2026-12-01', '2026-12-02'],
+      feelsLike: { min: 21, max: 21.5 },
+    });
+    expect(situations[0].idea?.problems).toEqual([]);
+  });
+
+  it('says what the closest outfit misses, in occasion order', () => {
+    const [allDay, work] = dressSituations(
+      [
+        on('work', day('2026-12-01', 21)),
+        on('all-day', day('2026-12-02', 12, true)),
+      ],
+      casual,
+    );
+    expect(allDay.occasion).toBe('all-day');
+    expect(allDay.idea?.problems).toContain('needs-water-resistance');
+    expect(work.occasion).toBe('work');
+    expect(work.idea?.problems).toEqual(['too-casual']);
+  });
+
+  it('judges each occasion alone without the weather, and tells no outfit from no activewear', () => {
+    const situations = dressSituations(
+      (['all-day', 'workout'] as const).map((occasion) => ({
+        occasion,
+        day: null,
+        needs: null,
+      })),
+      { pool: [drawn('top')], avoid: [], rules: [] },
+    );
+    expect(situations).toEqual([
+      expect.objectContaining({
+        occasion: 'all-day',
+        days: [],
+        idea: undefined,
+        noActivewear: false,
+      }),
+      expect.objectContaining({
+        occasion: 'workout',
+        idea: undefined,
+        noActivewear: true,
+      }),
+    ]);
   });
 });

@@ -64,6 +64,14 @@ describe('the server instructions', () => {
     );
   });
 
+  // #1477: coverage said what was missing against targets, not what the
+  // week cannot dress nor what the closet has too much of.
+  it('makes an uncovered situation a gap and an over-represented group no need', () => {
+    expect(INSTRUCTIONS).toMatch(
+      /3\. Find real gaps with get_closet_coverage:[^']*uncovered situation lacks[^']*Never propose more of an overRepresented group/,
+    );
+  });
+
   it('catches a misspelled tool name', () => {
     expect(
       unknownNames(

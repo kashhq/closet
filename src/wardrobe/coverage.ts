@@ -1,3 +1,18 @@
+import type { IsoDate } from '../calendar-date';
+import {
+  isActivewearFor,
+  weatherBand,
+  type WeatherNeeds,
+} from '../weather/match';
+import { generateIdeas, type Idea, type IdeaGarment } from './generator';
+import { nearDuplicates } from './goes-with';
+import {
+  compareOccasions,
+  lacksActivewear,
+  type Occasion,
+  occasionDemands,
+} from './occasions';
+import type { OutfitRule } from './outfit-rules';
 import type { Condition, Formality, GarmentColor, Warmth } from './properties';
 
 /**
@@ -111,9 +126,20 @@ function hasAll(have: readonly string[], wanted: readonly string[]): boolean {
  * its ranges (a garment without the value is outside one). Condition aside.
  */
 export function matchesTarget(item: PlanTarget, garment: ClosetPiece): boolean {
+  return isKindOf(item, garment) && hasPropertiesOf(item, garment);
+}
+
+/** The target's category, and its type when it names one. */
+function isKindOf(item: PlanTarget, garment: ClosetPiece): boolean {
   return (
     garment.category === item.category &&
-    (item.type === null || garment.type === item.type) &&
+    (item.type === null || garment.type === item.type)
+  );
+}
+
+/** Every colour and material the target names, its warmth and formality within its ranges. */
+function hasPropertiesOf(item: PlanTarget, garment: ClosetPiece): boolean {
+  return (
     hasAll(garment.colors, item.colors) &&
     hasAll(garment.materials, item.materials) &&
     within(garment.warmth, item.warmth) &&
@@ -245,4 +271,190 @@ function gapReason(
   if (replaceSoon.length > 0) return 'replace-soon';
   if (have > 0) return 'too-few-copies';
   return takenBy.length > 0 ? 'taken-by-other-items' : 'nothing-matches';
+}
+
+/**
+ * When a target's matches are too many (overRepresented): more copies
+ * than this many times its quantity. A target says how many the owner
+ * wants; a spare of each is reasonable, more is idling.
+ */
+export const OVER_TARGET_FACTOR = 2;
+
+/**
+ * When near-identical garments no target names are too many: more than
+ * this many garments (not copies: a three-pack of tees is one purchase).
+ * A household's default: two of the same thing is common, a third rarely
+ * earns its shelf.
+ */
+export const LOOKALIKE_GROUP_MAX = 2;
+
+/**
+ * A group the closet has too much of (#1477): a target's matches past
+ * OVER_TARGET_FACTOR times its quantity (`target` its id, counted in
+ * copies), or garments of one category, type and colour set
+ * (nearDuplicates' kind, brand aside) past LOOKALIKE_GROUP_MAX that no
+ * target names (`target` null, counted in garments).
+ */
+export interface OverRepresented {
+  target: number | null;
+  /** The most the rule allows: copies for a target, garments for a group of a kind. */
+  allowed: number;
+  /** What the group holds, in the same unit. */
+  counted: number;
+  /** In the closet's order. */
+  garmentIds: number[];
+}
+
+/**
+ * The closet's over-represented groups: each target's, in the targets'
+ * order, then the groups of a kind by their first garment. A group of a
+ * kind whose every garment matches some target is that target's to judge,
+ * never judged twice. Condition aside: a replace_soon copy still takes a
+ * shelf, and is the likeliest to let go.
+ */
+export function overRepresented(
+  items: readonly PlanTarget[],
+  garments: readonly ClosetPiece[],
+): OverRepresented[] {
+  const byTarget = items.flatMap((item): OverRepresented[] => {
+    const matching = garments.filter((g) => matchesTarget(item, g));
+    const copies = matching.reduce((sum, g) => sum + g.quantity, 0);
+    const allowed = item.quantity * OVER_TARGET_FACTOR;
+    if (copies <= allowed) return [];
+    return [
+      {
+        target: item.id,
+        allowed,
+        counted: copies,
+        garmentIds: matching.map((g) => g.id),
+      },
+    ];
+  });
+  const named = (garment: ClosetPiece) =>
+    items.some((item) => matchesTarget(item, garment));
+  const grouped = new Set<number>();
+  const byKind: OverRepresented[] = [];
+  for (const garment of garments) {
+    if (grouped.has(garment.id)) continue;
+    // Without the brand, nearDuplicates is an equivalence: one pass groups.
+    const group = [garment, ...nearDuplicates(garment, garments)];
+    for (const member of group) grouped.add(member.id);
+    if (group.length > LOOKALIKE_GROUP_MAX && !group.every(named)) {
+      const ids = new Set(group.map((g) => g.id));
+      byKind.push({
+        target: null,
+        allowed: LOOKALIKE_GROUP_MAX,
+        counted: group.length,
+        garmentIds: garments.filter((g) => ids.has(g.id)).map((g) => g.id),
+      });
+    }
+  }
+  return [...byTarget, ...byKind];
+}
+
+/** An occasion of the owner's week on a day, with what that day's forecast asks of it. */
+export interface OccasionDay {
+  occasion: Occasion;
+  /** Null when judged without the weather: the occasion alone. */
+  day: IsoDate | null;
+  /** Null without a forecast for it. */
+  needs: WeatherNeeds | null;
+}
+
+/** What a situation is dressed from: the generator's pool and what it must avoid. */
+export interface DressingCloset<G extends IdeaGarment> {
+  pool: readonly G[];
+  avoid: readonly (readonly [number, number])[];
+  rules: readonly OutfitRule[];
+}
+
+/** One situation judged (dressSituations): an occasion in one weather band. */
+export interface Situation<G extends IdeaGarment> {
+  occasion: Occasion;
+  /** The band's first day's needs: its every day is judged alike (weatherBand). */
+  needs: WeatherNeeds | null;
+  /** The feels-like span over the band's days, °C; null without the weather. */
+  feelsLike: { min: number; max: number } | null;
+  /** The days it comes on, in order; empty without the weather. */
+  days: IsoDate[];
+  /** The best idea, which dresses it when it has no problem; undefined when none can be made. */
+  idea: Idea<G> | undefined;
+  /** No idea for want of activewear: an active occasion, and the pool lacks it (lacksActivewear). */
+  noActivewear: boolean;
+}
+
+/**
+ * The generator's seed for coverage: fixed, so the same closet answers the
+ * same. It decides only which of several fits stops the draws, and the
+ * order of equal near misses.
+ */
+const COVERAGE_SEED = 0;
+
+/**
+ * Whether the closet can dress each situation in `occasionDays` (#1477):
+ * the days grouped by occasion and weather band (weatherBand: days alike to
+ * the matching are judged once), then each one's best idea, a page of one
+ * from the generator as suggest_outfits draws (the occasion's demands, the
+ * day's needs, the avoided pairs and outfit rules), but no saved outfit
+ * skipped: a saved outfit dresses a situation too. A fit stops the draws
+ * at once; a situation nothing dresses spends them (MAX_DRAWS, or every
+ * base) and its near miss says what is lacking. In occasion order, then by
+ * first day.
+ */
+export function dressSituations<G extends IdeaGarment>(
+  occasionDays: readonly OccasionDay[],
+  closet: DressingCloset<G>,
+): Situation<G>[] {
+  const bands = new Map<string, Situation<G>>();
+  for (const { occasion, day, needs } of occasionDays) {
+    const key = `${occasion}|${needs ? weatherBand(needs) : ''}`;
+    const band = bands.get(key);
+    if (!band) {
+      bands.set(key, {
+        occasion,
+        needs,
+        feelsLike: needs && { ...needs.feelsLike },
+        days: day ? [day] : [],
+        idea: undefined,
+        noActivewear: false,
+      });
+      continue;
+    }
+    if (day && !band.days.includes(day)) band.days.push(day);
+    if (needs && band.feelsLike) {
+      band.feelsLike = {
+        min: Math.min(band.feelsLike.min, needs.feelsLike.min),
+        max: Math.max(band.feelsLike.max, needs.feelsLike.max),
+      };
+    }
+  }
+  return [...bands.values()]
+    .sort(
+      (a, b) =>
+        compareOccasions(a.occasion, b.occasion) ||
+        (a.days[0] ?? '').localeCompare(b.days[0] ?? ''),
+    )
+    .map((situation) => {
+      const demands = occasionDemands(situation.occasion);
+      const [idea] = generateIdeas({
+        seed: COVERAGE_SEED,
+        pool: closet.pool,
+        needs: situation.needs,
+        ...demands,
+        avoid: closet.avoid,
+        rules: closet.rules,
+        offset: 0,
+        limit: 1,
+      }).ideas;
+      return {
+        ...situation,
+        idea,
+        noActivewear:
+          idea === undefined &&
+          demands.active !== null &&
+          lacksActivewear(demands.active, closet.pool, (garment) =>
+            isActivewearFor(situation.needs, garment),
+          ),
+      };
+    });
 }

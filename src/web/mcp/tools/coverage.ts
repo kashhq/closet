@@ -1,21 +1,35 @@
 import { t } from '../../i18n';
 import * as z from 'zod';
+import { todayIn } from '../../../calendar-date';
 import type { Db } from '../../../db/client';
 import { QUANTITY_MAX } from '../../../wardrobe/availability';
 import {
   type ClosetPiece,
+  LOOKALIKE_GROUP_MAX,
   matchPlan,
+  OVER_TARGET_FACTOR,
+  overRepresented,
   PLAN_PRIORITIES,
   type PlanTarget,
   type Range,
+  type Situation,
 } from '../../../wardrobe/coverage';
+import type { IdeaProblem } from '../../../wardrobe/generator';
+import type { InsightGarment } from '../../../wardrobe/insights';
+import { OCCASION_HINTS } from '../../../wardrobe/occasions';
 import {
+  type Formality,
   FORMALITIES,
   GARMENT_COLORS,
   MATERIALS,
   WARMTHS,
 } from '../../../wardrobe/properties';
+import { FORECAST_DAYS } from '../../../weather/forecast';
+import { needsWaterResistance } from '../../../weather/match';
 import { HttpError } from '../../errors';
+import { closetSituations } from '../../gallery/ideas';
+import type { ClosetGarment } from '../../gallery/queries';
+import { closetWears } from '../../insights/queries';
 import { normalizeCategory } from '../../wardrobe/garment';
 import { CLOSET_FILTERS, garmentSummaries } from '../../wardrobe/queries';
 import { CATEGORY_MAX } from '../../wardrobe/garment-input';
@@ -28,6 +42,10 @@ import { checkedType } from '../../wardrobe/garment-search';
  * the garment model's terms; matchPlan (the plans' gap analysis, kept when
  * plans went, pure, src/wardrobe/coverage.ts) judges them against the
  * caller's own closet, read as get_wardrobe reads it (garmentSummaries).
+ * Beside them (#1477), additive: what the closet has too much of
+ * (overRepresented, the wears from insights' closetWears) and the
+ * situations of the owner's weeks it cannot dress (closetSituations, the
+ * ideas machinery's own judgement, gallery/ideas.ts).
  */
 
 /** Targets one call may judge: a wardrobe's worth. */
@@ -71,12 +89,78 @@ async function closetOf(
     .sort((a, b) => a.id - b.id);
 }
 
+/** An occasion's formality range in words: "3 to 4", or "1". */
+function formalityWords({ min, max }: Range<Formality>): string {
+  return min === max ? `${min}` : `${min} to ${max}`;
+}
+
+/** What the closet lacks for a situation, in plain words: why its best idea misses, or why there is none. */
+function lackingOf(situation: Situation<ClosetGarment>): string[] {
+  const formality = formalityWords(
+    OCCASION_HINTS[situation.occasion].formality,
+  );
+  const { idea, feelsLike } = situation;
+  if (!idea) {
+    return [
+      t(
+        situation.noActivewear
+          ? 'coverage.NO_ACTIVEWEAR'
+          : 'coverage.NO_OUTFIT',
+      ),
+    ];
+  }
+  const min = Math.round(feelsLike?.min ?? 0);
+  const max = Math.round(feelsLike?.max ?? 0);
+  return idea.problems
+    .filter((problem): problem is LackingProblem => problem !== 'breaks-rule')
+    .map((problem) =>
+      t(`coverage.lacking.${problem}`, { formality, min, max }),
+    );
+}
+
+/**
+ * An idea's problems that say what a situation lacks. 'breaks-rule' is
+ * never one: it flags the locked garments' rules, and coverage locks none.
+ */
+type LackingProblem = Exclude<IdeaProblem, 'breaks-rule'>;
+
+/** An uncovered situation as get_closet_coverage answers it. */
+function situationOut(situation: Situation<ClosetGarment>) {
+  const { needs, feelsLike, idea } = situation;
+  return {
+    occasion: situation.occasion,
+    formality: OCCASION_HINTS[situation.occasion].formality,
+    days: situation.days,
+    weather:
+      needs && feelsLike
+        ? {
+            feelsLikeC: {
+              min: Math.round(feelsLike.min * 10) / 10,
+              max: Math.round(feelsLike.max * 10) / 10,
+            },
+            needsLayer: needs.layer,
+            needsWaterResistance: needsWaterResistance(needs),
+          }
+        : null,
+    lacking: lackingOf(situation),
+    closest: idea
+      ? {
+          garments: idea.garments.map((g) => ({
+            id: g.id,
+            name: g.name,
+            category: g.category,
+          })),
+          problems: idea.problems,
+        }
+      : null,
+  };
+}
+
 export const coverageTools = [
   defineTool({
     name: 'get_closet_coverage',
     title: 'Check what the closet covers',
-    description:
-      'Judges targets you describe ("a navy wool blazer, formality 3 to 4") against the owner\'s closet, derived now and never stored: each target owned, partly (too few copies) or missing, the garments that fulfil it (closest first; needs_repair counts, flagged), the matching ones marked replace_soon (worn out: the gap to refill, not a fulfilment), and why it is not owned (replace-soon, too-few-copies, taken-by-other-items, nothing-matches). One garment fulfils one target, with all its copies, so overlapping targets share nothing. Propose needs only for what is missing or partly owned.',
+    description: `Judges targets you describe ("a navy wool blazer, formality 3 to 4") against the owner's closet, derived now and never stored: each target owned, partly (too few copies) or missing, the garments that fulfil it (closest first; needs_repair counts, flagged), the matching ones marked replace_soon (worn out: the gap to refill, not a fulfilment), and why it is not owned (replace-soon, too-few-copies, taken-by-other-items, nothing-matches). One garment fulfils one target, with all its copies, so overlapping targets share nothing. Propose needs only for what is missing or partly owned. overRepresented: what the closet has too much of: a target's matching copies beyond ${OVER_TARGET_FACTOR} times its quantity (target: its index), or more than ${LOOKALIKE_GROUP_MAX} garments of one category, type and colour set that no target names (target: null); allowed and counted in copies for a target, garments otherwise; each garment with its wears as wardrobe_stats counts them (wearDays, lastWorn, daysSinceWorn), the idlest first: candidates to let go, never to buy more of. uncoveredSituations: the situations of the owner's coming weeks no outfit from their closet dresses, judged as suggest_outfits judges ideas (the closet, dirty and away pieces included; your outfit rules and clashes; saved outfits count): each occasion of the week template (all-day when none is set) on each day of the next ${FORECAST_DAYS} days' forecast, days the weather asks alike judged once (with weather on and a location; else each occasion alone: judgedWithWeather), each with its days, the weather it asks for, lacking (what is missing, in plain words) and the closest outfit with its problems. situationsJudged counts them all; none uncovered means the closet dresses every one. An uncovered situation is a real gap: a need for what it lacks.`,
     input: z.object({
       targets: z
         .array(
@@ -148,9 +232,41 @@ export const coverageTools = [
           priority: target.priority ?? 'medium',
         };
       });
-      const closet = await closetOf(ctx.db, ctx.userId);
+      const now = new Date();
+      const started = performance.now();
+      const [closet, dressing] = await Promise.all([
+        closetOf(ctx.db, ctx.userId),
+        closetSituations({ db: ctx.db, weather: ctx.weather }, ctx.userId, now),
+      ]);
       const names = new Map(closet.map((g) => [g.id, g.name]));
       const named = (id: number) => ({ id, name: names.get(id) ?? null });
+      const over = overRepresented(asked, closet);
+      // Only a group to report needs the wears, insights' own read.
+      const wears =
+        over.length === 0
+          ? new Map<number, InsightGarment>()
+          : new Map(
+              (
+                await closetWears(
+                  ctx.db,
+                  ctx.userId,
+                  todayIn(ctx.timeZone, now),
+                )
+              ).map((g) => [g.id, g]),
+            );
+      const uncovered = dressing.situations.filter(
+        (situation) => !situation.idea || situation.idea.problems.length > 0,
+      );
+      ctx.webLogger.debug(
+        {
+          situations: dressing.situations.length,
+          uncovered: uncovered.length,
+          withWeather: dressing.withWeather,
+          overRepresented: over.length,
+          durationMs: Math.round(performance.now() - started),
+        },
+        'closet coverage judged',
+      );
       return {
         targets: matchPlan(asked, closet).map((match) => ({
           target: match.itemId - 1,
@@ -169,6 +285,39 @@ export const coverageTools = [
           })),
           reason: match.reason,
         })),
+        overRepresented: over.map((group) => {
+          const garments = closet.filter((g) =>
+            group.garmentIds.includes(g.id),
+          );
+          const kind =
+            group.target === null ? garments[0] : asked[group.target - 1];
+          return {
+            target: group.target === null ? null : group.target - 1,
+            category: kind.category,
+            type: kind.type,
+            colors: kind.colors,
+            allowed: group.allowed,
+            counted: group.counted,
+            garments: garments
+              .map((g) => {
+                const worn = wears.get(g.id);
+                return {
+                  id: g.id,
+                  name: g.name,
+                  copies: g.quantity,
+                  condition: g.condition,
+                  wearDays: worn?.wearDays ?? 0,
+                  lastWorn: worn?.lastWorn ?? null,
+                  daysSinceWorn: worn?.daysSinceWorn ?? null,
+                };
+              })
+              // The idlest first: what the agent may propose letting go.
+              .sort((a, b) => a.wearDays - b.wearDays || a.id - b.id),
+          };
+        }),
+        situationsJudged: dressing.situations.length,
+        judgedWithWeather: dressing.withWeather,
+        uncoveredSituations: uncovered.map(situationOut),
       };
     },
   }),

@@ -513,8 +513,12 @@ describe('MCP statements per tool (#172)', () => {
     // token read (21 - 8 = 13).
     ['get_styling_context', () => ({}), 10],
     ['get_sizes', () => ({}), 3],
-    // The agent's (#337). The closet, as a plan's gap view read it.
-    ['get_closet_coverage', () => ({ targets: [{ category: 'tops' }] }), 2],
+    // The agent's (#337). The closet, as a plan's gap view read it; beside
+    // it (#1477) the situations' one statement (Goes-with's closet, the
+    // week template, the weather row), the rain gear (the stub's forecast
+    // has a cool rainy day) and, with a group over-represented (Theo's tops
+    // against one wanted), insights' garments with their wears.
+    ['get_closet_coverage', () => ({ targets: [{ category: 'tops' }] }), 5],
     // The inbox's one statement (readInbox) and the Outfits tab's agent
     // outfits beside it, in parallel; scoped to a session, the same two.
     ['list_suggestions', () => ({ sessionId: ids.session }), 3],

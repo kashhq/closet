@@ -189,6 +189,20 @@ export async function readInsights(
 }
 
 /**
+ * The closet's garments with insights' wear counts (wardrobe_stats'
+ * `wearDays`, `lastWorn`, `daysSinceWorn`), without the pairs: the first
+ * of readInsights' statements alone. get_closet_coverage's over-represented
+ * groups (#1477) name what idles with them.
+ */
+export function closetWears(
+  db: Db,
+  ownerId: number,
+  today: IsoDate,
+): Promise<InsightGarment<SignablePhotoRef>[]> {
+  return insightGarments(db, ownerId, recentWindow(today));
+}
+
+/**
  * The owner's year in review: the same rows over the period, every garment
  * owned now or once (one archived since was still that year's). The page
  * and GET /api/v1/insights/recap share it.
