@@ -305,6 +305,14 @@ export const PAGE_WRITES: Readonly<
   // the account's email and password; OAuth itself is plumbing, not a
   // domain operation (plan 4.9).
   'POST /oauth/authorize': STEP_UP,
+  // SSO (#1483): linking the account's identity hands out a way in, behind
+  // the password and a fresh sign-in at the provider; break-glass is the
+  // host's one-time recovery sign-in, which no client performs.
+  'POST /auth/sso/link': STEP_UP,
+  'POST /auth/break-glass': {
+    webOnly:
+      'a one-time sign-in from a code the operator printed on the host (make break-glass): recovery, not a client operation',
+  },
   'POST /auth/tokens/:id/revoke': AGENT_ACCESS,
   'POST /auth/devices/:id/revoke': AGENT_ACCESS,
 

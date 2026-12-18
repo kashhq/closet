@@ -27,11 +27,11 @@ import { createHash } from 'node:crypto';
  *    filters are unused).
  *  - base-uri, form-action and object-src do not fall back to default-src.
  *  - form-action is 'self' alone, but on a response allowFormTarget widened
- *    (below): `formTarget`, an origin, beside it.
+ *    (below): `formTargets`, origins, beside it.
  */
 export function contentSecurityPolicy(
   importMap: string,
-  formTarget?: string,
+  formTargets: readonly string[] = [],
 ): string {
   const hash = createHash('sha256').update(importMap).digest('base64');
   const directives = [
@@ -44,29 +44,31 @@ export function contentSecurityPolicy(
     "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
-    formTarget === undefined
-      ? "form-action 'self'"
-      : `form-action 'self' ${formTarget}`,
+    ["form-action 'self'", ...formTargets].join(' '),
     "object-src 'none'",
   ];
   return `${directives.join('; ')};`;
 }
 
-const formTargets = new WeakMap<FastifyReply, string>();
+const formTargets = new WeakMap<FastifyReply, string[]>();
 
 /**
  * Lets this response's forms end at `target`'s origin as well as this
  * site's: Chromium holds the redirects after a submission to form-action,
  * so the OAuth consent's POST, whose 303 goes to the client's redirect URI,
- * would be blocked by 'self' alone (#1290; plan 4.4). Only the consent page
- * calls it, with the redirect URI it proved; createApp's onSend builds the
- * header from it (formTargetOf), every other response keeps the one CSP.
+ * would be blocked by 'self' alone (#1290; plan 4.4). Called by the consent
+ * page, with the redirect URI it proved, and by a page whose post goes on to
+ * the identity provider (SSO's link page, src/web/sso), with its issuer;
+ * each call adds an origin. createApp's onSend builds the header from them
+ * (formTargetsOf), every other response keeps the one CSP.
  * The origin comes from the URL parser alone, so no character of the URI a
  * client wrote reaches the header but its scheme, host and port: an opaque
  * origin (`null`) or anything else is refused.
  */
 export function allowFormTarget(reply: FastifyReply, target: URL): void {
-  formTargets.set(reply, formTargetOrigin(target));
+  const origin = formTargetOrigin(target);
+  const allowed = formTargets.get(reply) ?? [];
+  if (!allowed.includes(origin)) formTargets.set(reply, [...allowed, origin]);
 }
 
 /** `target`'s origin as a CSP source, or a throw. Exported for its spec. */
@@ -78,7 +80,7 @@ export function formTargetOrigin(target: URL): string {
   return origin;
 }
 
-/** The origin allowFormTarget gave this response, if any. */
-export function formTargetOf(reply: FastifyReply): string | undefined {
+/** The origins allowFormTarget gave this response, if any. */
+export function formTargetsOf(reply: FastifyReply): string[] | undefined {
   return formTargets.get(reply);
 }

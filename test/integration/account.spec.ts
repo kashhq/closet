@@ -184,11 +184,14 @@ describe('account', () => {
       expect(sessionCookie(res)).toBeDefined();
     });
 
-    it('the session cookie lives 365 days, SameSite=Lax', async () => {
+    // The session is 30 days (SSO rule 3); the cookie outlives it by 30
+    // more, so an expired session still says whose device it was
+    // (EXPIRED_SESSION_GRACE_SECONDS, src/web/auth/tokens.ts).
+    it('the session cookie lives 60 days for a 30-day session, SameSite=Lax', async () => {
       const res = await postLogin(email, TEST_PASSWORD);
       expect(res.statusCode).toBe(302);
       const cookie = sessionSetCookie(res);
-      expect(cookie).toMatch(/;\s*Max-Age=31536000(;|$)/);
+      expect(cookie).toMatch(/;\s*Max-Age=5184000(;|$)/);
       expect(cookie).toMatch(/;\s*SameSite=Lax(;|$)/i);
     });
 

@@ -296,6 +296,8 @@ export interface TestAppOptions {
   photoUploadMax?: AppOptions['photoUploadMax'];
   /** SIGN_IN_ACCOUNT_LIMIT's max (AppOptions.signInAccountMax). */
   signInAccountMax?: AppOptions['signInAccountMax'];
+  /** The identity provider's stand-in (createOidcProvider().options, test/support/oidc-provider.ts). */
+  sso?: AppOptions['sso'];
 }
 
 /** A spec never reaches a real third party: each one it turns on needs its stand-in. */
@@ -376,6 +378,7 @@ export async function createTestApp(
         heicDecoder: options.heicDecoder,
         photoUploadMax: options.photoUploadMax,
         signInAccountMax: options.signInAccountMax,
+        sso: options.sso,
       }));
     await app.ready();
   } catch (error) {

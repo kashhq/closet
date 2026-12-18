@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { LOGIN_PATH } from './login-path';
-import { bounceReturnTo, loginUrl } from './return-to';
+import { bounceReturnTo, loginUrl, ssoStartUrl } from './return-to';
+import { expiredSession } from './expired-session';
 import { decideSessionAccess } from './session-access';
 import { originOf } from '../security/origin';
 import { loggableUrl } from '../loggable-url';
@@ -47,8 +48,20 @@ declare module 'fastify' {
  * has already set the cleared cookie and Clear-Site-Data on this reply
  * (endSession, session.ts), and both answers keep them: never reset the
  * reply's headers here.
+ *
+ * A session that ran out (expiredSession) and was opened through SSO goes
+ * back to SSO's start instead of the login page, by the same 302 or
+ * `HX-Redirect` (a full-page navigation either way, SSO rule 8): the
+ * provider's own session usually signs it in again without a prompt, and it
+ * lands on the page it left as the same account, so the worker's caches and
+ * the outbox stay. Any other expired session goes to the login page, which
+ * says it was signed out.
  */
-export function createSessionHook(logger: Logger, siteUrl: string) {
+export function createSessionHook(
+  logger: Logger,
+  siteUrl: string,
+  ssoEnabled: boolean,
+) {
   const siteOrigin = originOf(siteUrl);
   return async function requireSession(
     request: FastifyRequest,
@@ -61,20 +74,27 @@ export function createSessionHook(logger: Logger, siteUrl: string) {
     // skips the handler.
     const access = decideSessionAccess(request, isPublic);
     if (access === 'allow') return;
-    const login = loginUrl(
-      bounceReturnTo(request, access === 'redirect-to-login', siteOrigin),
+    const returnTo = bounceReturnTo(
+      request,
+      access === 'redirect-to-login',
+      siteOrigin,
     );
-    const returning = login === LOGIN_PATH ? '' : ', returning after sign-in';
+    const backToSso = ssoEnabled && expiredSession(request)?.viaSso === true;
+    const login = backToSso ? ssoStartUrl(returnTo) : loginUrl(returnTo);
+    const returning = login.includes('?') ? ', returning after sign-in' : '';
     if (access === 'redirect-to-login') {
-      logger.debug(`${loggableUrl(request)} -> ${LOGIN_PATH}${returning}`);
+      logger.debug(`${loggableUrl(request)} -> ${pathOf(login)}${returning}`);
       return reply.redirect(login, 302);
     }
     logger.debug(
-      `${loggableUrl(request)} -> 401, HX-Redirect ${LOGIN_PATH}${returning}`,
+      `${loggableUrl(request)} -> 401, HX-Redirect ${pathOf(login)}${returning}`,
     );
     return loginRequired(reply, login);
   };
 }
+
+/** A sign-in URL's path alone, for a log line: its returnTo may carry an invite token. */
+const pathOf = (url: string) => url.split('?', 1)[0];
 
 /**
  * The bodiless 401 a fetch or htmx request without a session gets, its

@@ -5,6 +5,7 @@ import { isReplayRequest } from '../../offline-writes';
 import { bypassesWorker } from '../page-cache';
 import { safeReturnTo } from '../security/return-to';
 import { originOf, requestOrigin } from '../security/origin';
+import { SSO_START_PATH } from '../sso/urls';
 import { LOGIN_PATH } from './login-path';
 import { DEVICES_PATH, PROFILE_PAGE, PROFILE_PATH } from './urls';
 
@@ -79,6 +80,15 @@ function withReturnTo(base: string, returnTo: unknown): string {
   return path === HOME
     ? base
     : `${base}?${RETURN_TO_PARAM}=${encodeURIComponent(path)}`;
+}
+
+/**
+ * SSO's start (src/web/sso), coming back to `returnTo` like loginUrl: where
+ * an expired SSO session signs in again (createSessionHook) and the login
+ * page's "Sign in with SSO" goes.
+ */
+export function ssoStartUrl(returnTo?: unknown): string {
+  return withReturnTo(SSO_START_PATH, returnTo);
 }
 
 /** The login page, coming back to `returnTo`; plain when that is Today. */

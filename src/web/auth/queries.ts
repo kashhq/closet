@@ -48,7 +48,8 @@ export interface AccountRow {
   sessionVersion: number;
 }
 
-const accountColumns = {
+/** The columns of an AccountRow: what a sign-in's lookup reads (here, and SSO's identity and break-glass lookups, src/web/sso). */
+export const accountColumns = {
   id: user.id,
   email: user.email,
   password: user.password,
@@ -337,15 +338,26 @@ export function endOtherSessions(
   id: number,
   keep: PasswordChangeKeeps = {},
 ): Promise<SessionsEnded> {
-  return db.transaction(async (tx) => {
-    const [account] = await tx
-      .update(user)
-      .set({ sessionVersion: bumpedSessionVersion })
-      .where(eq(user.id, id))
-      .returning(accountColumns);
-    if (!account) throw new NotFound('account', { logDetail: `user ${id}` });
-    return { account, ...(await revokeSignIns(tx, id, keep, 'sessions')) };
-  });
+  return db.transaction((tx) => endSessionsIn(tx, id, keep));
+}
+
+/**
+ * endOtherSessions' two statements inside a caller's transaction: unlinking
+ * an SSO identity (src/web/sso/queries.ts) ends what that identity may
+ * have opened in the same transaction as the delete.
+ */
+export async function endSessionsIn(
+  tx: Queryable,
+  id: number,
+  keep: PasswordChangeKeeps = {},
+): Promise<SessionsEnded> {
+  const [account] = await tx
+    .update(user)
+    .set({ sessionVersion: bumpedSessionVersion })
+    .where(eq(user.id, id))
+    .returning(accountColumns);
+  if (!account) throw new NotFound('account', { logDetail: `user ${id}` });
+  return { account, ...(await revokeSignIns(tx, id, keep, 'sessions')) };
 }
 
 /**

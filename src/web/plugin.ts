@@ -17,6 +17,9 @@ import { oauthConsentRoutes } from './oauth/consent-routes';
 import type { OAuthDiscovery } from './oauth/discovery';
 import { oauthRoutes } from './oauth/routes';
 import { oauthTokenRoutes } from './oauth/token-routes';
+import type { IdentityProvider } from './sso/idp';
+import { ssoRoutes } from './sso/routes';
+import type { SsoTransactions } from './sso/transaction';
 import {
   BEARER_REFUSAL_LIMIT,
   createWeatherLimits,
@@ -123,6 +126,14 @@ export interface WebOptions {
    */
   consentTokens: ConsentTokens;
   /**
+   * The household's identity provider (src/web/sso/idp.ts), built by
+   * createApp() exactly when SSO_ISSUER is set: undefined means SSO is off
+   * (no provider routes, the login page's password form alone).
+   */
+  sso: IdentityProvider | undefined;
+  /** SSO's transaction cookie (src/web/sso/transaction.ts), on ACCESS_TOKEN_SECRET. */
+  ssoTransactions: SsoTransactions;
+  /**
    * REGISTRATION, built by createApp() (its first-user latch must be shared):
    * the registration routes and the login and invite pages' register link.
    */
@@ -220,7 +231,11 @@ export const webPlugin: FastifyPluginAsync<WebOptions> = async (
   const { logger } = options;
   app.addHook(
     'preValidation',
-    createSessionHook(logger, options.config.siteUrl),
+    createSessionHook(
+      logger,
+      options.config.siteUrl,
+      options.sso !== undefined,
+    ),
   );
   // Every upload route's PHOTO_UPLOAD_LIMIT, the page's and the API's on one
   // checker; a multipart body anywhere else is a 415 (rate-limit.ts).
@@ -282,6 +297,10 @@ export const webPlugin: FastifyPluginAsync<WebOptions> = async (
   await app.register(galleryRoutes, options);
   await app.register(inspirationRoutes, shared);
   await app.register(authRoutes, shared);
+  await app.register(ssoRoutes, {
+    ...options,
+    logger: logger.child({ logger: 'Sso' }),
+  });
   await app.register(tokenRoutes, options);
   await app.register(sizesRoutes, options);
   await app.register(sharingRoutes, options);

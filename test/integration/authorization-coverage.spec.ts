@@ -53,6 +53,8 @@ const EXEMPT: Record<RouteKey, string> = {
     'a capability URL: the token is the credential, not an id of the wardrobe; covered by share-lifecycle.spec.ts "accept edge cases" (twice, taken, own, addressed to someone else, anonymous)',
   'POST /wardrobe-share/invite/:token/decline':
     'a capability URL: the token is the credential, not an id of the wardrobe; covered by share-lifecycle.spec.ts "decline" (by a recipient, the grantor, the addressee, someone else, anonymous)',
+  'GET /auth/break-glass/:code':
+    'public by design: a one-time sign-in page whose code is the credential, not an id of anything; its GET reads nothing (a button posts the code); covered by sso.spec.ts "break-glass"',
   'GET /wardrobe/plans/*':
     'a redirect to the Wishlist inbox that reads nothing (#337, plans removed); covered by plans-removed.spec.ts',
   'GET /wardrobe/:id/plan-items':

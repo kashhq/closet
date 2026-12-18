@@ -42,6 +42,12 @@ import {
 import { createRegistrationGate } from './web/auth/registration';
 import { createSessionTokens } from './web/auth/tokens';
 import { createConsentTokens } from './web/oauth/consent-token';
+import {
+  createIdentityProvider,
+  type IdentityProviderOptions,
+} from './web/sso/idp';
+import { createSsoTransactions } from './web/sso/transaction';
+import { ssoRedirectUri } from './web/sso/urls';
 import { createErrorHandler, DatabaseOutage, HttpError } from './web/errors';
 import { sharedValidators } from './web/schema-validators';
 import { configurePhotoUrls } from './web/files/image-url';
@@ -60,7 +66,7 @@ import {
   type OutboundStandIn,
 } from './web/security/outbound-fetch';
 import { createAllowedHostHook } from './web/security/allowed-host';
-import { contentSecurityPolicy, formTargetOf } from './web/security/csp';
+import { contentSecurityPolicy, formTargetsOf } from './web/security/csp';
 import { importMapScript } from './web/layout/import-map';
 import { registerRateLimit } from './web/security/rate-limit';
 import {
@@ -190,6 +196,45 @@ export interface AppOptions {
    * after every restore, more than 5 a minute. Production never passes it.
    */
   signInAccountMax?: number;
+  /**
+   * The identity provider's stand-in (test/support/oidc-provider.ts): the
+   * SSO specs and the e2e server pass it, so no test reaches a real
+   * provider; production never does.
+   */
+  sso?: IdentityProviderOptions;
+}
+
+/**
+ * The identity provider when SSO_ISSUER is set (loadConfig proved the three
+ * keys and an https SITE_URL), else undefined: SSO off. Builds no
+ * connection: the provider is discovered at each sign-in's start, so a
+ * provider that is down never stops the boot (sso-design.md: closet keeps
+ * its sessions and break-glass while the NAS is down).
+ */
+function identityProvider(
+  config: Config,
+  logger: Logger,
+  options: IdentityProviderOptions | undefined,
+) {
+  const sso = logger.child({ logger: 'Sso' });
+  const { SSO_ISSUER, SSO_CLIENT_ID, SSO_CLIENT_SECRET } = config;
+  if (!SSO_ISSUER || !SSO_CLIENT_ID || !SSO_CLIENT_SECRET) {
+    sso.info('SSO off: SSO_ISSUER is unset');
+    return undefined;
+  }
+  const redirectUri = ssoRedirectUri(config.SITE_URL);
+  sso.info(
+    `SSO on: issuer ${SSO_ISSUER}, client ${SSO_CLIENT_ID}, redirect URI ${redirectUri}`,
+  );
+  return createIdentityProvider(
+    {
+      issuer: SSO_ISSUER,
+      clientId: SSO_CLIENT_ID,
+      clientSecret: SSO_CLIENT_SECRET,
+      redirectUri,
+    },
+    options,
+  );
 }
 
 function buildInfoFor(config: Config): BuildInfo {
@@ -536,12 +581,13 @@ export async function createApp(
   const everyResponse = securityHeaders(importMap);
   app.addHook('onSend', (_request, reply, payload, done) => {
     reply.headers(everyResponse);
-    // The OAuth consent page's form may end at its client (csp.ts).
-    const formTarget = formTargetOf(reply);
-    if (formTarget !== undefined) {
+    // The OAuth consent page's form may end at its client, and a form whose
+    // post goes on to the identity provider there (csp.ts).
+    const formTargets = formTargetsOf(reply);
+    if (formTargets !== undefined) {
       reply.header(
         'Content-Security-Policy',
-        contentSecurityPolicy(importMap, formTarget),
+        contentSecurityPolicy(importMap, formTargets),
       );
     }
     done(null, payload);
@@ -633,6 +679,11 @@ export async function createApp(
     db,
     tokens,
     consentTokens: createConsentTokens(
+      config.ACCESS_TOKEN_SECRET,
+      new URL(config.SITE_URL).origin,
+    ),
+    sso: identityProvider(config, logger, options.sso),
+    ssoTransactions: createSsoTransactions(
       config.ACCESS_TOKEN_SECRET,
       new URL(config.SITE_URL).origin,
     ),

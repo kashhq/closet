@@ -63,6 +63,7 @@ import type {
   UpdateEmailBody,
 } from './validation';
 import { Icon } from '../layout/icon';
+import { SignedOutNotice, type SsoRefusal, SsoSignIn } from '../sso/pages';
 
 /** The pages under /auth. Each takes the page context and what to show. */
 
@@ -110,8 +111,39 @@ export function LoginPage(props: {
   returnTo: string;
   /** Sent here by a refused sign-up (registrationClosedUrl). */
   registrationClosed?: boolean;
+  /**
+   * SSO is on (src/web/sso): "Sign in with SSO" first, the password form
+   * collapsed beneath it (SSO rule 7), and why an SSO sign-in came back
+   * refused, if it did.
+   */
+  sso?: { refusal?: SsoRefusal };
+  /** This device's session ran out (expiredSession): it says so. */
+  signedOut?: boolean;
 }) {
   const { ctx } = props;
+  const passwordForm = (
+    <PostForm action="/auth/login" endsSession>
+      <ReturnToField returnTo={props.returnTo} />
+      <SignedOutFrame>
+        <Fieldset legend={t('LOGIN')} bare>
+          <Field
+            id="email"
+            label={t('EMAIL')}
+            type="email"
+            autocomplete="username"
+            value={props.failed?.email}
+          />
+          <Field
+            id="password"
+            label={t('PASSWORD')}
+            type="password"
+            autocomplete="current-password"
+          />
+          <SubmitButton label={t('LOGIN')} />
+        </Fieldset>
+      </SignedOutFrame>
+    </PostForm>
+  );
   return (
     <AccountShell
       ctx={ctx}
@@ -123,35 +155,38 @@ export function LoginPage(props: {
       returnTo={props.returnTo}
     >
       {/* Signed out only: a signed-in visitor opening this page keeps
-          their notifications. */}
-      {ctx.pwaEnabled && !ctx.user && <PushSignedOut />}
+          their notifications. An expired session's device keeps them too:
+          it is the same person's, about to sign in again. */}
+      {ctx.pwaEnabled && !ctx.user && !props.signedOut && <PushSignedOut />}
+      {props.signedOut && <SignedOutNotice />}
       {props.registrationClosed && (
         <div role="status" class="alert alert-info">
           <span>{t('REGISTRATION_CLOSED')}</span>
         </div>
       )}
-      {props.failed && <ErrorAlert message={t('LOGIN_FAILED')} />}
-      <PostForm action="/auth/login" endsSession>
-        <ReturnToField returnTo={props.returnTo} />
-        <SignedOutFrame>
-          <Fieldset legend={t('LOGIN')} bare>
-            <Field
-              id="email"
-              label={t('EMAIL')}
-              type="email"
-              autocomplete="username"
-              value={props.failed?.email}
-            />
-            <Field
-              id="password"
-              label={t('PASSWORD')}
-              type="password"
-              autocomplete="current-password"
-            />
-            <SubmitButton label={t('LOGIN')} />
-          </Fieldset>
-        </SignedOutFrame>
-      </PostForm>
+      {props.sso ? (
+        <>
+          <SsoSignIn returnTo={props.returnTo} refusal={props.sso.refusal} />
+          {/* Open after a refused password, so its message shows. */}
+          <details
+            class="collapse-arrow collapse"
+            open={props.failed !== undefined}
+          >
+            <summary class="collapse-title text-sm text-muted">
+              {t('sso.USE_PASSWORD')}
+            </summary>
+            <div class="collapse-content flex flex-col gap-4">
+              {props.failed && <ErrorAlert message={t('LOGIN_FAILED')} />}
+              {passwordForm}
+            </div>
+          </details>
+        </>
+      ) : (
+        <>
+          {props.failed && <ErrorAlert message={t('LOGIN_FAILED')} />}
+          {passwordForm}
+        </>
+      )}
     </AccountShell>
   );
 }

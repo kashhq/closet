@@ -1,6 +1,7 @@
 import Fastify, { type HTTPMethods, type RouteOptions } from 'fastify';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createOidcProvider } from '../support/oidc-provider';
 import { startSentryStub } from '../support/sentry-stub';
 import {
   featureApp,
@@ -35,14 +36,20 @@ export async function bootEveryFeature(): Promise<EveryFeatureApp> {
     startSentryStub(),
   ]);
   const registered: RouteOptions[] = [];
+  const idp = createOidcProvider();
   const t = await createTestApp(
     {
       ...features.env,
       ...PWA_ENV,
+      ...idp.env,
       METRICS_ENABLED: 'true',
       SENTRY_DSN: sentry.dsn,
     },
-    { ...features.options, onRoute: (route) => registered.push(route) },
+    {
+      ...features.options,
+      sso: idp.options,
+      onRoute: (route) => registered.push(route),
+    },
   );
   return {
     t,

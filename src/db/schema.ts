@@ -543,6 +543,72 @@ export const oauthAuthorizationCode = pgTable(
   ],
 );
 
+// The identities an account signs in with at an identity provider (SSO,
+// src/web/sso/AGENTS.md): the provider's issuer URL and its opaque subject
+// for the person, never an email. Unique on (issuer, subject), so one
+// identity opens one account, and on (user_id, issuer), so an account has
+// at most one identity per provider (a link is one to one; changing
+// providers is a second issuer's row beside the first). Written only by
+// the link CLI and the signed-in step-up link; an unknown identity is
+// refused at sign-in, never inserted.
+export const USER_IDENTITY_SUBJECT_UNIQUE =
+  'user_identity_issuer_subject_unique';
+export const userIdentity = pgTable(
+  'user_identity',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').notNull(),
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique(USER_IDENTITY_SUBJECT_UNIQUE).on(table.issuer, table.subject),
+    // Leads with user_id: the foreign key's index too.
+    unique('user_identity_user_id_issuer_unique').on(
+      table.userId,
+      table.issuer,
+    ),
+    foreignKey({
+      name: 'user_identity_user_id_foreign',
+      columns: [table.userId],
+      foreignColumns: [user.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+  ],
+);
+
+// One-time sign-in codes `make break-glass` mints on the host (SSO's
+// recovery, src/web/sso/AGENTS.md): the sha256 of the code, never the code,
+// good once for 10 minutes. `used_at` is the one-use claim.
+export const breakGlassCode = pgTable(
+  'break_glass_code',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').notNull(),
+    codeHash: varchar('code_hash', { length: 64 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('break_glass_code_code_hash_unique').on(table.codeHash),
+    index('break_glass_code_user_id_index').on(table.userId),
+    foreignKey({
+      name: 'break_glass_code_user_id_foreign',
+      columns: [table.userId],
+      foreignColumns: [user.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+  ],
+);
+
 // Which photo storage this database belongs to (#833): the install id of
 // DATA_PATH's `.closet-storage` marker, written once by the claim that
 // writes or adopts the marker (claimStorage, src/web/files/storage-identity.ts)

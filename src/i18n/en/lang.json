@@ -2259,5 +2259,26 @@
       "NOT_ON_WISHLIST": "No longer on the wishlist"
     },
     "DISMISSED_TOAST": "Proposal dismissed"
+  },
+  "sso": {
+    "SIGN_IN": "Sign in with SSO",
+    "USE_PASSWORD": "Use password instead",
+    "SIGNED_OUT": "Signed out: your session ended. Sign in again to carry on.",
+    "REFUSED_UNKNOWN_IDENTITY": "That SSO sign-in isn't linked to an account here. Use your password instead.",
+    "REFUSED_UNAVAILABLE": "SSO sign-in can't be reached right now. Try again, or use your password.",
+    "REFUSED_DENIED": "SSO sign-in was cancelled.",
+    "REFUSED_FAILED": "SSO sign-in didn't complete. Try again.",
+    "LINK_TITLE": "Link SSO sign-in",
+    "LINK_HINT": "Confirm your password, then sign in with SSO: from then on that sign-in opens this account.",
+    "LINK_CONTINUE": "Continue with SSO",
+    "LINKED": "SSO sign-in is linked to this account.",
+    "ALREADY_LINKED": "This account already has an SSO sign-in. Changing it is done on the server.",
+    "LINK_IDENTITY_TAKEN": "That SSO sign-in opens another account, so it can't be linked here.",
+    "LINK_ACCOUNT_HAS_IDENTITY": "This account already has another SSO sign-in. Changing it is done on the server.",
+    "LINK_STALE": "SSO didn't ask you to sign in again just now, so nothing was linked. Try again.",
+    "LINK_FAILED": "SSO sign-in didn't complete, so nothing was linked. Try again.",
+    "BREAK_GLASS_TITLE": "One-time sign-in",
+    "BREAK_GLASS_HINT": "This link signs you in once, for the next few minutes.",
+    "BREAK_GLASS_REFUSED": "This sign-in link has been used or has expired. Make a new one on the server."
   }
 }

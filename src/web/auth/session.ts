@@ -12,8 +12,14 @@ import {
   type ShareReadAhead,
   shareToReadAhead,
 } from '../sharing/access';
+import {
+  type ExpiredSession,
+  expiredSession,
+  rememberExpiredSession,
+} from './expired-session';
 import { type AccountRow, findSessionAccount } from './queries';
 import {
+  EXPIRED_SESSION_GRACE_SECONDS,
   SESSION_LIFETIME_SECONDS,
   type SessionStamp,
   type SessionTokens,
@@ -32,7 +38,8 @@ export interface AuthContext {
 /**
  * A session cookie's verdict: its session (and, on a `checksPassword` route,
  * the account row with its hash; on a request addressing another user's
- * wardrobe, that share), or why it no longer opens one.
+ * wardrobe, that share), a session that ran out, or why it no longer opens
+ * one.
  */
 type CookieVerdict =
   | {
@@ -41,6 +48,7 @@ type CookieVerdict =
       account?: AccountRow;
       share?: ShareReadAhead;
     }
+  | { expired: ExpiredSession }
   | { rejected: string };
 
 /**
@@ -113,8 +121,10 @@ export function sessionAccount(request: FastifyRequest): AccountRow {
  * on another one or by `user:set-password` (the fingerprint), a database
  * restore (`maintenance:after-restore`'s epoch bump: `sep`, #908), Sign out
  * everywhere and a new password (the session version's bump: `sv`, #700), the
- * account deleted elsewhere (no row), a rotated ACCESS_TOKEN_SECRET or a garbled
- * token (the signature), and expiry. This is the one place such a device is
+ * account deleted elsewhere (no row), and a rotated ACCESS_TOKEN_SECRET or a
+ * garbled token (the signature). A session that merely ran out is not ended
+ * (ExpiredSession): its cookie stays and nothing is cleared. This is the one
+ * place such a device is
  * noticed, so it is where it drops the account's HTTP cache (selfies,
  * pages); the session gate's redirect or 401 then carries both headers (and
  * the relay's marker, so the page it lands on repeats the clear: #244), and
@@ -133,8 +143,9 @@ export function createSessionResolver(deps: {
     token: string,
     request: FastifyRequest,
   ): Promise<CookieVerdict> => {
-    const claims = tokens.verify(token);
-    if (!claims) return { rejected: 'invalid signature, claims or expiry' };
+    const verified = tokens.verify(token);
+    if (!verified) return { rejected: 'invalid signature or claims' };
+    const { claims } = verified;
     const shareOf = shareToReadAhead(request, claims.userId);
     const row = await findSessionAccount(db, claims.userId, {
       withHash: request.routeOptions.config.checksPassword === true,
@@ -160,6 +171,10 @@ export function createSessionResolver(deps: {
       return {
         rejected: `session version ${claims.sv}, now ${row.sessionVersion} (signed out everywhere or a new password), for user ${row.id}`,
       };
+    }
+    // Judged last: a session both ended and expired is ended.
+    if (verified.expired) {
+      return { expired: { userId: row.id, viaSso: claims.sso === true } };
     }
     const user = { id: row.id, email: row.email };
     return {
@@ -195,6 +210,15 @@ export function createSessionResolver(deps: {
       if (verdict.share) rememberShareReadAhead(request, verdict.share);
       return verdict.auth;
     }
+    if ('expired' in verdict) {
+      // The cookie stays: it is what says whose session this was, until a
+      // sign-in replaces it or the browser drops it (setSessionCookie).
+      rememberExpiredSession(request, verdict.expired);
+      logger.debug(
+        `Expired session for user ${verdict.expired.userId}${verdict.expired.viaSso ? ' (SSO)' : ''}: signed out, caches kept`,
+      );
+      return undefined;
+    }
     endSession(reply);
     logger.info(
       `Rejected access token (${verdict.rejected}): cookie cleared, Clear-Site-Data sent`,
@@ -226,13 +250,14 @@ function sessionCookieOptions(request: FastifyRequest) {
 
 /**
  * The session cookie (sessionCookieOptions). Max-Age is in seconds
- * (@fastify/cookie passes it through as the attribute) and matches the
- * token's own expiry.
+ * (@fastify/cookie passes it through as the attribute): the token's own
+ * life and then EXPIRED_SESSION_GRACE_SECONDS, in which the expired token
+ * still says whose device this is (expiredSession).
  */
 export function setSessionCookie(reply: FastifyReply, token: string): void {
   reply.setCookie(SESSION_COOKIE, token, {
     ...sessionCookieOptions(reply.request),
-    maxAge: SESSION_LIFETIME_SECONDS,
+    maxAge: SESSION_LIFETIME_SECONDS + EXPIRED_SESSION_GRACE_SECONDS,
   });
 }
 
@@ -256,7 +281,9 @@ export function startSession(
   token: string,
 ): number | undefined {
   setSessionCookie(reply, token);
-  const previous = request.auth?.user.id;
+  // An expired session's account counts as the device's: signing in as
+  // someone else after it ran out must drop its photos too.
+  const previous = request.auth?.user.id ?? expiredSession(request)?.userId;
   if (previous === undefined || previous === userId) return undefined;
   clearHttpCache(reply);
   return previous;

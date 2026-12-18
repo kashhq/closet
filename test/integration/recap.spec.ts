@@ -9,6 +9,7 @@ import {
 import { createWishlistItem } from './garments';
 import {
   createTestApp,
+  OWNER_EMAIL,
   recordQueries,
   type TestApp,
   unescapeHtml,
@@ -233,13 +234,24 @@ describe('year in review', () => {
     const NEW_YEARS_DAY = '2027-01-01T17:00:00Z'; // noon in New York
     const NEW_YEARS_EVE_LATE = '2027-01-01T04:30:00Z'; // 23:30 on December 31 in New York
 
+    // A session lasts 30 days from its sign-in (SSO rule 3): September's
+    // cookies have run out by New Year, so each signs in again then.
+    let ownerCookie: string;
+    let strangerNewYear: string;
+
+    beforeAll(async () => {
+      vi.setSystemTime(new Date(NEW_YEARS_DAY));
+      ownerCookie = await t.login(OWNER_EMAIL);
+      strangerNewYear = await t.login('stranger@example.com');
+    });
+
     afterAll(() => {
       vi.setSystemTime(new Date(NOW));
     });
 
     it('opens on the latest year with enough wears while this year has too few', async () => {
       vi.setSystemTime(new Date(NEW_YEARS_DAY));
-      const { html } = await page();
+      const { html } = await page('', ownerCookie);
       expect(html).toContain('data-year="2026"');
       expect(html).toContain('data-to="2026-12-31"');
       expect(html).not.toContain('id="recap-empty"');
@@ -247,27 +259,27 @@ describe('year in review', () => {
 
     it('reads one more statement pair only then', async () => {
       vi.setSystemTime(new Date(NEW_YEARS_DAY));
-      const january = await recordQueries(() => page());
+      const january = await recordQueries(() => page('', ownerCookie));
       expect(january.statements).toBe(6);
     });
 
     it('keeps an explicit ?year= of this year its empty state', async () => {
       vi.setSystemTime(new Date(NEW_YEARS_DAY));
-      const { html } = await page('?year=2027');
+      const { html } = await page('?year=2027', ownerCookie);
       expect(html).toContain('data-year="2027"');
       expect(html).toContain('id="recap-empty"');
     });
 
     it('stays on the year just ending until midnight in the household’s zone', async () => {
       vi.setSystemTime(new Date(NEW_YEARS_EVE_LATE));
-      const { html } = await page();
+      const { html } = await page('', ownerCookie);
       expect(html).toContain('data-year="2026"');
       expect(html).toContain('Your 2026 so far');
     });
 
     it('opens on this year’s empty state when no year has enough', async () => {
       vi.setSystemTime(new Date(NEW_YEARS_DAY));
-      const { html } = await page('', strangerCookie);
+      const { html } = await page('', strangerNewYear);
       expect(html).toContain('data-year="2027"');
       expect(html).toContain('id="recap-empty"');
     });
@@ -434,7 +446,8 @@ describe('year in review', () => {
     // On January 1 the bare address skips 2022's near miss for 2021's recap.
     vi.setSystemTime(new Date('2027-01-01T17:00:00Z'));
     try {
-      const { html } = await page('', cookie);
+      // September's session has run out by then (30 days).
+      const { html } = await page('', await t.login('fallback@example.com'));
       expect(html).toContain('data-year="2021"');
       expect(html).not.toContain('id="recap-empty"');
     } finally {
