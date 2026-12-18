@@ -510,6 +510,39 @@ describe('MCP: the agent’s tools', () => {
         ),
       ).toBe(true);
     });
+
+    // #1478: what the owner left undecided, from the inbox's own rows.
+    it('answers `stale`: the open options suggested at least staleAfterDays ago', async () => {
+      const groupId = await need('An overshirt');
+      const old = await suggest(groupId, await product('Old Overshirt'));
+      const fresh = await suggest(groupId, await product('New Overshirt'));
+      // Aged by the clock that stamped it, the database's.
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ suggestedAt: sql`now() - interval '10 days'` })
+          .where(eq(garment.id, old.id)),
+      );
+      const stale = async (staleAfterDays?: number) =>
+        (
+          await tool<{ stale?: { id: number; ageDays: number }[] }>(
+            t,
+            token,
+            'list_suggestions',
+            staleAfterDays === undefined ? {} : { staleAfterDays },
+          )
+        ).stale;
+      const listed = await stale(7);
+      expect(listed).toContainEqual(
+        expect.objectContaining({ id: old.id, needId: groupId, ageDays: 10 }),
+      );
+      expect(listed!.map((o) => o.id)).not.toContain(fresh.id);
+      expect((await stale(11))!.map((o) => o.id)).not.toContain(old.id);
+      expect(await stale()).toBeUndefined();
+
+      await post(`/wardrobe/${old.id}/dismiss`, { reason: 'style' });
+      expect((await stale(7))!.map((o) => o.id)).not.toContain(old.id);
+    });
   });
 
   describe('get_suggestion_feedback', () => {

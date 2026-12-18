@@ -10,7 +10,7 @@ import {
 import { HttpError } from '../errors';
 import { t } from '../i18n';
 import { normalizeCategory, normalizeSize } from './garment';
-import type { GridFilters } from './queries';
+import type { GridFilters, MissingDetail } from './queries';
 
 /**
  * A garment search as a caller that names its filters asks it: MCP's
@@ -34,6 +34,8 @@ export interface GarmentSearchInput {
   needsWash: boolean;
   needsAttention: boolean;
   needsTagging: boolean;
+  /** Missing any of these (#1478); none given, no filter. */
+  missing?: readonly MissingDetail[];
 }
 
 /** A type only with its own category, as the grid (gridSearch) allows it. */
@@ -81,5 +83,6 @@ export function searchFilters(input: GarmentSearchInput): GridFilters {
     needsWash: input.needsWash,
     attention: input.needsAttention,
     needsTags: input.needsTagging,
+    missing: input.missing,
   };
 }

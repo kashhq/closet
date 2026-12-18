@@ -142,6 +142,15 @@ export interface GridFilters {
    * type, warmth or formality); search_garments' needsTagging.
    */
   needsTags?: boolean;
+  /** Missing any of these details (missingDetail); search_garments' `missing`, #1478. */
+  missing?: readonly MissingDetail[];
+  /**
+   * Closet garments sharing their category, type and colour set with
+   * another (lookalikeCandidate): only the candidates lookalikeGroups
+   * judges, never an answer of its own, since the rule's brand is not
+   * asked here. search_garments' likelyDuplicates.
+   */
+  lookalikes?: boolean;
 }
 
 /** A grid tile: what the card shows and links to. */
@@ -177,6 +186,7 @@ export function gridWhere(
   const conditions: (SQL | undefined)[] = [
     eq(garment.ownerId, ownerId),
     ...propertyConditions(filters),
+    ...auditConditions(ownerId, filters),
   ];
   conditions.push(inScope(filters.scope));
   if (filters.category) {
@@ -185,7 +195,6 @@ export function gridWhere(
   if (filters.capsule) conditions.push(inCapsule(filters.capsule));
   if (filters.needsWash) conditions.push(needsWash());
   if (filters.attention) conditions.push(ne(garment.condition, 'good'));
-  if (filters.needsTags) conditions.push(needsTags(ownerId));
   if (filters.size) conditions.push(eq(garment.size, filters.size));
   if (filters.color) {
     conditions.push(arrayContains(garment.colors, [filters.color]));
@@ -257,6 +266,20 @@ function keysetPage<Row extends { id: number; rank: KeywordRank }>(
     rows: page.map(({ row }) => row),
     before: fetched.length > size ? page.at(-1)!.cursor : undefined,
   };
+}
+
+/** The catalogue's own queues (tagging #90, the audit #1478) as conditions. */
+function auditConditions(
+  ownerId: number,
+  filters: GridFilters,
+): (SQL | undefined)[] {
+  const conditions: (SQL | undefined)[] = [];
+  if (filters.needsTags) conditions.push(needsTags(ownerId));
+  if (filters.missing && filters.missing.length > 0) {
+    conditions.push(or(...filters.missing.map(missingDetail)));
+  }
+  if (filters.lookalikes) conditions.push(lookalikeCandidate());
+  return conditions;
 }
 
 /** The property filters (#12) as conditions. */
@@ -1279,6 +1302,8 @@ function bulkSet(
 const BUILT_IN = Object.values(GarmentCategory);
 const TYPED_CATEGORIES = BUILT_IN.filter((c) => typesOf(c).length > 0);
 const NO_WARMTH = BUILT_IN.filter((c) => !propertyApplies('warmth', c));
+// Shoes and bags carry no care label (care.ts): never missing one.
+const UNLABELLED = BUILT_IN.filter((c) => !propertyApplies('careWash', c));
 
 /**
  * A garment still missing what the outfit generator and the weather will
@@ -1297,6 +1322,75 @@ function needsTags(ownerId: number): SQL | undefined {
       and(isNull(garment.warmth), notInArray(garment.category, NO_WARMTH)),
       and(isNull(garment.type), inArray(garment.category, TYPED_CATEGORIES)),
     ),
+  );
+}
+
+/** The details search_garments' `missing` asks after (#1478), any of them. */
+export const MISSING_DETAILS = [
+  'photo',
+  'size',
+  'materials',
+  'colors',
+  'brand',
+  'care',
+] as const;
+export type MissingDetail = (typeof MISSING_DETAILS)[number];
+
+/**
+ * A garment without `detail`: no photo, size, materials, colours or brand,
+ * or not one care instruction where its role has a care label (UNLABELLED:
+ * shoes and bags have none to miss).
+ */
+function missingDetail(detail: MissingDetail): SQL | undefined {
+  switch (detail) {
+    case 'photo':
+      return isNull(garment.photoId);
+    case 'size':
+      return isNull(garment.size);
+    case 'materials':
+      return isNull(garment.materials);
+    case 'colors':
+      return isNull(garment.colors);
+    case 'brand':
+      return isNull(garment.brand);
+    case 'care':
+      return and(
+        notInArray(garment.category, UNLABELLED),
+        isNull(garment.careWash),
+        isNull(garment.careBleach),
+        isNull(garment.careDry),
+        isNull(garment.careIron),
+        isNull(garment.careDryClean),
+      );
+  }
+}
+
+/**
+ * A closet garment with another closet garment of the same owner,
+ * category, type (both untyped alike) and colour set: the few the
+ * duplicate check can keep (nearDuplicates with `sameBrand`, judged by
+ * lookalikeGroups in lookalikes.ts), as closetLookalikesSql narrows a
+ * form's candidates. The brand is the rule's alone, so this is never an
+ * answer by itself. The subquery names its rows `lookalike`; `garment` is
+ * the outer row.
+ */
+function lookalikeCandidate(): SQL | undefined {
+  const other = alias(garment, 'lookalike');
+  return and(
+    inCloset(),
+    isNotNull(garment.colors),
+    sql`exists (
+      select 1 from ${garment} as ${sql.identifier('lookalike')}
+      where ${and(
+        eq(other.ownerId, garment.ownerId),
+        eq(other.category, garment.category),
+        ne(other.id, garment.id),
+        inCloset(other.status),
+      )}
+        and ${other.type} is not distinct from ${garment.type}
+        and ${other.colors} @> ${garment.colors}
+        and ${other.colors} <@ ${garment.colors}
+    )`,
   );
 }
 

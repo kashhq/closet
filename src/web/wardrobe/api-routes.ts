@@ -113,6 +113,7 @@ import {
 import { searchFilters } from './garment-search';
 import { GRID_PAGE_SIZE } from './grid-page-size';
 import { KEYWORD_RANKS } from './keyword-search';
+import { MISSING_DETAILS } from './queries';
 import { REFUSALS } from './link-import/import';
 import { linkIn } from './link-import/link-text';
 import { saveGarmentFromLink } from './link-import/save';
@@ -158,6 +159,13 @@ const GarmentListQuery = Type.Object({
   needsAttention: flag('Only garments that need repair or replacing soon'),
   needsTagging: flag(
     'Only closet garments still missing their type, warmth or formality',
+  ),
+  missing: Type.Optional(
+    Type.Array(literals(MISSING_DETAILS), {
+      maxItems: MISSING_DETAILS.length,
+      description:
+        'Only garments missing any of these details; `care`: no care instruction where the category has a care label (not shoes or bags)',
+    }),
   ),
   cursor: Type.Optional(ListCursor),
   limit: ListLimit(GRID_PAGE_SIZE),
