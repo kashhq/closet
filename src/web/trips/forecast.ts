@@ -167,7 +167,7 @@ export async function tripForecast(
     deps.db,
     ownerId,
     [...days.map((d) => d.needs), ...typical.map((d) => d.needs)],
-    trip.id,
+    { tripId: trip.id },
   );
   const withGear = (needs: WeatherNeeds | null) =>
     needs && withRainGear(needs, rainGear);

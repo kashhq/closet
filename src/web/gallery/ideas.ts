@@ -339,7 +339,12 @@ async function withClosetRainGear(
   tripId: number | undefined,
 ): Promise<IdeasWeather | null> {
   if (!weather) return null;
-  const gear = await rainGearFor(db, ownerId, [weather.needs], tripId);
+  const gear = await rainGearFor(
+    db,
+    ownerId,
+    [weather.needs],
+    tripId === undefined ? 'available' : { tripId },
+  );
   return { ...weather, needs: withRainGear(weather.needs, gear) };
 }
 
@@ -828,6 +833,7 @@ export async function closetSituations(
     deps.db,
     ownerId,
     asked.map((a) => a.needs),
+    'closet',
   );
   const occasionDays: OccasionDay[] =
     asked.length > 0

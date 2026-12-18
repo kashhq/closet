@@ -1141,6 +1141,47 @@ describe('outfit gallery with the weather', () => {
         expect(html).not.toContain('Rain: nothing waterproof');
       }
     });
+
+    // #1477: closet coverage counts what the owner has, away or dirty
+    // included, so a rain hat on loan does not leave a cool rainy day a gap
+    // (Ideas and Today, judging what is wearable now, still miss it).
+    it('closet coverage counts a rain hat that is away', async () => {
+      await rainyToday(12);
+      const token = await createAccessToken(t);
+      const rainGaps = async () => {
+        const answer = await callTool(t, token, 'get_closet_coverage', {
+          targets: [{ category: 'tops' }],
+        });
+        expect(answer.isError).toBe(false);
+        const gaps = (
+          answer.value as { uncoveredSituations: { lacking: string[] }[] }
+        ).uncoveredSituations.filter((situation) =>
+          situation.lacking.some((line) => /water|rain/i.test(line)),
+        );
+        return gaps.length;
+      };
+      expect(await rainGaps()).toBeGreaterThan(0);
+      const hat = await t.inject({
+        method: 'POST',
+        url: '/wardrobe',
+        payload: {
+          name: 'Rain hat',
+          category: 'accessories',
+          type: 'hat',
+          props: '1',
+          color: ['black'],
+          waterResistant: 'true',
+        },
+      });
+      expect(hat.statusCode).toBe(302);
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ away: 'lent' })
+          .where(eq(garment.name, 'Rain hat')),
+      );
+      expect(await rainGaps()).toBe(0);
+    });
   });
 
   it('"too warm" nudges the offset and comes back to the same ideas', async () => {
