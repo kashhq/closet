@@ -26,8 +26,8 @@
     "SIGN_OUT_HINT": "Signs out this device only.",
     "SIGN_OUT_EVERYWHERE": "Sign out everywhere",
     "SIGN_OUT_EVERYWHERE_LINK_HINT": "Lost a phone, or signed in somewhere you shouldn’t have? Sign out every other device.",
-    "SIGN_OUT_EVERYWHERE_HINT": "Signs out every other browser and app signed in to your account and stops their notifications. This device stays signed in. Agent access tokens and invite links keep working: revoke them on their own. If someone may know your password, change it instead.",
-    "SIGNED_OUT_EVERYWHERE": "Every other device has been signed out.",
+    "SIGN_OUT_EVERYWHERE_HINT": "Signs out every other browser and app signed in to your account, disconnects every agent (each needs connecting again) and stops other devices' notifications. This device stays signed in. Invite links keep working: revoke them on their own. If someone may know your password, change it instead.",
+    "SIGNED_OUT_EVERYWHERE": "Every other device has been signed out, and every agent disconnected.",
     "EXPORT": "Export",
     "EXPORT_HINT": "Download your garment list with all its details: a CSV for spreadsheets, or JSON with links to the photos. It holds your garments and wishlist needs only: no photo files (the links point to this server and stop working if it goes away), outfits, calendar, wears, washes, capsules, trips, sizes, style profile, selfies or saved looks. It is not a backup: whoever runs this server keeps the backups, which hold everything, photos included.",
     "EXPORT_CSV": "Download CSV",
@@ -2212,7 +2212,15 @@
     "TOKEN_UNSUPPORTED_GRANT": "Only authorization_code and refresh_token grants are supported.",
     "TOKEN_INVALID_TARGET": "The resource is not this server's MCP endpoint.",
     "TOKEN_INVALID_GRANT": "The grant is invalid, expired or revoked: connect again.",
-    "TOKEN_FULL": "Agent Access is full: revoke a connection in Closet, then connect again."
+    "TOKEN_FULL": "Agent Access is full: revoke a connection in Closet, then connect again.",
+    "ALLOW_SSO": "Allow: you'll confirm with SSO",
+    "SSO_REQUIRED": "This account confirms with SSO: use Allow above.",
+    "SSO_UNAVAILABLE": "SSO can't be reached right now, so nothing was allowed. Try again shortly.",
+    "SSO_TOO_LARGE": "This request is too long to confirm with SSO. Start again from the app.",
+    "SSO_DENIED": "SSO confirmation was cancelled, so nothing was allowed.",
+    "SSO_FAILED": "SSO confirmation didn't complete, so nothing was allowed. Start again from the app.",
+    "SSO_STALE": "SSO didn't ask you to sign in again just now, so nothing was allowed. Start again from the app.",
+    "SSO_UNKNOWN_IDENTITY": "That SSO sign-in isn't linked to an account here, so nothing was allowed."
   },
   "housekeeping": {
     "TITLE": "Your agent’s proposals",

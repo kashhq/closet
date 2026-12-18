@@ -125,7 +125,7 @@ describe('OAuth token endpoint', () => {
         resource,
         name: 'Claude',
         scope,
-        verifiedPassword: account.password,
+        verified: { password: account.password },
       },
     );
     if (!result.granted) throw new Error(`no code: ${result.reason}`);
@@ -366,11 +366,13 @@ describe('OAuth token endpoint', () => {
       expectRefusal(await exchange(code), 'invalid_grant');
     });
 
-    it('refuses a code once the password changed since consent', async () => {
+    // The code's stamp is the credential epoch (#1484), which a new
+    // password, Sign out everywhere or an SSO unlink bumps.
+    it('refuses a code once the credential epoch moved since consent', async () => {
       const code = await consent();
       await t.db
         .update(user)
-        .set({ password: sql`${user.password} || 'x'` })
+        .set({ credentialEpoch: sql`${user.credentialEpoch} + 1` })
         .where(eq(user.id, userId));
       expectRefusal(await exchange(code), 'invalid_grant');
       // Burned: one attempt, whatever refused it.
@@ -382,14 +384,14 @@ describe('OAuth token endpoint', () => {
       expect(row.tokenId).toBeNull();
     });
 
-    it('refuses a code whose password changes while the mint waits on the account (interleaved)', async () => {
+    it('refuses a code whose credential epoch moves while the mint waits on the account (interleaved)', async () => {
       const code = await consent();
       const [, res] = await interleave(
         t.db,
         (tx) =>
           tx
             .update(user)
-            .set({ password: sql`${user.password} || 'y'` })
+            .set({ credentialEpoch: sql`${user.credentialEpoch} + 1` })
             .where(eq(user.id, userId)),
         () => exchange(code),
       );
@@ -643,8 +645,11 @@ describe('OAuth token endpoint', () => {
       expect((await grantById(id)).revokedAt).toBeNull();
     });
 
-    it('survives Sign out everywhere: a grant is no sign-in (sv)', async () => {
+    // #1484 (draft PD-0026): Sign out everywhere bumps the credential
+    // epoch, the account-wide kill switch once passwords go.
+    it('ends with Sign out everywhere: the credential epoch moves on', async () => {
       const first = await connect();
+      const code = await consent();
       const res = await t.inject({
         method: 'POST',
         url: SIGN_OUT_EVERYWHERE_PATH,
@@ -652,7 +657,12 @@ describe('OAuth token endpoint', () => {
         payload: { currentPassword: TEST_PASSWORD },
       });
       expect(res.statusCode).toBeLessThan(400);
-      issued(await refresh(first.refresh_token));
+      expect(await opens(first.access_token)).toBe(401);
+      expectRefusal(await refresh(first.refresh_token), 'invalid_grant');
+      // A code consented before the bump mints nothing after it.
+      expectRefusal(await exchange(code), 'invalid_grant');
+      // Out of force by its stamp, not revoked: the row is as it was.
+      expect(t.logs.text()).toContain('grant ended by a credential epoch bump');
     });
 
     it('ends with a new password, as every token does', async () => {

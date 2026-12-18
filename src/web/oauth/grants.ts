@@ -12,6 +12,7 @@ import {
   hashToken,
   mintToken,
   oauthGrantNotIdleSql,
+  tokenEpochCurrentSql,
   type TokenScope,
 } from '../auth/personal-tokens';
 import { type ActionDeps, logOp } from '../op-log';
@@ -125,7 +126,7 @@ const claimedColumns = {
   name: oauthAuthorizationCode.name,
   readOnly: oauthAuthorizationCode.readOnly,
   ownWardrobeOnly: oauthAuthorizationCode.ownWardrobeOnly,
-  passwordFingerprint: oauthAuthorizationCode.passwordFingerprint,
+  credentialEpoch: oauthAuthorizationCode.credentialEpoch,
 };
 type ClaimedCode = Pick<
   typeof oauthAuthorizationCode.$inferSelect,
@@ -137,10 +138,10 @@ type ClaimedCode = Pick<
  * transaction, which commits on every path. The code's account is locked
  * first (lockCodeAccount), then the code is claimed (`used_at`, only while
  * unused and unexpired), so **a code is one attempt**: a wrong verifier,
- * client, redirect or resource, a password changed since consent, or Agent
+ * client, redirect or resource, a credential epoch bumped since consent, or Agent
  * Access full each burn it, and a retry is a replay. Then the checks
  * against the claimed row, then the mint inside the same transaction
- * (mintToken: the user's lock again, already held, the fingerprint
+ * (mintToken: the user's lock again, already held, the epoch
  * recheck, the cap without this client's grant, and only then that grant
  * revoked), and the code pointed at its grant (`token_id`).
  *
@@ -190,7 +191,7 @@ export async function exchangeCode(
       kind: 'mcp',
       name: code.name,
       scope,
-      verified: { passwordFingerprint: code.passwordFingerprint },
+      verified: { credentialEpoch: code.credentialEpoch },
       oauth: {
         clientId: code.clientId,
         refreshTokenHash: hashToken(refreshToken),
@@ -204,7 +205,7 @@ export async function exchangeCode(
         result:
           minted.reason === 'too-many'
             ? refused('Agent Access full', { full: true })
-            : refused('password changed since consent'),
+            : refused('credentials ended since consent (epoch bumped)'),
       };
     }
     await tx
@@ -380,6 +381,7 @@ export async function refreshGrant(
         eq(personalAccessToken.refreshTokenHash, presented),
         eq(personalAccessToken.kind, 'mcp'),
         isNull(personalAccessToken.revokedAt),
+        tokenEpochCurrentSql,
         eq(personalAccessToken.oauthClientId, clientId),
         oauthGrantNotIdleSql(now),
       )}
@@ -423,6 +425,7 @@ async function unrotated(
     revoked_id: number | null;
     live_id: number | null;
     revoked: boolean | null;
+    epoch_current: boolean | null;
     active: boolean | null;
     client_id: string | null;
   }>(sql`
@@ -438,6 +441,7 @@ async function unrotated(
       (select id from reused) as revoked_id,
       ${personalAccessToken.id} as live_id,
       ${personalAccessToken.revokedAt} is not null as revoked,
+      ${tokenEpochCurrentSql} as epoch_current,
       ${oauthGrantNotIdleSql(now)} as active,
       ${personalAccessToken.oauthClientId} as client_id
     from (select 1) as one
@@ -460,6 +464,9 @@ async function unrotated(
   }
   if (row.live_id === null) return refused('unknown refresh token');
   if (row.revoked) return refused('revoked grant', { known: true });
+  if (!row.epoch_current) {
+    return refused('grant ended by a credential epoch bump', { known: true });
+  }
   if (row.client_id !== clientId) {
     return refused("client_id is not the grant's");
   }

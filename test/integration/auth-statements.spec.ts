@@ -129,6 +129,7 @@ describe('auth, account and push statements (#171)', () => {
       expect(await findSessionAccount(t.db, id, { withHash: true })).toEqual({
         ...account,
         password: hash,
+        credentialEpoch: 0,
       });
     });
 
@@ -149,7 +150,10 @@ describe('auth, account and push statements (#171)', () => {
       });
       // The refusal is the lookup alone: the check read no row of its own.
       expect(record.statements).toBe(1);
-      expect(record.sql[0]).toMatch(/, "password" from "user"/);
+      // The hash and the credential epoch a mint behind it stamps (#1484).
+      expect(record.sql[0]).toMatch(
+        /, "password", "credential_epoch" from "user"/,
+      );
     });
   });
 

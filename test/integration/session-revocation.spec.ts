@@ -23,7 +23,7 @@ import {
   uniqueClient,
   userIdOf,
 } from './harness';
-import { mintToken } from './mcp';
+import { mcpRequest, mintToken } from './mcp';
 import { planEntry, takeSelfie } from './selfies';
 
 /**
@@ -708,7 +708,7 @@ describe('sign out everywhere', () => {
       })
     ).statusCode;
 
-  it('ends the other session, its device token and its pushes; this session continues; agent tokens stay', async () => {
+  it('ends the other session, its device token, its pushes and its agents; this session continues', async () => {
     const email = 'everywhere@example.com';
     const thisDevice = await t.register(email);
     const otherDevice = await t.login(email);
@@ -755,13 +755,18 @@ describe('sign out everywhere', () => {
     expect(profile.statusCode).toBe(200);
     expectNothingCleared(profile);
     expect(unescapeHtml(profile.body)).toContain(
-      'Every other device has been signed out.',
+      'Every other device has been signed out, and every agent disconnected.',
     );
 
-    // The native app is signed out; the agent keeps working.
+    // The native app is signed out, and the agent with it (#1484: the
+    // credential epoch moved on; its row is out of force by its stamp, not
+    // revoked).
     expect(
       (await t.api(app.token, { method: 'GET', url: '/api/v1/me' })).statusCode,
     ).toBe(401);
+    expect((await mcpRequest(t, agent.token, 'tools/list')).statusCode).toBe(
+      401,
+    );
     const [agentRow] = await t.db
       .select({ revokedAt: personalAccessToken.revokedAt })
       .from(personalAccessToken)
@@ -769,7 +774,7 @@ describe('sign out everywhere', () => {
     expect(agentRow.revokedAt).toBeNull();
     expect(await endpointsOf(id)).toEqual([kept.endpoint]);
     expect(t.logs.messages('info', 'Web')).toContain(
-      `User ${id} signed out everywhere: sessions before version 1, 1 device tokens and 1 other push devices revoked`,
+      `User ${id} signed out everywhere: sessions before version 1 and credentials before epoch 1 ended, 1 device tokens and 1 other push devices revoked`,
     );
   });
 

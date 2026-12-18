@@ -20,6 +20,7 @@ const account = {
   password: '$2b$hash',
   sessionEpoch: null,
   sessionVersion: 0,
+  credentialEpoch: 0,
 };
 
 beforeEach(() => {

@@ -46,6 +46,12 @@ export interface AccountRow {
    * mint reads it from its own statement, never from an earlier read.
    */
   sessionVersion: number;
+  /**
+   * The credential epoch every token and OAuth code is stamped with
+   * (#1484): read in the statement that decided who this is, so a stamp is
+   * never from an earlier read.
+   */
+  credentialEpoch: number;
 }
 
 /** The columns of an AccountRow: what a sign-in's lookup reads (here, and SSO's identity and break-glass lookups, src/web/sso). */
@@ -55,6 +61,7 @@ export const accountColumns = {
   password: user.password,
   sessionEpoch: restoreEpochSql,
   sessionVersion: user.sessionVersion,
+  credentialEpoch: user.credentialEpoch,
 };
 
 export function normalizeEmail(email: string): string {
@@ -80,6 +87,8 @@ export interface SessionAccount {
   fingerprint: string;
   sessionEpoch: string | null;
   sessionVersion: number;
+  /** With `password` only (a `checksPassword` route's account). */
+  credentialEpoch?: number;
   password?: string;
   share?: SharePermission | null;
 }
@@ -100,7 +109,9 @@ export async function findSessionAccount(
   const [row] = await db
     .select({
       ...sessionColumns,
-      ...(read.withHash ? { password: user.password } : {}),
+      ...(read.withHash
+        ? { password: user.password, credentialEpoch: user.credentialEpoch }
+        : {}),
       ...(read.shareOf === undefined
         ? {}
         : { share: sharePermissionSql(read.shareOf, id) }),
@@ -149,13 +160,14 @@ export async function insertUser(
       password: string;
       sessionEpoch: string | null;
       sessionVersion: number;
+      credentialEpoch: number;
     }>(sql`
       insert into ${user} (email, password, first_name, last_name)
       select ${email}, ${passwordHash}, ${name.firstName ?? null}, ${name.lastName ?? null}
       where not exists (
         select 1 from ${user} where lower(${user.email}) = lower(${email})
       )
-      returning id, email, password, ${restoreEpochSql} as "sessionEpoch", session_version as "sessionVersion"`);
+      returning id, email, password, ${restoreEpochSql} as "sessionEpoch", session_version as "sessionVersion", credential_epoch as "credentialEpoch"`);
     return rows[0];
   } catch (error) {
     if (isUniqueViolation(error, USER_EMAIL_UNIQUE)) return undefined;
@@ -296,6 +308,17 @@ async function revokeSignIns(
 const bumpedSessionVersion = sql`${user.sessionVersion} + 1`;
 
 /**
+ * A credential-epoch bump (#1484, draft PD-0026), in the update that takes
+ * the user's row lock, the lock every mint and code exchange takes too: a
+ * token or code stamped before it is out of force from its commit on
+ * (tokenEpochCurrentSql). Only the writers that end an account's
+ * credentials use it: a new password (updatePasswordHash), Sign out
+ * everywhere and unlinking an SSO identity (endSessionsIn). Never a
+ * sign-in, a link or break-glass.
+ */
+const bumpedCredentialEpoch = sql`${user.credentialEpoch} + 1`;
+
+/**
  * The one writer of a password. The new hash ends every session issued
  * before it twice over: the fingerprint (which `user:set-password` and a
  * restore's old hashes rely on) and the session version, bumped in the same
@@ -315,7 +338,11 @@ export function updatePasswordHash(
   return db.transaction(async (tx) => {
     const [account] = await tx
       .update(user)
-      .set({ password: passwordHash, sessionVersion: bumpedSessionVersion })
+      .set({
+        password: passwordHash,
+        sessionVersion: bumpedSessionVersion,
+        credentialEpoch: bumpedCredentialEpoch,
+      })
       .where(eq(user.id, id))
       .returning(accountColumns);
     // The account is gone (deleted between the caller's read and this).
@@ -326,9 +353,11 @@ export function updatePasswordHash(
 
 /**
  * Sign out everywhere (#700): bumps the session version every session token
- * carries as `sv`, so the resolver refuses each one issued before, then
- * revokeSignIns' `sessions` scope, `keep` being the device making the
- * change. The caller reissues its own cookie from the returned row (the
+ * carries as `sv`, so the resolver refuses each one issued before, and the
+ * credential epoch, so every agent token and OAuth grant minted before is
+ * out of force too (#1484: the account-wide kill switch once the password
+ * goes), then revokeSignIns' `sessions` scope, `keep` being the device
+ * making the change. The caller reissues its own cookie from the returned row (the
  * bump's RETURNING, never the request's earlier read), so the acting
  * session continues. The bump serializes with a new password on the row
  * lock.
@@ -353,7 +382,10 @@ export async function endSessionsIn(
 ): Promise<SessionsEnded> {
   const [account] = await tx
     .update(user)
-    .set({ sessionVersion: bumpedSessionVersion })
+    .set({
+      sessionVersion: bumpedSessionVersion,
+      credentialEpoch: bumpedCredentialEpoch,
+    })
     .where(eq(user.id, id))
     .returning(accountColumns);
   if (!account) throw new NotFound('account', { logDetail: `user ${id}` });

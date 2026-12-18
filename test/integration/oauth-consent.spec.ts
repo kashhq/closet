@@ -179,7 +179,7 @@ describe('OAuth consent', () => {
         ),
       );
     const [owner] = await t.db
-      .select({ password: user.password })
+      .select({ credentialEpoch: user.credentialEpoch })
       .from(user)
       .where(eq(user.id, t.owner.id));
     expect(row).toMatchObject({
@@ -191,7 +191,7 @@ describe('OAuth consent', () => {
       name: 'Claude',
       readOnly: true,
       ownWardrobeOnly: true,
-      passwordFingerprint: owner.password.slice(-8),
+      credentialEpoch: owner.credentialEpoch,
       usedAt: null,
       tokenId: null,
     });
@@ -514,10 +514,10 @@ describe('OAuth consent', () => {
         resource: RESOURCE,
         name: 'Claude',
         scope: { readOnly: true, ownWardrobeOnly: false },
-        verifiedPassword: `${account.password}x`,
+        verified: { password: `${account.password}x` },
       },
     );
-    expect(result).toEqual({ granted: false, reason: 'password-changed' });
+    expect(result).toEqual({ granted: false, reason: 'credentials-changed' });
   });
 
   describe('Agent Access full', () => {
@@ -703,7 +703,7 @@ describe('OAuth consent', () => {
       name: 'Claude',
       readOnly: true,
       ownWardrobeOnly: false,
-      passwordFingerprint: 'abcdefgh',
+      credentialEpoch: 0,
       expiresAt,
     });
     await t.db
