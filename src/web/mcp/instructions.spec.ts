@@ -50,6 +50,13 @@ describe('the server instructions', () => {
     );
   });
 
+  // #1478: the agent kept its own list of duplicates; the app's check finds them.
+  it("sends a duplicate hunt through search_garments' likelyDuplicates to propose_housekeeping's merge", () => {
+    expect(INSTRUCTIONS).toMatch(
+      /search_garments with likelyDuplicates[^.]*input of propose_housekeeping’s merge/,
+    );
+  });
+
   it('catches a misspelled tool name', () => {
     expect(
       unknownNames(

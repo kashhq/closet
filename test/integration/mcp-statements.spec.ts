@@ -394,6 +394,10 @@ describe('MCP statements per tool (#172)', () => {
       6,
     ],
     ['search_garments', () => ({ category: 'tops' }), 3],
+    // #1478: `missing` is gridWhere's, the same page and count.
+    ['search_garments', () => ({ missing: ['photo', 'care'] }), 3],
+    // The candidates in one unpaged statement, grouped by the form's rule.
+    ['search_garments', () => ({ likelyDuplicates: true }), 2],
     // get_wardrobe: the garments, then every garment's wears in one
     // grouped statement (`wearCountsByGarment`); a grantee's has the share read and no wears.
     ['get_wardrobe', () => ({}), 3],
@@ -514,6 +518,8 @@ describe('MCP statements per tool (#172)', () => {
     // The inbox's one statement (readInbox) and the Outfits tab's agent
     // outfits beside it, in parallel; scoped to a session, the same two.
     ['list_suggestions', () => ({ sessionId: ids.session }), 3],
+    // #1478: `stale` is read from the inbox's own rows, no statement more.
+    ['list_suggestions', () => ({ staleAfterDays: 7 }), 3],
     // Every list and the cursor's move in one statement.
     ['get_suggestion_feedback', () => ({}), 2],
     // Housekeeping (#1384): begin, owner lock, the checks in one, the

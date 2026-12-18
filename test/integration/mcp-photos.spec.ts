@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { garment, selfie } from '../../src/db/schema';
 import { variantFileName } from '../../src/web/files/image-variant';
 import { acceptInvite, createInvite } from '../../src/web/sharing/queries';
+import { closetLookalikes } from '../../src/web/wardrobe/lookalikes';
 import { countToTag, nextToTag } from '../../src/web/wardrobe/queries';
 import {
   createGarment,
@@ -22,7 +23,9 @@ import { planEntry, takeSelfie } from './selfies';
  * get_garment_photo answers a garment's 400px thumb as an MCP image block,
  * for the caller's garments and a wardrobe shared with them, never a
  * selfie and never another user's unshared garment; search_garments'
- * needsTagging lists exactly tagging mode's queue (needsTags). The tool is
+ * needsTagging lists exactly tagging mode's queue (needsTags), and its
+ * `missing` and `likelyDuplicates` (#1478) the catalogue's gaps and the
+ * duplicate check's groups. The tool is
  * logged like every other, never with the image's bytes.
  */
 
@@ -451,6 +454,130 @@ describe('MCP garment photos and tagging', () => {
         'search_garments',
       );
       expect(found.garments.map((g) => g.id)).toContain(ids.done);
+    });
+  });
+
+  // #1478: the agent's catalogue audit, in a wardrobe of its own.
+  describe("search_garments' missing and likelyDuplicates", () => {
+    let auditor: { cookie: string; id: number; token: string };
+    let ids: Record<
+      'complete' | 'unbranded' | 'otherBrand' | 'twoTone' | 'boots' | 'gone',
+      number
+    >;
+
+    /** A garment through the form, then its details as the test needs them. */
+    const make = async (
+      name: string,
+      details: Partial<typeof garment.$inferInsert>,
+    ) => {
+      const id = await createGarment(t, {
+        name,
+        category: details.category ?? 'tops',
+        cookie: auditor.cookie,
+      });
+      await asFixture(t.db, (tx) =>
+        tx.update(garment).set(details).where(eq(garment.id, id)),
+      );
+      return id;
+    };
+    const tee = {
+      category: 'tops',
+      type: 't-shirt',
+      colors: ['white'],
+    } satisfies Partial<typeof garment.$inferInsert>;
+
+    beforeAll(async () => {
+      auditor = await signUp('auditor@example.com');
+      const complete = await make('Complete tee', {
+        ...tee,
+        brand: 'Uniqlo',
+        size: 'Medium',
+        materials: ['cotton'],
+        careWash: 'cold',
+      });
+      await uploadPhoto(t, complete, await jpegPhoto(), auditor.cookie);
+      ids = {
+        complete,
+        // A blank brand matches any: a lookalike of both named ones.
+        unbranded: await make('Unbranded tee', tee),
+        otherBrand: await make('Gap tee', { ...tee, brand: 'Gap' }),
+        twoTone: await make('Two-tone tee', {
+          ...tee,
+          colors: ['white', 'blue'],
+        }),
+        // Shoes carry no care label: never missing one.
+        boots: await make('Boots', { category: 'footwear', colors: ['black'] }),
+        gone: await make('Old boots', {
+          category: 'footwear',
+          colors: ['black'],
+        }),
+      };
+      const archived = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/${ids.gone}/archive`,
+        headers: { cookie: auditor.cookie },
+      });
+      expect(archived.statusCode).toBeLessThan(400);
+    });
+
+    const missing = async (details: string[]) =>
+      (
+        await tool<{ garments: { id: number }[] }>(
+          t,
+          auditor.token,
+          'search_garments',
+          { missing: details },
+        )
+      ).garments.map((g) => g.id);
+
+    it('lists the closet garments missing any of the details asked', async () => {
+      expect(await missing(['photo'])).toEqual([
+        ids.boots,
+        ids.twoTone,
+        ids.otherBrand,
+        ids.unbranded,
+      ]);
+      expect(await missing(['care'])).toEqual([
+        ids.twoTone,
+        ids.otherBrand,
+        ids.unbranded,
+      ]);
+      expect(await missing(['brand', 'materials'])).toEqual([
+        ids.boots,
+        ids.twoTone,
+        ids.otherBrand,
+        ids.unbranded,
+      ]);
+      expect(await missing(['size', 'colors'])).not.toContain(ids.complete);
+    });
+
+    it("groups the closet's likely duplicates by the garment form's own check", async () => {
+      const groups = async (args: Record<string, unknown>) =>
+        (
+          await tool<{ groups: { garments: { id: number }[] }[] }>(
+            t,
+            auditor.token,
+            'search_garments',
+            { likelyDuplicates: true, ...args },
+          )
+        ).groups.map((group) => group.garments.map((g) => g.id));
+      // Gap and Uniqlo differ, but each is a lookalike of the unbranded tee;
+      // the archived boots are no duplicate of the closet's.
+      expect(await groups({})).toEqual([
+        [ids.otherBrand, ids.unbranded, ids.complete],
+      ]);
+      expect(await groups({ includeArchived: true })).toEqual(await groups({}));
+      expect(await groups({ category: 'footwear' })).toEqual([]);
+      // The form's check is the one judge: it names the same garments.
+      const lookalikes = await closetLookalikes(t.db, auditor.id, {
+        category: 'tops',
+        type: 't-shirt',
+        colors: ['white'],
+        brand: '',
+      });
+      expect(lookalikes.map((g) => g.id).sort()).toEqual(
+        [ids.complete, ids.unbranded, ids.otherBrand].sort(),
+      );
     });
   });
 });
