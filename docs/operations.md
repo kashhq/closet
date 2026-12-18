@@ -103,15 +103,11 @@ Deploy now, data fixes and production's paths: homelab `stacks/closet/README.md`
 
 ## SSO
 
-Sign-in through an OIDC identity provider (`src/web/sso/AGENTS.md`). To turn it on:
-
-1. Register a client at the provider: client id (e.g. `closet`), a client secret, the exact redirect URI `<SITE_URL origin>/auth/sso/callback` (https only), the authorization code grant with PKCE S256, `client_secret_basic`, scope `openid`, and no consent screen for the household's own app. Give the secret plain characters: `client_secret_basic` form-urlencodes it, which some providers do not decode.
-2. Set `SSO_ISSUER`, `SSO_CLIENT_ID` and `SSO_CLIENT_SECRET` (README, Configuration) and restart. The boot logs `SSO on: issuer …, client …, redirect URI …`; the container must reach the issuer (it is fetched at every sign-in, never at boot).
-3. Link each account to its identity: `docker exec closet npm run user:sso -- link <email> <subject>`, the subject being the provider's opaque identifier for the person (Authelia: `authelia storage user identifiers export`). `user:sso -- list` shows the links; `user:sso -- unlink <email>` removes one and ends that account's sessions and device tokens. A signed-in person can also link their own account once at `/auth/sso/link` (password, then a fresh sign-in at the provider). An identity no account is linked to is refused; nobody is created at sign-in.
-
-Every session now ends 30 days after it began (SSO or password); one opened through SSO then signs in again through the provider, usually without a prompt.
-
-**Break-glass.** When the provider is down or lost, on the host: `docker exec closet npm run user:break-glass -- <email>` (in a checkout, `make break-glass ACCOUNT=<email>`) prints a one-time sign-in URL, good once for 10 minutes. It is printed to the terminal only, never logged, and changes nothing else about the account. Test it before any password login is removed.
+Sign-in through an OIDC identity provider: turning it on, the client to register, linking each
+account, break-glass and troubleshooting are [docs/sso.md](sso.md). Every session ends 30 days
+after it began (SSO or password); one opened through SSO signs in again through the provider,
+usually without a prompt. **Break-glass** when the provider is down or lost, on the host:
+`docker exec closet npm run --silent user:break-glass -- <email>`.
 
 ## Migrations and rollback
 
