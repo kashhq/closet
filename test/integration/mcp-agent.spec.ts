@@ -6,6 +6,7 @@ import {
   outfit,
   outfitSlot,
   personalAccessToken,
+  weekTemplate,
 } from '../../src/db/schema';
 import { MAX_OPTIONS_PER_GROUP } from '../../src/wardrobe/suggestions';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
@@ -866,6 +867,102 @@ describe('MCP: the agent’s tools', () => {
         targets: [{ category: 'tops', warmth: { min: 4, max: 2 } }],
       });
       expect(range.value.error).toBe('warmth: min is above max');
+    });
+
+    // #1477, with the weather off (the harness's): the week's occasions
+    // alone. Another user's closet, so the fixture's stays as it is.
+    it('reports what the closet has too much of, with its wears, and the occasions it cannot dress', async () => {
+      const cookie = await t.register('situations@example.com');
+      const situationsToken = await createAccessToken(t, { cookie });
+      const userId = await userIdOf(t, 'situations@example.com');
+      const made = async (name: string, category: string, type: string) => {
+        const id = await createGarment(t, { name, category, cookie });
+        await asFixture(t.db, (tx) =>
+          tx
+            .update(garment)
+            .set({ type, colors: ['black'], formality: 2 })
+            .where(eq(garment.id, id)),
+        );
+        return id;
+      };
+      const tees = [
+        await made('Black tee 1', 'tops', 't-shirt'),
+        await made('Black tee 2', 'tops', 't-shirt'),
+        await made('Black tee 3', 'tops', 't-shirt'),
+      ];
+      await made('Black jeans', 'bottoms', 'jeans');
+      await made('Black sneakers', 'footwear', 'sneakers');
+      await asFixture(t.db, (tx) =>
+        tx.insert(weekTemplate).values([
+          { userId, weekday: 1, occasion: 'work' },
+          { userId, weekday: 2, occasion: 'all-day' },
+        ]),
+      );
+      await tool(t, situationsToken, 'mark_worn', { garmentId: tees[0] });
+
+      const answer = await tool<{
+        targets: { status: string }[];
+        overRepresented: {
+          target: number | null;
+          category: string;
+          type: string | null;
+          colors: string[];
+          allowed: number;
+          counted: number;
+          garments: { id: number; wearDays: number }[];
+        }[];
+        situationsJudged: number;
+        judgedWithWeather: boolean;
+        uncoveredSituations: {
+          occasion: string;
+          days: string[];
+          weather: unknown;
+          lacking: string[];
+          closest: { garments: { id: number }[]; problems: string[] } | null;
+        }[];
+      }>(t, situationsToken, 'get_closet_coverage', {
+        targets: [{ category: 'bottoms' }],
+      });
+      // The targets' answer is as it was.
+      expect(answer.targets).toEqual([
+        expect.objectContaining({ status: 'owned' }),
+      ]);
+      // Three black tees, a kind no target names: the worn one last.
+      expect(answer.overRepresented).toEqual([
+        expect.objectContaining({
+          target: null,
+          category: 'tops',
+          type: 't-shirt',
+          colors: ['black'],
+          allowed: 2,
+          counted: 3,
+        }),
+      ]);
+      expect(
+        answer.overRepresented[0].garments.map((g) => [g.id, g.wearDays]),
+      ).toEqual([
+        [tees[1], 0],
+        [tees[2], 0],
+        [tees[0], 1],
+      ]);
+      // All day is dressed; work asks formality 3 to 4 of a closet of 2s.
+      expect(answer).toMatchObject({
+        situationsJudged: 2,
+        judgedWithWeather: false,
+      });
+      expect(answer.uncoveredSituations).toEqual([
+        expect.objectContaining({
+          occasion: 'work',
+          days: [],
+          weather: null,
+          lacking: [
+            'Nothing dressy enough: the occasion asks formality 3 to 4',
+          ],
+        }),
+      ]);
+      expect(answer.uncoveredSituations[0].closest?.problems).toEqual([
+        'too-casual',
+      ]);
     });
   });
 

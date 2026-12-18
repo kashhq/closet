@@ -30,6 +30,7 @@ function sources(dir: string): string[] {
 const DYNAMIC_PREFIXES = [
   'errorPage.title.', // error-page.tsx, by the error's kind
   'gallery.problem.', // gallery/chips.tsx, by IdeaProblem
+  'coverage.lacking.', // mcp/tools/coverage.ts, by IdeaProblem
   'agent.reason.', // wishlist/suggestion-parts.tsx
   'agent.toast.', // the decision toasts
   'agent.review.standing.', // wishlist/review-list.tsx, by NeedStanding

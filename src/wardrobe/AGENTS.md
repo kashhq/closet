@@ -31,7 +31,8 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        itself breaks excused (recreateLook, pure, unseeded). See Inspiration
                        coverage.ts: what the closet covers, targets against inCloset
                        garments (matchPlan, the wardrobe plans' gap analysis kept for
-                       get_closet_coverage, #337), pure. See MCP server
+                       get_closet_coverage, #337; overRepresented, dressSituations,
+                       #1477), pure. See MCP server
                        style.ts: the style profile's value sets. See Style profile
                        outfit-origin.ts: who made an outfit (person, agent, idea, planner)
                        and which origins Saved keeps (#659). See Outfits

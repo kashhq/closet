@@ -13,7 +13,11 @@ import {
   occasionDemands,
   type Occasion,
 } from '../../wardrobe/occasions';
-import { FORECAST_DAYS, forecastDay } from '../../weather/forecast';
+import {
+  type DayForecast,
+  FORECAST_DAYS,
+  forecastDay,
+} from '../../weather/forecast';
 import { type PickedLocation, zonedIn } from '../../weather/location';
 import {
   isActivewearFor,
@@ -26,7 +30,13 @@ import {
 } from '../../weather/match';
 import { normalsOn, typicalDay } from '../../weather/normals';
 import type { TemperatureUnit } from '../../weather/temperature';
-import { addDays, type IsoDate, todayIn } from '../../calendar-date';
+import { addDays, dayOfWeek, type IsoDate, todayIn } from '../../calendar-date';
+import {
+  dressSituations,
+  type OccasionDay,
+  type Situation,
+} from '../../wardrobe/coverage';
+import { type TemplateSlot, WEEKDAYS } from '../../wardrobe/week';
 import { budgetFit } from '../../wardrobe/suggestions';
 import { BUDGET_CEILINGS, type BudgetBand } from '../../wardrobe/style';
 import {
@@ -86,6 +96,7 @@ import {
   wishlistPriceSql,
 } from './queries';
 import { styleProfileSql } from '../style/queries';
+import { weekTemplateSql } from '../week-plan/template';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
 import { garmentNotFound } from '../wardrobe/garment-access';
@@ -97,11 +108,13 @@ import { garmentNotFound } from '../wardrobe/garment-access';
  * logic (docs/plans/2026-09-26-redesign.md, section 1): the gallery's Ideas
  * (routes.tsx), the MCP tool suggest_outfits, Today (#15: its occasions, a
  * page of 3) and Styling's Shuffle (#42: its locked rows are `locked`, the
- * first idea fills the rest). Two siblings below draw from another pool:
+ * first idea fills the rest). Three siblings below draw from another pool:
  * goesWithCloset ("Goes with my closet", #18b: the whole closet with a
  * wishlist item locked, never in a pool, so ideasFor, Today and pickIdea
- * never see one) and browseIdea (Styling's Shuffle over a shared
- * wardrobe). And pickIdea, the one way an idea becomes an outfit.
+ * never see one), closetSituations (get_closet_coverage, #1477: the same
+ * closet, a page of one per situation of the owner's weeks) and browseIdea
+ * (Styling's Shuffle over a shared wardrobe). And pickIdea, the one way an
+ * idea becomes an outfit.
  */
 
 /** Cards a gallery page holds: one on screen at phone width, the next few ready. */
@@ -728,25 +741,115 @@ function subjectOf(
   return { item: saved, price: savedPrice, replaces: saved.replacesGarmentId };
 }
 
+/**
+ * The owner's forecast days from today to FORECAST_DAYS ahead, with their
+ * personal offset; no days without a location or a forecast. Read from
+ * the weather row of the caller's statement (weatherWithForecastSql).
+ */
+async function ownForecastDays(
+  weather: WeatherService,
+  column: WeatherWithForecastJson | null,
+  now: Date,
+): Promise<{ days: DayForecast[]; offset: number }> {
+  const { settings, cached } = await userWeatherFrom(
+    weather,
+    readWeatherWithForecast(column, now),
+    now,
+  );
+  if (!cached) return { days: [], offset: settings.offset };
+  const today = todayIn(weather.timeZone, now);
+  const last = addDays(today, FORECAST_DAYS - 1);
+  return {
+    days: cached.forecast.days.filter(
+      (day) => day.day >= today && day.day <= last,
+    ),
+    offset: settings.offset,
+  };
+}
+
 /** The owner's forecast from today on, as the default occasion's needs a day (offset included). */
 async function forecastNeeds(
   weather: WeatherService,
   column: WeatherWithForecastJson | null,
   now: Date,
 ): Promise<WeatherNeeds[]> {
-  const { settings, cached } = await userWeatherFrom(
-    weather,
-    readWeatherWithForecast(column, now),
-    now,
+  const { days, offset } = await ownForecastDays(weather, column, now);
+  return days.flatMap(
+    (day) => weatherNeeds(day, DEFAULT_OCCASION, offset) ?? [],
   );
-  if (!cached) return [];
-  const today = todayIn(weather.timeZone, now);
-  const last = addDays(today, FORECAST_DAYS - 1);
-  return cached.forecast.days
-    .filter((day) => day.day >= today && day.day <= last)
-    .flatMap(
-      (day) => weatherNeeds(day, DEFAULT_OCCASION, settings.offset) ?? [],
-    );
+}
+
+/** get_closet_coverage's situations, and whether the forecast shaped them. */
+export interface ClosetSituations {
+  situations: Situation<ClosetGarment>[];
+  /** Judged against the forecast's days; false: the week's occasions alone. */
+  withWeather: boolean;
+}
+
+/**
+ * Which situations of the owner's coming weeks their closet can dress
+ * (get_closet_coverage, #1477): each occasion of the week template (all
+ * day when the owner never set one) on each forecast day its weekday
+ * holds, as what that day asks of it (weatherNeeds, the closet's rain gear
+ * applied as ideasFor does), judged by dressSituations over the whole
+ * closet as "Goes with my closet" reads it (dirty and away included:
+ * coverage is what the owner has, not what is clean today). Without the
+ * weather service, a location or a forecast: each occasion alone. One
+ * statement (the closet, its avoided pairs and rules, the template, the
+ * weather row), the rain gear's when a day asks for water resistance, and
+ * a forecast fetch when none is cached.
+ */
+export async function closetSituations(
+  deps: { db: Queryable; weather: WeatherService | undefined },
+  ownerId: number,
+  now: Date,
+): Promise<ClosetSituations> {
+  const { weather } = deps;
+  const row = await selectScalars(deps.db, {
+    inputs: goesWithInputsSql(ownerId, null),
+    template: weekTemplateSql(ownerId),
+    weather: weather
+      ? weatherWithForecastSql(ownerId, now, weather.timeZone)
+      : undefined,
+  });
+  const { closet, avoid, rules } = readGoesWithInputs(row.inputs);
+  const occasionsOn = weekOccasions(row.template);
+  const forecast =
+    weather && row.weather !== undefined
+      ? await ownForecastDays(weather, row.weather, now)
+      : { days: [], offset: 0 };
+  const asked = forecast.days.flatMap((day) =>
+    occasionsOn(dayOfWeek(day.day)).flatMap((occasion) => {
+      const needs = weatherNeeds(day, occasion, forecast.offset);
+      return needs ? [{ occasion, day: day.day, needs }] : [];
+    }),
+  );
+  const gear = await rainGearFor(
+    deps.db,
+    ownerId,
+    asked.map((a) => a.needs),
+  );
+  const occasionDays: OccasionDay[] =
+    asked.length > 0
+      ? asked.map((a) => ({ ...a, needs: withRainGear(a.needs, gear) }))
+      : [...new Set(WEEKDAYS.flatMap(occasionsOn))].map((occasion) => ({
+          occasion,
+          day: null,
+          needs: null,
+        }));
+  return {
+    situations: dressSituations(occasionDays, { pool: closet, avoid, rules }),
+    withWeather: asked.length > 0,
+  };
+}
+
+/** The template's occasions by weekday; all day on every one when it is empty. */
+function weekOccasions(
+  slots: readonly TemplateSlot[],
+): (weekday: number) => Occasion[] {
+  if (slots.length === 0) return () => [DEFAULT_OCCASION];
+  return (weekday) =>
+    slots.filter((slot) => slot.weekday === weekday).map((s) => s.occasion);
 }
 
 /** A listed price over the band's ceiling; luxury, no band, no price or another currency is none. */
