@@ -3,6 +3,7 @@ import type { GridCursor } from './grid-cursor';
 import { findCapsule } from '../capsules/queries';
 import type { StoredPhoto } from '../files/image-variant';
 import { publicPhoto } from '../files/references';
+import { lookalikeGroups } from './lookalikes';
 import type { WebOptions } from '../plugin';
 import { Forbidden, NotFound } from '../refusals';
 import {
@@ -199,11 +200,41 @@ export interface GarmentSearch {
 }
 
 /**
+ * The wardrobe `ownerId` names, for a search with `filters`, refusing
+ * where the grid would quietly drop or 404: needs-wash without `launder` (a
+ * VIEW share: it reads the owner's wears; an unfiltered answer would be
+ * misread), a capsule outside the wardrobe. An unseen wardrobe is
+ * "Wardrobe not found": the caller named it.
+ */
+async function searchedWardrobe(
+  db: Db,
+  actor: Actor,
+  ownerId: number | undefined,
+  filters: GridFilters,
+): Promise<GrantedAccess> {
+  const { access } = await authorizeWardrobe(
+    db,
+    actor,
+    ownerId,
+    'view',
+    'wardrobe',
+  );
+  if (filters.needsWash && !can(access.role, 'launder')) {
+    throw new Forbidden({ reason: 'launderOnly' });
+  }
+  if (
+    filters.capsule !== undefined &&
+    !(await findCapsule(db, filters.capsule, access.ownerId))
+  ) {
+    throw new NotFound('capsule');
+  }
+  return access;
+}
+
+/**
  * A page of the closet `search.ownerId` names (the filters parsed as the
- * grid's), refusing where the grid would quietly drop or 404: needs-wash
- * without `launder` (a VIEW share: it reads the owner's wears; an
- * unfiltered answer would be misread), a capsule outside the wardrobe. An unseen wardrobe is
- * "Wardrobe not found": the caller named it. search_garments (MCP).
+ * grid's, refused as searchedWardrobe says). search_garments (MCP), GET
+ * /api/v1/garments.
  */
 export async function searchGarments(
   db: Db,
@@ -214,23 +245,8 @@ export async function searchGarments(
   garments: GarmentSummary[];
   next: GridCursor | null;
 }> {
-  const { access } = await authorizeWardrobe(
-    db,
-    actor,
-    search.ownerId,
-    'view',
-    'wardrobe',
-  );
   const { filters } = search;
-  if (filters.needsWash && !can(access.role, 'launder')) {
-    throw new Forbidden({ reason: 'launderOnly' });
-  }
-  if (
-    filters.capsule !== undefined &&
-    !(await findCapsule(db, filters.capsule, access.ownerId))
-  ) {
-    throw new NotFound('capsule');
-  }
+  const access = await searchedWardrobe(db, actor, search.ownerId, filters);
   const [page, total] = await Promise.all([
     garmentSummaries(db, access, filters, {
       before: search.before,
@@ -239,4 +255,25 @@ export async function searchGarments(
     gridCount(db, access, filters),
   ]);
   return { total, garments: page.garments, next: page.before ?? null };
+}
+
+/**
+ * The likely duplicates of the closet `ownerId` names among the garments
+ * `filters` match (#1478): the candidates GridFilters.lookalikes reads,
+ * closet only whatever the scope, unpaged (they are few), grouped by the
+ * garment form's own check (lookalikeGroups). One statement after the
+ * wardrobe's. search_garments' likelyDuplicates.
+ */
+export async function searchLookalikeGroups(
+  db: Db,
+  actor: Actor,
+  ownerId: number | undefined,
+  filters: GridFilters,
+): Promise<GarmentSummary[][]> {
+  const access = await searchedWardrobe(db, actor, ownerId, filters);
+  const { garments } = await garmentSummaries(db, access, {
+    ...filters,
+    lookalikes: true,
+  });
+  return lookalikeGroups(garments);
 }

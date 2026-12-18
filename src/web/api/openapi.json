@@ -12633,6 +12633,27 @@
           },
           {
             "schema": {
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "photo",
+                  "size",
+                  "materials",
+                  "colors",
+                  "brand",
+                  "care"
+                ]
+              }
+            },
+            "in": "query",
+            "name": "missing",
+            "required": false,
+            "description": "Only garments missing any of these details; `care`: no care instruction where the category has a care label (not shoes or bags)"
+          },
+          {
+            "schema": {
               "minLength": 1,
               "maxLength": 64,
               "pattern": "^[A-Za-z0-9_-]+$",

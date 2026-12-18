@@ -17,6 +17,7 @@ import {
   type GarmentDetail,
   type GarmentSummary,
   garmentSummaries,
+  MISSING_DETAILS,
 } from '../../wardrobe/queries';
 import { gridCursorText } from '../../wardrobe/grid-cursor';
 import { GRID_PAGE_SIZE } from '../../wardrobe/grid-page-size';
@@ -72,6 +73,7 @@ import {
   garmentIn,
   garmentPhotoIn,
   searchGarments,
+  searchLookalikeGroups,
 } from '../../wardrobe/garment-access';
 import {
   addGarment,
@@ -238,6 +240,19 @@ const SearchInput = z.object({
     .default(false)
     .describe(
       "Only closet garments still missing their type (where the category has types), warmth (where the role has one) or formality: the app's tagging queue. get_garment_photo shows each; update_garment tags it.",
+    ),
+  missing: z
+    .array(z.enum(MISSING_DETAILS))
+    .max(MISSING_DETAILS.length)
+    .optional()
+    .describe(
+      'Only garments missing any of these: photo, size, materials, colors, brand, or care (no care instruction at all; shoes and bags have no care label). Fill what you can with update_garment; ask the owner the rest.',
+    ),
+  likelyDuplicates: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Answers `groups` instead of a page: closet garments that look catalogued twice, by the app's own duplicate check (same category, type and colours, brands not differing; a blank brand matches any), each group listed together, every group at once (closet only, whatever includeArchived says; the other filters narrow which garments are judged). Merging one into another is propose_housekeeping's merge, each pair a garment and the one to keep.",
     ),
   includeArchived: z
     .boolean()
@@ -492,10 +507,25 @@ export const garmentTools = [
   defineTool({
     name: 'search_garments',
     title: 'Search garments',
-    description: `Searches a wardrobe's closet like its grid (never the wishlist: list_wishlist): every filter optional, newest first, ${GRID_PAGE_SIZE} a page: pass the answer's \`next\` (a string, null on the last page) back as \`before\` for the next. Answers each garment's id, name, category, role, type, brand, colours, size, warmth, formality, quantity, condition, listed price and price paid with their currencies (never on a VIEW share) and status; get_garment has the rest.`,
+    description: `Searches a wardrobe's closet like its grid (never the wishlist: list_wishlist): every filter optional, newest first, ${GRID_PAGE_SIZE} a page: pass the answer's \`next\` (a string, null on the last page) back as \`before\` for the next. Answers each garment's id, name, category, role, type, brand, colours, size, warmth, formality, quantity, condition, listed price and price paid with their currencies (never on a VIEW share) and status; get_garment has the rest. With likelyDuplicates, \`groups\` of those instead, unpaged.`,
     input: SearchInput,
     writes: false,
     async run(args, ctx) {
+      if (args.likelyDuplicates) {
+        const groups = await searchLookalikeGroups(
+          ctx.db,
+          actorOf(ctx),
+          args.ownerId,
+          searchFilters(args),
+        );
+        return {
+          groups: groups.map((garments) => ({
+            garments: garments.map((garment) =>
+              summaryForAgent(garment, ctx.cutouts.enabled),
+            ),
+          })),
+        };
+      }
       const { total, garments, next } = await searchGarments(
         ctx.db,
         actorOf(ctx),

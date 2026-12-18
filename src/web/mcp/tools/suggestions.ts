@@ -476,6 +476,31 @@ export function suggestionsOut(
 }
 
 /**
+ * list_suggestions' `stale` (#1478): of the inbox's open needs, the open
+ * options (no owner decision yet) suggested `days` or more ago, oldest
+ * first. Read from readInbox's own rows, no state of its own.
+ */
+function staleOptionsOut(
+  inbox: Awaited<ReturnType<typeof readInbox>>,
+  days: number,
+) {
+  return inbox.groups
+    .flatMap(({ need, options }) =>
+      options
+        .filter((pick) => pick.ageDays >= days)
+        .map((pick) => ({
+          id: pick.id,
+          name: pick.name,
+          sourceUrl: pick.sourceUrl,
+          needId: need.id,
+          sessionId: need.sessionId,
+          ageDays: pick.ageDays,
+        })),
+    )
+    .sort((a, b) => b.ageDays - a.ageDays || a.id - b.id);
+}
+
+/**
  * get_suggestion_feedback's read, a pure one: the token's cursor is only
  * read (finish_round moves it). get_styling_context reads it too.
  */
@@ -501,9 +526,20 @@ export const suggestionTools = [
     title: 'List your suggestions',
     description:
       'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion, or with their whole session with withdraw_session, and the owner has not restored: no signal, you may propose them again), `sessionSetAside` (needs the owner set aside with their whole session: "not this batch", no signal about each, so you may propose them again in another session), and your outfits (`outfits`: proposed, loved, or declined with a reason, `session_set_aside` when with its whole session and `withdrawn` when you withdrew it (withdraw_session, or a piece of it with withdraw_suggestion), both of which you may propose again; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
-    input: z.object({ sessionId: sessionScopeInput() }),
+    input: z.object({
+      sessionId: sessionScopeInput(),
+      staleAfterDays: z
+        .number()
+        .int()
+        .min(1)
+        .max(365)
+        .optional()
+        .describe(
+          'Also answers `stale`: the open options of open needs suggested at least this many days ago that the owner has neither chosen nor set aside, each with its `ageDays`. Replace or withdraw them (withdraw_suggestion), or ask the owner in finish_round.',
+        ),
+    }),
     writes: false,
-    async run({ sessionId }, ctx) {
+    async run({ sessionId, staleAfterDays }, ctx) {
       const [inbox, read] = await Promise.all([
         readInbox(ctx.db, {
           ownerId: ctx.userId,
@@ -515,7 +551,9 @@ export const suggestionTools = [
           outfits: agentOutfitsSql(ctx.userId, sessionId),
         }),
       ]);
-      return suggestionsOut(inbox, read.outfits);
+      const answer = suggestionsOut(inbox, read.outfits);
+      if (staleAfterDays === undefined) return answer;
+      return { ...answer, stale: staleOptionsOut(inbox, staleAfterDays) };
     },
   }),
 

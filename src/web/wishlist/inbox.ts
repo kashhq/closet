@@ -94,6 +94,11 @@ export interface AgentPick {
   dismissedNote: string | null;
   /** The agent that withdrew it, as the reader may see it (withdrawnBySql); null unless withdrawn. */
   withdrawnBy: AgentLabel | null;
+  /**
+   * Whole days since it was suggested, by the database's clock, which
+   * stamped `suggested_at`: list_suggestions' `staleAfterDays` (#1478).
+   */
+  ageDays: number;
 }
 
 /** One need (an option group) with its picks still on the wishlist. */
@@ -215,7 +220,8 @@ const pickJson = (
   'dismissedAt', ${garment.dismissedAt},
   'dismissedReason', ${garment.dismissedReason},
   'dismissedNote', ${garment.dismissedNote},
-  'withdrawnBy', ${withdrawnBySql(garment, viewer)}
+  'withdrawnBy', ${withdrawnBySql(garment, viewer)},
+  'ageDays', floor(extract(epoch from now() - ${garment.suggestedAt}) / 86400)::int
 )`;
 
 /** A need's picks on the wishlist, the agent's rank first (unranked last), then oldest. */

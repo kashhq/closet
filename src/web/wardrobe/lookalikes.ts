@@ -164,6 +164,52 @@ export function readClosetLookalikes(
     }));
 }
 
+/** A closet garment as lookalikeGroups judges it (a GarmentSummary is one). */
+interface GroupedGarment {
+  id: number;
+  category: string;
+  type: string | null;
+  colors: GarmentColor[] | null;
+  brand: string | null;
+}
+
+/**
+ * The likely duplicates among closet `garments` (search_garments'
+ * likelyDuplicates, #1478), read through GridFilters.lookalikes: the
+ * garments linked by the form's own check (nearDuplicates with
+ * `sameBrand`, as readClosetLookalikes), each group the garments reachable
+ * from one another, in `garments`' order, groups by their first. A blank
+ * brand matches any, so two named brands can share a group through an
+ * unbranded garment: each pair to merge is still one of the rule's.
+ */
+export function lookalikeGroups<G extends GroupedGarment>(
+  garments: readonly G[],
+): G[][] {
+  const judged = garments.map((row) => ({ ...row, colors: row.colors ?? [] }));
+  const grouped = new Set<number>();
+  const groups: G[][] = [];
+  for (const start of judged) {
+    if (grouped.has(start.id)) continue;
+    grouped.add(start.id);
+    const members = [start];
+    for (let next = 0; next < members.length; next++) {
+      const matches = nearDuplicates(members[next], judged, {
+        sameBrand: true,
+      });
+      for (const match of matches) {
+        if (grouped.has(match.id)) continue;
+        grouped.add(match.id);
+        members.push(match);
+      }
+    }
+    if (members.length > 1) {
+      const ids = new Set(members.map(({ id }) => id));
+      groups.push(garments.filter((row) => ids.has(row.id)));
+    }
+  }
+  return groups;
+}
+
 /**
  * closetLookalikesSql and readClosetLookalikes in one: the region's
  * refresh (lookalike-routes.tsx) and add_garment_from_link's answer (MCP).
