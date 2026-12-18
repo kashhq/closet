@@ -11,6 +11,7 @@
 import { isApiPath } from './api-path';
 import { LOGIN_PATH } from './auth/login-path';
 import { INSPIRATION_SHARE_PATH } from './inspiration/share-target';
+import { BREAK_GLASS_PATH, SSO_PATH_PREFIX } from './sso/urls';
 import { type Section, SECTION_HOME } from './layout/sections';
 
 /**
@@ -88,10 +89,29 @@ const EXPORT_PATHS: ReadonlySet<string> = new Set([
   wardrobeExportPath('json'),
 ]);
 
+/** bypassesWorker's exact paths and path prefixes (the JSON API is isApiPath's). */
+const WORKER_FREE_PATHS: ReadonlySet<string> = new Set([
+  MCP_PATH,
+  BREAK_GLASS_PATH,
+  ...EXPORT_PATHS,
+]);
+const WORKER_FREE_PREFIXES = [
+  `${MCP_PATH}/`,
+  OAUTH_PATH_PREFIX,
+  SSO_PATH_PREFIX,
+  `${BREAK_GLASS_PATH}/`,
+] as const;
+
 /**
  * Requests no worker route matches, so the worker neither answers nor
  * caches them: the MCP endpoint, the JSON API (isApiPath, the rule
- * surfaceOf reads), OAuth's `/oauth/*`, and the wardrobe export. The OAuth
+ * surfaceOf reads), OAuth's `/oauth/*`, SSO's `/auth/sso/*` and the
+ * break-glass page (SSO rule 8: a sign-in round trip carries a state, a code
+ * or a one-time sign-in code, and must reach the server as it is, never be
+ * stored or answered offline), and the wardrobe export. The login page
+ * itself stays the worker's: it is `no-store`, so never kept, and a
+ * signed-out login page is how the worker learns a session ended
+ * (sentToLogin, session-caches.md). The OAuth
  * consent opens in an agent app's browser sheet, and Android's Custom Tabs
  * share Chrome's worker with the installed PWA: without this the worker
  * could answer the sheet from the page cache or the offline page, and keep
@@ -103,13 +123,11 @@ const EXPORT_PATHS: ReadonlySet<string> = new Set([
  * stored in the page cache (a whole wardrobe per copy) and answered from
  * there offline, stale.
  */
-export function bypassesWorker(url: { pathname: string }): boolean {
+export function bypassesWorker({ pathname }: { pathname: string }): boolean {
   return (
-    url.pathname === MCP_PATH ||
-    url.pathname.startsWith(`${MCP_PATH}/`) ||
-    isApiPath(url.pathname) ||
-    url.pathname.startsWith(OAUTH_PATH_PREFIX) ||
-    EXPORT_PATHS.has(url.pathname)
+    WORKER_FREE_PATHS.has(pathname) ||
+    isApiPath(pathname) ||
+    WORKER_FREE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }
 

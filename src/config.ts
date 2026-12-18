@@ -157,6 +157,16 @@ const ConfigSchema = Type.Object({
   // Its host must be SITE_URL's or an ALLOWED_HOSTS entry, and SITE_URL
   // https (checked below).
   MCP_PUBLIC_URL: Type.Optional(NonEmpty()),
+  // Sign-in through the household's identity provider (OIDC, src/web/sso/,
+  // docs/sso.md): its issuer URL, and this app's client id and secret there.
+  // All three or none; unset, SSO is off and the login page is the password
+  // form alone. The redirect URI registered at the provider is
+  // `<SITE_URL origin>/auth/sso/callback`, so SITE_URL must be https (the
+  // provider refuses an http redirect). The secret is never logged, and a
+  // refusal names it without its value.
+  SSO_ISSUER: Type.Optional(NonEmpty()),
+  SSO_CLIENT_ID: Type.Optional(NonEmpty()),
+  SSO_CLIENT_SECRET: Type.Optional(NonEmpty()),
   // Full-size PNG under public/assets/ for Open Graph previews and the
   // share-link watermark. The manifest and apple-touch-icon use its
   // <stem>-192.png and <stem>-512.png siblings, which must exist beside it
@@ -491,6 +501,7 @@ function crossFieldProblems(config: Config): string[] {
   }
   problems.push(...pwaProblems(config));
   problems.push(...mcpPublicUrlProblems(config));
+  problems.push(...ssoProblems(config));
   problems.push(...orderMailProblems(config));
   return problems;
 }
@@ -556,6 +567,34 @@ function mcpPublicUrlProblems(config: Config): string[] {
   return problems;
 }
 
+const SSO_KEYS = ['SSO_ISSUER', 'SSO_CLIENT_ID', 'SSO_CLIENT_SECRET'] as const;
+
+// SSO is all three keys or none, an https issuer naming no query, fragment
+// or credentials (its discovery document is `<issuer>/.well-known/
+// openid-configuration`), and an https SITE_URL, whose origin the callback
+// is registered on. Every refusal leaves the value out.
+function ssoProblems(config: Config): string[] {
+  const set = SSO_KEYS.filter((key) => config[key] !== undefined);
+  if (set.length === 0) return [];
+  if (set.length < SSO_KEYS.length) {
+    return SSO_KEYS.filter((key) => config[key] === undefined).map(
+      (key) => `${key}: is required when any of ${SSO_KEYS.join(', ')} is set`,
+    );
+  }
+  const problems: string[] = [];
+  if (!isBareHttpsUrl(config.SSO_ISSUER ?? '')) {
+    problems.push(
+      'SSO_ISSUER: must be an https: URL with no query, fragment or credentials',
+    );
+  }
+  if (!isHttpsUrl(config.SITE_URL)) {
+    problems.push(
+      'SITE_URL: must be an https: URL when SSO_ISSUER is set (the sign-in callback is registered on it)',
+    );
+  }
+  return problems;
+}
+
 // The OAuth resource identifier carries no fragment (RFC 9728 section 1.2),
 // and a query or credentials would make it differ from the URL a person
 // enters; the path names the one endpoint OAuth guards.
@@ -564,6 +603,14 @@ function namesOnlyTheEndpoint(url: URL): boolean {
     url.pathname === MCP_ENDPOINT_PATH &&
     `${url.search}${url.hash}${url.username}${url.password}` === ''
   );
+}
+
+// An https URL with no query, fragment or credentials: an OIDC issuer is
+// compared to the ID token's `iss` exactly (OpenID Connect Core 3.1.3.7).
+function isBareHttpsUrl(value: string): boolean {
+  if (!isHttpsUrl(value)) return false;
+  const url = new URL(value);
+  return `${url.search}${url.hash}${url.username}${url.password}` === '';
 }
 
 function isHttpsUrl(value: string): boolean {

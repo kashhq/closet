@@ -16,7 +16,7 @@ devkit/.devkit-materialized: ;
 DEVKIT := $(if $(devkit_skipped),0,1)
 .DEFAULT_GOAL := $(devkit_default_goal)
 
-.PHONY: help lg-check-staged ci-deps ci-quick ci-guards ci-guards-staged devkit-check-staged ci-lint ci-typecheck secrets-staged ci-unit ci-db ci-e2e ci-image ci-smoke perf-compare screenshots publish release devkit-sync devkit-check toolchain-check release-check workflows-check docs-check hooks-check layer-check guard-check plain-js-check lg-check migration-check secrets-check actionlint-check upstream-check install
+.PHONY: break-glass help lg-check-staged ci-deps ci-quick ci-guards ci-guards-staged devkit-check-staged ci-lint ci-typecheck secrets-staged ci-unit ci-db ci-e2e ci-image ci-smoke perf-compare screenshots publish release devkit-sync devkit-check toolchain-check release-check workflows-check docs-check hooks-check layer-check guard-check plain-js-check lg-check migration-check secrets-check actionlint-check upstream-check install
 
 # Thin callers: the npm scripts in package.json stay the definitions of each check. These
 # targets add only what a clean machine needs around them (a throwaway Postgres, browsers,
@@ -69,6 +69,7 @@ help:
 	@echo "make ci-image         — docker build of the production image (CI_IMAGE=$(CI_IMAGE), CI_BUILD_VERSION=$(CI_BUILD_VERSION))"
 	@echo "make ci-smoke         — boot CI_IMAGE on a throwaway Postgres 18 (scripts/smoke-image.sh); /health/ready must report CI_BUILD_VERSION"
 	@echo "make publish          — the publisher host's timer only: move ghcr.io/kashhq/closet:latest to the newest green main"
+	@echo "make break-glass      — ACCOUNT=<email>: print a one-time sign-in URL, good once for 10 minutes (SSO rule 7; reads dist/, so npm run build first). Production: docker exec closet npm run user:break-glass -- <email>"
 	@echo "make release          — name a shipped commit: VERSION=x.y.z [SHA=<commit>] [DRY_RUN=1]; git tag vX.Y.Z, GHCR X.Y.Z and X.Y, a GitHub Release (a person, at the checkout)"
 	@echo "make devkit-sync      — pin the latest kashhq/devkit in .devkit-rev (a one-line commit) and materialize it"
 	@echo "make devkit-check     — fail if the materialized devkit/ differs from .devkit-rev (part of ci-quick)"
@@ -221,6 +222,12 @@ perf-compare:
 	  export TEST_DATABASE_URL; \
 	  npm run audit:pages -- --persona demo --compare docs/perf/baseline.json --out scripts/results/audit-demo \
 	    && npm run audit:pages -- --persona scale --compare docs/perf/baseline-scale.json --out scripts/results/audit-scale
+
+# SSO's recovery (src/web/sso/AGENTS.md): a one-time sign-in URL for ACCOUNT, printed here, never
+# logged. ACCOUNT, not USER: make imports the environment, and a forgotten USER= would be the shell's.
+break-glass:
+	@test -n "$(ACCOUNT)" || { echo "Usage: make break-glass ACCOUNT=<email>" >&2; exit 2; }
+	@npm run --silent user:break-glass -- "$(ACCOUNT)"
 
 # Run by homelab's devkit-publish@closet.timer on the publisher host (check_tree at most once per 3 h window), never by hand on a Mac
 # (it refuses anything but native amd64). devkit README "Publish".

@@ -795,7 +795,7 @@ describe('a device token idle past its expiry', () => {
 
   it('a never-used device is idle 90 days from its creation, and Profile › Devices says so', async () => {
     const email = 'idle-unused@example.com';
-    const cookie = await t.register(email);
+    await t.register(email);
     const idle = await signedIn(email, 'Old phone');
     const { createdAt } = await stamps(idle.tokenId);
     vi.useFakeTimers({ toFake: ['Date'], now: createdAt });
@@ -804,10 +804,11 @@ describe('a device token idle past its expiry', () => {
     expect((await me(fresh.token)).statusCode).toBe(200);
     expectProblem(await me(idle.token), 401, 'unauthorized');
 
+    // 90 days on, the web session has run out too (30 days, SSO rule 3).
     const profile = await t.inject({
       method: 'GET',
       url: '/auth/devices',
-      headers: { cookie },
+      headers: { cookie: await t.login(email) },
     });
     expect(profile.statusCode).toBe(200);
     const body = unescapeHtml(profile.body);

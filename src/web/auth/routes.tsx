@@ -49,6 +49,9 @@ import {
   setSessionCookie,
   startSession,
 } from './session';
+import { expiredSession } from './expired-session';
+import { ssoRefusalOf } from '../sso/pages';
+import { SSO_REFUSAL_PARAM } from '../sso/urls';
 import {
   ChangePasswordBody,
   SignOutEverywhereBody,
@@ -79,6 +82,8 @@ const ProfileQuery = Type.Object({
 const SignInQuery = Type.Object({
   returnTo: Type.Optional(Type.Unknown()),
   [REGISTRATION_CLOSED_PARAM]: Type.Optional(Type.Unknown()),
+  // Why an SSO sign-in came back refused (src/web/sso/pages.tsx).
+  [SSO_REFUSAL_PARAM]: Type.Optional(Type.Unknown()),
 });
 
 /**
@@ -114,7 +119,7 @@ export const authRoutes: FastifyPluginCallbackTypebox<
   WebOptions & SignInLimits
 > = (
   app,
-  { db, tokens, photos, logger, weather, registration, signInLimits },
+  { db, tokens, photos, logger, weather, registration, signInLimits, sso },
   done,
 ) => {
   // A closed registration (REGISTRATION, registration.ts): every
@@ -138,6 +143,14 @@ export const authRoutes: FastifyPluginCallbackTypebox<
     signupsOpen: await registration.open(),
   });
 
+  // What every render of the login page says besides its form: SSO's block
+  // when SSO is on (with a refusal from `?sso=` on the GET), and whether
+  // this device's session ran out (expiredSession).
+  const loginExtras = (request: FastifyRequest, refusal?: unknown) => ({
+    sso: sso === undefined ? undefined : { refusal: ssoRefusalOf(refusal) },
+    signedOut: expiredSession(request) !== undefined,
+  });
+
   app.get(
     LOGIN_PATH,
     { config: SIGN_IN_PAGE, schema: { querystring: SignInQuery } },
@@ -150,6 +163,7 @@ export const authRoutes: FastifyPluginCallbackTypebox<
           registrationClosed={
             request.query[REGISTRATION_CLOSED_PARAM] !== undefined
           }
+          {...loginExtras(request, request.query[SSO_REFUSAL_PARAM])}
         />,
       ),
   );
@@ -176,6 +190,7 @@ export const authRoutes: FastifyPluginCallbackTypebox<
             ctx={await loginContext(reply)}
             failed={{ email }}
             returnTo={returnTo}
+            {...loginExtras(request)}
           />,
           { status: 401 },
         );

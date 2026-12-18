@@ -14,7 +14,7 @@ Capabilities: pwa, push, scheduled-jobs, mcp, mcp-oauth, agent-requests
 - **Views**: server-rendered typed JSX (`hono/jsx` to strings, no Hono server) in `src/web/`, htmx 2, a few client modules (`views/assets/page/`, built to `public/js/`: `src/web/shell/AGENTS.md`). Not a SPA; no JSON API for the UI.
 - **CSS**: Tailwind v4 + daisyUI (`views/assets/AGENTS.md`).
 - **Data**: PostgreSQL 18 only. **Drizzle ORM owns the schema, the migrations and every query** (`src/db/schema.ts`, `drizzle/`, applied at boot).
-- **Auth**: a JWT in an httpOnly `access_token` cookie; `/mcp` takes agent tokens, `/api/v1` device tokens. Every route that changes or hands out a credential asks for the current password (`src/web/auth/AGENTS.md`).
+- **Auth**: a JWT in an httpOnly `access_token` cookie (30 days, absolute); `/mcp` takes agent tokens, `/api/v1` device tokens. Every route that changes or hands out a credential asks for the current password (`src/web/auth/AGENTS.md`). Sign-in through the household's identity provider with `SSO_ISSUER` set (`openid-client`; `src/web/sso/AGENTS.md`).
 - **PWA**: Workbox `injectManifest` over `views/assets/src-sw.ts` (to `public/sw.js`), Web Push via `web-push` + VAPID; gated by `PWA_ENABLED`.
 - **Images**: `sharp`, `heic-decode`; background removal on the server only (a child process); storage is local disk under `DATA_PATH`.
 - **i18n**: English only, `src/i18n/en/lang.json`, `t('KEY')` typed to its keys. **Logging**: one pino logger (`src/logger.ts`), a child per module.
@@ -59,6 +59,7 @@ Each area's detail lives in an `AGENTS.md` beside its code, with `CLAUDE.md` a s
 | --- | --- |
 | Request security | `src/web/security/AGENTS.md` |
 | Auth | `src/web/auth/AGENTS.md` |
+| SSO | `src/web/sso/AGENTS.md` |
 | Images | `src/web/files/AGENTS.md` |
 | Background removal | `src/cutout/AGENTS.md` |
 | Wardrobe | `src/web/wardrobe/AGENTS.md` |
@@ -135,7 +136,7 @@ The detail of each rule, its code and its spec: `src/web/security/AGENTS.md`. Wh
 - **Refusals do not reveal ids**: unseeable is a 404 like an unknown id; seeable but not changeable is a 403.
 - **CSP** (`src/web/security/csp.ts`, #672): no `'unsafe-inline'` script; the importmap is the one inline script, by its hash, never a nonce (a page must stay byte-stable); htmx runs no script from a swap.
 - **Outbound fetches** of a user-supplied URL go only through `createOutboundFetcher` (`make guard-check`); redirect targets through `safeReturnTo`; a path carrying a secret sets `config: { secretPath: true }`; log lines name requests through `loggableUrl()`; public pages never show an email.
-- **Sessions**: signing out is `POST /auth/logout`; a new password or Sign out everywhere ends the others (the session version, `sv`, #700).
+- **Sessions**: signing out is `POST /auth/logout`; a new password or Sign out everywhere ends the others (the session version, `sv`, #700). Every session ends 30 days after its `iat`; one that merely ran out is not ended (nothing cleared) and signs in again as the same person (SSO, #1483).
 
 ### Config and logging
 

@@ -29,7 +29,7 @@ import { planEntry, takeSelfie } from './selfies';
 /**
  * A session ended away from the device (a password changed on another one
  * or by `user:set-password`, the account deleted elsewhere, a rotated
- * ACCESS_TOKEN_SECRET, expiry) must not leave that account's private cache
+ * ACCESS_TOKEN_SECRET) must not leave that account's private cache
  * behind: the next request carrying the dead cookie gets the cookie cleared
  * and `Clear-Site-Data: "cache"`, whatever it asked for (a page, an htmx
  * fragment, a selfie, the public login page). The session resolver does it
@@ -254,22 +254,66 @@ describe('a revoked session clears the device', () => {
     await expectEndedOnEveryRequest(`access_token=${signedBefore}`);
   });
 
-  it('an expired token ends the session', async () => {
-    const email = 'expired@example.com';
-    await t.register(email);
+  /** A token of `email`'s account as the server issued it, `age` seconds ago (30 days is the cap). */
+  const issuedAgo = async (email: string, ageSeconds: number, sv = 0) => {
     const row = await accountRow(email);
-    const expired = jwt.sign(
+    const iat = Math.floor(Date.now() / 1000) - ageSeconds;
+    return jwt.sign(
       {
         userId: row.id,
         email: row.email,
         pwf: passwordFingerprint(row.password),
-        exp: Math.floor(Date.now() / 1000) - 60,
+        sv,
+        iat,
+        exp: iat + 365 * 24 * 60 * 60,
       },
       SECRET,
       { algorithm: 'HS256' },
     );
+  };
+  const DAYS_31 = 31 * 24 * 60 * 60;
 
-    await expectEndedOnEveryRequest(`access_token=${expired}`);
+  // SSO rule 8: a session that ran out is the same person's device, so its
+  // caches and outbox stay (no Clear-Site-Data, no X-Session-Ended, the
+  // cookie kept to say whose it was); it is sent to sign in again. A
+  // 365-day token from before the cap runs out 30 days after its iat.
+  it('an expired token signs the device out, keeping its caches', async () => {
+    const email = 'expired@example.com';
+    await t.register(email);
+    const expired = await issuedAgo(email, DAYS_31);
+    for (const next of NEXT_REQUESTS) {
+      const res = await t.inject({
+        method: 'GET',
+        url: next.url,
+        headers: { ...next.headers, cookie: `access_token=${expired}` },
+      });
+      expect(res.statusCode, next.label).toBe(next.status);
+      expectNothingCleared(res);
+      if (next.status === 302) {
+        expect(res.headers.location).toBe(loginUrl(next.url));
+      }
+    }
+    const login = await t.inject({
+      method: 'GET',
+      url: '/auth/login',
+      headers: { cookie: `access_token=${expired}` },
+    });
+    expect(unescapeHtml(login.body)).toContain(
+      'Signed out: your session ended.',
+    );
+  });
+
+  it('an expired token whose session was also ended elsewhere is ended', async () => {
+    const email = 'expired-revoked@example.com';
+    await t.register(email);
+    // Signed out everywhere since: the token's sv is behind the row's.
+    await t.db
+      .update(user)
+      .set({ sessionVersion: 1 })
+      .where(eq(user.email, email));
+    await expectEndedOnEveryRequest(
+      `access_token=${await issuedAgo(email, DAYS_31)}`,
+    );
   });
 
   it('a garbled cookie is ended too', async () => {
