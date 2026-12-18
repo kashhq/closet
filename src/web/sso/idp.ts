@@ -1,6 +1,18 @@
 import * as oidc from 'openid-client';
 
 /**
+ * A step-up's authorization parameters. `prompt=login` is what forces the
+ * re-authentication; `max_age` is there so the provider must return
+ * `auth_time`, which the callback checks against the start (the real
+ * guarantee). It is 1, never 0: Authelia 4.39.28's `RequestFormRequiresLogin`
+ * (internal/oidc/util.go) returns `age == 0 || ... ||
+ * authenticated.Add(age*time.Second).Before(requested)`, so `max_age=0`
+ * demands a login even straight after the one it just did; its consent page
+ * then fails with "Failed to confirm your identity" and never calls back.
+ */
+export const STEP_UP_PARAMS = { prompt: 'login', max_age: '1' } as const;
+
+/**
  * The identity provider as closet's one OIDC client sees it (SSO rule 1):
  * every protocol step goes through openid-client (panva), never
  * hand-written token code. Authorization code + PKCE S256, a nonce and a
@@ -54,7 +66,7 @@ export interface IdentityProvider {
    * (one small fetch per sign-in), so a provider that is down fails here,
    * on closet's own page, instead of stranding the browser on an error
    * page. `stepUp` asks for a new authentication whatever the provider's
-   * session (`max_age=0`, `prompt=login`); the callback must then check
+   * session (`STEP_UP_PARAMS`); the callback must then check
    * `auth_time` itself (SSO rule 3: a provider that ignores max_age would
    * otherwise answer from its old session).
    */
@@ -131,7 +143,7 @@ export function createIdentityProvider(
           secrets.codeVerifier,
         ),
         code_challenge_method: 'S256',
-        ...(stepUp ? { max_age: '0', prompt: 'login' } : {}),
+        ...(stepUp ? STEP_UP_PARAMS : {}),
       });
     },
 

@@ -397,7 +397,8 @@ describe('SSO', () => {
       expect(begun.statusCode).toBe(303);
       const location = String(begun.headers.location);
       const params = new URL(location).searchParams;
-      expect(params.get('max_age')).toBe('0');
+      // 1, never 0: Authelia 4.39.28 loops on max_age=0 (idp.ts STEP_UP_PARAMS).
+      expect(params.get('max_age')).toBe('1');
       expect(params.get('prompt')).toBe('login');
       const transaction = sent(transactionOf(begun));
       const back = await callback(idp.signIn(location, as), [
