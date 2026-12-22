@@ -27,7 +27,8 @@ import {
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
 import { inCloset, ownedGarment } from '../wardrobe/status';
-import type { StyleProfileFields, StyleProfileSave } from './validation';
+import type { StyleProfileFields } from '../../wardrobe/style';
+import type { StyleProfileSave } from './validation';
 
 /**
  * The user's style profile as a scalar subquery (null when never saved),

@@ -4,6 +4,7 @@ import {
   AVOIDABLE_MATERIALS,
   BUDGET_BANDS,
   BUDGETED_CATEGORIES,
+  STYLE_NOTES_MAX,
   STYLES,
   WARMTH_TENDENCIES,
 } from '../../wardrobe/style';
@@ -28,7 +29,6 @@ import { WEATHER_SETTINGS_PATH } from '../weather/urls';
 import {
   type CeilingErrors,
   ceilingField,
-  STYLE_NOTES_MAX,
   type StyleProfileBody,
 } from './validation';
 

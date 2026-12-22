@@ -8,12 +8,19 @@ import {
   PROPOSAL_TEXT_SENT_MAX,
 } from '../../wardrobe/housekeeping';
 import { PHOTO_CHOICES } from '../../wardrobe/merge';
+import {
+  LINE_DECISIONS,
+  LINE_OPS,
+  PROFILE_LINE_FIELDS,
+  PROFILE_PROPOSAL_MAX,
+} from '../../wardrobe/profile-lines';
+import { BUDGETED_CATEGORIES } from '../../wardrobe/style';
 import { GARMENT_STATUSES } from '../../wardrobe/status';
 import { asResource, ListOf, literals, Nullable } from '../api/resource';
 import { IsoDateSchema, RowId } from '../schemas';
 import { CurrencyInput, MoneyInput } from '../wardrobe/garment-api-input';
 import { AgentResource, agentName } from '../write-origin';
-import type { ProposalRow } from './queries';
+import { lineChangeOf, type ProposalRow } from './queries';
 
 /**
  * The API's housekeeping proposal resources and inputs (#1384), mapped
@@ -96,12 +103,53 @@ const ProposalItem = Type.Object(
   { title: 'HousekeepingProposalItem' },
 );
 
+const ProposalLine = Type.Object(
+  {
+    position: Type.Integer({
+      description:
+        "Its place in the agent's order: what a confirm ticks (`lines`)",
+    }),
+    field: literals(PROFILE_LINE_FIELDS, {
+      description:
+        'What it changes: a set (`styles`, `palette`, `avoidedMaterials`), a scalar (`budget`, `warmthTendency`, `notes`), a `categoryBudget` ceiling or a `brandSize`',
+    }),
+    op: Type.Optional(
+      literals(LINE_OPS, {
+        description: 'A set line: whether its `value` is added or removed',
+      }),
+    ),
+    value: Type.Optional(
+      Type.String({
+        description:
+          "A set line's value, or a scalar's new value; a scalar line without one clears it",
+      }),
+    ),
+    category: Type.Optional(literals(BUDGETED_CATEGORIES)),
+    ceiling: Type.Optional(
+      Type.String({
+        description:
+          'A category line: the most per piece, in the household currency ("80.00"); absent removes the ceiling',
+      }),
+    ),
+    brand: Type.Optional(Type.String()),
+    size: Type.Optional(Type.String()),
+    note: Type.Optional(Type.String()),
+    decision: Type.Optional(
+      literals(LINE_DECISIONS, {
+        description:
+          'Once confirmed: `done` (written), `unticked` (you kept it as it was) or `already_set` (so already when you confirmed)',
+      }),
+    ),
+  },
+  { title: 'HousekeepingProposalLine' },
+);
+
 export const HousekeepingProposalResource = Type.Object(
   {
     id: Type.Integer(),
     action: literals(HOUSEKEEPING_ACTIONS, {
       description:
-        'What it proposes: `archive` the garments, `merge` each duplicate into the garment kept, or mark `bought` a wishlist item (one item, with its purchase)',
+        'What it proposes: `archive` the garments, `merge` each duplicate into the garment kept, mark `bought` a wishlist item (one item, with its purchase), or change your `profile` (its `lines`)',
     }),
     reason: Type.String({ description: "The agent's reason" }),
     status: ProposalStatusSchema,
@@ -144,11 +192,15 @@ export const HousekeepingProposalResource = Type.Object(
       description:
         "Its garments in the agent's order; one deleted since has left",
     }),
+    lines: Type.Array(ProposalLine, {
+      description:
+        "A profile proposal's changes to your style profile and brand sizes, in the agent's order; none on another action",
+    }),
   },
   {
     title: 'HousekeepingProposal',
     description:
-      'Your agent proposes archiving or merging garments of your closet, or marking a wishlist item bought; nothing changes until you confirm',
+      'Your agent proposes archiving or merging garments of your closet, marking a wishlist item bought, or changing your style profile and brand sizes; nothing changes until you confirm',
   },
 );
 
@@ -175,6 +227,11 @@ export function proposalRecord(row: ProposalRow) {
       purchase: item.purchase,
       decision: item.decision,
     })),
+    lines: row.lines.map((line) => ({
+      position: line.position,
+      ...lineChangeOf(line),
+      decision: line.decision,
+    })),
   };
 }
 
@@ -189,15 +246,25 @@ export const HousekeepingProposalList = ListOf(HousekeepingProposalResource, {
   description: "A page of your agent's housekeeping proposals, newest first",
 });
 
-export const ConfirmProposal = Type.Object(
-  {
-    garmentIds: Type.Array(RowId, {
-      minItems: 1,
-      maxItems: ARCHIVE_PROPOSAL_MAX,
-      description:
-        'The garments of the proposal to archive (the rest are kept); an id the proposal no longer names is passed over',
+export const ConfirmProposal = Type.Union(
+  [
+    Type.Object({
+      garmentIds: Type.Array(RowId, {
+        minItems: 1,
+        maxItems: ARCHIVE_PROPOSAL_MAX,
+        description:
+          'An archive: the garments of the proposal to archive (the rest are kept); an id the proposal no longer names is passed over',
+      }),
     }),
-  },
+    Type.Object({
+      lines: Type.Array(Type.Integer({ minimum: 0, maximum: 32_767 }), {
+        minItems: 1,
+        maxItems: PROFILE_PROPOSAL_MAX,
+        description:
+          'A profile proposal: the `position` of each line to write (the rest are kept as they are); a position it does not hold is passed over',
+      }),
+    }),
+  ],
   { title: 'ConfirmHousekeepingProposal' },
 );
 
@@ -283,6 +350,12 @@ export const HousekeepingProposalOutcome = Type.Object(
       Type.Integer({
         description:
           'A bought confirmed: the garment, in the closet now (GET /garments/{id})',
+      }),
+    ),
+    applied: Type.Optional(
+      Type.Integer({
+        description:
+          'A profile proposal confirmed: how many of its lines were written (GET /style-profile, GET /sizes)',
       }),
     ),
   },

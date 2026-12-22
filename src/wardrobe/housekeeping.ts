@@ -2,8 +2,9 @@ import type { MergeRefusal } from './merge';
 
 /**
  * Housekeeping proposals (#1384): the agent proposes archiving garments of
- * its owner's closet, merging duplicates, or marking a wishlist item
- * bought; the owner confirms or dismisses on the phone. Stored as housekeeping_proposal and
+ * its owner's closet, merging duplicates, marking a wishlist item
+ * bought, or changing their style profile and brand sizes (#1492, its lines:
+ * profile-lines.ts); the owner confirms or dismisses on the phone. Stored as housekeeping_proposal and
  * its items (check constraints list HOUSEKEEPING_ACTIONS, PROPOSAL_STATUSES
  * and ITEM_DECISIONS), inserted `pending` by propose_housekeeping and moved
  * afterwards only by transitionProposal (src/web/housekeeping/
@@ -11,7 +12,7 @@ import type { MergeRefusal } from './merge';
  * UPDATE, asks proposalMove and writes what it answers. Pure.
  *
  *   event    who        from                       to
- *   confirm  the owner  pending, not expired       confirmed (the ticked garments archived; a bought's item bought)
+ *   confirm  the owner  pending, not expired       confirmed (the ticked garments archived; a bought's item bought; a profile's ticked lines written)
  *   dismiss  the owner  pending, not expired       dismissed (with an optional reason)
  *
  * A merge proposal is confirmed pair by pair: each pair the owner merges
@@ -31,10 +32,16 @@ import type { MergeRefusal } from './merge';
 
 /**
  * What a proposal asks: archive garments, merge duplicates into the
- * garment each names, or mark one wishlist item bought with its purchase
- * (the owner confirms it on "Bought it"'s form, prefilled).
+ * garment each names, mark one wishlist item bought with its purchase
+ * (the owner confirms it on "Bought it"'s form, prefilled), or change the
+ * owner's style profile and brand sizes (`profile`: lines, never garments).
  */
-export const HOUSEKEEPING_ACTIONS = ['archive', 'merge', 'bought'] as const;
+export const HOUSEKEEPING_ACTIONS = [
+  'archive',
+  'merge',
+  'bought',
+  'profile',
+] as const;
 export type HousekeepingAction = (typeof HOUSEKEEPING_ACTIONS)[number];
 
 /** As stored. `expired` is read, never stored (ProposalReading). */
@@ -112,8 +119,8 @@ export const PENDING_PROPOSALS_MAX = 5;
 /** How long a proposal waits for the owner before it reads `expired`. */
 export const PROPOSAL_EXPIRY_DAYS = 14;
 /**
- * How long a garment the owner said no to (its proposal dismissed, or
- * unticked on a confirm) may not be proposed again.
+ * How long a garment (or a profile line's key) the owner said no to (its
+ * proposal dismissed, or unticked on a confirm) may not be proposed again.
  */
 export const REPROPOSE_BLOCK_DAYS = 30;
 

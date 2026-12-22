@@ -15,6 +15,15 @@ export interface ActionDeps<Handle extends Queryable = Db> {
 }
 
 /**
+ * The agent's proposal a write confirms (#1384, #1492): a writer's own
+ * line carries it when the owner's confirm of that proposal ran it.
+ */
+export interface ProposalSource {
+  proposalId: number;
+  proposedByToken: number | null;
+}
+
+/**
  * An operation's name: `<entity>[.<part>].<past participle>`, lowercase
  * (`trip.outfit.worn`, `calendar.entry.planned`). docs/conventions.md#logging.
  */

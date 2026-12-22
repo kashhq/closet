@@ -40,6 +40,8 @@ import type { FirstRun, IdeasRow, PlannedRow, TodayModel } from './today';
 import {
   ARCHIVED_FLAG,
   DISMISSED_FLAG,
+  PROFILE_FLAG,
+  type ProposalDecided,
   TODAY_PATH,
   todayIdeasUrl,
   WEAR_THIS_PATH,
@@ -80,9 +82,10 @@ export function TodayPage(props: {
   wore?: number;
   /**
    * After a housekeeping proposal's decision (#1384): how many garments
-   * its confirm archived (ARCHIVED_FLAG), or that it was dismissed.
+   * its confirm archived (ARCHIVED_FLAG), how many profile changes it
+   * wrote (PROFILE_FLAG, #1492), or that it was dismissed.
    */
-  proposal?: { archived: number } | 'dismissed';
+  proposal?: ProposalDecided;
 }) {
   const { ctx, model } = props;
   const firstRun = model.firstRun ?? null;
@@ -117,7 +120,9 @@ export function TodayPage(props: {
             <SavedToast id="wore-toast" text={t('wear.status.WORN')} />
           )}
           {props.proposal && <ProposalToast decided={props.proposal} />}
-          <StripFlags names={[WORE_FLAG, ARCHIVED_FLAG, DISMISSED_FLAG]} />
+          <StripFlags
+            names={[WORE_FLAG, ARCHIVED_FLAG, PROFILE_FLAG, DISMISSED_FLAG]}
+          />
         </>
       }
     >
@@ -229,22 +234,22 @@ function FirstRunCard({ stage }: { stage: FirstRun }) {
   );
 }
 
-/** A housekeeping proposal's decision said on landing (#1384): the archive's count, as select mode's. */
-function ProposalToast(props: { decided: { archived: number } | 'dismissed' }) {
-  const { decided } = props;
-  if (decided === 'dismissed') {
-    return (
-      <SavedToast
-        id="proposal-toast"
-        text={t('housekeeping.DISMISSED_TOAST')}
-      />
-    );
+/** A housekeeping proposal's decision said on landing (#1384): the archive's count, as select mode's, or the profile changes written. */
+function ProposalToast(props: { decided: ProposalDecided }) {
+  return <SavedToast id="proposal-toast" text={proposalToast(props.decided)} />;
+}
+
+function proposalToast(decided: ProposalDecided): Translated {
+  if (decided === 'dismissed') return t('housekeeping.DISMISSED_TOAST');
+  if ('profile' in decided) {
+    if (decided.profile === 0) return t('housekeeping.PROFILE_TOAST_NONE');
+    return decided.profile === 1
+      ? t('housekeeping.PROFILE_TOAST_ONE')
+      : t('housekeeping.PROFILE_TOAST', { count: decided.profile });
   }
-  const text =
-    decided.archived === 1
-      ? t('BULK_ARCHIVED_ONE')
-      : t('BULK_ARCHIVED', { count: decided.archived });
-  return <SavedToast id="proposal-toast" text={text} />;
+  return decided.archived === 1
+    ? t('BULK_ARCHIVED_ONE')
+    : t('BULK_ARCHIVED', { count: decided.archived });
 }
 
 /**
@@ -405,7 +410,7 @@ function ReviewLine(props: {
  */
 function housekeepingText({ count, newest }: PendingProposals): Translated {
   if (count > 1) return t('today.housekeeping.MANY', { count });
-  const { garments } = newest;
+  const { garments, lines } = newest;
   switch (newest.action) {
     case 'archive':
       return garments === 1
@@ -419,6 +424,10 @@ function housekeepingText({ count, newest }: PendingProposals): Translated {
       return garments === 1
         ? t('today.housekeeping.BOUGHT_ONE')
         : t('today.housekeeping.BOUGHT', { count: garments });
+    case 'profile':
+      return lines === 1
+        ? t('today.housekeeping.PROFILE_ONE')
+        : t('today.housekeeping.PROFILE', { count: lines });
   }
 }
 

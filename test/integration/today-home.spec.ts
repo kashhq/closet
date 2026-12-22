@@ -424,6 +424,26 @@ describe('Today', () => {
       ]);
       await asFixture(t.db, (tx) => tx.delete(housekeepingProposal));
       expect((await get('/')).body).not.toContain('data-today-housekeeping');
+
+      // #1492: a profile proposal counts its lines, in the same statements.
+      const profile = await callTool(t, agent, 'propose_housekeeping', {
+        action: 'profile',
+        reason: 'You told me',
+        changes: {
+          brandSizes: [
+            { brand: 'Today Denim', size: '32' },
+            { brand: 'Today Knits', size: 'M' },
+          ],
+        },
+      });
+      expect(profile.isError, JSON.stringify(profile.value)).toBe(false);
+      expect((await recordQueries(() => get('/'))).statements).toBe(3);
+      expect(await lineOf()).toEqual([
+        '1',
+        'Your agent suggests 2 changes to your profile',
+        `/housekeeping/${(profile.value as { id: number }).id}`,
+      ]);
+      await asFixture(t.db, (tx) => tx.delete(housekeepingProposal));
     });
   });
 

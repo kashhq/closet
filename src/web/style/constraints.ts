@@ -6,11 +6,12 @@ import {
   type ConstrainedPiece,
   type ConstraintConflict,
   constraintConflicts,
+  type StyleProfileFields,
 } from '../../wardrobe/style';
 import { listingJsonPairs } from '../wardrobe/private-fields';
 import { onWishlist } from '../wardrobe/status';
 import { styleProfileSql } from './queries';
-import { EMPTY_STYLE_PROFILE, type StyleProfileFields } from './validation';
+import { EMPTY_STYLE_PROFILE } from './validation';
 
 /**
  * The style profile's constraints (#1385) checked on what the agent puts

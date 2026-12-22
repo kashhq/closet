@@ -6,6 +6,7 @@ import {
   garment,
   housekeepingProposal,
   housekeepingProposalItem,
+  housekeepingProposalLine,
 } from '../../db/schema';
 import type { IsoDate } from '../../calendar-date';
 import type { SignablePhotoRef } from '../files/image-url';
@@ -22,6 +23,27 @@ import {
   type ProposalState,
   REPROPOSE_BLOCK_DAYS,
 } from '../../wardrobe/housekeeping';
+import {
+  type LineDecision,
+  type LineOp,
+  type LiveProfile,
+  type ProfileLine,
+  type ProfileLineField,
+  lineSubject,
+} from '../../wardrobe/profile-lines';
+import { brandKey } from '../../wardrobe/brands';
+import type {
+  AvoidableMaterial,
+  BudgetBand,
+  BudgetedCategory,
+  Style,
+  StyleProfileFields,
+  WarmthTendency,
+} from '../../wardrobe/style';
+import type { GarmentColor } from '../../wardrobe/properties';
+import { brandSizesSql, type BrandSize } from '../sizes/queries';
+import { styleProfileSql } from '../style/queries';
+import { EMPTY_STYLE_PROFILE } from '../style/validation';
 import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
 
 /**
@@ -106,6 +128,117 @@ export interface ProposalRow {
   outcome: ProposalOutcome | null;
   /** In the agent's order; a garment deleted (or merged away) since has left (its item cascaded). */
   items: ProposalItemRow[];
+  /** A profile proposal's lines, in the agent's order (never cascaded); none on another action. */
+  lines: ProposalLineRow[];
+}
+
+/**
+ * A profile proposal's line as stored (#1492; housekeeping_proposal_line):
+ * its columns as JSON, the ceiling as text ('80.00', never 80). Read as a
+ * ProfileLine by profileLineOf.
+ */
+export interface ProposalLineRow {
+  position: number;
+  field: ProfileLineField;
+  subject: string | null;
+  op: LineOp | null;
+  value: string | null;
+  ceiling: string | null;
+  brand: string | null;
+  size: string | null;
+  note: string | null;
+  decision: LineDecision | null;
+}
+
+const lineJsonSql = sql`json_build_object(
+  'position', ${housekeepingProposalLine.position},
+  'field', ${housekeepingProposalLine.field},
+  'subject', ${housekeepingProposalLine.subject},
+  'op', ${housekeepingProposalLine.op},
+  'value', ${housekeepingProposalLine.value},
+  'ceiling', ${housekeepingProposalLine.ceiling}::text,
+  'brand', ${housekeepingProposalLine.brand},
+  'size', ${housekeepingProposalLine.size},
+  'note', ${housekeepingProposalLine.note},
+  'decision', ${housekeepingProposalLine.decision}
+)`;
+
+/** The lines of the proposal the enclosing statement reads, in the agent's order. */
+const linesSql = sql<ProposalLineRow[]>`(
+  select coalesce(json_agg(${lineJsonSql} order by ${housekeepingProposalLine.position}), '[]')
+  from ${housekeepingProposalLine}
+  where ${eq(housekeepingProposalLine.proposalId, housekeepingProposal.id)}
+)`;
+
+/**
+ * A stored line as the change it proposes: the line's checks
+ * (housekeeping_proposal_line_*_check) hold each field's columns to its
+ * shape and sets, so the casts only name what the row is.
+ */
+export function profileLineOf(row: ProposalLineRow): ProfileLine {
+  switch (row.field) {
+    case 'styles':
+      return { field: 'styles', op: row.op!, value: row.subject as Style };
+    case 'palette':
+      return {
+        field: 'palette',
+        op: row.op!,
+        value: row.subject as GarmentColor,
+      };
+    case 'avoidedMaterials':
+      return {
+        field: 'avoidedMaterials',
+        op: row.op!,
+        value: row.subject as AvoidableMaterial,
+      };
+    case 'budget':
+      return { field: 'budget', value: row.value as BudgetBand | null };
+    case 'warmthTendency':
+      return {
+        field: 'warmthTendency',
+        value: row.value as WarmthTendency | null,
+      };
+    case 'notes':
+      return { field: 'notes', value: row.value };
+    case 'categoryBudget':
+      return {
+        field: 'categoryBudget',
+        category: row.subject as BudgetedCategory,
+        ceiling: row.ceiling,
+      };
+    case 'brandSize':
+      return {
+        field: 'brandSize',
+        brand: row.brand!,
+        size: row.size,
+        note: row.note,
+      };
+  }
+}
+
+/** A line's columns as stored: the key and the value columns of its field, the rest null. */
+function lineColumns(line: ProfileLine) {
+  const subject = lineSubject(line);
+  switch (line.field) {
+    case 'styles':
+    case 'palette':
+    case 'avoidedMaterials':
+      return { field: line.field, subject, op: line.op };
+    case 'budget':
+    case 'warmthTendency':
+    case 'notes':
+      return { field: line.field, subject, value: line.value };
+    case 'categoryBudget':
+      return { field: line.field, subject, ceiling: line.ceiling };
+    case 'brandSize':
+      return {
+        field: line.field,
+        subject,
+        brand: line.brand,
+        size: line.size,
+        note: line.note,
+      };
+  }
 }
 
 const itemsSql = sql<ProposalItemRow[]>`(
@@ -145,8 +278,20 @@ const proposalJson = sql`json_build_object(
   'expiresAt', ${housekeepingProposal.createdAt} + make_interval(days => ${PROPOSAL_EXPIRY_DAYS}::int),
   'decidedAt', ${housekeepingProposal.decidedAt},
   'outcome', ${housekeepingProposal.outcome},
-  'items', ${itemsSql}
+  'items', ${itemsSql},
+  'lines', ${linesSql}
 )`;
+
+/** The owner's style profile (none: the empty one) and brand sizes by brandKey, as a profile line is judged against them. */
+function liveProfile(
+  profile: StyleProfileFields | null,
+  brands: readonly BrandSize[],
+): LiveProfile {
+  return {
+    profile: profile ?? EMPTY_STYLE_PROFILE,
+    brands: new Map(brands.map((row) => [brandKey(row.brand), row])),
+  };
+}
 
 /** The owner's proposal `id`, or undefined (unknown, or another's). One statement. */
 export async function proposalOf(
@@ -161,6 +306,41 @@ export async function proposalOf(
     )`,
   });
   return proposal ?? undefined;
+}
+
+/**
+ * proposalOf with the owner's style profile and brand sizes as they are
+ * now, in the same statement: the proposal's page, which shows each
+ * profile line against the live value.
+ */
+export async function proposalWithLive(
+  db: Queryable,
+  ownerId: number,
+  id: number,
+): Promise<{ row: ProposalRow; live: LiveProfile } | undefined> {
+  const { proposal, profile, brands } = await selectScalars(db, {
+    proposal: sql<ProposalRow | null>`(
+      select ${proposalJson} from ${housekeepingProposal}
+      where ${and(eq(housekeepingProposal.id, id), eq(housekeepingProposal.ownerId, ownerId))}
+    )`,
+    profile: styleProfileSql(ownerId),
+    brands: brandSizesSql(ownerId),
+  });
+  return proposal
+    ? { row: proposal, live: liveProfile(profile, brands) }
+    : undefined;
+}
+
+/** The owner's style profile and brand sizes, read under the owner lock by a profile proposal's confirm. One statement. */
+export async function liveProfileOf(
+  tx: Queryable,
+  ownerId: number,
+): Promise<LiveProfile> {
+  const { profile, brands } = await selectScalars(tx, {
+    profile: styleProfileSql(ownerId),
+    brands: brandSizesSql(ownerId),
+  });
+  return liveProfile(profile, brands);
 }
 
 /**
@@ -195,15 +375,23 @@ export async function proposalPage(
 /** The owner's proposals still waiting on them, as Today's row reads them. */
 export interface PendingProposals {
   count: number;
-  /** The newest: the row names its action and links it while it is the only one. */
-  newest: { id: number; action: HousekeepingAction; garments: number };
+  /**
+   * The newest: the row names its action and links it while it is the
+   * only one; `garments` its items left, `lines` a profile proposal's.
+   */
+  newest: {
+    id: number;
+    action: HousekeepingAction;
+    garments: number;
+    lines: number;
+  };
 }
 
 /**
  * The owner's live pending proposals (an expired one is not), null for
  * none: a scalar of Today's one statement (todayFor's `housekeeping`,
  * src/web/today/today.ts). `garments` counts the items left, as the
- * list's "Archive 3 garments" does.
+ * list's "Archive 3 garments" does; `lines` a profile proposal's lines.
  */
 export function pendingProposalsSql(
   ownerId: number,
@@ -217,6 +405,10 @@ export function pendingProposalsSql(
         'garments', (
           select count(*)::int from ${housekeepingProposalItem}
           where ${eq(housekeepingProposalItem.proposalId, housekeepingProposal.id)}
+        ),
+        'lines', (
+          select count(*)::int from ${housekeepingProposalLine}
+          where ${eq(housekeepingProposalLine.proposalId, housekeepingProposal.id)}
         )
       ) order by ${housekeepingProposal.id} desc))[1]
     ) end
@@ -232,6 +424,43 @@ export function pendingProposalsSql(
  */
 export type ItemOutcome = ItemDecision | 'dismissed' | 'expired';
 
+/**
+ * A profile proposal's line as the agent's feedback and the API tell it:
+ * its field, a set line's `op` and `value`, a scalar's `value` (null:
+ * cleared), a category line's `category` and `ceiling`, a brand line's
+ * `brand`, `size` and `note`; the rest null.
+ */
+export interface LineChange {
+  field: ProfileLineField;
+  op: LineOp | null;
+  value: string | null;
+  category: BudgetedCategory | null;
+  ceiling: string | null;
+  brand: string | null;
+  size: string | null;
+  note: string | null;
+}
+
+/** A stored line as the change it tells (LineChange). */
+export function lineChangeOf(row: ProposalLineRow): LineChange {
+  return {
+    field: row.field,
+    op: row.op,
+    value: row.op === null ? row.value : row.subject,
+    category:
+      row.field === 'categoryBudget' ? (row.subject as BudgetedCategory) : null,
+    ceiling: row.ceiling,
+    brand: row.brand,
+    size: row.size,
+    note: row.note,
+  };
+}
+
+/** A profile proposal's line as the agent's feedback tells it: the change, and what became of it. */
+export type LineFeedback = LineChange & {
+  outcome: LineDecision | 'dismissed' | 'expired';
+};
+
 /** A decided or expired proposal as the agent's feedback tells it (get_suggestion_feedback's `housekeeping`). */
 export interface HousekeepingFeedback {
   proposalId: number;
@@ -245,6 +474,8 @@ export interface HousekeepingFeedback {
     intoGarmentId: number | null;
     outcome: ItemOutcome;
   }[];
+  /** A profile proposal's lines, in the agent's order (every one decided by a confirm); none on another action. */
+  lines: LineFeedback[];
   /** When it was decided, or when it expired. */
   at: string;
 }
@@ -294,6 +525,24 @@ export function housekeepingFeedbackSql(
           )
           from jsonb_array_elements(coalesce(${housekeepingProposal.outcome}->'merged', '[]'::jsonb)) pair
         ) told
+      ),
+      'lines', (
+        select coalesce(json_agg(json_build_object(
+          'field', ${housekeepingProposalLine.field},
+          'op', ${housekeepingProposalLine.op},
+          'value', case when ${housekeepingProposalLine.op} is null then ${housekeepingProposalLine.value} else ${housekeepingProposalLine.subject} end,
+          'category', case when ${housekeepingProposalLine.field} = 'categoryBudget' then ${housekeepingProposalLine.subject} end,
+          'ceiling', ${housekeepingProposalLine.ceiling}::text,
+          'brand', ${housekeepingProposalLine.brand},
+          'size', ${housekeepingProposalLine.size},
+          'note', ${housekeepingProposalLine.note},
+          'outcome', coalesce(${housekeepingProposalLine.decision}, case ${housekeepingProposal.status}
+            when 'dismissed' then 'dismissed'
+            else 'expired'
+          end)
+        ) order by ${housekeepingProposalLine.position}), '[]')
+        from ${housekeepingProposalLine}
+        where ${eq(housekeepingProposalLine.proposalId, housekeepingProposal.id)}
       ),
       'at', ${settledAtSql}
     ) order by ${settledAtSql}, ${housekeepingProposal.id}), '[]')
@@ -391,6 +640,74 @@ export async function proposeChecks(
   });
 }
 
+/** A line's key: its field and subject (lineSubject). */
+export interface LineKey {
+  field: ProfileLineField;
+  subject: string | null;
+}
+
+/** What a new profile proposal is judged against, read in one statement under the owner lock. */
+export interface ProfileChecks {
+  /** The profile and brand sizes now: a line that changes nothing is dropped. */
+  live: LiveProfile;
+  /** The owner's proposals still waiting on them. */
+  pending: number;
+  /** Of the keys named, those in a line of a pending proposal. */
+  inPending: LineKey[];
+  /**
+   * Of the keys named, those the owner said no to in the last
+   * REPROPOSE_BLOCK_DAYS: a line of a proposal they dismissed, or one they
+   * unticked on a confirm (a line written or already so blocks nothing).
+   */
+  refused: LineKey[];
+}
+
+/** The keys among `keys` held by a line of the owner's proposals `where` keeps. */
+function linesNamedIn(keys: readonly LineKey[], where: SQL): SQL<LineKey[]> {
+  const line = housekeepingProposalLine;
+  return sql<LineKey[]>`(
+    select coalesce(json_agg(distinct jsonb_build_object('field', ${line.field}, 'subject', ${line.subject})), '[]')
+    from ${line}
+    inner join ${housekeepingProposal} on ${eq(housekeepingProposal.id, line.proposalId)}
+    where ${where} and exists (
+      select 1 from unnest(
+        ${sql.param(keys.map((key) => key.field))}::text[],
+        ${sql.param(keys.map((key) => key.subject))}::text[]
+      ) as asked(field, subject)
+      where asked.field = ${line.field} and asked.subject is not distinct from ${line.subject}
+    )
+  )`;
+}
+
+export async function proposeProfileChecks(
+  tx: Queryable,
+  ownerId: number,
+  keys: readonly LineKey[],
+): Promise<ProfileChecks> {
+  const owner = eq(housekeepingProposal.ownerId, ownerId);
+  const blockStart = sql`now() - make_interval(days => ${REPROPOSE_BLOCK_DAYS}::int)`;
+  const { profile, brands, pending, inPending, refused } = await selectScalars(
+    tx,
+    {
+      profile: styleProfileSql(ownerId),
+      brands: brandSizesSql(ownerId),
+      pending: sql<number>`(
+        select count(*)::int from ${housekeepingProposal}
+        where ${owner} and ${livePendingSql}
+      )`,
+      inPending: linesNamedIn(keys, sql`${owner} and ${livePendingSql}`),
+      refused: linesNamedIn(
+        keys,
+        sql`${owner} and ${housekeepingProposal.decidedAt} > ${blockStart} and (
+          ${housekeepingProposal.status} = 'dismissed'
+          or ${housekeepingProposalLine.decision} = 'unticked'
+        )`,
+      ),
+    },
+  );
+  return { live: liveProfile(profile, brands), pending, inPending, refused };
+}
+
 /** One item of a new proposal: an archive's garment, a merge's pair, or a bought's wishlist item and its purchase. */
 export interface NewItem {
   garmentId: number;
@@ -398,7 +715,7 @@ export interface NewItem {
   purchase?: ProposedPurchase;
 }
 
-/** Inserts a pending proposal and its items, in the agent's order; answers its id. */
+/** Inserts a pending proposal and its items (a profile proposal: its lines), in the agent's order; answers its id. */
 export async function insertProposal(
   tx: Queryable,
   proposal: {
@@ -407,6 +724,8 @@ export async function insertProposal(
     action: HousekeepingAction;
     reason: string;
     items: readonly NewItem[];
+    /** A profile proposal's, in place of items. */
+    lines?: readonly ProfileLine[];
   },
 ): Promise<number> {
   const [row] = await tx
@@ -418,6 +737,17 @@ export async function insertProposal(
       reason: proposal.reason,
     })
     .returning({ id: housekeepingProposal.id });
+  if (proposal.lines?.length) {
+    await tx.insert(housekeepingProposalLine).values(
+      proposal.lines.map((line, position) => ({
+        proposalId: row.id,
+        action: proposal.action,
+        position,
+        ...lineColumns(line),
+      })),
+    );
+    return row.id;
+  }
   await tx.insert(housekeepingProposalItem).values(
     proposal.items.map((item, position) => ({
       proposalId: row.id,
@@ -444,6 +774,8 @@ export interface LockedProposal extends ProposalState {
   garmentIds: number[];
   /** A bought's purchase as proposed (its one item's); null on another action, or once its item has gone. */
   purchase: ProposedPurchase | null;
+  /** A profile proposal's lines; none on another action. */
+  lines: ProposalLineRow[];
 }
 
 /**
@@ -474,6 +806,7 @@ export async function lockProposal(
         where ${housekeepingProposalItem.proposalId} = ${housekeepingProposal.id}
         order by ${housekeepingProposalItem.position} limit 1
       )`,
+      lines: linesSql,
     })
     .from(housekeepingProposal)
     .where(
@@ -523,6 +856,27 @@ export async function writeBoughtDecided(
     .update(housekeepingProposalItem)
     .set({ decision })
     .where(eq(housekeepingProposalItem.proposalId, id));
+  await decide(tx, id, { status: 'confirmed' });
+}
+
+/**
+ * A profile proposal's confirm (#1492): every line's decision, and the
+ * proposal confirmed, guarded as writeConfirm's.
+ */
+export async function writeLinesDecided(
+  tx: Queryable,
+  id: number,
+  decisions: ReadonlyMap<number, LineDecision>,
+): Promise<void> {
+  await tx.execute(sql`
+    update ${housekeepingProposalLine}
+    set decision = decided.decision
+    from unnest(
+      ${sql.param([...decisions.keys()])}::int[],
+      ${sql.param([...decisions.values()])}::text[]
+    ) as decided(position, decision)
+    where ${eq(housekeepingProposalLine.proposalId, id)}
+      and ${housekeepingProposalLine.position} = decided.position`);
   await decide(tx, id, { status: 'confirmed' });
 }
 

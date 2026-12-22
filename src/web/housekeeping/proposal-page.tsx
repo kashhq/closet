@@ -6,7 +6,13 @@ import {
   type MergedPair,
   type ProposalReading,
 } from '../../wardrobe/housekeeping';
+import {
+  type LineDecision,
+  lineChanges,
+  type LiveProfile,
+} from '../../wardrobe/profile-lines';
 import { AgentBadge } from '../agent-badge';
+import { ErrorAlert } from '../auth/form';
 import { PROFILE_PATH } from '../auth/urls';
 import { Card } from '../card';
 import { relativeDay } from '../date-labels';
@@ -19,7 +25,13 @@ import type { ViewContext } from '../view-context';
 import { categoryLabel, priceLabel } from '../wardrobe/garment';
 import { BoughtItLink } from '../wishlist/bought-it';
 import { garmentUrl, mergeUrl, wardrobeUrl } from '../wardrobe/urls';
-import type { ProposalItemRow, ProposalRow } from './queries';
+import { lineLabel, nowLabel } from './line-labels';
+import {
+  profileLineOf,
+  type ProposalItemRow,
+  type ProposalLineRow,
+  type ProposalRow,
+} from './queries';
 import { HOUSEKEEPING_PATH, olderProposalsUrl, proposalUrl } from './urls';
 
 /**
@@ -33,7 +45,9 @@ import { HOUSEKEEPING_PATH, olderProposalsUrl, proposalUrl } from './urls';
  * for that pair (merge-page.tsx), and the pairs merged so far. A bought
  * proposal shows its wishlist item and the purchase proposed, with
  * "Review and buy", "Bought it"'s own form prefilled from it (bought-page.tsx,
- * `?proposal=`), which posts to the proposal. Every write
+ * `?proposal=`), which posts to the proposal. A profile proposal (#1492)
+ * lists its lines, each against the profile as it is now, ticked while
+ * it would still change something. Every write
  * is a native post, disabled offline (PostForm's data-needs-network). The
  * owner's alone (proposal-actions.ts).
  */
@@ -58,6 +72,13 @@ const TITLE: Readonly<Record<HousekeepingAction, () => Translated>> = {
   archive: () => t('housekeeping.ONE_TITLE'),
   merge: () => t('housekeeping.MERGE_TITLE'),
   bought: () => t('housekeeping.BOUGHT_TITLE'),
+  profile: () => t('housekeeping.PROFILE_TITLE'),
+};
+
+const LINE_DECISION_WORD: Readonly<Record<LineDecision, () => Translated>> = {
+  done: () => t('housekeeping.line.DONE'),
+  unticked: () => t('housekeeping.line.UNTICKED'),
+  already_set: () => t('housekeeping.line.ALREADY_SET'),
 };
 
 const DECISION_WORD: Readonly<Record<ItemDecision, () => Translated>> = {
@@ -94,9 +115,15 @@ function decisionWord(row: ProposalRow, decision: ItemDecision): Translated {
   return (bought ?? DECISION_WORD[decision])();
 }
 
-/** "Archive 3 garments", "Merge 2 duplicates" or "Mark 1 item bought", the list row's summary: what the agent proposed. */
+/** "Archive 3 garments", "Merge 2 duplicates", "Mark 1 item bought" or "Change 3 things in your profile", the list row's summary: what the agent proposed. */
 function countWords(row: ProposalRow): Translated {
   if (row.action === 'bought') return t('housekeeping.BOUGHT_COUNT_ONE');
+  if (row.action === 'profile') {
+    const count = row.lines.length;
+    return count === 1
+      ? t('housekeeping.PROFILE_COUNT_ONE')
+      : t('housekeeping.PROFILE_COUNT', { count });
+  }
   if (row.action === 'merge') {
     const count = row.items.length + mergedPairs(row).length;
     return count === 1
@@ -184,8 +211,12 @@ export function ProposalsPage(props: {
 export function ProposalPage(props: {
   ctx: ViewContext;
   row: ProposalRow;
+  /** The owner's profile and brand sizes now: a profile line is shown against them. */
+  live: LiveProfile;
   timeZone: string;
   now: Date;
+  /** A confirm refused (nothing ticked: 400): its message above the proposal. */
+  refused?: { message: string };
 }) {
   const { row } = props;
   const today = todayIn(props.timeZone, props.now);
@@ -199,6 +230,7 @@ export function ProposalPage(props: {
       }}
       body={{ gap: 4 }}
     >
+      {props.refused && <ErrorAlert message={props.refused.message} />}
       <Card
         as="article"
         variant="content"
@@ -219,7 +251,12 @@ export function ProposalPage(props: {
             {row.dismissReason}
           </p>
         )}
-        <ProposalItems row={row} today={today} />
+        <ProposalItems
+          row={row}
+          live={props.live}
+          today={today}
+          ticked={!props.refused}
+        />
       </Card>
     </PageShell>
   );
@@ -229,11 +266,27 @@ export function ProposalPage(props: {
  * A merge's pairs; a bought's item and purchase; an archive's forms while
  * pending, else what became of each garment.
  */
-function ProposalItems({ row, today }: { row: ProposalRow; today: IsoDate }) {
+function ProposalItems({
+  row,
+  live,
+  today,
+  ticked,
+}: {
+  row: ProposalRow;
+  live: LiveProfile;
+  today: IsoDate;
+  /** Whether the boxes start ticked: not on a refused confirm's page, drawn as posted (none). */
+  ticked: boolean;
+}) {
+  if (row.action === 'profile') {
+    return <ProfileLines row={row} live={live} ticked={ticked} />;
+  }
   if (row.action === 'merge') return <MergePairs row={row} />;
   if (row.action === 'bought')
     return <BoughtProposal row={row} today={today} />;
-  if (row.status === 'pending') return <PendingForms row={row} />;
+  if (row.status === 'pending') {
+    return <PendingForms row={row} ticked={ticked} />;
+  }
   return (
     <ul class="flex flex-col divide-y divide-base-300">
       {row.items.map((item) => (
@@ -406,7 +459,7 @@ function MergePairItem(props: {
  * at first) and Dismiss with its optional word: two native posts. A
  * garment no longer in the closet is shown unticked, without a box.
  */
-function PendingForms({ row }: { row: ProposalRow }) {
+function PendingForms({ row, ticked }: { row: ProposalRow; ticked: boolean }) {
   return (
     <>
       <PostForm
@@ -416,7 +469,7 @@ function PendingForms({ row }: { row: ProposalRow }) {
         <p class="text-sm text-muted">{t('housekeeping.HINT')}</p>
         <ul class="flex flex-col divide-y divide-base-300">
           {row.items.map((item) => (
-            <PendingItem item={item} />
+            <PendingItem item={item} ticked={ticked} />
           ))}
         </ul>
         <button type="submit" class="btn btn-primary self-start">
@@ -425,6 +478,120 @@ function PendingForms({ row }: { row: ProposalRow }) {
       </PostForm>
       <DismissForm row={row} />
     </>
+  );
+}
+
+/**
+ * A profile proposal's lines (#1492): while pending, a form of them, each
+ * ticked while it would still change the profile (one that is so already
+ * is shown without a box), then Dismiss; once decided, what became of
+ * each.
+ */
+function ProfileLines({
+  row,
+  live,
+  ticked,
+}: {
+  row: ProposalRow;
+  live: LiveProfile;
+  ticked: boolean;
+}) {
+  if (row.status !== 'pending') {
+    return (
+      <ul class="flex flex-col divide-y divide-base-300">
+        {row.lines.map((line) => (
+          <li
+            class="flex items-start gap-3 py-2"
+            data-proposal-line={String(line.position)}
+            data-decision={line.decision ?? undefined}
+          >
+            <LineWords line={line} live={undefined} />
+            {line.decision !== null && (
+              <span class={`badge badge-sm shrink-0 ${QUIET_BADGE}`}>
+                {LINE_DECISION_WORD[line.decision]()}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <>
+      <PostForm
+        action={proposalUrl(row.id, '/confirm')}
+        class="flex flex-col gap-3"
+      >
+        <p class="text-sm text-muted">{t('housekeeping.PROFILE_HINT')}</p>
+        <ul class="flex flex-col divide-y divide-base-300">
+          {row.lines.map((line) => (
+            <PendingLine line={line} live={live} ticked={ticked} />
+          ))}
+        </ul>
+        <button type="submit" class="btn btn-primary self-start">
+          {t('housekeeping.PROFILE_CONFIRM')}
+        </button>
+      </PostForm>
+      <DismissForm row={row} />
+    </>
+  );
+}
+
+/** A line to tick: the whole row is its label (a 44 px target and more). */
+function PendingLine(props: {
+  line: ProposalLineRow;
+  live: LiveProfile;
+  ticked: boolean;
+}) {
+  const changes = lineChanges(profileLineOf(props.line), props.live);
+  return (
+    <li data-proposal-line={String(props.line.position)}>
+      <label class="flex items-start gap-3 py-2 min-h-11">
+        {changes ? (
+          <input
+            type="checkbox"
+            class="checkbox mt-0.5"
+            name="lines"
+            value={String(props.line.position)}
+            checked={props.ticked}
+          />
+        ) : (
+          <span class="size-6 shrink-0" aria-hidden="true"></span>
+        )}
+        <LineWords line={props.line} live={props.live} />
+      </label>
+    </li>
+  );
+}
+
+/**
+ * A line's words: what it changes, then the value it replaces now (a
+ * proposal's page while pending) or the notes it sets, whole; and, while
+ * pending, "Already so" for a line that would change nothing.
+ */
+function LineWords(props: {
+  line: ProposalLineRow;
+  live: LiveProfile | undefined;
+}) {
+  const line = profileLineOf(props.line);
+  const now = props.live && nowLabel(line, props.live);
+  const already = props.live && !lineChanges(line, props.live);
+  return (
+    <span class="flex-1 min-w-0 flex flex-col">
+      <span class="break-words">{lineLabel(line)}</span>
+      {line.field === 'notes' && line.value !== null && (
+        <span class="text-sm whitespace-pre-line break-words line-clamp-4">
+          {line.value}
+        </span>
+      )}
+      {already ? (
+        <span class="text-xs text-muted">
+          {t('housekeeping.line.ALREADY_SET')}
+        </span>
+      ) : (
+        now && <span class="text-xs text-muted break-words">{now}</span>
+      )}
+    </span>
   );
 }
 
@@ -457,7 +624,13 @@ function garmentName(item: ProposalItemRow): string {
 }
 
 /** A garment to tick: the whole row is its label (a 44 px target and more). */
-function PendingItem({ item }: { item: ProposalItemRow }) {
+function PendingItem({
+  item,
+  ticked,
+}: {
+  item: ProposalItemRow;
+  ticked: boolean;
+}) {
   const inCloset = item.garmentStatus === 'closet';
   return (
     <li data-proposal-garment={String(item.garmentId)}>
@@ -468,7 +641,7 @@ function PendingItem({ item }: { item: ProposalItemRow }) {
             class="checkbox"
             name="garmentIds"
             value={String(item.garmentId)}
-            checked
+            checked={ticked}
           />
         ) : (
           <span class="size-6 shrink-0" aria-hidden="true"></span>

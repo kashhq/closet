@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { addDays } from '../../src/calendar-date';
 import {
+  housekeepingProposal,
+  housekeepingProposalLine,
+} from '../../src/db/schema';
+import {
   STUB_WEATHER_NOW,
   startWeatherStub,
   type WeatherStub,
@@ -1025,6 +1029,57 @@ describe('API statements per route', () => {
           extra: -1,
           form: { unit: 'cm', height: '180' },
           json: { height: 180 },
+        },
+      ],
+    );
+  });
+
+  describe("a profile proposal's confirm: what its page twin costs (#1492)", () => {
+    const email = 'profile-proposal-statements@example.com';
+    let cookie: string;
+    let token: string;
+    let userId: number;
+    let runs = 0;
+
+    beforeAll(async () => {
+      cookie = await t.register(email);
+      token = (await deviceToken(t, { email })).token;
+      userId = await userIdOf(t, email);
+    });
+
+    // One line each, the tendency flipped every setup so each side's
+    // confirm writes the profile (one already so would skip the save).
+    const proposalRow = async () => {
+      const [{ id }] = await t.db
+        .insert(housekeepingProposal)
+        .values({ ownerId: userId, action: 'profile', reason: 'Counted' })
+        .returning({ id: housekeepingProposal.id });
+      await t.db.insert(housekeepingProposalLine).values({
+        proposalId: id,
+        action: 'profile',
+        position: 0,
+        field: 'warmthTendency',
+        value: runs++ % 2 === 0 ? 'runs-hot' : 'runs-cold',
+      });
+      return { id };
+    };
+
+    // The session or the token; begin, the owner lock, the proposal
+    // locked with its lines, the profile and brand sizes now, the
+    // profile's save, the lines' decisions, the move, then the end.
+    twins.itCounts(
+      {
+        app: () => t,
+        token: () => token,
+        cookie: () => cookie,
+        setup: proposalRow,
+        statements: 9,
+      },
+      [
+        {
+          page: 'POST /housekeeping/:id/confirm',
+          form: { lines: '0' },
+          json: { lines: [0] },
         },
       ],
     );

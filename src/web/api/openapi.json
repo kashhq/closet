@@ -10571,9 +10571,83 @@
           }
         }
       },
+      "HousekeepingProposalLine": {
+        "title": "HousekeepingProposalLine",
+        "type": "object",
+        "required": [
+          "position",
+          "field"
+        ],
+        "properties": {
+          "position": {
+            "description": "Its place in the agent's order: what a confirm ticks (`lines`)",
+            "type": "integer"
+          },
+          "field": {
+            "description": "What it changes: a set (`styles`, `palette`, `avoidedMaterials`), a scalar (`budget`, `warmthTendency`, `notes`), a `categoryBudget` ceiling or a `brandSize`",
+            "type": "string",
+            "enum": [
+              "styles",
+              "palette",
+              "avoidedMaterials",
+              "budget",
+              "warmthTendency",
+              "notes",
+              "categoryBudget",
+              "brandSize"
+            ]
+          },
+          "op": {
+            "description": "A set line: whether its `value` is added or removed",
+            "type": "string",
+            "enum": [
+              "add",
+              "remove"
+            ]
+          },
+          "value": {
+            "description": "A set line's value, or a scalar's new value; a scalar line without one clears it",
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "accessories",
+              "bags",
+              "outerwear",
+              "dresses",
+              "tops",
+              "bottoms",
+              "footwear"
+            ]
+          },
+          "ceiling": {
+            "description": "A category line: the most per piece, in the household currency (\"80.00\"); absent removes the ceiling",
+            "type": "string"
+          },
+          "brand": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "decision": {
+            "description": "Once confirmed: `done` (written), `unticked` (you kept it as it was) or `already_set` (so already when you confirmed)",
+            "type": "string",
+            "enum": [
+              "done",
+              "unticked",
+              "already_set"
+            ]
+          }
+        }
+      },
       "HousekeepingProposal": {
         "title": "HousekeepingProposal",
-        "description": "Your agent proposes archiving or merging garments of your closet, or marking a wishlist item bought; nothing changes until you confirm",
+        "description": "Your agent proposes archiving or merging garments of your closet, marking a wishlist item bought, or changing your style profile and brand sizes; nothing changes until you confirm",
         "type": "object",
         "required": [
           "id",
@@ -10583,19 +10657,21 @@
           "agent",
           "createdAt",
           "expiresAt",
-          "items"
+          "items",
+          "lines"
         ],
         "properties": {
           "id": {
             "type": "integer"
           },
           "action": {
-            "description": "What it proposes: `archive` the garments, `merge` each duplicate into the garment kept, or mark `bought` a wishlist item (one item, with its purchase)",
+            "description": "What it proposes: `archive` the garments, `merge` each duplicate into the garment kept, mark `bought` a wishlist item (one item, with its purchase), or change your `profile` (its `lines`)",
             "type": "string",
             "enum": [
               "archive",
               "merge",
-              "bought"
+              "bought",
+              "profile"
             ]
           },
           "reason": {
@@ -10679,6 +10755,13 @@
             "items": {
               "$ref": "#/components/schemas/HousekeepingProposalItem"
             }
+          },
+          "lines": {
+            "description": "A profile proposal's changes to your style profile and brand sizes, in the agent's order; none on another action",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HousekeepingProposalLine"
+            }
           }
         }
       },
@@ -10704,23 +10787,46 @@
       },
       "ConfirmHousekeepingProposal": {
         "title": "ConfirmHousekeepingProposal",
-        "type": "object",
-        "required": [
-          "garmentIds"
-        ],
-        "properties": {
-          "garmentIds": {
-            "minItems": 1,
-            "maxItems": 20,
-            "description": "The garments of the proposal to archive (the rest are kept); an id the proposal no longer names is passed over",
-            "type": "array",
-            "items": {
-              "minimum": 1,
-              "maximum": 2147483647,
-              "type": "integer"
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "garmentIds"
+            ],
+            "properties": {
+              "garmentIds": {
+                "minItems": 1,
+                "maxItems": 20,
+                "description": "An archive: the garments of the proposal to archive (the rest are kept); an id the proposal no longer names is passed over",
+                "type": "array",
+                "items": {
+                  "minimum": 1,
+                  "maximum": 2147483647,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "lines"
+            ],
+            "properties": {
+              "lines": {
+                "minItems": 1,
+                "maxItems": 12,
+                "description": "A profile proposal: the `position` of each line to write (the rest are kept as they are); a position it does not hold is passed over",
+                "type": "array",
+                "items": {
+                  "minimum": 0,
+                  "maximum": 32767,
+                  "type": "integer"
+                }
+              }
             }
           }
-        }
+        ]
       },
       "HousekeepingProposalOutcome": {
         "title": "HousekeepingProposalOutcome",
@@ -10755,6 +10861,10 @@
           },
           "bought": {
             "description": "A bought confirmed: the garment, in the closet now (GET /garments/{id})",
+            "type": "integer"
+          },
+          "applied": {
+            "description": "A profile proposal confirmed: how many of its lines were written (GET /style-profile, GET /sizes)",
             "type": "integer"
           }
         }
@@ -20692,7 +20802,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Your agent proposes archiving or merging garments of your closet, or marking a wishlist item bought; nothing changes until you confirm",
+            "description": "Your agent proposes archiving or merging garments of your closet, marking a wishlist item bought, or changing your style profile and brand sizes; nothing changes until you confirm",
             "content": {
               "application/json": {
                 "schema": {
@@ -20727,11 +20837,11 @@
     "/api/v1/housekeeping-proposals/{id}/confirm": {
       "post": {
         "operationId": "confirmHousekeepingProposal",
-        "summary": "Archives the garments you kept ticked",
+        "summary": "Archives the garments, or writes the profile changes, you kept ticked",
         "tags": [
           "housekeeping proposals"
         ],
-        "description": "The garments named are archived (those of the proposal left out are kept), and the proposal is `confirmed`. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409.",
+        "description": "An archive takes `garmentIds`: the garments named are archived (those of the proposal left out are kept). A profile proposal takes `lines`: each line named is written to your style profile or brand sizes as the Style and Sizes pages write them (those left out are kept as they are; one so already is `already_set`), and none named is a 400. Either way the proposal is `confirmed`. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409.",
         "requestBody": {
           "required": true,
           "content": {

@@ -21,6 +21,9 @@ import {
   BUDGETED_CATEGORIES,
   type CategoryBudgets,
   type Style,
+  STYLE_NOTES_MAX,
+  storedCeilings,
+  type StyleProfileFields,
   STYLES,
   WARMTH_TENDENCIES,
   type WarmthTendency,
@@ -29,8 +32,6 @@ import { t, type Translated } from '../i18n';
 import { choice, pick, ROW_ID_MAX } from '../schemas';
 import { PRICE_INPUT_MAX, readPrice } from '../wardrobe/garment-input';
 import { STYLE_SAVED_FLAG } from './urls';
-
-export const STYLE_NOTES_MAX = 2000;
 
 /** The style page's one-shot flag (the toast after a write): navigation state, anything else shows none. */
 export const StyleProfileQuery = Type.Object({
@@ -85,17 +86,6 @@ export function ceilingField(category: BudgetedCategory): CeilingField {
   return `ceiling-${category}`;
 }
 
-/** A style profile as stored (a set or map with nothing chosen is null). */
-export interface StyleProfileFields {
-  styles: Style[] | null;
-  budget: BudgetBand | null;
-  palette: GarmentColor[] | null;
-  notes: string | null;
-  avoidedMaterials: AvoidableMaterial[] | null;
-  warmthTendency: WarmthTendency | null;
-  categoryBudgets: CategoryBudgets | null;
-}
-
 /** The constraints (#1385): what a style form cached before them does not post. */
 type ConstraintField =
   | 'avoidedMaterials'
@@ -132,10 +122,6 @@ export function storedStyleProfile(values: {
   warmthTendency: WarmthTendency | null;
   categoryBudgets: CategoryBudgets;
 }): StyleProfileFields {
-  const ceilings = BUDGETED_CATEGORIES.flatMap((category) => {
-    const ceiling = values.categoryBudgets[category];
-    return ceiling === undefined ? [] : [[category, ceiling] as const];
-  });
   return {
     styles: storedSet(STYLES, values.styles),
     budget: values.budget,
@@ -143,7 +129,7 @@ export function storedStyleProfile(values: {
     notes: values.notes?.trim() || null,
     avoidedMaterials: storedSet(AVOIDABLE_MATERIALS, values.avoidedMaterials),
     warmthTendency: values.warmthTendency,
-    categoryBudgets: ceilings.length > 0 ? Object.fromEntries(ceilings) : null,
+    categoryBudgets: storedCeilings(values.categoryBudgets),
   };
 }
 

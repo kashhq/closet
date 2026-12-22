@@ -1,11 +1,22 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { garment, housekeepingProposal } from '../../src/db/schema';
+import {
+  brandSize,
+  garment,
+  housekeepingProposal,
+  styleProfile,
+} from '../../src/db/schema';
 import {
   PENDING_PROPOSALS_MAX,
   PROPOSAL_EXPIRY_DAYS,
   REPROPOSE_BLOCK_DAYS,
 } from '../../src/wardrobe/housekeeping';
+import { PROFILE_PROPOSAL_MAX } from '../../src/wardrobe/profile-lines';
+import {
+  AVOIDABLE_MATERIALS,
+  BUDGETED_CATEGORIES,
+  STYLE_NOTES_MAX,
+} from '../../src/wardrobe/style';
 import { addDays } from '../../src/calendar-date';
 import { lockOwner } from '../../src/web/auth/queries';
 import { HttpError } from '../../src/web/errors';
@@ -296,6 +307,11 @@ describe('the owner decides', () => {
     const id = await proposed(o, [g]);
     const none = await form(o, `/housekeeping/${id}/confirm`, []);
     expect(none.statusCode).toBe(400);
+    // The proposal again, its message above it, never a bare error page.
+    expect(unescapeHtml(none.body)).toContain(
+      'Tick at least one garment, or dismiss the proposal',
+    );
+    expect(none.body).toContain('name="garmentIds"');
     const first = await api(o, 'POST', `/${id}/confirm`, { garmentIds: [g] });
     expect(first.json()).toEqual({
       id,
@@ -416,7 +432,7 @@ describe('races with the owner’s own writes', () => {
         transitionProposal(
           { db: t.db, logger: t.logger },
           { userId: o.id, surface: 'page' },
-          { kind: 'confirm', id, garmentIds: [raced, other] },
+          { kind: 'confirm', id, garmentIds: [raced, other], lines: [] },
         ),
     );
     expect(confirmed).toMatchObject({ changed: true, archived: 1 });
@@ -440,7 +456,7 @@ describe('races with the owner’s own writes', () => {
         transitionProposal(
           { db: t.db, logger: t.logger },
           { userId: o.id, surface: 'page' },
-          { kind: 'confirm', id, garmentIds: [gone, other] },
+          { kind: 'confirm', id, garmentIds: [gone, other], lines: [] },
         ),
     );
     expect(confirmed).toMatchObject({ changed: true, archived: 1 });
@@ -459,7 +475,7 @@ describe('races with the owner’s own writes', () => {
       transitionProposal(
         { db, logger: t.logger },
         { userId: o.id, surface: 'page' },
-        { kind: 'confirm', id, garmentIds: [g] },
+        { kind: 'confirm', id, garmentIds: [g], lines: [] },
       );
     const [first, second] = await interleave(t.db, confirm, () =>
       confirm(t.db),
@@ -1055,5 +1071,486 @@ describe('bought proposals', () => {
     ).toBe(404);
     expect(await statusOf(item)).toBe('wishlist');
     expect(await statusOf(other)).toBe('wishlist');
+  });
+});
+
+describe('profile proposals (#1492)', () => {
+  const page = (who: Owner, url: string) =>
+    t.inject({ method: 'GET', url, headers: { cookie: who.cookie } });
+
+  const proposeProfile = (
+    who: Owner,
+    changes: object,
+    reason = 'You told me',
+  ) =>
+    callTool(t, who.agent, 'propose_housekeeping', {
+      action: 'profile',
+      reason,
+      changes,
+    });
+
+  async function profiled(
+    who: Owner,
+    changes: object,
+  ): Promise<{ id: number; alreadySet: unknown[] }> {
+    const answer = await proposeProfile(who, changes);
+    expect(answer.isError, JSON.stringify(answer.value)).toBe(false);
+    return answer.value as { id: number; alreadySet: unknown[] };
+  }
+
+  /** The owner's profile as the PUT replaces it whole: everything else none. */
+  const saveProfile = async (who: Owner, fields: object) => {
+    const saved = await t.api(who.device, {
+      method: 'PUT',
+      url: '/api/v1/style-profile',
+      payload: {
+        styles: [],
+        palette: [],
+        avoidedMaterials: null,
+        warmthTendency: null,
+        categoryBudgets: null,
+        ...fields,
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+  };
+
+  const profileOf = async (who: Owner) => {
+    const [row] = await t.db
+      .select({
+        styles: styleProfile.styles,
+        budget: styleProfile.budget,
+        palette: styleProfile.palette,
+        notes: styleProfile.notes,
+        avoidedMaterials: styleProfile.avoidedMaterials,
+        warmthTendency: styleProfile.warmthTendency,
+        categoryBudgets: styleProfile.categoryBudgets,
+      })
+      .from(styleProfile)
+      .where(eq(styleProfile.userId, who.id));
+    return row;
+  };
+
+  const brandsOf = (who: Owner) =>
+    t.db
+      .select({
+        id: brandSize.id,
+        brand: brandSize.brand,
+        size: brandSize.size,
+        note: brandSize.note,
+      })
+      .from(brandSize)
+      .where(eq(brandSize.userId, who.id))
+      .orderBy(brandSize.brandKey);
+
+  const addBrand = async (who: Owner, brand: object) => {
+    const added = await t.api(who.device, {
+      method: 'POST',
+      url: '/api/v1/sizes/brands',
+      payload: brand,
+    });
+    expect(added.statusCode, added.body).toBe(201);
+    return added.json<{ id: number }>().id;
+  };
+
+  const lineFeedbackOf = async (who: Owner, id: number) =>
+    (
+      await tool<{
+        housekeeping: {
+          proposalId: number;
+          status: string;
+          lines: { field: string; outcome: string }[];
+        }[];
+      }>(t, who.agent, 'get_suggestion_feedback', { all: true })
+    ).housekeeping.find((told) => told.proposalId === id);
+
+  it('confirms the ticked lines on the page through the pages’ writers, keeping every untouched field and the unticked lines’ values', async () => {
+    const o = await owner('hk-profile-confirm@example.com');
+    await saveProfile(o, {
+      styles: ['classic'],
+      palette: ['blue'],
+      budget: 'mid',
+      notes: 'Owner words',
+      categoryBudgets: { tops: '80.00' },
+    });
+    const kept = await addBrand(o, { brand: 'Levi’s', size: '31' });
+    const { id, alreadySet } = await profiled(o, {
+      styles: { add: ['minimal'] },
+      avoidedMaterials: { add: ['leather', 'wool'] },
+      budget: 'premium',
+      warmthTendency: 'runs-hot',
+      categoryBudgets: [
+        { category: 'tops', ceiling: 120 },
+        { category: 'footwear', ceiling: 200.5 },
+      ],
+      brandSizes: [
+        { brand: 'LEVI’S', size: '32' },
+        { brand: 'Arket', size: 'm', note: 'Runs small' },
+      ],
+    });
+    expect(alreadySet).toEqual([]);
+
+    const shown = unescapeHtml((await page(o, `/housekeeping/${id}`)).body);
+    expect(shown).toContain('Avoid Leather');
+    expect(shown).toContain('Now: Mid');
+    expect(shown).toContain('Most for Tops: $120.00');
+    expect(shown).toContain('Now: $80.00');
+    expect(shown).toContain('Now: size 31');
+    expect(shown.match(/name="lines"/g)).toHaveLength(9);
+
+    // Lines in the agent's order: style, two materials, budget, warmth,
+    // two ceilings, two brands. Untick the budget and Arket.
+    const ticked = [0, 1, 2, 4, 5, 6, 7];
+    const confirmed = await form(
+      o,
+      `/housekeeping/${id}/confirm`,
+      ticked.map((position) => ['lines', String(position)]),
+    );
+    expect(confirmed.statusCode, confirmed.body).toBe(303);
+    expect(confirmed.headers.location).toBe('/?profile=7');
+    expect(
+      (await page(o, '/?profile=7')).body.includes('7 profile changes saved'),
+    ).toBe(true);
+    expect(await profileOf(o)).toEqual({
+      styles: ['minimal', 'classic'],
+      budget: 'mid',
+      palette: ['blue'],
+      notes: 'Owner words',
+      avoidedMaterials: ['wool', 'leather'],
+      warmthTendency: 'runs-hot',
+      categoryBudgets: { tops: '120.00', footwear: '200.50' },
+    });
+    // Levi’s changed in place, spelled as stored; Arket not added.
+    expect(await brandsOf(o)).toEqual([
+      { id: kept, brand: 'LEVI’S', size: '32', note: null },
+    ]);
+    expect((await api(o, 'GET', `/${id}`)).json()).toMatchObject({
+      action: 'profile',
+      status: 'confirmed',
+      items: [],
+      lines: [
+        {
+          position: 0,
+          field: 'styles',
+          op: 'add',
+          value: 'minimal',
+          decision: 'done',
+        },
+        {
+          position: 1,
+          field: 'avoidedMaterials',
+          value: 'leather',
+          decision: 'done',
+        },
+        {
+          position: 2,
+          field: 'avoidedMaterials',
+          value: 'wool',
+          decision: 'done',
+        },
+        {
+          position: 3,
+          field: 'budget',
+          value: 'premium',
+          decision: 'unticked',
+        },
+        { position: 4, field: 'warmthTendency', decision: 'done' },
+        { position: 5, category: 'tops', ceiling: '120.00', decision: 'done' },
+        { position: 6, category: 'footwear', decision: 'done' },
+        { position: 7, field: 'brandSize', brand: 'LEVI’S', decision: 'done' },
+        {
+          position: 8,
+          brand: 'Arket',
+          size: 'Medium',
+          note: 'Runs small',
+          decision: 'unticked',
+        },
+      ],
+    });
+    // A double tap: nothing more, back on the proposal.
+    const again = await form(o, `/housekeeping/${id}/confirm`, [
+      ['lines', '3'],
+    ]);
+    expect(again.headers.location).toBe(`/housekeeping/${id}`);
+    expect((await profileOf(o))?.budget).toBe('mid');
+
+    expect(await lineFeedbackOf(o, id)).toMatchObject({
+      status: 'confirmed',
+      lines: [
+        { field: 'styles', outcome: 'done' },
+        { field: 'avoidedMaterials', outcome: 'done' },
+        { field: 'avoidedMaterials', outcome: 'done' },
+        { field: 'budget', outcome: 'unticked' },
+        { field: 'warmthTendency', outcome: 'done' },
+        { field: 'categoryBudget', outcome: 'done' },
+        { field: 'categoryBudget', outcome: 'done' },
+        { field: 'brandSize', outcome: 'done' },
+        { field: 'brandSize', outcome: 'unticked' },
+      ],
+    });
+  });
+
+  it('leaves out a line that changes nothing and names it back; refuses a proposal of nothing else', async () => {
+    const o = await owner('hk-profile-noop@example.com');
+    await saveProfile(o, { budget: 'mid', avoidedMaterials: ['leather'] });
+    await addBrand(o, { brand: 'Cos', size: 'M' });
+    const { id, alreadySet } = await profiled(o, {
+      avoidedMaterials: { add: ['leather'], remove: ['wool'] },
+      budget: 'mid',
+      brandSizes: [{ brand: 'cos', size: 'medium' }],
+      warmthTendency: 'runs-cold',
+    });
+    expect(alreadySet).toEqual([
+      { field: 'avoidedMaterials', op: 'add', value: 'leather' },
+      { field: 'avoidedMaterials', op: 'remove', value: 'wool' },
+      { field: 'budget', value: 'mid' },
+      { field: 'brandSize', brand: 'cos', size: 'Medium', note: null },
+    ]);
+    expect((await api(o, 'GET', `/${id}`)).json()).toMatchObject({
+      lines: [{ position: 0, field: 'warmthTendency', value: 'runs-cold' }],
+    });
+    const nothing = await proposeProfile(o, {
+      budget: 'mid',
+      avoidedMaterials: { add: ['leather'] },
+    });
+    expect(nothing.isError).toBe(true);
+    expect(errorOf(nothing)).toBe(
+      "The owner's profile says all of this already: nothing to propose",
+    );
+  });
+
+  it('refuses `other`, a ceiling of 0, a key twice, too many lines, a key waiting in a pending proposal, and more than the cap; a read-only token never sees the tool', async () => {
+    const o = await owner('hk-profile-refused@example.com');
+    const refused = async (changes: object) => {
+      const answer = await proposeProfile(o, changes);
+      expect(answer.isError, JSON.stringify(answer.value)).toBe(true);
+      return errorOf(answer);
+    };
+    // The tool's schema: `other` is no avoidable material nor budgeted
+    // category, and a ceiling is above 0.
+    await refused({ avoidedMaterials: { add: ['other'] } });
+    await refused({ categoryBudgets: [{ category: 'other', ceiling: 10 }] });
+    await refused({ categoryBudgets: [{ category: 'tops', ceiling: 0 }] });
+    expect(
+      await refused({ styles: { add: ['minimal'], remove: ['minimal'] } }),
+    ).toBe('A change is named twice');
+    expect(
+      await refused({
+        brandSizes: [
+          { brand: 'Uniqlo', size: 'M' },
+          { brand: ' UNIQLO ', size: 'L' },
+        ],
+      }),
+    ).toBe('A change is named twice');
+    expect(await refused({})).toBe('Propose 1 to 12 changes');
+    expect(
+      await refused({
+        palette: {
+          add: ['red', 'pink', 'orange', 'yellow', 'green', 'blue', 'purple'],
+          remove: ['black', 'white', 'grey', 'beige', 'brown'],
+        },
+        budget: 'mid',
+      }),
+    ).toBe('Propose 1 to 12 changes');
+    expect(await refused({ brandSizes: [{ brand: 'Nosize' }] })).toBe(
+      'Add the size you wear there, a note, or both.',
+    );
+
+    await profiled(o, { avoidedMaterials: { add: ['leather'] } });
+    expect(
+      await refused({ avoidedMaterials: { add: ['wool', 'leather'] } }),
+    ).toBe('“Avoid Leather” is already in a proposal waiting for the owner');
+    // Another value of the set is its own key.
+    await profiled(o, { avoidedMaterials: { add: ['wool'] } });
+    for (const style of ['minimal', 'classic', 'workwear']) {
+      await profiled(o, { styles: { add: [style] } });
+    }
+    expect(await refused({ budget: 'mid' })).toBe(
+      `${PENDING_PROPOSALS_MAX} proposals are waiting for the owner: wait for their decisions`,
+    );
+
+    const readOnly = await createAccessToken(t, {
+      cookie: o.cookie,
+      name: 'Read only profile',
+      scope: { readOnly: true, ownWardrobeOnly: false },
+    });
+    const hidden = await callTool(t, readOnly, 'propose_housekeeping', {
+      action: 'profile',
+      reason: 'Hidden',
+      changes: { budget: 'luxury' },
+    });
+    expect(errorOf(hidden)).toContain('propose_housekeeping not found');
+  });
+
+  it('blocks a key the owner said no to (dismissed, or unticked) for the block’s days, never one written or so already; another value is free', async () => {
+    const o = await owner('hk-profile-block@example.com');
+    const dismissed = await profiled(o, {
+      avoidedMaterials: { add: ['leather'] },
+      brandSizes: [{ brand: 'Levi’s', size: '32' }],
+    });
+    const dismiss = await form(o, `/housekeeping/${dismissed.id}/dismiss`, [
+      ['reason', 'I wear leather'],
+    ]);
+    expect(dismiss.headers.location).toBe('/?dismissed=1');
+    expect(
+      errorOf(
+        await proposeProfile(o, { avoidedMaterials: { add: ['leather'] } }),
+      ),
+    ).toBe(
+      `The owner said no to “Avoid Leather” in the last ${REPROPOSE_BLOCK_DAYS} days: do not propose it again yet`,
+    );
+    expect(
+      errorOf(
+        await proposeProfile(o, {
+          brandSizes: [{ brand: 'LEVI’S', size: '33' }],
+        }),
+      ),
+    ).toContain('in the last');
+    expect((await lineFeedbackOf(o, dismissed.id))?.lines).toEqual([
+      expect.objectContaining({ value: 'leather', outcome: 'dismissed' }),
+      expect.objectContaining({ brand: 'Levi’s', outcome: 'dismissed' }),
+    ]);
+
+    // Another value of the set is free. Lines: wool, the budget, the
+    // tendency; the budget left unticked.
+    const confirmed = await profiled(o, {
+      avoidedMaterials: { add: ['wool'] },
+      warmthTendency: 'runs-hot',
+      budget: 'premium',
+    });
+    await api(o, 'POST', `/${confirmed.id}/confirm`, { lines: [0, 2] });
+    // Unticked blocks; done does not (the tendency proposed back is so
+    // already, but no block refuses it first).
+    expect(errorOf(await proposeProfile(o, { budget: 'luxury' }))).toContain(
+      'in the last',
+    );
+    expect(
+      errorOf(await proposeProfile(o, { warmthTendency: 'runs-hot' })),
+    ).toBe("The owner's profile says all of this already: nothing to propose");
+    await profiled(o, { warmthTendency: 'runs-cold' });
+
+    await decidedAgo(dismissed.id, REPROPOSE_BLOCK_DAYS + 1);
+    await decidedAgo(confirmed.id, REPROPOSE_BLOCK_DAYS + 1);
+    await profiled(o, {
+      avoidedMaterials: { add: ['leather'] },
+      budget: 'luxury',
+    });
+  });
+
+  it('adds back a brand the owner deleted meanwhile; an expired proposal is refused and frees its keys; nothing ticked draws the page again', async () => {
+    const o = await owner('hk-profile-edges@example.com');
+    const brand = await addBrand(o, { brand: 'Arket', size: 'S' });
+    const { id } = await profiled(o, {
+      brandSizes: [{ brand: 'arket', size: 'M' }],
+      notes: '  Hates itchy wool  ',
+    });
+    expect(
+      (
+        await t.api(o.device, {
+          method: 'DELETE',
+          url: `/api/v1/sizes/brands/${brand}`,
+        })
+      ).statusCode,
+    ).toBe(204);
+    const shown = unescapeHtml((await page(o, `/housekeeping/${id}`)).body);
+    expect(shown).toContain('Now: none');
+    expect(shown).toContain('Hates itchy wool');
+
+    const none = await form(o, `/housekeeping/${id}/confirm`, []);
+    expect(none.statusCode).toBe(400);
+    const redrawn = unescapeHtml(none.body);
+    expect(redrawn).toContain(
+      'Tick at least one change, or dismiss the proposal',
+    );
+    expect(redrawn).toContain('name="lines"');
+    expect(redrawn).not.toMatch(/name="lines"[^>]*checked/);
+    // A garment confirm is no profile confirm.
+    expect(
+      (await api(o, 'POST', `/${id}/confirm`, { garmentIds: [1] })).statusCode,
+    ).toBe(400);
+
+    const confirmed = await api(o, 'POST', `/${id}/confirm`, { lines: [0, 1] });
+    expect(confirmed.json()).toEqual({
+      id,
+      status: 'confirmed',
+      changed: true,
+      applied: 2,
+    });
+    expect(await brandsOf(o)).toEqual([
+      expect.objectContaining({ brand: 'arket', size: 'Medium', note: null }),
+    ]);
+    expect((await profileOf(o))?.notes).toBe('Hates itchy wool');
+
+    const late = await profiled(o, { warmthTendency: 'runs-cold' });
+    await age(late.id, PROPOSAL_EXPIRY_DAYS);
+    const expired = await api(o, 'POST', `/${late.id}/confirm`, { lines: [0] });
+    expect(expired.statusCode).toBe(409);
+    expect((await profileOf(o))?.warmthTendency).toBeNull();
+    // Not pending any more, nor declined: proposable again.
+    await profiled(o, { warmthTendency: 'runs-cold' });
+  });
+
+  it('marks a line the owner set meanwhile already so, writing nothing for it', async () => {
+    const o = await owner('hk-profile-already@example.com');
+    const { id } = await profiled(o, {
+      budget: 'luxury',
+      palette: { add: ['green'] },
+    });
+    await saveProfile(o, { budget: 'luxury', palette: ['black'] });
+    const confirmed = await api(o, 'POST', `/${id}/confirm`, { lines: [0, 1] });
+    expect(confirmed.json()).toMatchObject({ applied: 1 });
+    expect(await profileOf(o)).toMatchObject({
+      budget: 'luxury',
+      palette: ['green', 'black'],
+    });
+    expect((await api(o, 'GET', `/${id}`)).json()).toMatchObject({
+      lines: [{ decision: 'done' }, { decision: 'already_set' }],
+    });
+  });
+
+  // The line's checks and the writers' columns take the same values
+  // (STYLE_NOTES_MAX, the ceiling's bounds, every category and avoidable
+  // material): each extreme proposed is stored, then confirmed through the
+  // profile's own writer.
+  it('stores and confirms the extremes the profile itself takes', async () => {
+    const o = await owner('hk-profile-extremes@example.com');
+    const [first, ...rest] = AVOIDABLE_MATERIALS;
+    const notes = 'n'.repeat(STYLE_NOTES_MAX);
+    const a = await profiled(o, {
+      avoidedMaterials: { add: rest.slice(0, PROFILE_PROPOSAL_MAX - 1) },
+      notes,
+    });
+    await api(o, 'POST', `/${a.id}/confirm`, {
+      lines: [...Array(PROFILE_PROPOSAL_MAX).keys()],
+    });
+    const b = await profiled(o, {
+      avoidedMaterials: {
+        add: [first, ...rest.slice(PROFILE_PROPOSAL_MAX - 1)],
+      },
+      categoryBudgets: BUDGETED_CATEGORIES.map((category) => ({
+        category,
+        ceiling: 99_999_999,
+      })),
+    });
+    expect(
+      (
+        await api(o, 'POST', `/${b.id}/confirm`, {
+          lines: [...Array(PROFILE_PROPOSAL_MAX).keys()],
+        })
+      ).json(),
+    ).toMatchObject({
+      applied:
+        AVOIDABLE_MATERIALS.length -
+        (PROFILE_PROPOSAL_MAX - 1) +
+        BUDGETED_CATEGORIES.length,
+    });
+    const saved = await profileOf(o);
+    expect(saved?.notes).toBe(notes);
+    expect(saved?.avoidedMaterials).toEqual([...AVOIDABLE_MATERIALS]);
+    expect(saved?.categoryBudgets).toEqual(
+      Object.fromEntries(
+        BUDGETED_CATEGORIES.map((category) => [category, '99999999.00']),
+      ),
+    );
   });
 });
