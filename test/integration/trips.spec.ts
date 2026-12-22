@@ -1549,8 +1549,23 @@ describe('trips', () => {
       });
       expect(refused.isError).toBe(true);
       expect(refused.value.error).toMatch(/day of the trip/);
-      const both = await callTool(t, token, 'plan_trip_outfit', { tripId: id });
+      const both = await callTool(t, token, 'plan_trip_outfit', {
+        tripId: id,
+        outfitId: dayOutfit,
+        garmentIds: [polo],
+      });
       expect(both.value.error).toBe('Give either outfitId or garmentIds');
+      const nothing = await callTool(t, token, 'plan_trip_outfit', {
+        tripId: id,
+      });
+      expect(nothing.isError).toBe(true);
+      expect(nothing.value.error).toBe(
+        'Nothing to plan: give an outfit (outfitId or garmentIds) or extras',
+      );
+      const neither = await callTool(t, token, 'plan_trip_outfit', {
+        extras: ['Charger'],
+      });
+      expect(neither.value.error).toBe('Give either tripId or newTrip');
       const read = await tool<{
         days: { outfits: { outfitId: number; occasion: string | null }[] }[];
         packing: {
@@ -1584,6 +1599,106 @@ describe('trips', () => {
         outfitId: dayOutfit,
       });
       expect(theirAdd.value.error).toBe('Trip not found');
+    });
+  });
+
+  describe('MCP plan_trip_outfit creates a trip (#1493)', () => {
+    const plan = (args: Record<string, unknown>) =>
+      tool<{
+        tripId: number;
+        tripCreated: boolean;
+        extrasAdded: number;
+        outfitId: number | null;
+        added: boolean;
+      }>(t, token, 'plan_trip_outfit', args);
+
+    it('creates the trip, its outfit and extras in one call, and a retry adds nothing', async () => {
+      const today = t.today();
+      const call = {
+        newTrip: {
+          name: 'Lisbon (agent)',
+          startsOn: addDays(today, 20),
+          endsOn: addDays(today, 22),
+          place: 'Lisbon, Portugal',
+        },
+        outfitId: dayOutfit,
+        date: addDays(today, 21),
+        extras: ['Charger', 'Umbrella'],
+      };
+      const first = await plan(call);
+      expect(first).toMatchObject({
+        tripCreated: true,
+        extrasAdded: 2,
+        outfitId: dayOutfit,
+        added: true,
+      });
+      const retry = await plan(call);
+      expect(retry).toMatchObject({
+        tripId: first.tripId,
+        tripCreated: false,
+        extrasAdded: 0,
+        added: false,
+      });
+      const read = await tool<{
+        destination: string;
+        located: boolean;
+        extras: { label: string }[];
+        days: { outfits: unknown[] }[];
+      }>(t, token, 'get_trip', { tripId: first.tripId });
+      expect(read).toMatchObject({
+        destination: 'Lisbon, Portugal',
+        located: false,
+      });
+      expect(read.extras.map((extra) => extra.label)).toEqual([
+        'Charger',
+        'Umbrella',
+      ]);
+      const listed = await tool<{ trips: { name: string }[] }>(
+        t,
+        token,
+        'list_trips',
+      );
+      expect(
+        listed.trips.filter((row) => row.name === 'Lisbon (agent)'),
+      ).toHaveLength(1);
+    });
+
+    it('adds extras to an existing trip without duplicating one', async () => {
+      const today = t.today();
+      const id = await newTrip({
+        name: 'Extras trip',
+        startsOn: addDays(today, 5),
+        endsOn: addDays(today, 6),
+      });
+      expect(await plan({ tripId: id, extras: ['Charger'] })).toMatchObject({
+        extrasAdded: 1,
+        outfitId: null,
+      });
+      expect(
+        await plan({ tripId: id, extras: ['Charger', 'Adapter'] }),
+      ).toMatchObject({ extrasAdded: 1 });
+    });
+
+    it('refuses a trip the form would, and both ways to name one', async () => {
+      const today = t.today();
+      const backward = await callTool(t, token, 'plan_trip_outfit', {
+        newTrip: {
+          name: 'Backward',
+          startsOn: addDays(today, 9),
+          endsOn: addDays(today, 8),
+        },
+      });
+      expect(backward.isError).toBe(true);
+      expect(backward.value.error).toMatch(/endsOn/);
+      const twice = await callTool(t, token, 'plan_trip_outfit', {
+        tripId: 1,
+        newTrip: {
+          name: 'x',
+          startsOn: addDays(today, 1),
+          endsOn: addDays(today, 2),
+        },
+      });
+      expect(twice.value.error).toBe('Give either tripId or newTrip');
     });
   });
 

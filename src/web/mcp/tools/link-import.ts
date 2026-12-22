@@ -1,10 +1,7 @@
 import { HttpError } from '../../errors';
 import { joinCopy, t } from '../../i18n';
 import type { FieldErrors } from '../../auth/validation';
-import {
-  type GarmentField,
-  SOURCE_URL_MAX,
-} from '../../wardrobe/garment-input';
+import { SOURCE_URL_MAX } from '../../wardrobe/garment-input';
 import {
   type LinkOverrides,
   type LinkSaved,
@@ -50,10 +47,11 @@ export async function spendLinkImport(ctx: ToolContext): Promise<void> {
 }
 
 /**
- * A garment form readGarmentForm refused, as a tool's 400: each field with
- * the messages the form would show under it. Also update_garment's.
+ * A form's reader refused (readGarmentForm, readTripForm), as a tool's 400:
+ * each field with the messages the form would show under it. Also
+ * update_garment's and plan_trip_outfit's.
  */
-export function refusedForm(errors: FieldErrors<GarmentField>): HttpError {
+export function refusedForm(errors: FieldErrors<string>): HttpError {
   const messages = Object.entries(errors).map(([field, fieldErrors]) =>
     t('refusal.form.fieldErrors', {
       field,

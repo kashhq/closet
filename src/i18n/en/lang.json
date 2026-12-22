@@ -471,7 +471,9 @@
       "daysFromTo": "Ask for days from {from} to {to}, from before to"
     },
     "trip": {
-      "outfitOrGarments": "Give either outfitId or garmentIds"
+      "outfitOrGarments": "Give either outfitId or garmentIds",
+      "tripOrNewTrip": "Give either tripId or newTrip",
+      "nothingToDo": "Nothing to plan: give an outfit (outfitId or garmentIds) or extras"
     },
     "rateLimit": {
       "linkImport": "Too many link imports: try again in a minute"
