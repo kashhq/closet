@@ -31,6 +31,13 @@ import { mintToken } from './mcp';
 let t: TestApp;
 let ownerToken: string;
 
+// A PUT replaces the whole profile, so the constraints are required (#1385).
+const NO_CONSTRAINTS = {
+  avoidedMaterials: null,
+  warmthTendency: null,
+  categoryBudgets: null,
+} as const;
+
 interface Account {
   id: number;
   cookie: string;
@@ -107,6 +114,9 @@ const profileOf = async (userId: number) =>
         palette: styleProfile.palette,
         budget: styleProfile.budget,
         notes: styleProfile.notes,
+        avoidedMaterials: styleProfile.avoidedMaterials,
+        warmthTendency: styleProfile.warmthTendency,
+        categoryBudgets: styleProfile.categoryBudgets,
       })
       .from(styleProfile)
       .where(eq(styleProfile.userId, userId))
@@ -130,6 +140,7 @@ beforeAll(async () => {
     palette: ['white', 'black'],
     budget: 'mid',
     notes: OWNER_NOTES,
+    ...NO_CONSTRAINTS,
   });
   expect(saved.statusCode, saved.body).toBe(200);
 });
@@ -145,6 +156,7 @@ describe('GET and PUT /style-profile', () => {
       palette: ['white', 'black'],
       budget: 'mid',
       notes: `  ${OWNER_NOTES}  `,
+      ...NO_CONSTRAINTS,
     });
     // The page's reader: each set in its own order, notes trimmed.
     expect(saved.json()).toEqual({
@@ -152,6 +164,7 @@ describe('GET and PUT /style-profile', () => {
       palette: ['black', 'white'],
       budget: 'mid',
       notes: OWNER_NOTES,
+      avoidedMaterials: [],
     });
     const garmentId = await createGarment(t, {
       name: 'Rule loafers',
@@ -194,7 +207,12 @@ describe('GET and PUT /style-profile', () => {
       undefined,
       accounts.nameless.token,
     );
-    expect(res.json()).toEqual({ styles: [], palette: [], rules: [] });
+    expect(res.json()).toEqual({
+      styles: [],
+      palette: [],
+      avoidedMaterials: [],
+      rules: [],
+    });
   });
 
   it('a null or absent budget and notes clear them (replaced whole)', async () => {
@@ -202,35 +220,238 @@ describe('GET and PUT /style-profile', () => {
     await api(
       'PUT',
       '/style-profile',
-      { styles: ['classic'], palette: [], budget: 'luxury', notes: 'x' },
+      {
+        styles: ['classic'],
+        palette: [],
+        budget: 'luxury',
+        notes: 'x',
+        ...NO_CONSTRAINTS,
+      },
       as,
     );
     const cleared = await api(
       'PUT',
       '/style-profile',
-      { styles: [], palette: ['red'], budget: null, notes: null },
+      {
+        styles: [],
+        palette: ['red'],
+        budget: null,
+        notes: null,
+        ...NO_CONSTRAINTS,
+      },
       as,
     );
-    expect(cleared.json()).toEqual({ styles: [], palette: ['red'] });
+    expect(cleared.json()).toEqual({
+      styles: [],
+      palette: ['red'],
+      avoidedMaterials: [],
+    });
     expect(await profileOf(accounts.stranger.id)).toEqual({
       styles: null,
       palette: ['red'],
       budget: null,
       notes: null,
+      avoidedMaterials: null,
+      warmthTendency: null,
+      categoryBudgets: null,
+    });
+  });
+
+  // #1385: the constraints, replaced whole with the rest.
+  it('saves the constraints in set and category order, and reads them back', async () => {
+    const as = accounts.stranger.token;
+    const saved = await api(
+      'PUT',
+      '/style-profile',
+      {
+        styles: [],
+        palette: [],
+        avoidedMaterials: ['polyester', 'wool'],
+        warmthTendency: 'runs-cold',
+        categoryBudgets: { footwear: '120.00', tops: '80.00' },
+      },
+      as,
+    );
+    expect(saved.statusCode, saved.body).toBe(200);
+    const expected = {
+      styles: [],
+      palette: [],
+      avoidedMaterials: ['wool', 'polyester'],
+      warmthTendency: 'runs-cold',
+      categoryBudgets: { tops: '80.00', footwear: '120.00' },
+    };
+    expect(saved.json()).toEqual(expected);
+    expect((await api('GET', '/style-profile', undefined, as)).json()).toEqual({
+      ...expected,
+      rules: [],
     });
   });
 
   it.each([
+    ['null', NO_CONSTRAINTS],
+    [
+      'empty',
+      { avoidedMaterials: [], warmthTendency: null, categoryBudgets: {} },
+    ],
+  ])(
+    'constraints %s are cleared to null, never empty',
+    async (_, constraints) => {
+      const as = accounts.stranger.token;
+      await api(
+        'PUT',
+        '/style-profile',
+        {
+          styles: [],
+          palette: [],
+          avoidedMaterials: ['silk'],
+          warmthTendency: 'runs-hot',
+          categoryBudgets: { bags: '300.00' },
+        },
+        as,
+      );
+      const cleared = await api(
+        'PUT',
+        '/style-profile',
+        { styles: [], palette: [], ...constraints },
+        as,
+      );
+      expect(cleared.json()).toEqual({
+        styles: [],
+        palette: [],
+        avoidedMaterials: [],
+      });
+      expect(await profileOf(accounts.stranger.id)).toMatchObject({
+        avoidedMaterials: null,
+        warmthTendency: null,
+        categoryBudgets: null,
+      });
+    },
+  );
+
+  it.each(Object.keys(NO_CONSTRAINTS))(
+    '%s left out is a 400 (the PUT replaces whole), and nothing is cleared',
+    async (key) => {
+      const as = accounts.stranger.token;
+      const constraints = {
+        avoidedMaterials: ['silk'],
+        warmthTendency: 'runs-hot',
+        categoryBudgets: { bags: '300.00' },
+      };
+      await api(
+        'PUT',
+        '/style-profile',
+        { styles: [], palette: [], ...constraints },
+        as,
+      );
+      const rest = Object.fromEntries(
+        Object.entries(constraints).filter(([name]) => name !== key),
+      );
+      const res = await api(
+        'PUT',
+        '/style-profile',
+        { styles: [], palette: [], ...rest },
+        as,
+      );
+      const problem = expectProblem(res, 400, 'validation');
+      expect(problem.errors).toContainEqual({
+        path: 'body',
+        message: `must have required property '${key}'`,
+      });
+      expect(await profileOf(accounts.stranger.id)).toMatchObject({
+        avoidedMaterials: ['silk'],
+        warmthTendency: 'runs-hot',
+        categoryBudgets: { bags: '300.00' },
+      });
+    },
+  );
+
+  it.each([
     [
       'a repeated style',
-      { styles: ['classic', 'classic'], palette: [] },
+      { styles: ['classic', 'classic'], palette: [], ...NO_CONSTRAINTS },
       'body/styles',
     ],
-    ['an unknown style', { styles: ['grunge'], palette: [] }, 'body/styles/0'],
-    ['an unknown colour', { styles: [], palette: ['navy'] }, 'body/palette/0'],
+    [
+      'an unknown style',
+      { styles: ['grunge'], palette: [], ...NO_CONSTRAINTS },
+      'body/styles/0',
+    ],
+    [
+      'an unknown colour',
+      { styles: [], palette: ['navy'], ...NO_CONSTRAINTS },
+      'body/palette/0',
+    ],
     ['an empty body', {}, 'body'],
-    ['a key it lacks', { styles: [], palette: [], rhythm: 3 }, 'body/rhythm'],
-    ['notes as a number', { styles: [], palette: [], notes: 3 }, 'body/notes'],
+    [
+      'a key it lacks',
+      { styles: [], palette: [], ...NO_CONSTRAINTS, rhythm: 3 },
+      'body/rhythm',
+    ],
+    [
+      'notes as a number',
+      { styles: [], palette: [], ...NO_CONSTRAINTS, notes: 3 },
+      'body/notes',
+    ],
+    [
+      'other as a material to avoid',
+      {
+        styles: [],
+        palette: [],
+        ...NO_CONSTRAINTS,
+        avoidedMaterials: ['other'],
+      },
+      'body/avoidedMaterials/0',
+    ],
+    [
+      'a ceiling for other',
+      {
+        styles: [],
+        palette: [],
+        ...NO_CONSTRAINTS,
+        categoryBudgets: { other: '10.00' },
+      },
+      'body/categoryBudgets/other',
+    ],
+    [
+      'a ceiling as a number',
+      {
+        styles: [],
+        palette: [],
+        ...NO_CONSTRAINTS,
+        categoryBudgets: { tops: 80 },
+      },
+      'body/categoryBudgets/tops',
+    ],
+    [
+      'a ceiling of three decimals',
+      {
+        styles: [],
+        palette: [],
+        ...NO_CONSTRAINTS,
+        categoryBudgets: { tops: '80.001' },
+      },
+      'body/categoryBudgets/tops',
+    ],
+    [
+      'a ceiling of 0',
+      {
+        styles: [],
+        palette: [],
+        ...NO_CONSTRAINTS,
+        categoryBudgets: { tops: '0.00' },
+      },
+      'body/categoryBudgets/tops',
+    ],
+    [
+      'an unknown warmth tendency',
+      {
+        styles: [],
+        palette: [],
+        ...NO_CONSTRAINTS,
+        warmthTendency: 'runs_hot',
+      },
+      'body/warmthTendency',
+    ],
   ])('%s is a 400 naming it, and nothing is saved', async (_, body, path) => {
     const before = await profileOf(t.owner.id);
     const res = await api('PUT', '/style-profile', body);
@@ -429,7 +650,11 @@ describe("a grantee's ?ownerId= on the owner-only routes", () => {
       const rules = await rulesOf(t.owner.id);
       for (const [method, url, body] of [
         ['GET', `/style-profile${q}`, undefined],
-        ['PUT', `/style-profile${q}`, { styles: ['minimal'], palette: [] }],
+        [
+          'PUT',
+          `/style-profile${q}`,
+          { styles: ['minimal'], palette: [], ...NO_CONSTRAINTS },
+        ],
         [
           'POST',
           `/outfit-rules${q}`,
@@ -450,7 +675,7 @@ describe("a grantee's ?ownerId= on the owner-only routes", () => {
       const own = await api(
         'PUT',
         '/style-profile',
-        { styles: ['minimal'], palette: [] },
+        { styles: ['minimal'], palette: [], ...NO_CONSTRAINTS },
         as,
       );
       expect(own.statusCode).toBe(200);
@@ -511,7 +736,7 @@ describe('GET /shared-wardrobes', () => {
 describe('credentials and the closed querystring', () => {
   const ROUTES = [
     ['GET', '/style-profile', undefined],
-    ['PUT', '/style-profile', { styles: [], palette: [] }],
+    ['PUT', '/style-profile', { styles: [], palette: [], ...NO_CONSTRAINTS }],
     [
       'POST',
       '/outfit-rules',

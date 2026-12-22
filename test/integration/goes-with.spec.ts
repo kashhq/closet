@@ -414,6 +414,7 @@ describe('goes with my closet', () => {
       }[];
       nearDuplicates: { id: number; replacesIt: boolean }[];
       violations: { kind: string }[];
+      conflicts: { kind: string; sentence: string }[];
       note: string;
     }
 
@@ -492,17 +493,23 @@ describe('goes with my closet', () => {
         candidate.pairsWith.map((r) => [r.role, r.goWithIt, r.inCloset]),
       ).toEqual(saved.pairsWith.map((r) => [r.role, r.goWithIt, r.inCloset]));
       expect(candidate.violations).toEqual([]);
+      expect(candidate.conflicts).toEqual([]);
       expect(await t.db.$count(outfit)).toBe(outfits);
     });
 
-    it('names the outfit rules and the budget band a candidate breaks', async () => {
+    it('names the outfit rules a candidate breaks, and the constraints it conflicts with', async () => {
       const rule = await post('/auth/profile/style/rules', {
         kind: 'never',
         a: 'color:white',
         b: 'color:beige',
       });
       expect(rule.statusCode, rule.body).toBe(303);
-      const profile = await post('/auth/profile/style', { budget: 'budget' });
+      const profile = await post('/auth/profile/style', {
+        budget: 'budget',
+        constraints: '1',
+        avoidedMaterials: ['polyester'],
+        'ceiling-footwear': '120',
+      });
       expect(profile.statusCode, profile.body).toBe(303);
       try {
         const tee = {
@@ -512,7 +519,7 @@ describe('goes with my closet', () => {
           formality: 2,
         };
         const dear = await tool<Answer>(t, token, 'goes_with_closet', {
-          candidate: { ...tee, listedPrice: 80 },
+          candidate: { ...tee, listedPrice: 80, materials: ['polyester'] },
         });
         expect(dear.nearDuplicates).toEqual([
           expect.objectContaining({ id: closet['White tee'] }),
@@ -523,15 +530,52 @@ describe('goes with my closet', () => {
             sentence: 'Never beige with white',
             garments: [expect.objectContaining({ id: closet['Khaki chinos'] })],
           },
+        ]);
+        expect(dear.conflicts).toEqual([
+          {
+            kind: 'material',
+            materials: ['polyester'],
+            sentence: 'Lists Polyester, which you avoid',
+          },
           {
             kind: 'budget',
-            sentence: 'Over your budget band (Budget): up to 50.00 USD a piece',
+            from: 'band',
             band: 'budget',
+            ceiling: '50.00',
             listedPrice: '80.00',
             currency: 'USD',
+            sentence: 'Over your budget band (Budget): up to 50.00 USD a piece',
           },
         ]);
-        // A saved item's own listed price, the same way.
+        // A category's own ceiling overrides the band: 100 is over the
+        // band's 50 but within footwear's 120; 130 is over it, named.
+        const shoes = { category: 'footwear', colors: ['black'] };
+        const within = await tool<Answer>(t, token, 'goes_with_closet', {
+          candidate: { ...shoes, listedPrice: 100 },
+        });
+        expect(within.conflicts).toEqual([]);
+        const over = await tool<Answer>(t, token, 'goes_with_closet', {
+          candidate: { ...shoes, listedPrice: 130 },
+        });
+        expect(over.conflicts).toEqual([
+          {
+            kind: 'budget',
+            from: 'category',
+            category: 'footwear',
+            ceiling: '120.00',
+            listedPrice: '130.00',
+            currency: 'USD',
+            sentence: 'Over your budget for Footwear: up to 120.00 USD a piece',
+          },
+        ]);
+        // `other` has no ceiling of its own: the band judges it.
+        const other = await tool<Answer>(t, token, 'goes_with_closet', {
+          candidate: { category: 'other', listedPrice: 60 },
+        });
+        expect(other.conflicts).toEqual([
+          expect.objectContaining({ kind: 'budget', from: 'band' }),
+        ]);
+        // A saved item's own listed price and materials, the same way.
         const pricey = await wishlistIn('Pricey tee', {
           category: 'tops',
           type: 't-shirt',
@@ -541,20 +585,22 @@ describe('goes with my closet', () => {
         const saved = await tool<Answer>(t, token, 'goes_with_closet', {
           garmentId: pricey,
         });
-        expect(saved.violations).toEqual([
+        expect(saved.violations).toEqual([]);
+        expect(saved.conflicts).toEqual([
           expect.objectContaining({ kind: 'budget', listedPrice: '75.00' }),
         ]);
-        // Another currency is never converted, so never over the band.
+        // Another currency is never converted, so never over a ceiling;
+        // no materials listed is no material conflict.
         const euros = await tool<Answer>(t, token, 'goes_with_closet', {
-          candidate: { ...tee, listedPrice: 80, currency: 'EUR' },
+          candidate: { ...shoes, listedPrice: 500, currency: 'EUR' },
         });
-        expect(euros.violations.map((v) => v.kind)).toEqual(['rule']);
+        expect(euros.conflicts).toEqual([]);
       } finally {
         const [{ id }] = await t.db
           .select({ id: outfitRule.id })
           .from(outfitRule);
         await post(`/auth/profile/style/rules/${id}/delete`, {});
-        await post('/auth/profile/style', { budget: '' });
+        await post('/auth/profile/style', { budget: '', constraints: '1' });
       }
     });
 

@@ -42,6 +42,17 @@ describe('the server instructions', () => {
     );
   });
 
+  // #1385: the owner's constraints are read first, and a conflict only warns.
+  it('reads the constraints first and never offers an avoided material knowingly', () => {
+    expect(INSTRUCTIONS).toMatch(
+      /2\. [^\n]*Read the profile's constraints before you choose anything: never offer a piece listing a material in avoidedMaterials knowingly/,
+    );
+    expect(INSTRUCTIONS).toMatch(
+      /`conflicts` answer [^\n]*only the pieces still to buy, never closet garments[^\n]*is a warning, never a refusal/,
+    );
+    expect(INSTRUCTIONS).toContain('other and the owner');
+  });
+
   // #1476: the agent learned only from the owner that an outfit broke a rule or fit no weather.
   it('dry-runs an outfit before suggest_outfit proposes it', () => {
     expect(INSTRUCTIONS).toMatch(

@@ -39,8 +39,11 @@ import {
   type Situation,
 } from '../../wardrobe/coverage';
 import { type TemplateSlot, WEEKDAYS } from '../../wardrobe/week';
-import { budgetFit } from '../../wardrobe/suggestions';
-import { BUDGET_CEILINGS, type BudgetBand } from '../../wardrobe/style';
+import {
+  type ConstrainedPiece,
+  type ConstraintConflict,
+  constraintConflicts,
+} from '../../wardrobe/style';
 import {
   type CapsuleDetail,
   capsuleNamesSql,
@@ -84,7 +87,6 @@ import {
   goesWithInputsSql,
   closetKindsSql,
   ideaPoolSql,
-  type ListedPrice,
   type ManyGoesWithInputs,
   outfitGarmentsSql,
   type PoolGarment,
@@ -97,9 +99,10 @@ import {
   type UnsavedFields,
   unsavedGarment,
   type WishlistGarment,
-  wishlistPriceSql,
 } from './queries';
+import { wishlistPiecesSql } from '../style/constraints';
 import { readOutfitRules, styleProfileSql } from '../style/queries';
+import { EMPTY_STYLE_PROFILE } from '../style/validation';
 import { weekTemplateSql } from '../week-plan/template';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
@@ -729,23 +732,16 @@ function judged<I extends ClosetGarment>(
 }
 
 /** A product not saved, as goes_with_closet's candidate describes it (#1475). */
-export type GoesWithCandidate = UnsavedFields & ListedPrice;
+export type GoesWithCandidate = UnsavedFields & ConstrainedPiece;
 
 /** What checkGoesWithCloset judges: a wishlist item of the actor's, or a candidate. */
 export type GoesWithSubject =
   | { garmentId: number }
   | { candidate: GoesWithCandidate };
 
-/** Something about the item the owner's profile or the forecast says no to. */
+/** Something about the item the owner's outfit rules or the forecast says no to. */
 export type GoesWithViolation =
   | ({ kind: 'rule' } & RuleViolation<ClosetGarment>)
-  | {
-      kind: 'budget';
-      band: BudgetBand;
-      ceiling: string;
-      listedPrice: string;
-      currency: string;
-    }
   | { kind: 'warmth'; miss: WarmthMiss | 'mixed'; days: number };
 
 export interface CheckedGoesWith extends GoesWith<ClosetGarment> {
@@ -753,6 +749,8 @@ export interface CheckedGoesWith extends GoesWith<ClosetGarment> {
   item: ClosetGarment;
   nearDuplicates: NearDuplicate[];
   violations: GoesWithViolation[];
+  /** What the profile's constraints say against it (constraintConflicts, #1385). */
+  conflicts: ConstraintConflict[];
 }
 
 /**
@@ -760,11 +758,12 @@ export interface CheckedGoesWith extends GoesWith<ClosetGarment> {
  * the actor's (as goesWithCloset; not one is the same 404) or a candidate
  * product built in memory, nothing written, judged by the same search; and
  * what it violates: the never-rules and avoided pairs it breaks with what
- * it would otherwise go with (ruleViolations), a listed price in the
- * household's currency over the profile's budget band (budgetFit: another
- * currency is never converted, so never judged), and, with the weather on,
- * a warmth no day of the owner's forecast suits for the default occasion
- * (warmthMiss). One statement (and a forecast fetch when none is cached).
+ * it would otherwise go with (ruleViolations) and, with the weather on, a
+ * warmth no day of the owner's forecast suits for the default occasion
+ * (warmthMiss); and what the profile's constraints say against it
+ * (constraintConflicts: avoided materials, a listed price over its
+ * category's ceiling or the band's). One statement (and a forecast fetch
+ * when none is cached).
  */
 export async function checkGoesWithCloset(
   deps: { db: Queryable; weather: WeatherService | undefined },
@@ -776,14 +775,15 @@ export async function checkGoesWithCloset(
   const itemId = 'garmentId' in subject ? subject.garmentId : null;
   const row = await selectScalars(deps.db, {
     inputs: goesWithInputsSql(actor.userId, itemId),
-    price: itemId === null ? undefined : wishlistPriceSql(actor.userId, itemId),
+    pieces:
+      itemId === null ? undefined : wishlistPiecesSql(actor.userId, [itemId]),
     profile: styleProfileSql(actor.userId),
     weather: weather
       ? weatherWithForecastSql(actor.userId, now, weather.timeZone)
       : undefined,
   });
   const { item: saved, ...side } = readGoesWithInputs(row.inputs);
-  const { item, price, replaces } = subjectOf(subject, saved, row.price);
+  const { item, piece, replaces } = subjectOf(subject, saved, row.pieces?.[0]);
   const days =
     weather && row.weather !== undefined
       ? await forecastNeeds(weather, row.weather, now)
@@ -795,28 +795,36 @@ export async function checkGoesWithCloset(
         kind: 'rule' as const,
         ...violation,
       })),
-      ...budgetViolation(row.profile?.budget ?? null, price),
       ...warmthViolation(item, days),
     ],
+    conflicts: constraintConflicts(row.profile ?? EMPTY_STYLE_PROFILE, piece),
   };
 }
 
-/** The garment judged, its price and what it replaces: the candidate built, or the item read (else the 404). */
+/** The garment judged, the piece the constraints judge and what it replaces: the candidate built, or the item read (else the 404). */
 function subjectOf(
   subject: GoesWithSubject,
   saved: WishlistGarment | undefined,
-  savedPrice: ListedPrice | null | undefined,
-): { item: ClosetGarment; price: ListedPrice; replaces: number | null } {
+  savedPiece: ConstrainedPiece | undefined,
+): {
+  item: ClosetGarment;
+  piece: ConstrainedPiece;
+  replaces: number | null;
+} {
   if ('candidate' in subject) {
     const { candidate } = subject;
     return {
       item: unsavedGarment(candidate),
-      price: candidate,
+      piece: candidate,
       replaces: null,
     };
   }
-  if (!saved || !savedPrice) throw new NotFound('wishlistItem');
-  return { item: saved, price: savedPrice, replaces: saved.replacesGarmentId };
+  if (!saved || !savedPiece) throw new NotFound('wishlistItem');
+  return {
+    item: saved,
+    piece: savedPiece,
+    replaces: saved.replacesGarmentId,
+  };
 }
 
 /**
@@ -929,18 +937,6 @@ function weekOccasions(
   if (slots.length === 0) return () => [DEFAULT_OCCASION];
   return (weekday) =>
     slots.filter((slot) => slot.weekday === weekday).map((s) => s.occasion);
-}
-
-/** A listed price over the band's ceiling; luxury, no band, no price or another currency is none. */
-function budgetViolation(
-  band: BudgetBand | null,
-  { listedPrice, currency }: ListedPrice,
-): GoesWithViolation[] {
-  const ceiling = band && BUDGET_CEILINGS[band];
-  if (!band || !ceiling || listedPrice === null || currency === null) return [];
-  return budgetFit(listedPrice, currency, ceiling) === 'over'
-    ? [{ kind: 'budget', band, ceiling, listedPrice, currency }]
-    : [];
 }
 
 /** A warmth that no forecast day suits (daysMiss). */

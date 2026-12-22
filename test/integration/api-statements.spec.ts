@@ -852,7 +852,17 @@ describe('API statements per route', () => {
       [
         // The page reads more in the one statement.
         { page: 'GET /auth/profile/style', op: 'getStyleProfile' },
-        { page: 'POST /auth/profile/style', body: profile },
+        {
+          page: 'POST /auth/profile/style',
+          form: profile,
+          // A PUT replaces whole: the constraints are required (#1385).
+          json: {
+            ...profile,
+            avoidedMaterials: null,
+            warmthTendency: null,
+            categoryBudgets: null,
+          },
+        },
         {
           page: 'POST /auth/profile/style/rules',
           form: ({ colors: [a, b] }) => ({

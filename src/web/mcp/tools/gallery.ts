@@ -28,11 +28,13 @@ import type { ClosetGarment, PoolGarment } from '../../gallery/queries';
 import { t } from '../../i18n';
 import {
   brokenRuleLabels,
-  budgetLabel,
   garmentNamesOf,
   ruleSentence,
 } from '../../style/labels';
-import { BLANK_GARMENT_VALUES } from '../../wardrobe/garment-input';
+import {
+  BLANK_GARMENT_VALUES,
+  type GarmentFields,
+} from '../../wardrobe/garment-input';
 import { readNewGarment } from '../../wardrobe/garment-changes';
 import { actorOf, defineTool, originOf } from '../tool';
 import { isoDate, occasionInput, rowId } from './common';
@@ -42,6 +44,7 @@ import {
   GarmentDetailsInput,
 } from './garment-details';
 import { refusedForm } from './link-import';
+import { CONFLICTS_DESCRIPTION, conflictsOut } from './style';
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
@@ -69,7 +72,11 @@ function candidateOf(details: GarmentDetails): GoesWithCandidate {
     { owner: true },
   );
   if (!read.ok) throw refusedForm(read.errors);
-  const { fields } = read;
+  return candidateFields(read.fields);
+}
+
+/** A new garment's read fields as a candidate: a field the form left out is none. */
+function candidateFields(fields: GarmentFields): GoesWithCandidate {
   return {
     name: fields.name,
     category: fields.category,
@@ -82,6 +89,7 @@ function candidateOf(details: GarmentDetails): GoesWithCandidate {
     waterResistant: fields.waterResistant ?? false,
     listedPrice: fields.listedPrice ?? null,
     currency: fields.currency ?? null,
+    materials: fields.materials ?? null,
   };
 }
 
@@ -96,18 +104,6 @@ function violationOut(violation: GoesWithViolation, item: ClosetGarment) {
           garmentNamesOf([item, ...violation.garments]),
         ),
         garments: violation.garments.map(named),
-      };
-    case 'budget':
-      return {
-        kind: violation.kind,
-        sentence: t('goesWith.VIOLATION_BUDGET', {
-          band: budgetLabel(violation.band),
-          ceiling: violation.ceiling,
-          currency: violation.currency,
-        }),
-        band: violation.band,
-        listedPrice: violation.listedPrice,
-        currency: violation.currency,
       };
     case 'warmth':
       return {
@@ -257,7 +253,7 @@ export const galleryTools = [
   defineTool({
     name: 'goes_with_closet',
     title: 'Goes with my closet',
-    description: `Judges a product against your whole closet: one of your wishlist items or options (garmentId, from list_wishlist or list_suggestions), or a candidate you have not saved yet (candidate: its details as suggest_garment takes them, category required; nothing is fetched or written), so check a candidate before you suggest it. Give exactly one. As a wishlist item's page in the app shows it: how many distinct outfits it makes with what you own (counted up to ${OUTFIT_COUNT_CAP}; capped: true means more), the best few (those dressed at the item's own formality first), each role it is worn with (how many of your bottoms, shoes, layers... go with it, and the best of them), and the closet garments near-identical to it (same category, type and colours: "do I need this?"; replacesIt marks the one a wishlist item replaces). The same rules as suggest_outfits (colours, patterns, your clashes), but not the weather or an occasion: a purchase is worn across seasons. violations says, in the app's words, what your style profile or forecast says against it: an outfit rule or clash it breaks with closet garments it would otherwise go with (rule, those garments), a listed price in USD over your budget band (budget; another currency is never converted), and, with weather on, a warmth no day of the next ${FORECAST_DAYS} suits (warmth). Outfits here cannot be saved with pick_outfit until the item is bought (Bought it, in the app).`,
+    description: `Judges a product against your whole closet: one of your wishlist items or options (garmentId, from list_wishlist or list_suggestions), or a candidate you have not saved yet (candidate: its details as suggest_garment takes them, category required; nothing is fetched or written), so check a candidate before you suggest it. Give exactly one. As a wishlist item's page in the app shows it: how many distinct outfits it makes with what you own (counted up to ${OUTFIT_COUNT_CAP}; capped: true means more), the best few (those dressed at the item's own formality first), each role it is worn with (how many of your bottoms, shoes, layers... go with it, and the best of them), and the closet garments near-identical to it (same category, type and colours: "do I need this?"; replacesIt marks the one a wishlist item replaces). The same rules as suggest_outfits (colours, patterns, your clashes), but not the weather or an occasion: a purchase is worn across seasons. violations says, in the app's words, what your outfit rules or forecast say against it: an outfit rule or clash it breaks with closet garments it would otherwise go with (rule, those garments) and, with weather on, a warmth no day of the next ${FORECAST_DAYS} suits (warmth). ${CONFLICTS_DESCRIPTION} Outfits here cannot be saved with pick_outfit until the item is bought (Bought it, in the app).`,
     input: z
       .object({
         garmentId: rowId()
@@ -322,6 +318,7 @@ export const galleryTools = [
         violations: result.violations.map((violation) =>
           violationOut(violation, result.item),
         ),
+        conflicts: conflictsOut(result.conflicts),
         note: 'Display only: pick_outfit takes closet garments, so these become outfits after Bought it.',
       };
     },

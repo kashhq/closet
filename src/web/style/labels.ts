@@ -1,5 +1,10 @@
 import type { OutfitRule, RuleMatcher } from '../../wardrobe/outfit-rules';
-import type { BudgetBand, Style } from '../../wardrobe/style';
+import type {
+  BudgetBand,
+  ConstraintConflict,
+  Style,
+  WarmthTendency,
+} from '../../wardrobe/style';
 import { t, tKey, type Translated } from '../i18n';
 import { categoryLabel } from '../wardrobe/garment';
 import { valueLabel } from '../wardrobe/labels';
@@ -93,4 +98,34 @@ export function brokenRuleLabels(idea: {
   return idea.brokenRules.map((rule) =>
     t('style.RULE_BROKEN', { rule: ruleSentence(rule, garmentName) }),
   );
+}
+
+export function warmthTendencyLabel(tendency: WarmthTendency): string {
+  return tKey(`style.warmth.${tendency}`);
+}
+
+/**
+ * A constraint conflict (#1385, constraintConflicts) in the app's words:
+ * "Lists Wool, which you avoid", "Over your budget for Tops: up to 80.00
+ * USD a piece". Every tool answering `conflicts` spells one here.
+ */
+export function conflictSentence(conflict: ConstraintConflict): Translated {
+  if (conflict.kind === 'material') {
+    const materials = conflict.materials
+      .map((material) => valueLabel('materials', material))
+      .join(', ');
+    return t('style.CONFLICT_MATERIAL', { materials });
+  }
+  const { ceiling, currency } = conflict;
+  return conflict.from === 'category'
+    ? t('style.CONFLICT_BUDGET_CATEGORY', {
+        category: categoryLabel(conflict.category),
+        ceiling,
+        currency,
+      })
+    : t('style.CONFLICT_BUDGET_BAND', {
+        band: budgetLabel(conflict.band),
+        ceiling,
+        currency,
+      });
 }

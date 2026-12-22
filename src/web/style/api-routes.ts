@@ -66,18 +66,21 @@ export const styleApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: ['style'],
         summary: 'Saves your style profile, whole',
         description:
-          'Every field replaced at once (last write wins); a field left out or null is cleared. Answers the profile as saved. The outfit rules are their own (POST /outfit-rules).',
+          'Every field replaced at once (last write wins): the sets and the constraints are required (null for none), budget and notes left out or null are cleared. Answers the profile as saved. The outfit rules are their own (POST /outfit-rules).',
         body: StyleProfileInput,
         response: apiResponses({ 200: StyleProfileValues }),
       },
     },
     async (request) => {
-      const { styles, palette, budget, notes } = request.body;
+      const { body } = request;
       const fields = storedStyleProfile({
-        styles,
-        palette,
-        budget: budget ?? null,
-        notes: notes ?? null,
+        styles: body.styles,
+        palette: body.palette,
+        budget: body.budget ?? null,
+        notes: body.notes ?? null,
+        avoidedMaterials: body.avoidedMaterials ?? [],
+        warmthTendency: body.warmthTendency ?? null,
+        categoryBudgets: body.categoryBudgets ?? {},
       });
       await saveProfile({ db, logger }, actorOf(request), fields);
       return toStyleProfileValues(fields);

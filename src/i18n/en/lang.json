@@ -303,6 +303,7 @@
     "INVALID_DATE": "Enter a real date, or leave it empty",
     "SOURCE_URL_INVALID": "Enter a web address starting with https:// or http://, or leave it empty",
     "PRICE_INVALID": "Enter a price such as 49.90, or leave it empty",
+    "CEILING_NOT_POSITIVE": "Enter a most above 0, or leave it empty for your budget band",
     "CURRENCY_INVALID": "Enter a currency as its three-letter ISO code, such as USD or EUR",
     "CURRENCY_CLEARED": "A price needs its currency: clear the price too, or give another currency",
     "REGULAR_BELOW_LISTED": "The regular price is below the listed price ({listed}): a regular (\"was\") price is at least the price",
@@ -1369,6 +1370,12 @@
     "BUDGET": "Budget per piece",
     "BUDGET_HINT": "Budget under $50 · Mid $50–150 · Premium $150–400 · Luxury above",
     "PALETTE": "Palette",
+    "AVOIDED_MATERIALS": "Materials you avoid",
+    "AVOIDED_MATERIALS_HINT": "Your agent is warned when a piece it suggests lists one. A shop’s materials can be wrong, so it is never refused.",
+    "WARMTH": "You run",
+    "WARMTH_HINT": "For your agent when it weighs fabrics. How warm outfits feel day to day is Weather’s “I was too warm” or “too cold”.",
+    "CATEGORY_BUDGETS": "Most per piece, by category",
+    "CATEGORY_BUDGETS_HINT": "In {currency}. Blank keeps your budget band; Other and categories of your own always use the band.",
     "WEEK": "Your week",
     "WEEK_NONE": "Not set yet: say what each day holds, and Plan my week fills it.",
     "WEEK_RHYTHM": "{occasion} {count}× a week",
@@ -1406,6 +1413,9 @@
     "AVOIDED_HINT": "From Clashes in Ideas: never suggested together.",
     "AVOIDED_PAIR": "{a} and {b}",
     "ALLOW_PAIR_LABEL": "Allow again: {pair}",
+    "CONFLICT_MATERIAL": "Lists {materials}, which you avoid",
+    "CONFLICT_BUDGET_BAND": "Over your budget band ({band}): up to {ceiling} {currency} a piece",
+    "CONFLICT_BUDGET_CATEGORY": "Over your budget for {category}: up to {ceiling} {currency} a piece",
     "style": {
       "elevated-basics": "Elevated basics",
       "smart-casual": "Smart casual",
@@ -1421,6 +1431,10 @@
       "mid": "Mid",
       "premium": "Premium",
       "luxury": "Luxury"
+    },
+    "warmth": {
+      "runs-hot": "Hot",
+      "runs-cold": "Cold"
     }
   },
   "gallery": {
@@ -1678,7 +1692,6 @@
     "CARD_ONE": "Unlocks 1 outfit",
     "CARD_CAPPED": "Unlocks {count}+ outfits",
     "CARD_NONE": "Unlocks no outfits yet",
-    "VIOLATION_BUDGET": "Over your budget band ({band}): up to {ceiling} {currency} a piece",
     "VIOLATION_TOO_WARM": "Too warm for every day of the next {days} days",
     "VIOLATION_TOO_COLD": "Too light for every day of the next {days} days",
     "VIOLATION_NO_DAY": "Suits none of the next {days} days: too warm on some, too light on others"

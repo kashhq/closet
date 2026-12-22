@@ -346,7 +346,12 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       expect(picks.map((pick) => pick.sourceUrl)).toEqual([first, second]);
       expect(answer).toEqual({
         options: [
-          { index: 0, status: 'created', garmentId: picks[0].id },
+          {
+            index: 0,
+            status: 'created',
+            garmentId: picks[0].id,
+            conflicts: [],
+          },
           {
             index: 1,
             status: 'refused',
@@ -357,7 +362,12 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
             status: 'refused',
             error: text('refusal.notFound.need'),
           },
-          { index: 3, status: 'created', garmentId: picks[1].id },
+          {
+            index: 3,
+            status: 'created',
+            garmentId: picks[1].id,
+            conflicts: [],
+          },
         ],
       });
     });
@@ -439,6 +449,7 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
           index,
           status: index < 8 ? 'existing' : 'created',
           garmentId: pick.id,
+          conflicts: [],
         })),
       );
       expect(retried.retryAfterSeconds).toBeUndefined();
@@ -502,13 +513,13 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       const [pick] = await picksOf(shots);
       expect(pick.sourceUrl).toBe(product);
       expect(created.options).toEqual([
-        { index: 0, status: 'created', garmentId: pick.id },
+        { index: 0, status: 'created', garmentId: pick.id, conflicts: [] },
       ]);
       const replay = await tool<Answers>(t, rounds.token, 'suggest_garment', {
         options: given,
       });
       expect(replay.options).toEqual([
-        { index: 0, status: 'existing', garmentId: pick.id },
+        { index: 0, status: 'existing', garmentId: pick.id, conflicts: [] },
       ]);
       expect(await picksOf(shots)).toHaveLength(1);
     });
