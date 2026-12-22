@@ -55,6 +55,7 @@ import {
   fetchedLinkInput,
   ownerIdInput,
   pageCursorInput,
+  refusedForm,
   readPageCursor,
   rowId,
 } from './common';
@@ -90,7 +91,6 @@ import {
 import {
   addGarmentFromLink,
   LinkOverrideInput,
-  refusedForm,
   spendLinkImport,
 } from './link-import';
 import { readPiecesConflicts } from '../../style/constraints';
