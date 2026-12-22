@@ -136,6 +136,106 @@ describe('the style profile', () => {
     expect(row.styles).toBeNull();
   });
 
+  // #1385: the constraints, beside the profile, on the same form.
+  describe('the constraints', () => {
+    const constraintsOf = async () =>
+      (
+        await t.db
+          .select({
+            avoidedMaterials: styleProfile.avoidedMaterials,
+            warmthTendency: styleProfile.warmthTendency,
+            categoryBudgets: styleProfile.categoryBudgets,
+            revision: styleProfile.revision,
+          })
+          .from(styleProfile)
+          .where(eq(styleProfile.userId, ownerId))
+      )[0];
+
+    it('saves them, shows them again, and a typed price reads as the garment form’s', async () => {
+      const res = await post('/auth/profile/style', {
+        constraints: '1',
+        avoidedMaterials: ['polyester', 'wool'],
+        warmthTendency: 'runs-hot',
+        'ceiling-tops': '$1,200',
+        'ceiling-footwear': '80',
+        'ceiling-bags': '  ',
+      });
+      expect(res.statusCode, res.body).toBe(303);
+      expect(await constraintsOf()).toMatchObject({
+        avoidedMaterials: ['wool', 'polyester'],
+        warmthTendency: 'runs-hot',
+        categoryBudgets: { tops: '1200.00', footwear: '80.00' },
+      });
+      expect(t.logs.ops('style.profile.saved')).toContainEqual(
+        expect.objectContaining({
+          userId: ownerId,
+          avoidedMaterials: 2,
+          warmthTendency: 'runs-hot',
+          categoryCeilings: 2,
+        }),
+      );
+      const page = await get('/auth/profile/style');
+      expectFullPage(page);
+      expect(page.body).toMatch(/value="wool"[^>]*checked/);
+      expect(page.body).toMatch(/value="runs-hot"[^>]*checked/);
+      expect(page.body).toMatch(/name="ceiling-tops"[^>]*value="1200.00"/);
+      expect(page.body).toMatch(/name="ceiling-bags"[^>]*value=""/);
+      // `other` is neither a material to avoid nor a category with a ceiling.
+      expect(page.body).not.toContain('name="avoidedMaterials" value="other"');
+      expect(page.body).not.toContain('name="ceiling-other"');
+    });
+
+    it('keeps them when a page cached before them posts the profile', async () => {
+      const before = await constraintsOf();
+      const res = await post('/auth/profile/style', { budget: 'mid' });
+      expect(res.statusCode).toBe(303);
+      expect(await constraintsOf()).toMatchObject({
+        avoidedMaterials: before.avoidedMaterials,
+        warmthTendency: before.warmthTendency,
+        categoryBudgets: before.categoryBudgets,
+      });
+    });
+
+    it('refuses a ceiling it cannot read, keeping what was typed and the stored ones', async () => {
+      const before = await constraintsOf();
+      const res = await post('/auth/profile/style', {
+        constraints: '1',
+        avoidedMaterials: ['linen'],
+        'ceiling-tops': 'cheap',
+        'ceiling-footwear': '95',
+      });
+      expect(res.statusCode).toBe(400);
+      expectFullPage(res);
+      const body = unescapeHtml(res.body);
+      expect(body).toMatch(
+        /name="ceiling-tops"[^>]*aria-invalid="true"|aria-invalid="true"[^>]*name="ceiling-tops"/,
+      );
+      expect(body).toMatch(/name="ceiling-tops"[^>]*value="cheap"/);
+      expect(body).toMatch(/name="ceiling-footwear"[^>]*value="95"/);
+      expect(body).toMatch(/value="linen"[^>]*checked/);
+      expect(await constraintsOf()).toEqual(before);
+    });
+
+    it('clears them to null, never empty, and bumps the revision for them alone', async () => {
+      const before = await constraintsOf();
+      const res = await post('/auth/profile/style', {
+        constraints: '1',
+        budget: 'mid',
+        'ceiling-tops': '',
+      });
+      expect(res.statusCode).toBe(303);
+      const after = await constraintsOf();
+      expect(after).toMatchObject({
+        avoidedMaterials: null,
+        warmthTendency: null,
+        categoryBudgets: null,
+      });
+      // Only the constraints changed (the band was mid already): the
+      // feed still sees the row as changed.
+      expect(after.revision).not.toBe(before.revision);
+    });
+  });
+
   it('is the user’s own: another user sees theirs, empty', async () => {
     const theirs = await get('/auth/profile/style', { cookie: stranger });
     expect(theirs.statusCode).toBe(200);

@@ -27,6 +27,7 @@ import {
   styleSavedUrl,
 } from './urls';
 import {
+  type CeilingErrors,
   EMPTY_STYLE_PROFILE,
   OutfitRuleBody,
   readRuleSide,
@@ -43,7 +44,8 @@ const OutfitRuleParams = Type.Object({ id: RowId });
  * (shares never reach it), read by get_style_profile and edited here, with
  * its outfit rules (#21b). Every write is a native post (PostForm), back to
  * the page with a toast, or the page again (400) with the rule form's
- * message. Validation: a rule's kind and sides are their sets' (else 400,
+ * message or, for a budget ceiling it cannot read as a price, the profile
+ * form as posted with that field's message. Validation: a rule's kind and sides are their sets' (else 400,
  * data a write stores); a side's garment or a rule not the owner's is the
  * writer's NotFound, like an unknown id.
  */
@@ -58,7 +60,11 @@ export const styleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   async function renderStylePage(
     reply: FastifyReply,
     userId: number,
-    change: { saved?: StyleSaved; refused?: OutfitRulesModel['refused'] },
+    change: {
+      saved?: StyleSaved;
+      refused?: OutfitRulesModel['refused'];
+      profileRefused?: { values: StyleProfileBody; errors: CeilingErrors };
+    },
     status = 200,
   ) {
     // One statement (#251; it was one per part), each part its module's:
@@ -78,7 +84,10 @@ export const styleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       <StyleProfilePage
         ctx={viewContext(reply)}
         model={{
-          values: styleProfilePost(read.profile ?? EMPTY_STYLE_PROFILE),
+          values:
+            change.profileRefused?.values ??
+            styleProfilePost(read.profile ?? EMPTY_STYLE_PROFILE),
+          ceilingErrors: change.profileRefused?.errors,
           rhythm: weeklyRhythm(inTemplateOrder(read.template)),
           home: options.weather ? { name: read.home ?? null } : undefined,
           saved: change.saved,
@@ -109,8 +118,20 @@ export const styleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     STYLE_PROFILE_PATH,
     { schema: { body: StyleProfileBody } },
     async (request, reply) => {
-      const fields = readStyleProfileForm(request.body);
-      await saveProfile({ db, logger }, actorOf(request), fields);
+      const read = readStyleProfileForm(request.body);
+      if (!read.ok) {
+        const userId = sessionUserId(request);
+        logger.warn(
+          `Style profile refused for user ${userId}: budget ceilings ${Object.keys(read.errors).join(', ')} unreadable`,
+        );
+        return renderStylePage(
+          reply,
+          userId,
+          { profileRefused: { values: request.body, errors: read.errors } },
+          400,
+        );
+      }
+      await saveProfile({ db, logger }, actorOf(request), read.fields);
       return reply.redirect(styleSavedUrl('profile'), 303);
     },
   );

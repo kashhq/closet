@@ -72,12 +72,15 @@ export const styleApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       },
     },
     async (request) => {
-      const { styles, palette, budget, notes } = request.body;
+      const { body } = request;
       const fields = storedStyleProfile({
-        styles,
-        palette,
-        budget: budget ?? null,
-        notes: notes ?? null,
+        styles: body.styles,
+        palette: body.palette,
+        budget: body.budget ?? null,
+        notes: body.notes ?? null,
+        avoidedMaterials: body.avoidedMaterials ?? [],
+        warmthTendency: body.warmthTendency ?? null,
+        categoryBudgets: body.categoryBudgets ?? {},
       });
       await saveProfile({ db, logger }, actorOf(request), fields);
       return toStyleProfileValues(fields);

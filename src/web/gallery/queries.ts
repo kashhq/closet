@@ -25,6 +25,7 @@ import type { OutfitRule } from '../../wardrobe/outfit-rules';
 import {
   canProduceOutfit,
   categoryRole,
+  type Material,
   type Warmth,
 } from '../../wardrobe/properties';
 import type { PlannerGarment } from '../../wardrobe/week-planner';
@@ -506,18 +507,23 @@ export interface ListedPrice {
   currency: string | null;
 }
 
+/** What the style profile's constraints judge beside a piece's category (#1385). */
+export interface ConstrainedFields extends ListedPrice {
+  materials: Material[] | null;
+}
+
 /**
- * The owner's wishlist item `itemId`'s listed price, or null when it is
- * not one of their wishlist items: goes_with_closet's budget check (#1475),
- * a column beside goesWithInputsSql.
+ * The owner's wishlist item `itemId`'s listed price and materials, or null
+ * when it is not one of their wishlist items: goes_with_closet's constraint
+ * check (#1475, #1385), a column beside goesWithInputsSql.
  */
-export function wishlistPriceSql(
+export function wishlistConstrainedSql(
   ownerId: number,
   itemId: number,
-): SQL<ListedPrice | null> {
+): SQL<ConstrainedFields | null> {
   // The owner's own read: listingJsonPairs keeps the private fields' one spelling.
-  return sql<ListedPrice | null>`(
-    select json_build_object(${listingJsonPairs('OWN')} 'id', ${garment.id})
+  return sql<ConstrainedFields | null>`(
+    select json_build_object(${listingJsonPairs('OWN')} 'materials', ${garment.materials})
     from ${garment}
     where ${and(eq(garment.ownerId, ownerId), eq(garment.id, itemId), onWishlist())}
   )`;

@@ -24,7 +24,10 @@ import { schemaDrift } from '../support/schema-drift';
 import { createGarment } from './garments';
 import { insertPhotoRow } from '../../src/web/files/queries';
 import { addOutfitRule, saveStyleProfile } from '../../src/web/style/queries';
-import { NO_MATCHER } from '../../src/web/style/validation';
+import {
+  EMPTY_STYLE_PROFILE,
+  NO_MATCHER,
+} from '../../src/web/style/validation';
 import { asFixture, createTestApp, TestApp, userIdOf } from './harness';
 
 /**
@@ -428,10 +431,8 @@ describe('migrations', () => {
     };
     await addOutfitRule(t.db, { userId: rulesOnly, surface: 'page' }, rule);
     await saveStyleProfile(t.db, profiled, {
+      ...EMPTY_STYLE_PROFILE,
       styles: ['classic'],
-      budget: null,
-      palette: null,
-      notes: null,
     });
     await addOutfitRule(t.db, { userId: profiled, surface: 'page' }, rule);
     // As production is before 0069: the rule wrote no profile row.
@@ -658,6 +659,57 @@ describe('migrations', () => {
     expect(
       (await open(`/file/watermark/${sharedBefore.shareableId}`)).statusCode,
     ).toBe(404);
+  });
+
+  // 0091 (#1385): the constraints hold only what the writer stores, so a
+  // reader needs no checks of its own.
+  describe('the style profile constraints (0091)', () => {
+    let owner: number;
+    beforeAll(async () => {
+      await t.register('constraints-check@example.com');
+      owner = await userIdOf(t, 'constraints-check@example.com');
+      await saveStyleProfile(t.db, owner, EMPTY_STYLE_PROFILE);
+    });
+    const set = (assignment: ReturnType<typeof sql>) =>
+      asFixture(t.db, (tx) =>
+        tx.execute(
+          sql`update style_profile set ${assignment} where user_id = ${owner}`,
+        ),
+      );
+
+    it.each([
+      ['an array', sql`category_budgets = '["80.00"]'`],
+      ['an empty object', sql`category_budgets = '{}'`],
+      ['an unknown category', sql`category_budgets = '{"swimwear": "80.00"}'`],
+      ['other', sql`category_budgets = '{"other": "80.00"}'`],
+      ['a number', sql`category_budgets = '{"tops": 80}'`],
+      ['three decimals', sql`category_budgets = '{"tops": "80.001"}'`],
+      ['an exponent', sql`category_budgets = '{"tops": "1e3"}'`],
+      ['nine digits', sql`category_budgets = '{"tops": "123456789.00"}'`],
+    ])('category_budgets refuses %s', async (_name, assignment) => {
+      await expect(set(assignment)).rejects.toMatchObject({
+        cause: {
+          code: '23514',
+          constraint: 'style_profile_category_budgets_check',
+        },
+      });
+    });
+
+    it.each([
+      ['avoided_materials', sql`avoided_materials = '{other}'`],
+      ['avoided_materials', sql`avoided_materials = '{}'`],
+      ['warmth_tendency', sql`warmth_tendency = 'runs_hot'`],
+    ])('%s_check refuses case %#', async (column, assignment) => {
+      await expect(set(assignment)).rejects.toMatchObject({
+        cause: { code: '23514', constraint: `style_profile_${column}_check` },
+      });
+    });
+
+    it('takes what the writer stores', async () => {
+      await set(
+        sql`category_budgets = '{"tops": "80.00", "footwear": "12345678.90"}', avoided_materials = '{wool,polyester}', warmth_tendency = 'runs-cold'`,
+      );
+    });
   });
 });
 

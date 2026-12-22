@@ -45,6 +45,10 @@ describe('MCP: the style profile', () => {
       styles: ['minimal'],
       budget: 'premium',
       palette: ['black'],
+      constraints: '1',
+      avoidedMaterials: ['silk'],
+      warmthTendency: 'runs-cold',
+      'ceiling-bags': '250',
     });
     await post('/auth/profile/week', {
       'day-1': 'work',
@@ -63,6 +67,10 @@ describe('MCP: the style profile', () => {
         budget: 'premium',
         palette: ['black'],
         notes: null,
+        // #1385: the constraints, null when not set.
+        avoidedMaterials: ['silk'],
+        warmthTendency: 'runs-cold',
+        categoryBudgets: { bags: '250.00' },
       },
       week: {
         template: expect.any(Array),

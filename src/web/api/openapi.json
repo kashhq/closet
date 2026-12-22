@@ -9371,6 +9371,7 @@
         "required": [
           "styles",
           "palette",
+          "avoidedMaterials",
           "rules"
         ],
         "properties": {
@@ -9431,6 +9432,74 @@
           "notes": {
             "maxLength": 2000,
             "type": "string"
+          },
+          "avoidedMaterials": {
+            "uniqueItems": true,
+            "description": "Materials you avoid, each once: your agent is warned of a piece listing one, never refused",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cotton",
+                "linen",
+                "wool",
+                "merino",
+                "cashmere",
+                "silk",
+                "denim",
+                "leather",
+                "suede",
+                "polyester",
+                "nylon",
+                "fleece",
+                "down",
+                "knit",
+                "synthetic"
+              ]
+            }
+          },
+          "warmthTendency": {
+            "description": "How you run against the weather, for your agent; the warmth checks take your temperature offset instead",
+            "type": "string",
+            "enum": [
+              "runs-hot",
+              "runs-cold"
+            ]
+          },
+          "categoryBudgets": {
+            "additionalProperties": false,
+            "description": "The most per piece for a category, in USD, over the budget band; a category left out (other and your own always) has the band's",
+            "type": "object",
+            "properties": {
+              "accessories": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "bags": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "outerwear": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "dresses": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "tops": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "bottoms": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "footwear": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              }
+            }
           },
           "rules": {
             "type": "array",
@@ -9521,6 +9590,98 @@
                 "type": "null"
               }
             ]
+          },
+          "avoidedMaterials": {
+            "description": "Absent, null or empty: none",
+            "anyOf": [
+              {
+                "uniqueItems": true,
+                "description": "Materials you avoid, each once: your agent is warned of a piece listing one, never refused",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "cotton",
+                    "linen",
+                    "wool",
+                    "merino",
+                    "cashmere",
+                    "silk",
+                    "denim",
+                    "leather",
+                    "suede",
+                    "polyester",
+                    "nylon",
+                    "fleece",
+                    "down",
+                    "knit",
+                    "synthetic"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warmthTendency": {
+            "description": "Absent or null: none",
+            "anyOf": [
+              {
+                "description": "How you run against the weather, for your agent; the warmth checks take your temperature offset instead",
+                "type": "string",
+                "enum": [
+                  "runs-hot",
+                  "runs-cold"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "categoryBudgets": {
+            "description": "Absent, null or {}: every category has the band",
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "The most per piece for a category, in USD, over the budget band; a category left out (other and your own always) has the band's",
+                "type": "object",
+                "properties": {
+                  "accessories": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  },
+                  "bags": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  },
+                  "outerwear": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  },
+                  "dresses": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  },
+                  "tops": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  },
+                  "bottoms": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  },
+                  "footwear": {
+                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -9530,7 +9691,8 @@
         "type": "object",
         "required": [
           "styles",
-          "palette"
+          "palette",
+          "avoidedMaterials"
         ],
         "properties": {
           "styles": {
@@ -9590,6 +9752,74 @@
           "notes": {
             "maxLength": 2000,
             "type": "string"
+          },
+          "avoidedMaterials": {
+            "uniqueItems": true,
+            "description": "Materials you avoid, each once: your agent is warned of a piece listing one, never refused",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cotton",
+                "linen",
+                "wool",
+                "merino",
+                "cashmere",
+                "silk",
+                "denim",
+                "leather",
+                "suede",
+                "polyester",
+                "nylon",
+                "fleece",
+                "down",
+                "knit",
+                "synthetic"
+              ]
+            }
+          },
+          "warmthTendency": {
+            "description": "How you run against the weather, for your agent; the warmth checks take your temperature offset instead",
+            "type": "string",
+            "enum": [
+              "runs-hot",
+              "runs-cold"
+            ]
+          },
+          "categoryBudgets": {
+            "additionalProperties": false,
+            "description": "The most per piece for a category, in USD, over the budget band; a category left out (other and your own always) has the band's",
+            "type": "object",
+            "properties": {
+              "accessories": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "bags": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "outerwear": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "dresses": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "tops": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "bottoms": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "footwear": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              }
+            }
           }
         }
       },
@@ -11646,6 +11876,7 @@
         "required": [
           "styles",
           "palette",
+          "avoidedMaterials",
           "rules"
         ],
         "properties": {
@@ -11706,6 +11937,74 @@
           "notes": {
             "maxLength": 2000,
             "type": "string"
+          },
+          "avoidedMaterials": {
+            "uniqueItems": true,
+            "description": "Materials you avoid, each once: your agent is warned of a piece listing one, never refused",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cotton",
+                "linen",
+                "wool",
+                "merino",
+                "cashmere",
+                "silk",
+                "denim",
+                "leather",
+                "suede",
+                "polyester",
+                "nylon",
+                "fleece",
+                "down",
+                "knit",
+                "synthetic"
+              ]
+            }
+          },
+          "warmthTendency": {
+            "description": "How you run against the weather, for your agent; the warmth checks take your temperature offset instead",
+            "type": "string",
+            "enum": [
+              "runs-hot",
+              "runs-cold"
+            ]
+          },
+          "categoryBudgets": {
+            "additionalProperties": false,
+            "description": "The most per piece for a category, in USD, over the budget band; a category left out (other and your own always) has the band's",
+            "type": "object",
+            "properties": {
+              "accessories": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "bags": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "outerwear": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "dresses": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "tops": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "bottoms": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              },
+              "footwear": {
+                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "type": "string"
+              }
+            }
           },
           "rules": {
             "type": "array",

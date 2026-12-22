@@ -1,0 +1,94 @@
+import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import type { Queryable } from '../../db/client';
+import { garment } from '../../db/schema';
+import { selectScalars } from '../../db/select-scalars';
+import type { Material } from '../../wardrobe/properties';
+import {
+  type ConstraintConflict,
+  constraintConflicts,
+} from '../../wardrobe/style';
+import { listingJsonPairs } from '../wardrobe/private-fields';
+import { onWishlist } from '../wardrobe/status';
+import { styleProfileSql } from './queries';
+import { EMPTY_STYLE_PROFILE, type StyleProfileFields } from './validation';
+
+/**
+ * The style profile's constraints (#1385) checked on what the agent puts
+ * before the owner: suggest_garment's and create_garment's options, and
+ * the pieces to buy in suggest_outfit's dry run. Only wishlist pieces are
+ * judged: a closet garment is the owner's already. goes_with_closet judges
+ * its one item through checkGoesWithCloset's own statement.
+ */
+
+/** A wishlist piece as constraintConflicts reads it. */
+interface WishlistPiece {
+  id: number;
+  category: string;
+  materials: Material[] | null;
+  listedPrice: string | null;
+  currency: string | null;
+}
+
+/** A piece's conflicts, as every tool answers them (none: left out). */
+export interface PieceConflicts {
+  garmentId: number;
+  conflicts: ConstraintConflict[];
+}
+
+/**
+ * The owner's wishlist pieces among `garmentIds` with what the constraints
+ * judge, as a scalar subquery, so a caller reads them in a statement it
+ * already makes (suggest_outfit's dry run) or with the profile in one.
+ */
+export function wishlistPiecesSql(
+  ownerId: number,
+  garmentIds: readonly number[],
+): SQL<WishlistPiece[]> {
+  // The owner's own read: listingJsonPairs keeps the private fields' one spelling.
+  return sql<WishlistPiece[]>`(
+    select coalesce(json_agg(json_build_object(
+      ${listingJsonPairs('OWN')}
+      'id', ${garment.id},
+      'category', ${garment.category},
+      'materials', ${garment.materials}
+    ) order by ${garment.id}), '[]')
+    from ${garment}
+    where ${and(
+      eq(garment.ownerId, ownerId),
+      inArray(garment.id, [...garmentIds]),
+      onWishlist(),
+    )}
+  )`;
+}
+
+/** Each piece that conflicts with the profile (null: never saved, so none), in id order. */
+export function piecesConflicts(
+  profile: StyleProfileFields | null,
+  pieces: readonly WishlistPiece[],
+): PieceConflicts[] {
+  return pieces.flatMap((piece) => {
+    const conflicts = constraintConflicts(
+      profile ?? EMPTY_STYLE_PROFILE,
+      piece,
+    );
+    return conflicts.length > 0 ? [{ garmentId: piece.id, conflicts }] : [];
+  });
+}
+
+/**
+ * The conflicts of the owner's wishlist pieces among `garmentIds`, in one
+ * statement with the profile: suggest_garment's and create_garment's
+ * options, read once per call whatever the number of options.
+ */
+export async function readPiecesConflicts(
+  db: Queryable,
+  ownerId: number,
+  garmentIds: readonly number[],
+): Promise<PieceConflicts[]> {
+  if (garmentIds.length === 0) return [];
+  const read = await selectScalars(db, {
+    profile: styleProfileSql(ownerId),
+    pieces: wishlistPiecesSql(ownerId, garmentIds),
+  });
+  return piecesConflicts(read.profile, read.pieces);
+}

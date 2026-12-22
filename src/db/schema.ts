@@ -124,10 +124,16 @@ import {
   type RepairKind,
 } from '../wardrobe/care';
 import {
+  AVOIDABLE_MATERIALS,
+  type AvoidableMaterial,
   type BudgetBand,
   BUDGET_BANDS,
+  BUDGETED_CATEGORIES,
+  type CategoryBudgets,
   type Style,
   STYLES,
+  WARMTH_TENDENCIES,
+  type WarmthTendency,
 } from '../wardrobe/style';
 import {
   DEFAULT_PLANNED_BY,
@@ -2164,12 +2170,34 @@ export const styleProfile = pgTable(
     budget: text('budget').$type<BudgetBand>(),
     palette: text('palette').array().$type<GarmentColor[]>(),
     notes: text('notes'),
+    // The constraints (#1385), each null for none: a set of materials, a
+    // tendency, and { category: '80.00' } ceilings in the household's
+    // currency (never '{}'), each overriding the band for its category.
+    avoidedMaterials: text('avoided_materials')
+      .array()
+      .$type<AvoidableMaterial[]>(),
+    warmthTendency: text('warmth_tendency').$type<WarmthTendency>(),
+    categoryBudgets: jsonb('category_budgets').$type<CategoryBudgets>(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
     revision: syncRevision(),
   },
   (table) => [
+    check(
+      'style_profile_avoided_materials_check',
+      sql`${table.avoidedMaterials} <@ array[${sqlList(AVOIDABLE_MATERIALS)}]::text[] and cardinality(${table.avoidedMaterials}) > 0`,
+    ),
+    check(
+      'style_profile_warmth_tendency_check',
+      sql`${table.warmthTendency} in (${sqlList(WARMTH_TENDENCIES)})`,
+    ),
+    // An object of the categories only, never empty, each value a price as
+    // numeric(10, 2) holds it ('80.00'), so a reader needs no checks.
+    check(
+      'style_profile_category_budgets_check',
+      sql`jsonb_typeof(${table.categoryBudgets}) = 'object' and ${table.categoryBudgets} <> '{}'::jsonb and ${table.categoryBudgets} - array[${sqlList(BUDGETED_CATEGORIES)}]::text[] = '{}'::jsonb and not ${table.categoryBudgets} @? '$.* ? (@.type() != "string" || !(@ like_regex "^[0-9]{1,8}[.][0-9]{2}$"))'`,
+    ),
     check(
       'style_profile_styles_check',
       sql`${table.styles} <@ array[${sqlList(STYLES)}]::text[] and cardinality(${table.styles}) > 0`,

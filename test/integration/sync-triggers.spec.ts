@@ -28,7 +28,10 @@ import {
   type NewOutfitRule,
   saveStyleProfile,
 } from '../../src/web/style/queries';
-import { NO_MATCHER } from '../../src/web/style/validation';
+import {
+  EMPTY_STYLE_PROFILE,
+  NO_MATCHER,
+} from '../../src/web/style/validation';
 import { addDays } from '../../src/calendar-date';
 import { createGarment } from './garments';
 import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
@@ -339,10 +342,8 @@ describe('the sync triggers', () => {
     it('goes with its account, the profile too, stamping and tombstoning nothing', async () => {
       const userId = await newUser('rules-gone@example.com');
       await saveStyleProfile(t.db, userId, {
+        ...EMPTY_STYLE_PROFILE,
         styles: ['classic'],
-        budget: null,
-        palette: null,
-        notes: null,
       });
       await addOutfitRule(
         t.db,
@@ -381,10 +382,8 @@ describe('the sync triggers', () => {
           );
         const save = (db: Queryable) =>
           saveStyleProfile(db, userId, {
+            ...EMPTY_STYLE_PROFILE,
             styles: ['minimal'],
-            budget: null,
-            palette: null,
-            notes: null,
           });
         await (ruleFirst
           ? interleave(t.db, rule, () => save(t.db))

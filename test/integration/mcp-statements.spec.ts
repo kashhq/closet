@@ -426,6 +426,20 @@ describe('MCP statements per tool (#172)', () => {
       () => ({ destination: 'closet', category: 'tops', name: 'Statements' }),
       4,
     ],
+    // A suggestion (#1385): the room read first, the garment's transaction
+    // marking it, the garment read back, and the profile's constraints.
+    [
+      'create_garment',
+      () => ({
+        destination: 'suggestion',
+        category: 'tops',
+        name: 'Statements',
+        groupId: ids.need,
+        sessionId: ids.session,
+        sourceUrl: product(),
+      }),
+      13,
+    ],
     ['list_capsules', () => ({}), 2],
     ['get_capsule', () => ({ id: ids.capsule }), 3],
     [
@@ -574,7 +588,8 @@ describe('MCP statements per tool (#172)', () => {
     // The room and the links read before the fetch (one), the link
     // import's own (add_garment_from_link's, its garment's transaction
     // holding markSuggestedProduct's savepoint, lock, links read again and
-    // mark), the garment read back.
+    // mark), the garment read back, and the profile's constraints with it
+    // (#1385: one read a call, however many options).
     [
       'suggest_garment',
       () => ({
@@ -583,7 +598,7 @@ describe('MCP statements per tool (#172)', () => {
         sessionId: ids.session,
         note: 'Statements',
       }),
-      18,
+      19,
     ],
     // create_outfit's: the garments, begin, owner lock, the outfit, its
     // slots, commit.

@@ -1,4 +1,10 @@
-import { CloneType, type Static, Type } from '@sinclair/typebox';
+import {
+  CloneType,
+  type Static,
+  type TOptional,
+  Type,
+} from '@sinclair/typebox';
+import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import {
   OUTFIT_RULE_KINDS,
   type RuleMatcher,
@@ -10,7 +16,14 @@ import {
   GarmentCategory,
   PATTERNS,
 } from '../../wardrobe/properties';
-import { BUDGET_BANDS, STYLES } from '../../wardrobe/style';
+import {
+  AVOIDABLE_MATERIALS,
+  BUDGET_BANDS,
+  type BudgetedCategory,
+  BUDGETED_CATEGORIES,
+  STYLES,
+  WARMTH_TENDENCIES,
+} from '../../wardrobe/style';
 import { literals, Nullable, withoutNulls } from '../api/resource';
 import { HttpError } from '../errors';
 import { t } from '../i18n';
@@ -22,6 +35,7 @@ import {
   type SyncedRuleRow,
 } from './queries';
 import {
+  EMPTY_STYLE_PROFILE,
   NO_MATCHER,
   STYLE_NOTES_MAX,
   type StyleProfileFields,
@@ -44,6 +58,26 @@ const Palette = Type.Array(literals(GARMENT_COLORS), {
 });
 const Budget = literals(BUDGET_BANDS);
 const Notes = Type.String({ maxLength: STYLE_NOTES_MAX });
+const AvoidedMaterials = Type.Array(literals(AVOIDABLE_MATERIALS), {
+  uniqueItems: true,
+  description:
+    'Materials you avoid, each once: your agent is warned of a piece listing one, never refused',
+});
+const WarmthTendency = literals(WARMTH_TENDENCIES, {
+  description:
+    'How you run against the weather, for your agent; the warmth checks take your temperature offset instead',
+});
+// A price as the column holds it (numeric(10, 2)): at most 8 digits before the point.
+const Ceiling = Type.String({ pattern: '^\\d{1,8}\\.\\d{2}$' });
+const CategoryBudgets = Type.Object(
+  Object.fromEntries(
+    BUDGETED_CATEGORIES.map((category) => [category, Type.Optional(Ceiling)]),
+  ) as Record<BudgetedCategory, TOptional<typeof Ceiling>>,
+  {
+    additionalProperties: false,
+    description: `The most per piece for a category, in ${HOUSEHOLD_CURRENCY}, over the budget band; a category left out (other and your own always) has the band's`,
+  },
+);
 
 /** The profile's own fields, as GET and PUT answer them (a field never saved is left out). */
 const profileFields = {
@@ -56,6 +90,9 @@ const profileFields = {
     }),
   ),
   notes: Type.Optional(Notes),
+  avoidedMaterials: AvoidedMaterials,
+  warmthTendency: Type.Optional(WarmthTendency),
+  categoryBudgets: Type.Optional(CategoryBudgets),
 };
 
 export const StyleProfileInput = Type.Object(
@@ -65,6 +102,15 @@ export const StyleProfileInput = Type.Object(
     budget: Nullable(Budget, { description: 'Absent or null: none' }),
     notes: Nullable(Notes, {
       description: 'Trimmed; blank, absent or null: none',
+    }),
+    avoidedMaterials: Nullable(AvoidedMaterials, {
+      description: 'Absent, null or empty: none',
+    }),
+    warmthTendency: Nullable(WarmthTendency, {
+      description: 'Absent or null: none',
+    }),
+    categoryBudgets: Nullable(CategoryBudgets, {
+      description: 'Absent, null or {}: every category has the band',
     }),
   },
   { title: 'StyleProfileInput', additionalProperties: false },
@@ -217,11 +263,16 @@ export const SyncedStyleProfile = Type.Object(
 export function toStyleProfileValues(
   profile: StyleProfileFields | null,
 ): Static<typeof StyleProfileValues> {
+  const saved = profile ?? EMPTY_STYLE_PROFILE;
+  // Field by field, never a spread: a caller's row may carry more (userId).
   return withoutNulls({
-    styles: profile?.styles ?? [],
-    palette: profile?.palette ?? [],
-    budget: profile?.budget ?? null,
-    notes: profile?.notes ?? null,
+    styles: saved.styles ?? [],
+    palette: saved.palette ?? [],
+    budget: saved.budget,
+    notes: saved.notes,
+    avoidedMaterials: saved.avoidedMaterials ?? [],
+    warmthTendency: saved.warmthTendency,
+    categoryBudgets: saved.categoryBudgets,
   });
 }
 
