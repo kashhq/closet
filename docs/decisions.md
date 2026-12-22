@@ -2372,6 +2372,12 @@ Why: finplat's live step-up never called back. Authelia 4.39.28 `internal/oidc/u
 Decision: `src/web/sso/idp.ts` `STEP_UP_PARAMS` is `prompt=login` + `max_age=1`. `prompt=login` forces the re-auth; `max_age=1` passes straight after it and still obliges the provider to send `auth_time`. The callback's `auth_time` check (start less 5 s) is unchanged and stays the guarantee. Never set it back to 0.
 Consequence: same change as finplat#1084, locus#211, orbit#208, kitchen#164. #1486 (MCP consent by SSO) goes through the same `stepUp`, so it inherits this on rebase; its own docs and tests still say `max_age=0`.
 
+## 2026-12-22 — plan_trip_outfit creates trips; the clientId is derived from the trip, not the token (#1493)
+
+**Why:** "plan my Lisbon trip" stopped at "create the trip in the app first". A retried call must not make two trips.
+**Decision:** `newTrip { name, startsOn, endsOn, place? }` goes through `readTripForm` and `addTrip`, its `clientId` a uuid hashed from name and days (never the place: spellings of it are one trip). `trip.client_id` is unique per owner, so any of the owner's tokens retrying is the same trip. `place` is only the destination text (unlocated): an agent holds no search coordinates and the tool has no destination budget.
+**Consequence:** the same trip made again after the owner deleted it is a 409 telling the agent so (`addTrip`'s 410, createTripOnce's design); a different name or date makes a new one. The outfit's day and a saved outfit are checked before the trip is made, so a refusal leaves no orphan. Extras go through `addTripItem` per label, the unique label index keeping each once.
+
 ## 2026-12-22 — Style constraints: columns on the profile, one pure check that warns
 
 Why: #1385 part 1: the agent had no word on materials the owner avoids, how they run against the weather, or what a category may cost beside the band.

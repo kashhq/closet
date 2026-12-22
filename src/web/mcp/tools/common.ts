@@ -1,4 +1,7 @@
 import * as z from 'zod';
+import type { FieldErrors } from '../../auth/validation';
+import { HttpError } from '../../errors';
+import { joinCopy, t, type Translated } from '../../i18n';
 import { OCCASIONS } from '../../../wardrobe/occasions';
 import { ROW_ID_MAX } from '../../schemas';
 import {
@@ -12,6 +15,24 @@ import {
  * routes' RowId (src/web/schemas.ts); a larger number is refused by the
  * schema, not failed in the query.
  */
+
+/**
+ * A form's reader refused (readGarmentForm, readTripForm), as a tool's 400:
+ * each field with the messages the form would show under it. Used by every
+ * tool that judges input with a page's form reader.
+ */
+export function refusedForm<Field extends string>(
+  errors: FieldErrors<Field>,
+): HttpError {
+  const messages = Object.entries<Translated[] | undefined>(errors).map(
+    ([field, fieldErrors]) =>
+      t('refusal.form.fieldErrors', {
+        field,
+        errors: joinCopy(fieldErrors ?? [], ' '),
+      }),
+  );
+  return new HttpError(400, joinCopy(messages, '; '));
+}
 
 /** An id; `missing`, the message when it is left out (a required input whose fix needs saying). */
 export const rowId = (missing?: string) =>

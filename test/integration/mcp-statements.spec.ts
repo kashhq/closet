@@ -516,6 +516,17 @@ describe('MCP statements per tool (#172)', () => {
     // The trip and outfit locked, then the insert judged after the lock
     // (#335: an edit adding a piece to buy must be seen), in a transaction.
     ['plan_trip_outfit', () => ({ tripId: ids.trip, outfitId: ids.outfit }), 5],
+    // A new trip (once: its owner transaction, the outfit read first), the
+    // outfit and one statement per extra (2 here).
+    [
+      'plan_trip_outfit',
+      () => ({
+        newTrip: { name: 'Pinned', startsOn: today, endsOn: day(2) },
+        extras: ['Charger', 'Umbrella'],
+        outfitId: ids.outfit,
+      }),
+      12,
+    ],
     ['wardrobe_stats', () => ({}), 3],
     ['get_weather', () => ({ from: today, to: day(3) }), 2],
     ['list_shared_wardrobes', () => ({}), 2],

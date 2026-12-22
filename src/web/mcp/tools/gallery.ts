@@ -37,13 +37,12 @@ import {
 } from '../../wardrobe/garment-input';
 import { readNewGarment } from '../../wardrobe/garment-changes';
 import { actorOf, defineTool, originOf } from '../tool';
-import { isoDate, occasionInput, rowId } from './common';
+import { isoDate, occasionInput, refusedForm, rowId } from './common';
 import {
   detailsChanges,
   type GarmentDetails,
   GarmentDetailsInput,
 } from './garment-details';
-import { refusedForm } from './link-import';
 import { CONFLICTS_DESCRIPTION, conflictsOut } from './style';
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
