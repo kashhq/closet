@@ -67,8 +67,12 @@ const WarmthTendency = literals(WARMTH_TENDENCIES, {
   description:
     'How you run against the weather, for your agent; the warmth checks take your temperature offset instead',
 });
-// A price as the column holds it (numeric(10, 2)): at most 8 digits before the point.
-const Ceiling = Type.String({ pattern: '^\\d{1,8}\\.\\d{2}$' });
+// A price as the column holds it (numeric(10, 2)): at most 8 digits before
+// the point, and above 0 (the column's check refuses 0 too; null is none).
+const Ceiling = Type.String({
+  pattern: '^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$',
+  description: 'More than 0, as 80.00',
+});
 const CategoryBudgets = Type.Object(
   Object.fromEntries(
     BUDGETED_CATEGORIES.map((category) => [category, Type.Optional(Ceiling)]),
@@ -103,14 +107,16 @@ export const StyleProfileInput = Type.Object(
     notes: Nullable(Notes, {
       description: 'Trimmed; blank, absent or null: none',
     }),
-    avoidedMaterials: Nullable(AvoidedMaterials, {
-      description: 'Absent, null or empty: none',
+    // Required, as the sets are: a PUT replaces the whole profile, so a
+    // client written before #1385 is a 400 rather than a silent clear.
+    avoidedMaterials: Type.Union([AvoidedMaterials, Type.Null()], {
+      description: 'Null or empty: none',
     }),
-    warmthTendency: Nullable(WarmthTendency, {
-      description: 'Absent or null: none',
+    warmthTendency: Type.Union([WarmthTendency, Type.Null()], {
+      description: 'Null: none',
     }),
-    categoryBudgets: Nullable(CategoryBudgets, {
-      description: 'Absent, null or {}: every category has the band',
+    categoryBudgets: Type.Union([CategoryBudgets, Type.Null()], {
+      description: 'Null or {}: every category has the band',
     }),
   },
   { title: 'StyleProfileInput', additionalProperties: false },

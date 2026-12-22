@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generatorAvoid, outfitRule, styleProfile } from '../../src/db/schema';
 import { avoidPair } from '../../src/web/gallery/queries';
+import { t as text } from '../../src/web/i18n';
 import { saveWeekTemplate } from '../../src/web/week-plan/template';
 import { findWeatherSettings, setHome } from '../../src/web/weather/queries';
 import { recordStatements } from '../support/query-recorder';
@@ -213,6 +214,19 @@ describe('the style profile', () => {
       expect(body).toMatch(/name="ceiling-tops"[^>]*value="cheap"/);
       expect(body).toMatch(/name="ceiling-footwear"[^>]*value="95"/);
       expect(body).toMatch(/value="linen"[^>]*checked/);
+      expect(await constraintsOf()).toEqual(before);
+    });
+
+    it('refuses a ceiling of 0 with its own message: blank is the band', async () => {
+      const before = await constraintsOf();
+      const res = await post('/auth/profile/style', {
+        constraints: '1',
+        'ceiling-bags': '0.00',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(unescapeHtml(res.body)).toContain(
+        text('validation.CEILING_NOT_POSITIVE'),
+      );
       expect(await constraintsOf()).toEqual(before);
     });
 

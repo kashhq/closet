@@ -9472,31 +9472,38 @@
             "type": "object",
             "properties": {
               "accessories": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "bags": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "outerwear": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "dresses": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "tops": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "bottoms": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "footwear": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               }
             }
@@ -9515,7 +9522,10 @@
         "type": "object",
         "required": [
           "styles",
-          "palette"
+          "palette",
+          "avoidedMaterials",
+          "warmthTendency",
+          "categoryBudgets"
         ],
         "properties": {
           "styles": {
@@ -9592,7 +9602,7 @@
             ]
           },
           "avoidedMaterials": {
-            "description": "Absent, null or empty: none",
+            "description": "Null or empty: none",
             "anyOf": [
               {
                 "uniqueItems": true,
@@ -9625,7 +9635,7 @@
             ]
           },
           "warmthTendency": {
-            "description": "Absent or null: none",
+            "description": "Null: none",
             "anyOf": [
               {
                 "description": "How you run against the weather, for your agent; the warmth checks take your temperature offset instead",
@@ -9641,7 +9651,7 @@
             ]
           },
           "categoryBudgets": {
-            "description": "Absent, null or {}: every category has the band",
+            "description": "Null or {}: every category has the band",
             "anyOf": [
               {
                 "additionalProperties": false,
@@ -9649,31 +9659,38 @@
                 "type": "object",
                 "properties": {
                   "accessories": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   },
                   "bags": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   },
                   "outerwear": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   },
                   "dresses": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   },
                   "tops": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   },
                   "bottoms": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   },
                   "footwear": {
-                    "pattern": "^\\d{1,8}\\.\\d{2}$",
+                    "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                    "description": "More than 0, as 80.00",
                     "type": "string"
                   }
                 }
@@ -9792,31 +9809,38 @@
             "type": "object",
             "properties": {
               "accessories": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "bags": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "outerwear": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "dresses": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "tops": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "bottoms": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "footwear": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               }
             }
@@ -11977,31 +12001,38 @@
             "type": "object",
             "properties": {
               "accessories": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "bags": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "outerwear": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "dresses": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "tops": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "bottoms": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               },
               "footwear": {
-                "pattern": "^\\d{1,8}\\.\\d{2}$",
+                "pattern": "^(?!0+\\.00$)\\d{1,8}\\.\\d{2}$",
+                "description": "More than 0, as 80.00",
                 "type": "string"
               }
             }
@@ -20087,7 +20118,7 @@
         "tags": [
           "style"
         ],
-        "description": "Every field replaced at once (last write wins); a field left out or null is cleared. Answers the profile as saved. The outfit rules are their own (POST /outfit-rules).",
+        "description": "Every field replaced at once (last write wins): the sets and the constraints are required (null for none), budget and notes left out or null are cleared. Answers the profile as saved. The outfit rules are their own (POST /outfit-rules).",
         "requestBody": {
           "required": true,
           "content": {

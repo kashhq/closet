@@ -686,6 +686,7 @@ describe('migrations', () => {
       ['three decimals', sql`category_budgets = '{"tops": "80.001"}'`],
       ['an exponent', sql`category_budgets = '{"tops": "1e3"}'`],
       ['nine digits', sql`category_budgets = '{"tops": "123456789.00"}'`],
+      ['zero', sql`category_budgets = '{"tops": "0.00"}'`],
     ])('category_budgets refuses %s', async (_name, assignment) => {
       await expect(set(assignment)).rejects.toMatchObject({
         cause: {

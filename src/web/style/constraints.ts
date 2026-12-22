@@ -2,8 +2,8 @@ import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import type { Queryable } from '../../db/client';
 import { garment } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
-import type { Material } from '../../wardrobe/properties';
 import {
+  type ConstrainedPiece,
   type ConstraintConflict,
   constraintConflicts,
 } from '../../wardrobe/style';
@@ -17,17 +17,11 @@ import { EMPTY_STYLE_PROFILE, type StyleProfileFields } from './validation';
  * before the owner: suggest_garment's and create_garment's options, and
  * the pieces to buy in suggest_outfit's dry run. Only wishlist pieces are
  * judged: a closet garment is the owner's already. goes_with_closet judges
- * its one item through checkGoesWithCloset's own statement.
+ * its one item in checkGoesWithCloset's own statement (wishlistPiecesSql).
  */
 
-/** A wishlist piece as constraintConflicts reads it. */
-interface WishlistPiece {
-  id: number;
-  category: string;
-  materials: Material[] | null;
-  listedPrice: string | null;
-  currency: string | null;
-}
+/** A wishlist piece as constraintConflicts reads it, by its id. */
+type WishlistPiece = ConstrainedPiece & { id: number };
 
 /** A piece's conflicts, as every tool answers them (none: left out). */
 export interface PieceConflicts {
@@ -37,8 +31,10 @@ export interface PieceConflicts {
 
 /**
  * The owner's wishlist pieces among `garmentIds` with what the constraints
- * judge, as a scalar subquery, so a caller reads them in a statement it
- * already makes (suggest_outfit's dry run) or with the profile in one.
+ * judge, in id order, as a scalar subquery, so a caller reads them in a
+ * statement it already makes (suggest_outfit's dry run, goes_with_closet's
+ * one item) or with the profile in one. The one reader of a wishlist
+ * piece's price and materials for the constraints.
  */
 export function wishlistPiecesSql(
   ownerId: number,

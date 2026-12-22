@@ -1,5 +1,5 @@
 {
-  "id": "676836ef-91a5-4388-b488-6b7b2d8869c2",
+  "id": "5ac363f5-6b98-407f-834d-ef661a5dfcc9",
   "prevId": "1a34fd83-5775-4f77-9b14-9473b500225e",
   "version": "7",
   "dialect": "postgresql",
@@ -5680,7 +5680,7 @@
         },
         "style_profile_category_budgets_check": {
           "name": "style_profile_category_budgets_check",
-          "value": "jsonb_typeof(\"style_profile\".\"category_budgets\") = 'object' and \"style_profile\".\"category_budgets\" <> '{}'::jsonb and \"style_profile\".\"category_budgets\" - array['accessories', 'bags', 'outerwear', 'dresses', 'tops', 'bottoms', 'footwear']::text[] = '{}'::jsonb and not \"style_profile\".\"category_budgets\" @? '$.* ? (@.type() != \"string\" || !(@ like_regex \"^[0-9]{1,8}[.][0-9]{2}$\"))'"
+          "value": "jsonb_typeof(\"style_profile\".\"category_budgets\") = 'object' and \"style_profile\".\"category_budgets\" <> '{}'::jsonb and \"style_profile\".\"category_budgets\" - array['accessories', 'bags', 'outerwear', 'dresses', 'tops', 'bottoms', 'footwear']::text[] = '{}'::jsonb and not \"style_profile\".\"category_budgets\" @? '$.* ? (@.type() != \"string\" || !(@ like_regex \"^[0-9]{1,8}[.][0-9]{2}$\") || @ like_regex \"^0+[.]00$\")'"
         },
         "style_profile_styles_check": {
           "name": "style_profile_styles_check",

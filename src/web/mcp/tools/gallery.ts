@@ -31,7 +31,10 @@ import {
   garmentNamesOf,
   ruleSentence,
 } from '../../style/labels';
-import { BLANK_GARMENT_VALUES } from '../../wardrobe/garment-input';
+import {
+  BLANK_GARMENT_VALUES,
+  type GarmentFields,
+} from '../../wardrobe/garment-input';
 import { readNewGarment } from '../../wardrobe/garment-changes';
 import { actorOf, defineTool, originOf } from '../tool';
 import { isoDate, occasionInput, rowId } from './common';
@@ -69,7 +72,11 @@ function candidateOf(details: GarmentDetails): GoesWithCandidate {
     { owner: true },
   );
   if (!read.ok) throw refusedForm(read.errors);
-  const { fields } = read;
+  return candidateFields(read.fields);
+}
+
+/** A new garment's read fields as a candidate: a field the form left out is none. */
+function candidateFields(fields: GarmentFields): GoesWithCandidate {
   return {
     name: fields.name,
     category: fields.category,

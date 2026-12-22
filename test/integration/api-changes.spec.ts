@@ -651,6 +651,9 @@ describe("the owner's own resources (#196b-2)", () => {
     const style = await api(a.other, 'PUT', '/style-profile', {
       styles: ['classic'],
       palette: ['black'],
+      avoidedMaterials: null,
+      warmthTendency: null,
+      categoryBudgets: null,
     });
     expect(style.statusCode, style.body).toBe(200);
     const measured = await api(a.other, 'PUT', '/sizes/measurements', {
@@ -1127,6 +1130,9 @@ describe("a grantee's feed", () => {
       palette: ['black'],
       budget: 'mid',
       notes: 'Owner only',
+      avoidedMaterials: null,
+      warmthTendency: null,
+      categoryBudgets: null,
     });
     expect(style.statusCode, style.body).toBe(200);
     const measured = await api(owner.device, 'PUT', '/sizes/measurements', {

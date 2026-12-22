@@ -25,7 +25,6 @@ import type { OutfitRule } from '../../wardrobe/outfit-rules';
 import {
   canProduceOutfit,
   categoryRole,
-  type Material,
   type Warmth,
 } from '../../wardrobe/properties';
 import type { PlannerGarment } from '../../wardrobe/week-planner';
@@ -43,7 +42,6 @@ import {
   outfitRulesSql,
   readOutfitRules,
 } from '../style/queries';
-import { listingJsonPairs } from '../wardrobe/private-fields';
 import { inCloset, onWishlist, ownedGarment } from '../wardrobe/status';
 import { availableGarment, wearsSinceWashSql } from '../wears/queries';
 
@@ -498,34 +496,6 @@ function wishlistGarmentSql(
       eq(garment.id, itemId),
       onWishlist(),
     )}
-  )`;
-}
-
-/** A listed price and its currency: the price as text (numeric in JSON would be a number). */
-export interface ListedPrice {
-  listedPrice: string | null;
-  currency: string | null;
-}
-
-/** What the style profile's constraints judge beside a piece's category (#1385). */
-export interface ConstrainedFields extends ListedPrice {
-  materials: Material[] | null;
-}
-
-/**
- * The owner's wishlist item `itemId`'s listed price and materials, or null
- * when it is not one of their wishlist items: goes_with_closet's constraint
- * check (#1475, #1385), a column beside goesWithInputsSql.
- */
-export function wishlistConstrainedSql(
-  ownerId: number,
-  itemId: number,
-): SQL<ConstrainedFields | null> {
-  // The owner's own read: listingJsonPairs keeps the private fields' one spelling.
-  return sql<ConstrainedFields | null>`(
-    select json_build_object(${listingJsonPairs('OWN')} 'materials', ${garment.materials})
-    from ${garment}
-    where ${and(eq(garment.ownerId, ownerId), eq(garment.id, itemId), onWishlist())}
   )`;
 }
 

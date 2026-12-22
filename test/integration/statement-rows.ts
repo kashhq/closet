@@ -341,7 +341,17 @@ export async function everyResource(t: TestApp, token: string) {
     ['POST', '/trips', { name: 'Counted', startsOn: today, endsOn: today }],
     ['POST', '/sizes/brands', { brand: 'Counted', size: 'xl' }],
     ['PUT', '/sizes/measurements', { waist: 80 }],
-    ['PUT', '/style-profile', { styles: ['classic'], palette: ['black'] }],
+    [
+      'PUT',
+      '/style-profile',
+      {
+        styles: ['classic'],
+        palette: ['black'],
+        avoidedMaterials: null,
+        warmthTendency: null,
+        categoryBudgets: null,
+      },
+    ],
     // Rides in the profile's read (#716): no statement of its own.
     [
       'POST',

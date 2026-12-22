@@ -40,6 +40,7 @@ import {
 } from '../../wardrobe/coverage';
 import { type TemplateSlot, WEEKDAYS } from '../../wardrobe/week';
 import {
+  type ConstrainedPiece,
   type ConstraintConflict,
   constraintConflicts,
 } from '../../wardrobe/style';
@@ -86,7 +87,6 @@ import {
   goesWithInputsSql,
   closetKindsSql,
   ideaPoolSql,
-  type ConstrainedFields,
   type ManyGoesWithInputs,
   outfitGarmentsSql,
   type PoolGarment,
@@ -99,8 +99,8 @@ import {
   type UnsavedFields,
   unsavedGarment,
   type WishlistGarment,
-  wishlistConstrainedSql,
 } from './queries';
+import { wishlistPiecesSql } from '../style/constraints';
 import { readOutfitRules, styleProfileSql } from '../style/queries';
 import { EMPTY_STYLE_PROFILE } from '../style/validation';
 import { weekTemplateSql } from '../week-plan/template';
@@ -732,7 +732,7 @@ function judged<I extends ClosetGarment>(
 }
 
 /** A product not saved, as goes_with_closet's candidate describes it (#1475). */
-export type GoesWithCandidate = UnsavedFields & ConstrainedFields;
+export type GoesWithCandidate = UnsavedFields & ConstrainedPiece;
 
 /** What checkGoesWithCloset judges: a wishlist item of the actor's, or a candidate. */
 export type GoesWithSubject =
@@ -775,21 +775,15 @@ export async function checkGoesWithCloset(
   const itemId = 'garmentId' in subject ? subject.garmentId : null;
   const row = await selectScalars(deps.db, {
     inputs: goesWithInputsSql(actor.userId, itemId),
-    constrained:
-      itemId === null
-        ? undefined
-        : wishlistConstrainedSql(actor.userId, itemId),
+    pieces:
+      itemId === null ? undefined : wishlistPiecesSql(actor.userId, [itemId]),
     profile: styleProfileSql(actor.userId),
     weather: weather
       ? weatherWithForecastSql(actor.userId, now, weather.timeZone)
       : undefined,
   });
   const { item: saved, ...side } = readGoesWithInputs(row.inputs);
-  const { item, constrained, replaces } = subjectOf(
-    subject,
-    saved,
-    row.constrained,
-  );
+  const { item, piece, replaces } = subjectOf(subject, saved, row.pieces?.[0]);
   const days =
     weather && row.weather !== undefined
       ? await forecastNeeds(weather, row.weather, now)
@@ -803,35 +797,32 @@ export async function checkGoesWithCloset(
       })),
       ...warmthViolation(item, days),
     ],
-    conflicts: constraintConflicts(row.profile ?? EMPTY_STYLE_PROFILE, {
-      category: item.category,
-      ...constrained,
-    }),
+    conflicts: constraintConflicts(row.profile ?? EMPTY_STYLE_PROFILE, piece),
   };
 }
 
-/** The garment judged, its price and materials and what it replaces: the candidate built, or the item read (else the 404). */
+/** The garment judged, the piece the constraints judge and what it replaces: the candidate built, or the item read (else the 404). */
 function subjectOf(
   subject: GoesWithSubject,
   saved: WishlistGarment | undefined,
-  savedConstrained: ConstrainedFields | null | undefined,
+  savedPiece: ConstrainedPiece | undefined,
 ): {
   item: ClosetGarment;
-  constrained: ConstrainedFields;
+  piece: ConstrainedPiece;
   replaces: number | null;
 } {
   if ('candidate' in subject) {
     const { candidate } = subject;
     return {
       item: unsavedGarment(candidate),
-      constrained: candidate,
+      piece: candidate,
       replaces: null,
     };
   }
-  if (!saved || !savedConstrained) throw new NotFound('wishlistItem');
+  if (!saved || !savedPiece) throw new NotFound('wishlistItem');
   return {
     item: saved,
-    constrained: savedConstrained,
+    piece: savedPiece,
     replaces: saved.replacesGarmentId,
   };
 }

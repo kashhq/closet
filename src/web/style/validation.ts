@@ -25,7 +25,7 @@ import {
   WARMTH_TENDENCIES,
   type WarmthTendency,
 } from '../../wardrobe/style';
-import type { Translated } from '../i18n';
+import { t, type Translated } from '../i18n';
 import { choice, pick, ROW_ID_MAX } from '../schemas';
 import { PRICE_INPUT_MAX, readPrice } from '../wardrobe/garment-input';
 import { STYLE_SAVED_FLAG } from './urls';
@@ -178,7 +178,11 @@ export function readStyleProfileForm(
   return { ok: true, fields: { styles, budget, palette, notes } };
 }
 
-/** The typed ceilings as prices ('$1,200' is '1200.00'), blank ones left out, or each one's message. */
+/**
+ * The typed ceilings as prices ('$1,200' is '1200.00'), blank ones left
+ * out, or each one's message: a ceiling of 0 is refused (blank is the
+ * band's), as the API's schema and the column's check refuse it.
+ */
 function readCeilings(
   body: StyleProfileBody,
 ): { categoryBudgets: CategoryBudgets } | { errors: CeilingErrors } {
@@ -187,7 +191,9 @@ function readCeilings(
   for (const category of BUDGETED_CATEGORIES) {
     const read = readPrice(body[ceilingField(category)]);
     if ('error' in read) errors[category] = [read.error];
-    else if (read.price !== null) categoryBudgets[category] = read.price;
+    else if (read.price !== null && Number(read.price) === 0) {
+      errors[category] = [t('validation.CEILING_NOT_POSITIVE')];
+    } else if (read.price !== null) categoryBudgets[category] = read.price;
   }
   return Object.keys(errors).length > 0 ? { errors } : { categoryBudgets };
 }

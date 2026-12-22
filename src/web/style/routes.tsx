@@ -44,10 +44,11 @@ const OutfitRuleParams = Type.Object({ id: RowId });
  * (shares never reach it), read by get_style_profile and edited here, with
  * its outfit rules (#21b). Every write is a native post (PostForm), back to
  * the page with a toast, or the page again (400) with the rule form's
- * message or, for a budget ceiling it cannot read as a price, the profile
- * form as posted with that field's message. Validation: a rule's kind and sides are their sets' (else 400,
- * data a write stores); a side's garment or a rule not the owner's is the
- * writer's NotFound, like an unknown id.
+ * message or, for a budget ceiling it cannot read as a price above 0, the
+ * profile form as posted with that field's message. Validation: a rule's
+ * kind and sides are their sets' (else 400, data a write stores); a side's
+ * garment or a rule not the owner's is the writer's NotFound, like an
+ * unknown id.
  */
 export const styleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   app,
@@ -122,7 +123,7 @@ export const styleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       if (!read.ok) {
         const userId = sessionUserId(request);
         logger.warn(
-          `Style profile refused for user ${userId}: budget ceilings ${Object.keys(read.errors).join(', ')} unreadable`,
+          `Style profile refused for user ${userId}: budget ceilings ${Object.keys(read.errors).join(', ')} not prices above 0`,
         );
         return renderStylePage(
           reply,

@@ -2193,10 +2193,10 @@ export const styleProfile = pgTable(
       sql`${table.warmthTendency} in (${sqlList(WARMTH_TENDENCIES)})`,
     ),
     // An object of the categories only, never empty, each value a price as
-    // numeric(10, 2) holds it ('80.00'), so a reader needs no checks.
+    // numeric(10, 2) holds it ('80.00') and above 0, so a reader needs no checks.
     check(
       'style_profile_category_budgets_check',
-      sql`jsonb_typeof(${table.categoryBudgets}) = 'object' and ${table.categoryBudgets} <> '{}'::jsonb and ${table.categoryBudgets} - array[${sqlList(BUDGETED_CATEGORIES)}]::text[] = '{}'::jsonb and not ${table.categoryBudgets} @? '$.* ? (@.type() != "string" || !(@ like_regex "^[0-9]{1,8}[.][0-9]{2}$"))'`,
+      sql`jsonb_typeof(${table.categoryBudgets}) = 'object' and ${table.categoryBudgets} <> '{}'::jsonb and ${table.categoryBudgets} - array[${sqlList(BUDGETED_CATEGORIES)}]::text[] = '{}'::jsonb and not ${table.categoryBudgets} @? '$.* ? (@.type() != "string" || !(@ like_regex "^[0-9]{1,8}[.][0-9]{2}$") || @ like_regex "^0+[.]00$")'`,
     ),
     check(
       'style_profile_styles_check',
