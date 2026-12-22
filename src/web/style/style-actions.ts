@@ -6,19 +6,25 @@ import {
   type NewOutfitRule,
   saveStyleProfile,
 } from './queries';
-import type { StyleProfileFields } from './validation';
+import type { StyleProfileSave } from './validation';
 
 /** The style profile's writes (#712): the one place each logs its outcome, whichever door called it. */
 
 export async function saveProfile(
   { db, logger }: ActionDeps,
   actor: Actor,
-  fields: StyleProfileFields,
+  fields: StyleProfileSave,
 ): Promise<void> {
   await saveStyleProfile(db, actor.userId, fields);
   logOp(logger, actor, 'style.profile.saved', {
     styles: fields.styles?.length ?? 0,
     colours: fields.palette?.length ?? 0,
+    // Left out when kept as stored (a page cached before #1385).
+    ...(fields.warmthTendency !== undefined && {
+      avoidedMaterials: fields.avoidedMaterials?.length ?? 0,
+      warmthTendency: fields.warmthTendency,
+      categoryCeilings: Object.keys(fields.categoryBudgets ?? {}).length,
+    }),
   });
 }
 

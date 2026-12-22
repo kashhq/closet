@@ -93,6 +93,8 @@ import {
   LinkOverrideInput,
   spendLinkImport,
 } from './link-import';
+import { readPiecesConflicts } from '../../style/constraints';
+import { CONFLICTS_DESCRIPTION, conflictsByGarment } from './style';
 
 /**
  * The garment resources as an agent reads them (#711): the API's records
@@ -808,7 +810,7 @@ export const garmentTools = [
   defineTool({
     name: 'create_garment',
     title: 'Create a garment from its details',
-    description: `WRITES: saves a garment from the details you give, without fetching a product page: for something the owner has that has no page, or a product whose shop refuses automated fetches (add_garment_from_link's \`blocked-by-site\`). \`destination\` is required: \`closet\` for what the owner owns, \`wishlist\` for what they are thinking of buying, \`suggestion\` for one of your options for a need (create_option_group), with \`groupId\`, \`sessionId\`, \`note\` and \`rank\` as suggest_garment takes them, the product link in \`sourceUrl\` (required there) and the same refusals before anything is written (a need decided or full, a product suggested before or set aside, a session not open). Record every fact in its field (prices with their currency, retailer, style code, colour name, size fit, rating), never in notes. \`photoUrl\` is a link to an image (prefer a product-only shot: a flat-lay or ghost mannequin over a model), fetched before the save, rate limited with the link imports (10 a minute; the background removal follows): a refused photo saves nothing. Saved to the closet, the answer's \`lookalikes\` are closet garments that look like the same product, as add_garment_from_link's. Closet and wishlist need your own wardrobe or a MANAGE share (ownerId); a suggestion is always on your own wishlist. Does not buy, archive or delete.`,
+    description: `WRITES: saves a garment from the details you give, without fetching a product page: for something the owner has that has no page, or a product whose shop refuses automated fetches (add_garment_from_link's \`blocked-by-site\`). \`destination\` is required: \`closet\` for what the owner owns, \`wishlist\` for what they are thinking of buying, \`suggestion\` for one of your options for a need (create_option_group), with \`groupId\`, \`sessionId\`, \`note\` and \`rank\` as suggest_garment takes them, the product link in \`sourceUrl\` (required there) and the same refusals before anything is written (a need decided or full, a product suggested before or set aside, a session not open). Record every fact in its field (prices with their currency, retailer, style code, colour name, size fit, rating), never in notes. \`photoUrl\` is a link to an image (prefer a product-only shot: a flat-lay or ghost mannequin over a model), fetched before the save, rate limited with the link imports (10 a minute; the background removal follows): a refused photo saves nothing. Saved to the closet, the answer's \`lookalikes\` are closet garments that look like the same product, as add_garment_from_link's. Closet and wishlist need your own wardrobe or a MANAGE share (ownerId); a suggestion is always on your own wishlist, and answers \`conflicts\`: ${CONFLICTS_DESCRIPTION} Does not buy, archive or delete.`,
     input: z.object({
       ...GarmentDetailsInput,
       category: GarmentDetailsInput.category.unwrap(),
@@ -938,10 +940,16 @@ export const garmentTools = [
               pick.sessionId,
             )),
       });
-      if (provenance) {
-        logSuggestedPick({ logger: ctx.webLogger }, actor, id, provenance);
-      }
-      return savedGarmentOut(ctx, access, id);
+      if (!provenance) return savedGarmentOut(ctx, access, id);
+      logSuggestedPick({ logger: ctx.webLogger }, actor, id, provenance);
+      // An option is warned of the profile's constraints, as suggest_garment's (#1385).
+      const conflicts = conflictsByGarment(
+        await readPiecesConflicts(ctx.db, ctx.userId, [id]),
+      );
+      return {
+        ...(await savedGarmentOut(ctx, access, id)),
+        conflicts: conflicts(id),
+      };
     },
   }),
 ];

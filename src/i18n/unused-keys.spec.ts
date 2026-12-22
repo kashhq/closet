@@ -42,6 +42,7 @@ const DYNAMIC_PREFIXES = [
   'sizes.unitLabel.',
   'style.budget.', // style/labels.ts
   'style.style.',
+  'style.warmth.',
   'trips.phase.', // trips/labels.ts
   'trips.warning.away.', // trip-page.tsx, by the away reason
   'weather.condition.', // weather/views.tsx

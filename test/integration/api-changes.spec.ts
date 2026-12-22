@@ -651,6 +651,9 @@ describe("the owner's own resources (#196b-2)", () => {
     const style = await api(a.other, 'PUT', '/style-profile', {
       styles: ['classic'],
       palette: ['black'],
+      avoidedMaterials: null,
+      warmthTendency: null,
+      categoryBudgets: null,
     });
     expect(style.statusCode, style.body).toBe(200);
     const measured = await api(a.other, 'PUT', '/sizes/measurements', {
@@ -668,7 +671,12 @@ describe("the owner's own resources (#196b-2)", () => {
       ].sort(),
     );
     expect(dataOf(first.pages, 'styleProfile')).toEqual([
-      { styles: ['classic'], palette: ['black'], rules: [] },
+      {
+        styles: ['classic'],
+        palette: ['black'],
+        avoidedMaterials: [],
+        rules: [],
+      },
     ]);
     expect(dataOf(first.pages, 'measurements')).toEqual([
       { unit: 'in', measurements: { waist: 80 } },
@@ -687,6 +695,28 @@ describe("the owner's own resources (#196b-2)", () => {
     expect(changeKeys(delta.pages)).toEqual([`measurements:${a.id}`]);
     expect(dataOf(delta.pages, 'measurements')[0].unit).toBe('cm');
     expect(deletionKeys(delta.pages)).toEqual([`brandSize:${brandId}`]);
+
+    // #1385: a save that changes only the constraints is a delta too.
+    const constrained = await api(a.other, 'PUT', '/style-profile', {
+      styles: ['classic'],
+      palette: ['black'],
+      avoidedMaterials: ['wool'],
+      warmthTendency: 'runs-hot',
+      categoryBudgets: { tops: '60.00' },
+    });
+    expect(constrained.statusCode, constrained.body).toBe(200);
+    const after = await syncAll(a.device, { cursor: delta.cursor, limit: 100 });
+    expect(changeKeys(after.pages)).toEqual([`styleProfile:${a.id}`]);
+    expect(dataOf(after.pages, 'styleProfile')).toEqual([
+      {
+        styles: ['classic'],
+        palette: ['black'],
+        avoidedMaterials: ['wool'],
+        warmthTendency: 'runs-hot',
+        categoryBudgets: { tops: '60.00' },
+        rules: [],
+      },
+    ]);
   });
 
   it('a request to the agent (#681 B1): its ask and its withdrawal are each the delta, as stored', async () => {
@@ -790,6 +820,7 @@ describe("the owner's own resources (#196b-2)", () => {
       {
         styles: [],
         palette: [],
+        avoidedMaterials: [],
         rules: [
           {
             id: ruleId,
@@ -1099,6 +1130,9 @@ describe("a grantee's feed", () => {
       palette: ['black'],
       budget: 'mid',
       notes: 'Owner only',
+      avoidedMaterials: null,
+      warmthTendency: null,
+      categoryBudgets: null,
     });
     expect(style.statusCode, style.body).toBe(200);
     const measured = await api(owner.device, 'PUT', '/sizes/measurements', {

@@ -27,7 +27,7 @@ import {
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
 import { inCloset, ownedGarment } from '../wardrobe/status';
-import type { StyleProfileFields } from './validation';
+import type { StyleProfileFields, StyleProfileSave } from './validation';
 
 /**
  * The user's style profile as a scalar subquery (null when never saved),
@@ -43,7 +43,10 @@ export function styleProfileSql(
       'styles', ${styleProfile.styles},
       'budget', ${styleProfile.budget},
       'palette', ${styleProfile.palette},
-      'notes', ${styleProfile.notes}
+      'notes', ${styleProfile.notes},
+      'avoidedMaterials', ${styleProfile.avoidedMaterials},
+      'warmthTendency', ${styleProfile.warmthTendency},
+      'categoryBudgets', ${styleProfile.categoryBudgets}
     )
     from ${styleProfile} where ${eq(styleProfile.userId, userId)})`;
 }
@@ -84,6 +87,9 @@ export function styleProfilesByUserIds(
       budget: styleProfile.budget,
       palette: styleProfile.palette,
       notes: styleProfile.notes,
+      avoidedMaterials: styleProfile.avoidedMaterials,
+      warmthTendency: styleProfile.warmthTendency,
+      categoryBudgets: styleProfile.categoryBudgets,
       rules,
     })
     .from(styleProfile)
@@ -94,7 +100,7 @@ export function styleProfilesByUserIds(
 export async function saveStyleProfile(
   db: Queryable,
   userId: number,
-  fields: StyleProfileFields,
+  fields: StyleProfileSave,
 ): Promise<void> {
   const lock = ownerLockCte(db, userId);
   await db

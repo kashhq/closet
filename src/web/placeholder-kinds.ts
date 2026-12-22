@@ -344,8 +344,15 @@ export const PLACEHOLDER_KINDS = {
   'goesWith.ROLE_COUNT': { goes: 'data', of: 'data' },
   'goesWith.CARD': { count: 'data' },
   'goesWith.CARD_CAPPED': { count: 'data' },
-  'goesWith.VIOLATION_BUDGET': {
+  'style.CATEGORY_BUDGETS_HINT': { currency: 'data' },
+  'style.CONFLICT_MATERIAL': { materials: 'data' },
+  'style.CONFLICT_BUDGET_BAND': {
     band: 'data',
+    ceiling: 'data',
+    currency: 'data',
+  },
+  'style.CONFLICT_BUDGET_CATEGORY': {
+    category: 'data',
     ceiling: 'data',
     currency: 'data',
   },
