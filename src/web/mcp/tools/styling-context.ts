@@ -15,7 +15,7 @@ import {
   brandSizesSql,
   findMeasurements,
 } from '../../sizes/queries';
-import type { StyleProfileFields } from '../../style/validation';
+import type { StyleProfileFields } from '../../../wardrobe/style';
 import type { GarmentSummary } from '../../wardrobe/queries';
 import { listSessions } from '../../wishlist/session-actions';
 import { readInbox } from '../../wishlist/inbox';

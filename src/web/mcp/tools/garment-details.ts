@@ -1,3 +1,4 @@
+import { BRAND_MAX, SIZE_MAX } from '../../../wardrobe/brands';
 import * as z from 'zod';
 import { QUANTITY_MAX } from '../../../wardrobe/availability';
 import {
@@ -21,13 +22,11 @@ import {
 } from '../../../wardrobe/properties';
 import type { GarmentChanges } from '../../wardrobe/garment-changes';
 import {
-  BRAND_MAX,
   CATEGORY_MAX,
   COLOR_NAME_MAX,
   NAME_MAX,
   RETAILER_MAX,
   REVIEW_COUNT_MAX,
-  SIZE_MAX,
   SOURCE_URL_MAX,
   STYLE_CODE_MAX,
   TEXT_MAX,

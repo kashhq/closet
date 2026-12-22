@@ -3,7 +3,8 @@ import {
   MEASUREMENTS,
   type Measurements,
 } from '../../wardrobe/measurements';
-import { type ActionDeps, logOp } from '../op-log';
+import type { Logger } from '../../logger';
+import { type ActionDeps, logOp, type ProposalSource } from '../op-log';
 import type { Actor } from '../sharing/access';
 import {
   addBrandSize,
@@ -48,10 +49,32 @@ export async function createBrandSize(
   fields: BrandSizeFields,
 ): Promise<Awaited<ReturnType<typeof addBrandSize>>> {
   const id = await addBrandSize(db, actor.userId, fields);
-  if (typeof id === 'number') {
-    logOp(logger, actor, 'brand.size.added', { brandSizeId: id });
-  }
+  if (typeof id === 'number') logBrandSizeAdded(logger, actor, id);
   return id;
+}
+
+/**
+ * The `brand.size.added` and `brand.size.changed` lines of the page's and
+ * the API's writes, and of a profile proposal's confirm (#1492), which runs
+ * addBrandSize or updateBrandSize in its own transaction, then these with
+ * its proposal.
+ */
+export function logBrandSizeAdded(
+  logger: Logger,
+  actor: Actor,
+  brandSizeId: number,
+  proposal?: ProposalSource,
+): void {
+  logOp(logger, actor, 'brand.size.added', { brandSizeId, ...proposal });
+}
+
+export function logBrandSizeChanged(
+  logger: Logger,
+  actor: Actor,
+  brandSizeId: number,
+  proposal?: ProposalSource,
+): void {
+  logOp(logger, actor, 'brand.size.changed', { brandSizeId, ...proposal });
 }
 
 /** createBrandSize for the API's retried create: `changed` false for a retry. */
@@ -79,9 +102,7 @@ export async function changeBrandSize(
   fields: BrandSizeFields,
 ): Promise<Awaited<ReturnType<typeof updateBrandSize>>> {
   const updated = await updateBrandSize(db, actor, id, fields);
-  if (updated === 'updated') {
-    logOp(logger, actor, 'brand.size.changed', { brandSizeId: id });
-  }
+  if (updated === 'updated') logBrandSizeChanged(logger, actor, id);
   return updated;
 }
 

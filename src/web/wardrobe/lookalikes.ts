@@ -1,3 +1,4 @@
+import { BRAND_MAX } from '../../wardrobe/brands';
 import { Type } from '@sinclair/typebox';
 import {
   and,
@@ -25,12 +26,7 @@ import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
 import { normalizeCategory } from './garment';
 import { inCloset } from './status';
-import {
-  BRAND_MAX,
-  CATEGORY_MAX,
-  ColorValue,
-  LookalikesDismissed,
-} from './garment-input';
+import { CATEGORY_MAX, ColorValue, LookalikesDismissed } from './garment-input';
 import { OwnerQuery } from '../schemas';
 
 /**

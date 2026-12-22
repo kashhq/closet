@@ -318,6 +318,8 @@ describe('MCP statements per tool (#172)', () => {
    * call (an answer repeated is refused: "Already answered").
    */
   const answerPool: number[] = [];
+  /** A new brand per profile proposal (#1492): one waiting is refused. */
+  let brands = 0;
   /** A closet garment per propose_housekeeping call (#1384). */
   const proposalPool: number[] = [];
   async function seedRequests() {
@@ -559,6 +561,19 @@ describe('MCP statements per tool (#172)', () => {
         action: 'archive',
         reason: 'Statements',
         garmentIds: [proposalPool.shift()!],
+      }),
+      7,
+    ],
+    // #1492: a profile proposal's checks (the profile and brand sizes now
+    // among them) in the same one statement; its lines for its items.
+    [
+      'propose_housekeeping',
+      () => ({
+        action: 'profile',
+        reason: 'Statements',
+        changes: {
+          brandSizes: [{ brand: `Statements brand ${++brands}`, size: '32' }],
+        },
       }),
       7,
     ],

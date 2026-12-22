@@ -1,3 +1,4 @@
+import { BRAND_MAX, SIZE_MAX } from '../../wardrobe/brands';
 import { CloneType, type Static, type TSchema, Type } from '@sinclair/typebox';
 import {
   NEVER_WASH,
@@ -35,7 +36,6 @@ import { t } from '../i18n';
 import { IsoDateSchema, ROW_ID_MAX, RowId } from '../schemas';
 import type { GarmentChanges, PropertyChanges } from './garment-changes';
 import {
-  BRAND_MAX,
   CARE_NOTE_MAX,
   CATEGORY_MAX,
   COLOR_NAME_MAX,
@@ -43,7 +43,6 @@ import {
   NAME_MAX,
   RETAILER_MAX,
   REVIEW_COUNT_MAX,
-  SIZE_MAX,
   SOURCE_URL_MAX,
   STYLE_CODE_MAX,
   TEXT_MAX,

@@ -21,6 +21,8 @@ import {
   BUDGET_BANDS,
   type BudgetedCategory,
   BUDGETED_CATEGORIES,
+  STYLE_NOTES_MAX,
+  type StyleProfileFields,
   STYLES,
   WARMTH_TENDENCIES,
 } from '../../wardrobe/style';
@@ -34,12 +36,7 @@ import {
   readOutfitRule,
   type SyncedRuleRow,
 } from './queries';
-import {
-  EMPTY_STYLE_PROFILE,
-  NO_MATCHER,
-  STYLE_NOTES_MAX,
-  type StyleProfileFields,
-} from './validation';
+import { EMPTY_STYLE_PROFILE, NO_MATCHER } from './validation';
 
 /**
  * The style profile and its outfit rules as /api/v1 reads and takes them

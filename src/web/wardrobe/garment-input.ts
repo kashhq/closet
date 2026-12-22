@@ -50,6 +50,7 @@ import {
   type CareLabel,
 } from '../../wardrobe/care';
 import { HOUSEHOLD_CURRENCY, isCurrency, toCents } from '../../wardrobe/money';
+import { BRAND_MAX, SIZE_MAX } from '../../wardrobe/brands';
 import { normalizeCategory, normalizeSize } from './garment';
 
 /**
@@ -67,8 +68,6 @@ import { normalizeCategory, normalizeSize } from './garment';
 
 export const NAME_MAX = 200;
 export const CATEGORY_MAX = 60;
-export const BRAND_MAX = 100;
-export const SIZE_MAX = 40;
 export const TEXT_MAX = 4000;
 /** Product pages' URLs run long (tracking parameters); browsers take ~2k. */
 export const SOURCE_URL_MAX = 2048;

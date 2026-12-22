@@ -96,6 +96,7 @@ import {
   SESSION_TITLE_MAX,
   type SessionState,
 } from '../wardrobe/styling-sessions';
+import { BRAND_MAX, BRAND_NOTE_MAX, SIZE_MAX } from '../wardrobe/brands';
 import { GARMENT_STATUSES, type GarmentStatus } from '../wardrobe/status';
 import {
   DISMISS_REASONS,
@@ -131,10 +132,22 @@ import {
   BUDGETED_CATEGORIES,
   type CategoryBudgets,
   type Style,
+  STYLE_NOTES_MAX,
   STYLES,
   WARMTH_TENDENCIES,
   type WarmthTendency,
 } from '../wardrobe/style';
+import {
+  LINE_DECISIONS,
+  LINE_OPS,
+  type LineDecision,
+  type LineOp,
+  PROFILE_LINE_FIELDS,
+  PROFILE_PROPOSAL_MAX,
+  type ProfileLineField,
+  SCALAR_LINE_FIELDS,
+  SET_LINE_FIELDS,
+} from '../wardrobe/profile-lines';
 import {
   DEFAULT_PLANNED_BY,
   PLANNED_BY,
@@ -3206,6 +3219,97 @@ export const housekeepingProposalItem = pgTable(
     check(
       'housekeeping_proposal_item_paid_currency_check',
       sql`${table.paidCurrency} ~ '^[A-Z]{3}$'`,
+    ),
+  ],
+);
+
+// One line of a profile proposal (#1492; src/wardrobe/profile-lines.ts):
+// a change to the owner's style profile, a constraint or a brand size, in
+// the agent's order (at most PROFILE_PROPOSAL_MAX: the position's check).
+// `subject` is the line's key beside its field (the re-propose block, the
+// pending check): a set line's value, a category line's category, a brand
+// line's brandKey, none for a scalar. Each value column belongs to its
+// fields alone and holds what the column it is written to would (the same
+// sets, STYLE_NOTES_MAX, a ceiling as numeric(10, 2) above 0, a brand's
+// size or note), so a line stored is a line the confirm's writers take.
+// Not synced, like its proposal; `action` comes through the composite key,
+// held to `profile`. `decision` is written by the confirm, for every line.
+export const housekeepingProposalLine = pgTable(
+  'housekeeping_proposal_line',
+  {
+    proposalId: integer('proposal_id').notNull(),
+    action: text('action').$type<HousekeepingAction>().notNull(),
+    position: smallint('position').notNull(),
+    field: text('field').$type<ProfileLineField>().notNull(),
+    subject: text('subject'),
+    op: text('op').$type<LineOp>(),
+    value: text('value'),
+    ceiling: numeric('ceiling', { precision: 10, scale: 2 }),
+    brand: text('brand'),
+    size: text('size'),
+    note: text('note'),
+    decision: text('decision').$type<LineDecision>(),
+  },
+  (table) => [
+    // Also the index of the proposal foreign key.
+    primaryKey({
+      name: 'housekeeping_proposal_line_pkey',
+      columns: [table.proposalId, table.position],
+    }),
+    // A key once per proposal; a scalar's null subject counts as one. An
+    // expression index as outfit_rule's (drizzle-kit's introspection drops
+    // NULLS NOT DISTINCT, so the drift check would never settle on one).
+    uniqueIndex(
+      'housekeeping_proposal_line_proposal_id_field_subject_unique',
+    ).on(
+      sql`${table.proposalId}`,
+      sql`${table.field}`,
+      sql`coalesce(${table.subject}, '')`,
+    ),
+    foreignKey({
+      name: 'housekeeping_proposal_line_proposal_foreign',
+      columns: [table.proposalId, table.action],
+      foreignColumns: [housekeepingProposal.id, housekeepingProposal.action],
+    })
+      .onUpdate('cascade')
+      .onDelete('cascade'),
+    check(
+      'housekeeping_proposal_line_action_check',
+      sql`${table.action} = 'profile'`,
+    ),
+    check(
+      'housekeeping_proposal_line_position_check',
+      sql`${table.position} >= 0 and ${table.position} < ${sql.raw(String(PROFILE_PROPOSAL_MAX))}`,
+    ),
+    check(
+      'housekeeping_proposal_line_field_check',
+      sql`${table.field} in (${sqlList(PROFILE_LINE_FIELDS)})`,
+    ),
+    // A set line: an op, and its value as the subject, from the field's set.
+    check(
+      'housekeeping_proposal_line_set_check',
+      sql`(${table.field} in (${sqlList(SET_LINE_FIELDS)})) = (${table.op} is not null) and (${table.op} is null or ${table.op} in (${sqlList(LINE_OPS)})) and (${table.field} <> 'styles' or ${table.subject} in (${sqlList(STYLES)})) and (${table.field} <> 'palette' or ${table.subject} in (${sqlList(GARMENT_COLORS)})) and (${table.field} <> 'avoidedMaterials' or ${table.subject} in (${sqlList(AVOIDABLE_MATERIALS)}))`,
+    ),
+    // A scalar line: no subject, its value (null clears) from its set.
+    check(
+      'housekeeping_proposal_line_value_check',
+      sql`(${table.field} in (${sqlList(SCALAR_LINE_FIELDS)})) = (${table.subject} is null) and (${table.value} is null or ${table.field} in (${sqlList(SCALAR_LINE_FIELDS)})) and (${table.field} <> 'budget' or ${table.value} in (${sqlList(BUDGET_BANDS)})) and (${table.field} <> 'warmthTendency' or ${table.value} in (${sqlList(WARMTH_TENDENCIES)})) and (${table.field} <> 'notes' or (length(trim(${table.value})) > 0 and char_length(${table.value}) <= ${sql.raw(String(STYLE_NOTES_MAX))}))`,
+    ),
+    // A category line: a budgeted category, a ceiling above 0 (null
+    // removes it), the profile's own bounds.
+    check(
+      'housekeeping_proposal_line_ceiling_check',
+      sql`(${table.ceiling} is null or ${table.field} = 'categoryBudget') and (${table.field} <> 'categoryBudget' or ${table.subject} in (${sqlList(BUDGETED_CATEGORIES)})) and ${table.ceiling} > 0`,
+    ),
+    // A brand line: its spelling, and a size or a note (brand_size's own
+    // check), each within the Sizes editor's caps.
+    check(
+      'housekeeping_proposal_line_brand_check',
+      sql`(${table.field} = 'brandSize') = (${table.brand} is not null) and (${table.field} = 'brandSize' or num_nonnulls(${table.size}, ${table.note}) = 0) and (${table.brand} is null or (length(trim(${table.brand})) > 0 and num_nonnulls(${table.size}, ${table.note}) > 0)) and char_length(${table.brand}) <= ${sql.raw(String(BRAND_MAX))} and char_length(${table.size}) <= ${sql.raw(String(SIZE_MAX))} and char_length(${table.note}) <= ${sql.raw(String(BRAND_NOTE_MAX))}`,
+    ),
+    check(
+      'housekeeping_proposal_line_decision_check',
+      sql`${table.decision} is null or ${table.decision} in (${sqlList(LINE_DECISIONS)})`,
     ),
   ],
 );

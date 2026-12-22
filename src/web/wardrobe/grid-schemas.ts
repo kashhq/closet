@@ -1,3 +1,4 @@
+import { SIZE_MAX } from '../../wardrobe/brands';
 import { type Static, Type } from '@sinclair/typebox';
 import {
   applyPresets,
@@ -30,7 +31,6 @@ import {
   DraftsSaved,
   type GarmentPropertyFields,
   orEmpty,
-  SIZE_MAX,
 } from './garment-input';
 
 /**

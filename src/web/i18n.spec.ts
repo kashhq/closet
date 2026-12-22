@@ -60,6 +60,7 @@ describe('PLACEHOLDER_KINDS (#1100)', () => {
       'calendar.WEEK_RANGE_YEARS',
       'care.REPAIR_DAY_VALUE',
       'gallery.PAIR',
+      'housekeeping.line.BRAND',
       'insights.BREAKDOWN_COUNTS',
       'insights.SHARE_OF',
       'inspiration.ADD_HINT_PIECE',

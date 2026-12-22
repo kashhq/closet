@@ -18,7 +18,12 @@
  * breaks one.
  */
 
-import { GarmentCategory, type Material, MATERIALS } from './properties';
+import {
+  GarmentCategory,
+  type GarmentColor,
+  type Material,
+  MATERIALS,
+} from './properties';
 import { budgetFit } from './suggestions';
 
 /** Ways of dressing, as a person would name their own. A profile holds a few. */
@@ -92,6 +97,35 @@ export const BUDGETED_CATEGORIES: readonly BudgetedCategory[] = Object.values(
  * price as budgetFit takes it); a category left out has the band's.
  */
 export type CategoryBudgets = Partial<Record<BudgetedCategory, string>>;
+
+/**
+ * Ceilings as stored: in BUDGETED_CATEGORIES' order, none at all null
+ * (style_profile_category_budgets_check refuses `{}`). The form's and the
+ * API's reader (storedStyleProfile) and a profile proposal's confirm.
+ */
+export function storedCeilings(
+  ceilings: CategoryBudgets,
+): CategoryBudgets | null {
+  const entries = BUDGETED_CATEGORIES.flatMap((category) => {
+    const ceiling = ceilings[category];
+    return ceiling === undefined ? [] : [[category, ceiling] as const];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
+/** The most the profile's notes hold (trimmed): the form, the API and an agent's proposed notes (housekeeping_proposal_line's check). */
+export const STYLE_NOTES_MAX = 2000;
+
+/** A style profile as stored (a set or map with nothing chosen is null). */
+export interface StyleProfileFields {
+  styles: Style[] | null;
+  budget: BudgetBand | null;
+  palette: GarmentColor[] | null;
+  notes: string | null;
+  avoidedMaterials: AvoidableMaterial[] | null;
+  warmthTendency: WarmthTendency | null;
+  categoryBudgets: CategoryBudgets | null;
+}
 
 /** What of the style profile constraintConflicts reads. */
 export interface StyleConstraints {

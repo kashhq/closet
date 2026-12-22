@@ -1,5 +1,10 @@
 import { type Static, Type } from '@sinclair/typebox';
-import { brandSpelling } from '../../wardrobe/brands';
+import {
+  BRAND_MAX,
+  BRAND_NOTE_MAX,
+  brandSpelling,
+  SIZE_MAX,
+} from '../../wardrobe/brands';
 import {
   inUnit,
   LENGTH_MAX_CM,
@@ -15,7 +20,6 @@ import {
 import type { FieldErrors } from '../auth/validation';
 import { t, type Translated } from '../i18n';
 import { normalizeSize } from '../wardrobe/garment';
-import { BRAND_MAX, SIZE_MAX } from '../wardrobe/garment-input';
 
 /**
  * The Sizes editor's forms (#24) and their readers, which the seed posts
@@ -24,8 +28,6 @@ import { BRAND_MAX, SIZE_MAX } from '../wardrobe/garment-input';
  * readers re-render the editor 400 with a message per field.
  */
 
-/** A brand note's cap: a line, not an essay. */
-export const BRAND_NOTE_MAX = 200;
 /** A length as typed: `32.25`; a few characters more are the reader's to refuse. */
 export const LENGTH_INPUT_MAX = 8;
 

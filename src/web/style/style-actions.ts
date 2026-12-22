@@ -1,4 +1,5 @@
-import { type ActionDeps, logOp } from '../op-log';
+import type { Logger } from '../../logger';
+import { type ActionDeps, logOp, type ProposalSource } from '../op-log';
 import type { Actor } from '../sharing/access';
 import {
   addOutfitRule,
@@ -16,7 +17,22 @@ export async function saveProfile(
   fields: StyleProfileSave,
 ): Promise<void> {
   await saveStyleProfile(db, actor.userId, fields);
+  logProfileSaved(logger, actor, fields);
+}
+
+/**
+ * The one `style.profile.saved` line, whichever door saved it: a profile
+ * proposal's confirm (#1492) runs saveStyleProfile in its own transaction,
+ * then this with its proposal.
+ */
+export function logProfileSaved(
+  logger: Logger,
+  actor: Actor,
+  fields: StyleProfileSave,
+  proposal?: ProposalSource,
+): void {
   logOp(logger, actor, 'style.profile.saved', {
+    ...proposal,
     styles: fields.styles?.length ?? 0,
     colours: fields.palette?.length ?? 0,
     // Left out when kept as stored (a page cached before #1385).
