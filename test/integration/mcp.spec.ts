@@ -1606,12 +1606,12 @@ describe('the MCP endpoint', () => {
         'add_garment_from_link',
         blocked,
       );
-      // Refused once the one wait finds the window spent still.
+      // More than 30 s of the window left: refused without a wait.
       expect(refused).toEqual({
         isError: true,
         value: { error: 'Too many link imports: try again in a minute' },
       });
-      expect(linkImportWaits).toHaveLength(1);
+      expect(linkImportWaits).toEqual([]);
     });
   });
 

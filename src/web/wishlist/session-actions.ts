@@ -21,6 +21,7 @@ import { type Inbox, type Need, readInbox } from './inbox';
 import { transitionSession } from './session-transitions';
 import {
   insertSession,
+  type OpenSession,
   type PastSession,
   readOpenSessions,
   readPastSessions,
@@ -97,14 +98,20 @@ export function namedSessionRefusal({ bar }: SessionRefusal): HttpError {
 }
 
 /**
- * The session an agent write that names none files into (#1490): the
- * actor's one open session (readOpenSessions). None, or several, is a 400
+ * The session an agent write that names none files into (#1490): the one
+ * open session the calling token started (readOpenSessions), answered with
+ * its title so the write's answer can name it. None, or several, is a 400
  * naming them and asking for a sessionId: the agent's work is never filed
- * by a guess. Logs nothing: the write it serves logs its own line.
+ * by a guess, nor into another agent's session. Logs nothing: the write it
+ * serves logs its own line.
  */
-export async function soleOpenSession(db: Db, actor: Actor): Promise<number> {
-  const open = await readOpenSessions(db, actor.userId);
-  if (open.length === 1) return open[0].id;
+export async function soleOpenSession(
+  db: Db,
+  actor: Actor,
+  tokenId: number,
+): Promise<OpenSession> {
+  const open = await readOpenSessions(db, actor.userId, tokenId);
+  if (open.length === 1) return open[0];
   if (open.length === 0) {
     throw new HttpError(400, t('refusal.session.noneOpen'));
   }

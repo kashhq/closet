@@ -987,8 +987,18 @@ export type CreateGroupOutcome =
 
 /** The name guard's refusals (sameNameNeedSql): a new need's and a renamed one's. */
 type NameRefusal =
-  /** A need of that name is open already: add options to it instead. */
-  | { ok: false; reason: 'open'; id: number }
+  /**
+   * A need of that name is open already: add options to it instead. Its
+   * budget and note as they stand, so a reuse can show the words it kept
+   * (suggest_garment's needName, #1490).
+   */
+  | {
+      ok: false;
+      reason: 'open';
+      id: number;
+      budget: string | null;
+      note: string | null;
+    }
   /** The owner chose an option for a need of that name and has not bought it yet: decided. */
   | { ok: false; reason: 'chosen'; id: number }
   /**
@@ -1007,6 +1017,8 @@ interface SameNameRow {
   id: number;
   status: OptionGroupStatus;
   dismissedReason: DismissReason | null;
+  budget: string | null;
+  note: string | null;
 }
 
 /**
@@ -1019,7 +1031,7 @@ interface SameNameRow {
  * with its session (#1359). `exceptId` leaves out the need being renamed
  * (updateOptionGroup) or brought back (an Undo, or Returned's reopen,
  * subjectsReadSql; `name` its stored name as SQL, trimmed). A CTE body of
- * id, status, dismissed_reason.
+ * id, status, dismissed_reason, budget (text) and note.
  */
 function sameNameNeedSql(
   ownerId: number,
@@ -1028,7 +1040,8 @@ function sameNameNeedSql(
 ): SQL {
   return sql`
     select ${optionGroup.id} as id, ${optionGroup.status} as status,
-      ${optionGroup.dismissedReason} as dismissed_reason
+      ${optionGroup.dismissedReason} as dismissed_reason,
+      ${optionGroup.budget}::text as budget, ${optionGroup.note} as note
     from ${optionGroup}
     where ${and(
       eq(optionGroup.ownerId, ownerId),
@@ -1047,7 +1060,15 @@ function sameNameNeedSql(
 
 /** The guard's refusal of the need it found. */
 function sameNameRefusal(row: SameNameRow): NameRefusal {
-  if (row.status === 'open') return { ok: false, reason: 'open', id: row.id };
+  if (row.status === 'open') {
+    return {
+      ok: false,
+      reason: 'open',
+      id: row.id,
+      budget: row.budget,
+      note: row.note,
+    };
+  }
   if (row.status === 'resolved') {
     return { ok: false, reason: 'chosen', id: row.id };
   }
@@ -1079,6 +1100,8 @@ export function createOptionGroup(
         sameId: number | null;
         status: OptionGroupStatus | null;
         dismissedReason: DismissReason | null;
+        budget: string | null;
+        note: string | null;
       } & NamedSessionRow
     >(sql`
       with same as (${sameNameNeedSql(ownerId, need.name)}),
@@ -1092,7 +1115,7 @@ export function createOptionGroup(
       )
       select (select id from created) as "createdId", same.id as "sameId",
         same.status, same.dismissed_reason as "dismissedReason",
-        ${NAMED_SESSION_COLUMNS}
+        same.budget, same.note, ${NAMED_SESSION_COLUMNS}
       from (values (1)) as one left join same on true`);
     const [row] = rows;
     const refused = sessionRefused(row);
@@ -1102,6 +1125,8 @@ export function createOptionGroup(
       id: row.sameId!,
       status: row.status!,
       dismissedReason: row.dismissedReason,
+      budget: row.budget,
+      note: row.note,
     });
   });
 }
@@ -1148,7 +1173,7 @@ export function updateOptionGroup(
 ): Promise<UpdateGroupOutcome> {
   const same =
     changes.name === undefined
-      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason where false`
+      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason, null::text as budget, null::text as note where false`
       : sameNameNeedSql(ownerId, changes.name, groupId);
   const ownNeed = and(
     eq(optionGroup.id, groupId),
@@ -1181,7 +1206,7 @@ export function updateOptionGroup(
       with same as (${same}), updated as (${update.getSQL()})
       select
         (select ${optionGroup.status} from ${optionGroup} where ${ownNeed}) as status,
-        (select json_build_object('id', id, 'status', status, 'dismissedReason', dismissed_reason) from same) as same,
+        (select json_build_object('id', id, 'status', status, 'dismissedReason', dismissed_reason, 'budget', budget, 'note', note) from same) as same,
         (select json_build_object('id', id, 'name', name, 'budget', budget::text, 'note', note) from updated) as updated`);
     const [row] = rows;
     if (row.updated) return { ok: true, need: row.updated };

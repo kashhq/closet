@@ -374,20 +374,34 @@ export async function createNeed(
   return (await stateNeed(deps, actor, need, { reuseOpen: false })).id;
 }
 
+/** needNamed's need: new, or an open one of that name reused with the budget and note it kept. */
+export type NamedNeed =
+  | { id: number; created: true }
+  | { id: number; created: false; budget: string | null; note: string | null };
+
 /**
  * suggest_garment's need by name (#1490): createNeed, except that an open
  * need of that name (any case) is answered, not refused (`created: false`,
  * logged as no change), so the agent adds to it; its budget and note stay
- * as they are (update_need corrects them). Chosen and set aside are
+ * as they are (update_need corrects them) and are answered, so words the
+ * call gave and the need did not take show. Chosen and set aside are
  * refused as createNeed refuses them. A need open in another session is
  * answered too: the pick's own check then refuses it naming that session.
  */
-export function needNamed(
+export async function needNamed(
   deps: ActionDeps,
   actor: Actor,
   need: NeedInput,
-): Promise<{ id: number; created: boolean }> {
-  return stateNeed(deps, actor, need, { reuseOpen: true });
+): Promise<NamedNeed> {
+  const stated = await stateNeed(deps, actor, need, { reuseOpen: true });
+  return stated.ok
+    ? { id: stated.id, created: true }
+    : {
+        id: stated.id,
+        created: false,
+        budget: stated.budget,
+        note: stated.note,
+      };
 }
 
 /** createNeed and needNamed: the one writer, createOptionGroup, and the one line. */
@@ -396,20 +410,20 @@ async function stateNeed(
   actor: Actor,
   need: NeedInput,
   { reuseOpen }: { reuseOpen: boolean },
-): Promise<{ id: number; created: boolean }> {
+): Promise<Extract<CreateGroupOutcome, { ok: true } | { reason: 'open' }>> {
   const stated = await createOptionGroup(db, actor.userId, need);
-  if (!stated.ok && !(reuseOpen && stated.reason === 'open')) {
-    throw stated.reason === 'session'
-      ? namedSessionRefusal(stated)
-      : nameRefusal(stated);
+  if (stated.ok || (reuseOpen && stated.reason === 'open')) {
+    logOp(logger, actor, 'need.created', {
+      needId: stated.id,
+      changed: stated.ok,
+      tokenId: need.tokenId,
+      sessionId: need.sessionId,
+    });
+    return stated;
   }
-  logOp(logger, actor, 'need.created', {
-    needId: stated.id,
-    changed: stated.ok,
-    tokenId: need.tokenId,
-    sessionId: need.sessionId,
-  });
-  return { id: stated.id, created: stated.ok };
+  throw stated.reason === 'session'
+    ? namedSessionRefusal(stated)
+    : nameRefusal(stated);
 }
 
 /**

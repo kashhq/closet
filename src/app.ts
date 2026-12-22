@@ -198,10 +198,11 @@ export interface AppOptions {
   signInAccountMax?: number;
   /**
    * How /mcp waits out a spent link-import budget (src/web/mcp/routes.ts):
-   * a spec passes one that moves its faked clock instead of sleeping a
-   * minute. Production never passes it (a timer).
+   * a spec passes one that moves its faked clock instead of sleeping. The
+   * signal aborts when the client disconnects; the wait should then end.
+   * Production never passes it (a timer the signal cancels).
    */
-  linkImportWait?: (ms: number) => Promise<void>;
+  linkImportWait?: (ms: number, signal: AbortSignal) => Promise<void>;
   /**
    * The identity provider's stand-in (test/support/oidc-provider.ts): the
    * SSO specs and the e2e server pass it, so no test reaches a real

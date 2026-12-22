@@ -429,8 +429,8 @@
       "titleOpen": "Another open session has this title now: finish or set that one aside first",
       "reopenTooMany": "You have {max} sessions open: finish or set one aside first",
       "otherNeed": "Need {id} is in the session \"{title}\" (id {sessionId}): pass that sessionId, or create the need in this session.",
-      "noneOpen": "No styling session is open: call start_session (title, brief), or give suggest_garment a sessionTitle, then pass its id as sessionId.",
-      "severalOpen": "Several styling sessions are open ({sessions}): pass the one this belongs to as sessionId.",
+      "noneOpen": "No styling session you started is open: call start_session (title, brief), or give suggest_garment a sessionTitle, then pass its id as sessionId (another agent's open session is used only by its id, from list_sessions).",
+      "severalOpen": "Several styling sessions you started are open ({sessions}): pass the one this belongs to as sessionId.",
       "named": "{id} \"{title}\""
     },
     "form": {
@@ -477,7 +477,8 @@
       "outfitOrGarments": "Give either outfitId or garmentIds"
     },
     "rateLimit": {
-      "linkImport": "Too many link imports: try again in a minute"
+      "linkImport": "Too many link imports: try again in a minute",
+      "abandoned": "The call was abandoned: the client disconnected while it waited for the link-import window"
     },
     "createGarment": {
       "misplaced": "Not for destination {destination}: {fields}",

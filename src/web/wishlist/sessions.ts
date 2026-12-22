@@ -577,20 +577,23 @@ export type OpenSession = {
 };
 
 /**
- * The owner's open sessions an agent write may still fill, oldest first:
- * those that hold something, and an empty one not yet abandoned (younger
- * than EMPTY_SESSION_TTL_MS, which the next start_session would prune), so
- * a session just started counts before its first need. soleOpenSession's
- * read (#1490). One statement.
+ * The owner's open sessions that token `tokenId` started and may still
+ * fill, oldest first: those that hold something, and an empty one not yet
+ * abandoned (younger than EMPTY_SESSION_TTL_MS, which the next
+ * start_session would prune), so a session just started counts before its
+ * first need. Only the token's own: another agent's open session is never
+ * a default. soleOpenSession's read (#1490). One statement.
  */
 export async function readOpenSessions(
   db: Queryable,
   ownerId: number,
+  tokenId: number,
 ): Promise<OpenSession[]> {
   const { rows } = await db.execute<OpenSession>(sql`
     select ${stylingSession.id} as id, ${stylingSession.title} as title
     from ${stylingSession}
     where ${stylingSession.ownerId} = ${ownerId}
+      and ${stylingSession.tokenId} = ${tokenId}
       and ${stylingSession.state} = 'open'
       and (${sessionHolds(sql`${stylingSession.id}`)}
         or ${stylingSession.createdAt} >= now() - ${`${EMPTY_SESSION_TTL_MS} milliseconds`}::interval)

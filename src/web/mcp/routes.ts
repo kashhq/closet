@@ -23,6 +23,13 @@ import {
 } from './tool';
 import { mcpTools } from './tools';
 
+/**
+ * The longest a link-import call waits for its spent window to end (#1490):
+ * beyond it the call answers rate_limited at once, well inside a reverse
+ * proxy's usual 60 s read timeout.
+ */
+const LINK_IMPORT_WAIT_MAX_SECONDS = 30;
+
 // Array elements and object keys one tool call's arguments may hold, checked
 // by the SDK before any schema runs (GHSA-46jr-4wx8-v453: unbounded input
 // exhausted the heap during validation; the SDK leaves the cap off unless
@@ -67,17 +74,67 @@ export const mcpRoutes: FastifyPluginCallback<
     metrics,
     bearerRefusalLimit,
     refusalSummaries,
-    linkImportWait = (ms: number) => sleep(ms),
+    linkImportWait = (ms: number, signal: AbortSignal) =>
+      sleep(ms, undefined, { signal }),
   } = options;
   const tools = mcpTools({ weather: weather !== undefined });
   const linkImportLimit = app.createRateLimit(MCP_LINK_IMPORT_LIMIT);
   // `isAllowed` is the plugin's allow list; the count is isExceeded.
   const linkImportTurn = async (
     request: FastifyRequest,
-  ): Promise<LinkImportTurn> => {
+  ): Promise<Exclude<LinkImportTurn, { abandoned: true }>> => {
     const verdict = await linkImportLimit(request);
     if (verdict.isAllowed || !verdict.isExceeded) return { allowed: true };
     return { allowed: false, retryAfterSeconds: verdict.ttlInSeconds };
+  };
+  // The users with a call waiting out their spent budget: one at a time, so
+  // a client's parallel calls never stack up held requests.
+  const linkImportWaiters = new Set<number>();
+  /**
+   * A spent budget waited out once (#1490), then tried again; one still
+   * refused (other calls took the new window) is the tool's 429. Refused
+   * at once instead while another call of the user's waits, or when the
+   * window has more than LINK_IMPORT_WAIT_MAX_SECONDS left (a proxy's read
+   * timeout would cut the held call). A client that disconnects during
+   * the wait abandons the call: nothing is fetched or written after it.
+   * The caller holds no connection or lock here (spendLinkImport's callers).
+   */
+  const waitedLinkImportTurn = async (
+    request: FastifyRequest,
+    disconnected: AbortSignal,
+  ): Promise<LinkImportTurn> => {
+    const turn = await linkImportTurn(request);
+    if (turn.allowed) return turn;
+    const { id: userId } = request.accessToken!.user;
+    const tokenId = request.accessToken!.tokenId;
+    if (
+      turn.retryAfterSeconds > LINK_IMPORT_WAIT_MAX_SECONDS ||
+      linkImportWaiters.has(userId)
+    ) {
+      mcpLogger.info(
+        `MCP link import budget spent for user ${userId} (token ${tokenId}): ${turn.retryAfterSeconds}s left, ${linkImportWaiters.has(userId) ? 'another call waits' : 'too long to wait'}`,
+      );
+      return turn;
+    }
+    mcpLogger.info(
+      `MCP link import budget spent for user ${userId} (token ${tokenId}): waiting ${turn.retryAfterSeconds}s`,
+    );
+    linkImportWaiters.add(userId);
+    try {
+      await linkImportWait(turn.retryAfterSeconds * 1000, disconnected);
+    } catch (error) {
+      // The production wait rejects only when the signal aborts it.
+      if (!disconnected.aborted) throw error;
+    } finally {
+      linkImportWaiters.delete(userId);
+    }
+    if (disconnected.aborted) {
+      mcpLogger.info(
+        `MCP link import wait abandoned for user ${userId} (token ${tokenId}): the client disconnected`,
+      );
+      return { allowed: false, abandoned: true };
+    }
+    return linkImportTurn(request);
   };
   // Each token's last served feedback `until` (ToolContext.feedbackServed):
   // one entry per token that read feedback since the boot, a household's few.
@@ -136,6 +193,12 @@ export const mcpRoutes: FastifyPluginCallback<
           id: null,
         });
       }
+      // Aborted when the client goes before its answer is sent: the
+      // response's close without its end (an ended one closes too).
+      const disconnected = new AbortController();
+      reply.raw.once('close', () => {
+        if (!reply.raw.writableEnded) disconnected.abort();
+      });
       const context: ToolContext = {
         db,
         photos,
@@ -148,20 +211,8 @@ export const mcpRoutes: FastifyPluginCallback<
         userId: auth.user.id,
         tokenId: auth.tokenId,
         scope: auth.scope,
-        // A spent budget is waited out once (#1490): a fixed window's wait
-        // is never longer than the window, so a call waits at most a
-        // minute, then tries again; one still refused (other calls took
-        // the new window) is the tool's 429. The caller holds no
-        // connection or lock here (spendLinkImport's callers).
-        allowLinkImport: async () => {
-          const turn = await linkImportTurn(request);
-          if (turn.allowed) return turn;
-          mcpLogger.info(
-            `MCP link import budget spent for user ${auth.user.id} (token ${auth.tokenId}): waiting ${turn.retryAfterSeconds}s`,
-          );
-          await linkImportWait(turn.retryAfterSeconds * 1000);
-          return linkImportTurn(request);
-        },
+        allowLinkImport: () =>
+          waitedLinkImportTurn(request, disconnected.signal),
         feedbackServed: feedbackServedBy(auth.tokenId),
       };
       const { granted, withheld } = scopedTools(tools, auth.scope);

@@ -68,7 +68,7 @@ import {
   MAX_OPTIONS_PER_GROUP,
   PICK_NOTE_MAX,
 } from '../../../wardrobe/suggestions';
-import { sessionFor, sessionIdInput } from './sessions';
+import { defaultedSessionOut, sessionFor, sessionIdInput } from './sessions';
 import {
   garmentIn,
   garmentPhotoIn,
@@ -452,15 +452,23 @@ function suggestionPlacement({
   };
 }
 
-/** A suggestion's placement with its session: the one named, else the caller's only open one (none: not a suggestion). */
+/**
+ * A suggestion's placement with its session: the one named, else the
+ * caller's only open one, `told` naming that default for the answer (none:
+ * not a suggestion, nothing told).
+ */
 async function placedInSession(
   ctx: ToolContext,
   placement: SuggestionPlacement | undefined,
-): Promise<(SuggestionPlacement & { sessionId: number }) | undefined> {
-  if (!placement) return undefined;
+): Promise<{
+  pick: (SuggestionPlacement & { sessionId: number }) | undefined;
+  told: ReturnType<typeof defaultedSessionOut>;
+}> {
+  if (!placement) return { pick: undefined, told: undefined };
+  const session = await sessionFor(ctx, placement.sessionId);
   return {
-    ...placement,
-    sessionId: await sessionFor(ctx, placement.sessionId),
+    pick: { ...placement, sessionId: session.id },
+    told: defaultedSessionOut(session),
   };
 }
 
@@ -892,7 +900,7 @@ export const garmentTools = [
         sourceUrl: details.sourceUrl,
       });
       const actor = actorOf(ctx);
-      const pick = await placedInSession(ctx, placement);
+      const { pick, told } = await placedInSession(ctx, placement);
       // The wardrobe (and a suggestion's room) before the budget and the
       // fetch, so a refused call spends neither. A suggestion is always on
       // the caller's own wishlist.
@@ -953,7 +961,10 @@ export const garmentTools = [
       if (provenance) {
         logSuggestedPick({ logger: ctx.webLogger }, actor, id, provenance);
       }
-      return savedGarmentOut(ctx, access, id);
+      return {
+        ...(await savedGarmentOut(ctx, access, id)),
+        ...told,
+      };
     },
   }),
 ];

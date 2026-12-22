@@ -46,10 +46,12 @@ import { dayOut, ideaOut } from './gallery';
 import { detailsChanges, GarmentDetailsInput } from './garment-details';
 import {
   addGarmentFromLink,
+  CallAbandoned,
   LinkOverrideInput,
   spendLinkImport,
 } from './link-import';
 import {
+  defaultedSessionOut,
   sessionBriefInput,
   sessionFor,
   sessionIdInput,
@@ -343,9 +345,20 @@ const SuggestOptionInput = SuggestOptionFields.superRefine((product, check) => {
 export const OPTIONS_PER_CALL = MCP_LINK_IMPORT_LIMIT.max;
 
 /**
+ * What a product's placement tells the agent beside its answer (#1490):
+ * the session a write fell to when it named none (defaultedSessionOut),
+ * and the open need a needName reused with the budget and note it kept,
+ * so a budget or needNote the call gave and the need did not take shows.
+ */
+type PlacementOut = {
+  defaultedSession?: { id: number; title: string };
+  needReused?: { id: number; budget: string | null; note: string | null };
+};
+
+/**
  * A product's need and session as ids (#1490): the session named, opened
- * by title through start_session's writer, or the only open one
- * (sessionFor); then the need named, or by name through needNamed
+ * by title through start_session's writer, or the calling token's only
+ * open one (sessionFor); then the need named, or by name through needNamed
  * (create_option_group's writer, an open need of the name answered). The
  * writes come before the room check and the fetch, so a product refused
  * after them leaves its new session and need for the retry to find by name.
@@ -363,19 +376,23 @@ async function placeOption(
     sessionBrief,
     ...product
   }: SuggestInput,
-): Promise<SuggestOption> {
+): Promise<{ option: SuggestOption; out: PlacementOut }> {
   const session =
     sessionTitle === undefined
       ? await sessionFor(ctx, sessionId)
-      : (
-          await startSessionFor(ctx, {
-            title: sessionTitle,
-            brief: sessionBrief ?? null,
-            requestId: null,
-          })
-        ).id;
+      : {
+          id: (
+            await startSessionFor(ctx, {
+              title: sessionTitle,
+              brief: sessionBrief ?? null,
+              requestId: null,
+            })
+          ).id,
+          defaulted: undefined,
+        };
+  const out: PlacementOut = { ...defaultedSessionOut(session) };
   if (groupId !== undefined) {
-    return { ...product, groupId, sessionId: session };
+    return { option: { ...product, groupId, sessionId: session.id }, out };
   }
   // productPlacementIssues lets no product through without one of them.
   if (needName === undefined) {
@@ -386,9 +403,15 @@ async function placeOption(
     budget: storedBudget(budget),
     note: needNote ?? null,
     tokenId: ctx.tokenId,
-    sessionId: session,
+    sessionId: session.id,
   });
-  return { ...product, groupId: need.id, sessionId: session };
+  if (!need.created) {
+    out.needReused = { id: need.id, budget: need.budget, note: need.note };
+  }
+  return {
+    option: { ...product, groupId: need.id, sessionId: session.id },
+    out,
+  };
 }
 
 /** The product a pick keeps and is judged by ("suggested before"): a sourceUrl over `url`. */
@@ -452,13 +475,16 @@ async function addSuggestedOption(
   return saved;
 }
 
-type OptionAnswer =
-  | { index: number; status: 'created' | 'existing'; garmentId: number }
-  | { index: number; status: 'refused' | 'rate_limited'; error: string };
+type OptionAnswer = PlacementOut &
+  (
+    | { index: number; status: 'created' | 'existing'; garmentId: number }
+    | { index: number; status: 'refused' | 'rate_limited'; error: string }
+  );
 
 /** The option the budget ran out on: its answer, and the seconds until the window ends. */
 interface RateLimited {
   answer: OptionAnswer;
+  error: string;
   retryAfterSeconds: number;
 }
 
@@ -474,8 +500,12 @@ async function tryOption(
   index: number,
   input: SuggestInput,
 ): Promise<OptionAnswer | RateLimited> {
+  // What a placement told is answered even when the option then fails.
+  let out: PlacementOut = {};
   try {
-    const option = await placeOption(ctx, actor, input);
+    const placed = await placeOption(ctx, actor, input);
+    const { option } = placed;
+    out = placed.out;
     const open = await openPickOrRoom(
       ctx.db,
       actor,
@@ -483,16 +513,22 @@ async function tryOption(
       productOf(option),
       option.sessionId,
     );
-    if (open) return { index, status: 'existing', garmentId: open.id };
+    if (open) return { index, status: 'existing', garmentId: open.id, ...out };
     const saved = await addSuggestedOption(ctx, actor, option);
-    return { index, status: 'created', garmentId: saved.id };
+    return { index, status: 'created', garmentId: saved.id, ...out };
   } catch (error) {
     const { status, message, retryAfterSeconds, unexpected } =
       describeError(error);
-    if (unexpected || status >= 500) throw error;
-    if (status !== 429) return { index, status: 'refused', error: message };
+    // The client gone, nothing more is placed: the rest are not tried.
+    if (unexpected || status >= 500 || error instanceof CallAbandoned) {
+      throw error;
+    }
+    if (status !== 429) {
+      return { index, status: 'refused', error: message, ...out };
+    }
     return {
-      answer: { index, status: 'rate_limited', error: message },
+      answer: { index, status: 'rate_limited', error: message, ...out },
+      error: message,
       retryAfterSeconds:
         retryAfterSeconds ?? MCP_LINK_IMPORT_LIMIT.timeWindow / 1000,
     };
@@ -518,7 +554,8 @@ async function suggestOptions(
   let limited: RateLimited | undefined;
   for (const [index, option] of options.entries()) {
     if (limited) {
-      answers.push({ ...limited.answer, index });
+      // Untried: only the refusal, not the placement the spent one told.
+      answers.push({ index, status: 'rate_limited', error: limited.error });
       continue;
     }
     const tried = await tryOption(ctx, actor, index, option);
@@ -554,7 +591,7 @@ function logUnsaved(ctx: ToolContext, answers: readonly OptionAnswer[]) {
 /** suggest_garment's one product, answered with the garment as it was saved. */
 async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
   const actor = actorOf(ctx);
-  const option = await placeOption(ctx, actor, input);
+  const { option, out } = await placeOption(ctx, actor, input);
   // The need's room before the rate limit and the fetch, so a refused
   // call spends neither.
   await checkSuggestionRoom(
@@ -583,6 +620,7 @@ async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
     size: suggested.size,
     notices: saved.notices,
     confidence: saved.confidence,
+    ...out,
   };
 }
 
@@ -785,14 +823,15 @@ export const suggestionTools = [
     writes: true,
     idempotent: false,
     async run({ name, budget, note, sessionId }, ctx) {
+      const session = await sessionFor(ctx, sessionId);
       const id = await createNeed(deps(ctx), actorOf(ctx), {
         name,
         budget: storedBudget(budget),
         note: note ?? null,
         tokenId: ctx.tokenId,
-        sessionId: await sessionFor(ctx, sessionId),
+        sessionId: session.id,
       });
-      return { id };
+      return { id, ...defaultedSessionOut(session) };
     },
   }),
 
@@ -879,7 +918,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest products for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need, with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. The need is groupId (create_option_group) or needName: your open need of that name, else a new one (budget and needNote describe it), so a one-off ask needs no create_option_group. The session is sessionId, or sessionTitle (the open session of that title, else a new one, sessionBrief its brief), or neither while exactly one session is open: a first product with needName and sessionTitle needs no start_session either; the answer names both ids. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute: a call that finds the minute spent waits for the next one (up to a minute) and goes ahead. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, need and session), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` when the next minute was spent too (by other calls alongside), the rest left untried, with \`retryAfterSeconds\`. Then wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice.`,
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need, with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. The need is groupId (create_option_group) or needName: your open need of that name, else a new one (budget and needNote describe it), so a one-off ask needs no create_option_group. The session is sessionId, or sessionTitle (the open session of that title, else a new one, sessionBrief its brief), or neither while exactly one session you started is open (the answer's defaultedSession names it): a first product with needName and sessionTitle needs no start_session either; the answer names both ids. A needName that names your open need adds to it as it stands: the answer's needReused gives its budget and note, and a budget or needNote you gave is not taken (update_need changes them). Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute: a call that finds the minute spent waits for the next one and goes ahead when it begins within 30 seconds and no other call of yours is waiting; otherwise it answers rate_limited with retryAfterSeconds. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, need and session), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` when the next minute was spent too (by other calls alongside), the rest left untried, with \`retryAfterSeconds\`. Then wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice.`,
     input: SuggestOptionFields.partial()
       .extend({
         options: z
@@ -981,24 +1020,32 @@ export const suggestionTools = [
       ctx,
     ) {
       const session = await sessionFor(ctx, sessionId);
+      const told = defaultedSessionOut(session);
       if (dryRun) {
-        return dryRunOutfit(ctx, {
-          garmentIds,
-          sessionId: session,
-          date,
-          occasion: occasion ?? DEFAULT_OCCASION,
-        });
+        return {
+          ...(await dryRunOutfit(ctx, {
+            garmentIds,
+            sessionId: session.id,
+            date,
+            occasion: occasion ?? DEFAULT_OCCASION,
+          })),
+          ...told,
+        };
       }
       const proposed = await proposeOutfitTo(
         deps(ctx),
         actorOf(ctx),
         { garmentIds, name: name ?? null },
-        { tokenId: ctx.tokenId, note: note ?? null, sessionId: session },
+        { tokenId: ctx.tokenId, note: note ?? null, sessionId: session.id },
       );
       if ('alreadyProposed' in proposed) {
-        return { id: proposed.id, alreadyProposed: proposed.alreadyProposed };
+        return {
+          id: proposed.id,
+          alreadyProposed: proposed.alreadyProposed,
+          ...told,
+        };
       }
-      return { id: proposed.id };
+      return { id: proposed.id, ...told };
     },
   }),
   defineTool({
@@ -1036,10 +1083,12 @@ export const suggestionTools = [
     async run({ sessionId, summary, questions, feedbackUntil }, ctx) {
       // Given, it wins; else the `until` this token was last served (#1490).
       const until = feedbackUntil ?? ctx.feedbackServed.last();
+      const session = await sessionFor(ctx, sessionId);
+      const told = defaultedSessionOut(session);
       const finished = await finishAgentRound(
         deps(ctx),
         actorOf(ctx),
-        await sessionFor(ctx, sessionId),
+        session.id,
         {
           tokenId: ctx.tokenId,
           summary: summary ?? null,
@@ -1048,7 +1097,7 @@ export const suggestionTools = [
         },
       );
       if (!finished.ok) {
-        return { round: null, feedbackRead: until !== undefined };
+        return { round: null, feedbackRead: until !== undefined, ...told };
       }
       // A retry's round was notified when it was stored.
       const [notified] = finished.repeated
@@ -1066,6 +1115,7 @@ export const suggestionTools = [
         },
         notified,
         feedbackRead: until !== undefined,
+        ...told,
       };
     },
   }),

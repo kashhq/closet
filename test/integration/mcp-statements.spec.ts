@@ -893,6 +893,39 @@ describe('MCP statements per tool (#172)', () => {
     });
   });
 
+  it('a write naming no session reads the token’s one open session once, before its transaction (#1490)', async () => {
+    const minted = await mintToken(t, ids.theo, 'Statements default');
+    if (!minted.created) throw new Error('No default token');
+    const session = await openSession(
+      t,
+      ids.theo,
+      minted.id,
+      'Statements default',
+    );
+    const args = () => ({ name: `Statements need ${++needs}` });
+    const first = await callTool(
+      t,
+      minted.token,
+      'create_option_group',
+      args(),
+    );
+    expect(first.isError, JSON.stringify(first.value)).toBe(false);
+    let answer: unknown;
+    const record = await recordQueries(async () => {
+      answer = (await callTool(t, minted.token, 'create_option_group', args()))
+        .value;
+    });
+    expect(answer).toEqual({
+      id: expect.any(Number),
+      defaultedSession: { id: session, title: 'Statements default' },
+    });
+    // create_option_group's 5 (the token's read among them) and the open
+    // sessions' one read before its begin.
+    const statements = record.sql.filter((sql) => !LAST_USED.test(sql));
+    expect(statements, statements.join('\n\n')).toHaveLength(6);
+    expect(statements.indexOf('begin')).toBe(2);
+  });
+
   describe('the reads #172 dropped', () => {
     it('get_garment reads its capsules, wears and repairs in one statement', async () => {
       const statements = await statementsOf('get_garment', { id: ids.garment });

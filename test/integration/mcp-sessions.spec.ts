@@ -418,8 +418,12 @@ describe('MCP: styling sessions', () => {
   });
 
   describe('the session a suggestion write names', () => {
-    it('files a write without one into the only open session, and refuses it naming them with none or several, writing nothing', async () => {
+    it('files a write without one into the only open session its token started, naming it, and refuses it naming them with none or several, writing nothing', async () => {
       const agent = await agentAccount();
+      // Another agent's open session is never the default.
+      const other = await mintToken(t, agent.userId, 'Other agent');
+      if (!other.created) throw new Error('No token');
+      await start(other.token, { title: 'Theirs' });
       const none = await callTool(t, agent.token, 'create_option_group', {
         name: 'A trench',
       });
@@ -429,12 +433,25 @@ describe('MCP: styling sessions', () => {
       });
 
       const work = (await start(agent.token, { title: 'Work' })).id;
-      const needId = (
-        await tool<{ id: number }>(t, agent.token, 'create_option_group', {
-          name: 'A navy blazer',
-        })
-      ).id;
+      const defaulted = await tool<{ id: number }>(
+        t,
+        agent.token,
+        'create_option_group',
+        { name: 'A navy blazer' },
+      );
+      expect(defaulted).toEqual({
+        id: expect.any(Number),
+        defaultedSession: { id: work, title: 'Work' },
+      });
+      const needId = defaulted.id;
       expect(await sessionOf(needId)).toBe(work);
+      // Named, the answer names no default.
+      expect(
+        await tool(t, agent.token, 'create_option_group', {
+          name: 'A grey scarf',
+          sessionId: work,
+        }),
+      ).toEqual({ id: expect.any(Number) });
 
       // An empty session just started counts: it is not abandoned yet.
       const weekend = (await start(agent.token, { title: 'Weekend' })).id;
@@ -462,8 +479,13 @@ describe('MCP: styling sessions', () => {
         await t.db
           .select({ id: optionGroup.id })
           .from(optionGroup)
-          .where(eq(optionGroup.ownerId, agent.userId)),
-      ).toEqual([{ id: needId }]);
+          .where(
+            and(
+              eq(optionGroup.ownerId, agent.userId),
+              eq(optionGroup.name, 'A trench'),
+            ),
+          ),
+      ).toEqual([]);
       expect(
         await t.db
           .select({ id: agentRound.id })

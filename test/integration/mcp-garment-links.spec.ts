@@ -45,9 +45,10 @@ import { callTool, createAccessToken, startSession, tool } from './mcp';
  * replaces its photo from an image link (`photoUrl`: fetched as a pending
  * photo, claimed and swapped in, its cutout queued); add_garment_from_link
  * takes both as overrides of the import. Five fetches between them: the
- * tools share one 10-a-minute budget, which a call waits out once (#1490):
- * here the wait is recorded and passes no time unless a spec moves the
- * faked clock, so the retry finds a spent window still spent.
+ * tools share one 10-a-minute budget, which a call waits out once when
+ * at most 30 s of it remain (#1490): here the wait is recorded and passes
+ * no time unless a spec moves the faked clock, so the retry finds a spent
+ * window still spent.
  */
 describe('MCP garment links: sourceUrl and photoUrl', () => {
   let t: TestApp;
@@ -62,6 +63,8 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
   const waits: { ms: number; checkedOut: number }[] = [];
   /** Whether a wait moves the faked clock past the spent window. */
   let passTime = false;
+  /** A spec's own wait in place of the recorded one: it holds the call until it settles. */
+  let holdWait: ((signal: AbortSignal) => Promise<void>) | undefined;
 
   /** A product page of the stand-in shop, its photo the tee's. */
   const page = (slug: string) => {
@@ -92,9 +95,10 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       {},
       {
         outboundFetch: sites.outboundFetch,
-        linkImportWait: (ms) => {
+        linkImportWait: (ms, signal) => {
           const pool = t.db.$client;
           waits.push({ ms, checkedOut: pool.totalCount - pool.idleCount });
+          if (holdWait) return holdWait(signal);
           if (passTime) vi.setSystemTime(Date.now() + ms);
           return Promise.resolve();
         },
@@ -447,8 +451,8 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       expect(cut.options[9].error).toBe(text('refusal.rateLimit.linkImport'));
       expect(cut.retryAfterSeconds).toBeGreaterThan(0);
       expect(cut.retryAfterSeconds).toBeLessThanOrEqual(60);
-      // The ninth waited once (no time passed here), the tenth not at all.
-      expect(waits.map((wait) => wait.ms)).toEqual([expect.any(Number)]);
+      // The window has more than 30 s left: refused without a wait.
+      expect(waits).toEqual([]);
 
       vi.useFakeTimers({ toFake: ['Date'] });
       let retried: Answers;
@@ -553,8 +557,42 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
   describe('a shopping round without ceremony', () => {
     afterEach(() => {
       passTime = false;
+      holdWait = undefined;
       vi.useRealTimers();
     });
+
+    /** A new shopper's token with the minute's ten link imports spent, under `sessionTitle`. */
+    const spentShopper = async (email: string, sessionTitle: string) => {
+      const cookie = await t.register(email);
+      const token = await createAccessToken(t, { cookie });
+      const spent = await tool<{ options: { status: string }[] }>(
+        t,
+        token,
+        'suggest_garment',
+        {
+          options: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({
+            url: page(`${sessionTitle.toLowerCase()}-spend-${n}`),
+            needName: n <= 5 ? 'A first need' : 'A second need',
+            sessionTitle,
+          })),
+        },
+      );
+      expect(spent.options.map((answer) => answer.status)).toEqual(
+        Array<string>(10).fill('created'),
+      );
+      return token;
+    };
+
+    /** A wait the spec ends: `entered` settles once the call is in it. */
+    const heldWait = (end: (signal: AbortSignal) => Promise<void>) => {
+      let enter!: () => void;
+      const entered = new Promise<void>((resolve) => (enter = resolve));
+      holdWait = (signal) => {
+        enter();
+        return end(signal);
+      };
+      return entered;
+    };
 
     it('is seven calls: the context, three products (the first opening the session and the need), goes_with_closet, an outfit, finish_round without a session or cursor', async () => {
       const cookie = await t.register('shopper@example.com');
@@ -615,6 +653,22 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
         feedbackRead: boolean;
       }>('finish_round', { summary: 'A rain jacket' });
       expect(calls).toBe(7);
+      // What fell to a default or was reused is named in the answer.
+      const used = { id: first.sessionId, title: 'Rain jacket' };
+      expect(first).not.toHaveProperty('defaultedSession');
+      expect(first).not.toHaveProperty('needReused');
+      expect(second).toMatchObject({
+        defaultedSession: used,
+        needReused: {
+          id: first.groupId,
+          budget: '250.00',
+          note: 'Over the grey trousers',
+        },
+      });
+      expect(third).toMatchObject({ defaultedSession: used });
+      expect(third).not.toHaveProperty('needReused');
+      expect(proposed).toMatchObject({ defaultedSession: used });
+      expect(finished).toMatchObject({ defaultedSession: used });
 
       const sessions = await t.db
         .select({
@@ -716,6 +770,17 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       );
       expect(waits).toEqual([]);
 
+      // More than 30 s left: answered at once (a proxy would cut the wait).
+      const early = await callTool(t, token, 'suggest_garment', {
+        ...product('scarf-0', 'A scarf'),
+      });
+      expect(early).toEqual({
+        isError: true,
+        value: { error: text('refusal.rateLimit.linkImport') },
+      });
+      expect(waits).toEqual([]);
+
+      vi.setSystemTime(Date.now() + 31_000);
       const waited = await tool<{ id: number }>(t, token, 'suggest_garment', {
         ...product('scarf-1', 'A scarf'),
       });
@@ -723,10 +788,109 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
         { ms: expect.any(Number) as number, checkedOut: 0 },
       ]);
       expect(waits[0].ms).toBeGreaterThan(0);
-      expect(waits[0].ms).toBeLessThanOrEqual(60_000);
+      expect(waits[0].ms).toBeLessThanOrEqual(30_000);
       expect(await garmentRow(t, waited.id)).toMatchObject({
         sourceUrl: sites.url('/products/scarf-1'),
       });
+    });
+
+    it('lets one call of a user wait at a time: another answers rate_limited at once', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const token = await spentShopper('queued@example.com', 'Hats');
+      vi.setSystemTime(Date.now() + 31_000);
+      waits.length = 0;
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const entered = heldWait(() => released);
+      const product = (slug: string) => ({
+        url: page(slug),
+        needName: 'A hat',
+        sessionTitle: 'Hats',
+      });
+
+      const waiting = callTool(t, token, 'suggest_garment', product('hat-1'));
+      await entered;
+      const queued = await callTool(
+        t,
+        token,
+        'suggest_garment',
+        product('hat-2'),
+      );
+      expect(queued).toEqual({
+        isError: true,
+        value: { error: text('refusal.rateLimit.linkImport') },
+      });
+      expect(waits).toHaveLength(1);
+
+      vi.setSystemTime(Date.now() + 30_000);
+      release();
+      const waited = await waiting;
+      expect(waited.isError, JSON.stringify(waited.value)).toBe(false);
+    });
+
+    it('abandons a wait whose client disconnects: nothing is fetched or written after it', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const token = await spentShopper('gone@example.com', 'Gloves');
+      const { id: sessionId } = await tool<{ id: number }>(
+        t,
+        token,
+        'start_session',
+        { title: 'Gloves' },
+      );
+      const { id: groupId } = await tool<{ id: number }>(
+        t,
+        token,
+        'create_option_group',
+        { name: 'A mitten', sessionId },
+      );
+      vi.setSystemTime(Date.now() + 31_000);
+      // The wait ends only when the client goes.
+      const entered = heldWait(
+        (signal) =>
+          new Promise<void>((resolve) =>
+            signal.addEventListener('abort', () => resolve(), { once: true }),
+          ),
+      );
+      const address = await t.app.listen({ host: '127.0.0.1', port: 0 });
+      const url = page('mitten-1');
+      const fetched = sites.hits.length;
+      const client = new AbortController();
+      const call = fetch(`${address}/mcp`, {
+        method: 'POST',
+        signal: client.signal,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'suggest_garment',
+            arguments: { url, groupId, sessionId },
+          },
+        }),
+      });
+      await entered;
+      client.abort();
+      await expect(call).rejects.toThrow();
+
+      await vi.waitFor(() =>
+        expect(t.logs.messages('info', 'Mcp')).toContainEqual(
+          expect.stringMatching(
+            /^MCP suggest_garment by user \d+ \(token \d+\): refused 499 \(client disconnected during the link-import wait\)/,
+          ),
+        ),
+      );
+      expect(sites.hits.slice(fetched)).toEqual([]);
+      expect(
+        await t.db
+          .select({ id: garment.id })
+          .from(garment)
+          .where(eq(garment.suggestionGroupId, groupId)),
+      ).toEqual([]);
     });
   });
 });

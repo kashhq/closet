@@ -61,10 +61,11 @@ export interface ToolContext {
   /**
    * One fetch from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
    * per user), counted when allowed. A spent budget is waited out once,
-   * inside the call (#1490): refused only when the window after the wait is
-   * spent too, with the seconds until it ends. Holds nothing while it
-   * waits, so it is called outside any transaction. Spent only through
-   * spendLinkImport.
+   * inside the call (#1490; routes.ts says when it is not), refused with
+   * the seconds until the window ends when it is not waited or the window
+   * after the wait is spent too, and abandoned when the client disconnects
+   * during the wait. Holds nothing while it waits, so it is called outside
+   * any transaction. Spent only through spendLinkImport.
    */
   allowLinkImport(): Promise<LinkImportTurn>;
   /**
@@ -85,7 +86,9 @@ export interface ServedFeedback {
 
 export type LinkImportTurn =
   | { allowed: true }
-  | { allowed: false; retryAfterSeconds: number };
+  | { allowed: false; retryAfterSeconds: number }
+  /** The client disconnected while the call waited: go no further. */
+  | { allowed: false; abandoned: true };
 
 export interface ClosetTool<Input extends z.ZodObject> {
   name: string;

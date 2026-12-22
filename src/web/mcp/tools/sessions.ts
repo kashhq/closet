@@ -14,7 +14,7 @@ import {
   startSession,
   withdrawSession,
 } from '../../wishlist/session-actions';
-import type { SessionSummary } from '../../wishlist/sessions';
+import type { OpenSession, SessionSummary } from '../../wishlist/sessions';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { rowId } from './common';
 
@@ -34,26 +34,42 @@ const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
 /**
  * The session a suggestion write belongs to: create_option_group,
  * suggest_garment, suggest_outfit, finish_round and create_garment's
- * suggestion take it. Omitted, it is the caller's only open session
- * (sessionFor, #1490); with none or several the write is refused naming
+ * suggestion take it. Omitted, it is the only open session the calling
+ * token started (sessionFor, #1490), named back in the answer
+ * (defaultedSessionOut); with none or several the write is refused naming
  * them, so a stale prompt still fails loudly at its first write.
  */
 export const sessionIdInput = () =>
   rowId()
     .optional()
     .describe(
-      'The styling session this belongs to, from start_session or list_sessions. Omit it while exactly one session is open: that one is used.',
+      'The styling session this belongs to, from start_session or list_sessions. Omit it while exactly one session you started is open: that one is used, and the answer names it (defaultedSession).',
     );
 
-/** The session a write files into: the one it names, else the caller's only open one. */
-export function sessionFor(
+/** A write's session: its id, and the session it fell to when none was named. */
+export interface WriteSession {
+  id: number;
+  defaulted: OpenSession | undefined;
+}
+
+/** The session a write files into: the one it names, else the calling token's only open one. */
+export async function sessionFor(
   ctx: ToolContext,
   sessionId: number | undefined,
-): Promise<number> {
-  return sessionId === undefined
-    ? soleOpenSession(ctx.db, actorOf(ctx))
-    : Promise.resolve(sessionId);
+): Promise<WriteSession> {
+  if (sessionId !== undefined) return { id: sessionId, defaulted: undefined };
+  const defaulted = await soleOpenSession(ctx.db, actorOf(ctx), ctx.tokenId);
+  return { id: defaulted.id, defaulted };
 }
+
+/**
+ * A defaulted write's answer field naming the session it used (#1490), so
+ * an agent that meant another notices; nothing when the write named one.
+ */
+export const defaultedSessionOut = ({ defaulted }: WriteSession) =>
+  defaulted && {
+    defaultedSession: { id: defaulted.id, title: defaulted.title },
+  };
 
 /** start_session's write, for start_session and suggest_garment's `sessionTitle` (#1490). */
 export function startSessionFor(
