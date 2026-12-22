@@ -11,7 +11,7 @@ import {
 } from '../../src/db/schema';
 import { addDays } from '../../src/calendar-date';
 import { deleteOutfit } from '../../src/web/outfits/queries';
-import { addTripOutfit } from '../../src/web/trips/queries';
+import { addTripOutfit, deleteTrip } from '../../src/web/trips/queries';
 import {
   STUB_WEATHER_NOW,
   startWeatherStub,
@@ -1632,13 +1632,20 @@ describe('trips', () => {
         outfitId: dayOutfit,
         added: true,
       });
-      const retry = await plan(call);
+      expect(first).toMatchObject({ located: false });
+      expect(first).toHaveProperty('hint', expect.stringContaining('Find'));
+      // The place is not what makes it the same trip.
+      const retry = await plan({
+        ...call,
+        newTrip: { ...call.newTrip, place: 'Lisbon' },
+      });
       expect(retry).toMatchObject({
         tripId: first.tripId,
         tripCreated: false,
         extrasAdded: 0,
         added: false,
       });
+      expect(retry).not.toHaveProperty('located');
       const read = await tool<{
         destination: string;
         located: boolean;
@@ -1677,6 +1684,75 @@ describe('trips', () => {
       expect(
         await plan({ tripId: id, extras: ['Charger', 'Adapter'] }),
       ).toMatchObject({ extrasAdded: 1 });
+    });
+
+    it('refuses a deleted trip made again, telling the agent why', async () => {
+      const today = t.today();
+      const call = {
+        newTrip: {
+          name: 'Deleted by owner',
+          startsOn: addDays(today, 30),
+          endsOn: addDays(today, 31),
+        },
+        extras: ['Passport'],
+      };
+      const made = await plan(call);
+      await deleteTrip(t.db, made.tripId, t.owner.id);
+      const again = await callTool(t, token, 'plan_trip_outfit', call);
+      expect(again.isError).toBe(true);
+      expect(again.value.error).toMatch(/owner deleted a trip/);
+    });
+
+    it('leaves no trip behind when the outfit is refused first', async () => {
+      const today = t.today();
+      const named = (name: string) => ({
+        name,
+        startsOn: addDays(today, 40),
+        endsOn: addDays(today, 41),
+      });
+      const tripsNamed = async (name: string) =>
+        (
+          await t.db
+            .select({ id: trip.id })
+            .from(trip)
+            .where(eq(trip.name, name))
+        ).length;
+      const offDay = await callTool(t, token, 'plan_trip_outfit', {
+        newTrip: named('Orphan day'),
+        outfitId: dayOutfit,
+        date: addDays(today, 45),
+        extras: ['Charger'],
+      });
+      expect(offDay.value.error).toMatch(/day of the trip/);
+      const unknown = await callTool(t, token, 'plan_trip_outfit', {
+        newTrip: named('Orphan outfit'),
+        outfitId: 2_000_000_000,
+        extras: ['Charger'],
+      });
+      expect(unknown.isError).toBe(true);
+      expect(await tripsNamed('Orphan day')).toBe(0);
+      expect(await tripsNamed('Orphan outfit')).toBe(0);
+    });
+
+    it('refuses an outfit slot given without an outfit', async () => {
+      const today = t.today();
+      const id = await newTrip({
+        name: 'Slot trip',
+        startsOn: addDays(today, 5),
+        endsOn: addDays(today, 6),
+      });
+      for (const slot of [
+        { date: addDays(today, 5) },
+        { occasion: 'work' },
+        { name: 'Named' },
+      ]) {
+        const refused = await callTool(t, token, 'plan_trip_outfit', {
+          tripId: id,
+          extras: ['Charger'],
+          ...slot,
+        });
+        expect(refused.value.error).toMatch(/for an outfit/);
+      }
     });
 
     it('refuses a trip the form would, and both ways to name one', async () => {

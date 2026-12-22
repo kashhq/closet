@@ -473,6 +473,8 @@
     "trip": {
       "outfitOrGarments": "Give either outfitId or garmentIds",
       "tripOrNewTrip": "Give either tripId or newTrip",
+      "slotWithoutOutfit": "date, occasion and name are for an outfit: give outfitId or garmentIds with them",
+      "deletedByOwner": "The owner deleted a trip with this name and these dates, so it was not made again. Change the name or the dates if they want it again",
       "nothingToDo": "Nothing to plan: give an outfit (outfitId or garmentIds) or extras"
     },
     "rateLimit": {
@@ -1972,6 +1974,7 @@
     "NOT_A_TRIP_DAY": "The date must be a day of the trip, {startsOn} to {endsOn}",
     "WEAR_OTHER_DAY": "This outfit is for another day of the trip",
     "WEAR_NOT_ON": "The trip is not on today",
+    "LOCATE_HINT": "The trip has no located destination yet: the owner locates it with Find on the trip page, and its weather and weather-matched ideas need that",
     "DELETE": "Delete trip",
     "CONFIRM_DELETE": "Delete this trip? Its outfits stay saved.",
     "CREATED": "Trip created",

@@ -41,7 +41,7 @@ import {
   type GarmentDetails,
   GarmentDetailsInput,
 } from './garment-details';
-import { refusedForm } from './link-import';
+import { refusedForm } from './common';
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 

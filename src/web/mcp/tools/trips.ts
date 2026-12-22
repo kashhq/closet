@@ -5,9 +5,10 @@ import { NORMAL_YEARS } from '../../../weather/normals';
 import { todayIn } from '../../../calendar-date';
 import { type Projection, project } from '../../api/resource';
 import { HttpError } from '../../errors';
+import { requireOutfit } from '../../outfits/outfit-actions';
 import { OUTFIT_NAME_MAX } from '../../outfits/queries';
 import { type TripForecast, tripForecast } from '../../trips/forecast';
-import { listTrips, type TripSlot } from '../../trips/queries';
+import { listTrips, type TripFields, type TripSlot } from '../../trips/queries';
 import {
   addTrip,
   addTripItem,
@@ -30,8 +31,7 @@ import {
   TRIP_NAME_MAX,
 } from '../../trips/validation';
 import { actorOf, defineTool, originOf, type ToolContext } from '../tool';
-import { isoDate, occasionInput, rowId } from './common';
-import { refusedForm } from './link-import';
+import { isoDate, occasionInput, refusedForm, rowId } from './common';
 import { outfitGarmentForAgent } from './outfits';
 import { dayWeather, typicalDayWeather } from '../../weather/weather-resource';
 
@@ -178,8 +178,9 @@ interface NewTripInput {
 }
 
 /**
- * A uuid derived from what makes a trip the same trip (its name, days and
- * place), so a retried plan_trip_outfit creates it once. addTrip's
+ * A uuid derived from what makes a trip the same trip (its name and days,
+ * never its place: "Lisbon" and "Lisbon, Portugal" are one trip), so a
+ * retried plan_trip_outfit creates it once. addTrip's
  * `clientId` is unique per owner, which already scopes it to the caller,
  * whichever of their tokens retries; a token-scoped key would make two
  * tokens' identical calls two trips.
@@ -192,7 +193,6 @@ function newTripClientId(trip: NewTripInput): string {
         trip.name,
         trip.startsOn,
         trip.endsOn,
-        trip.place ?? null,
       ]),
     )
     .digest('hex');
@@ -202,16 +202,18 @@ function newTripClientId(trip: NewTripInput): string {
 }
 
 /**
- * plan_trip_outfit's newTrip: the trip form's own judgement (readTripForm:
- * an end before the start, or a trip past its longest, is its refusal),
- * then addTrip. The place is only the destination's text: an agent holds
- * no search result's coordinates, so the trip is unlocated and the
- * person's Find locates it.
+ * plan_trip_outfit's newTrip, judged before anything is written: the trip
+ * form's own rules (readTripForm: an end before the start, or a trip past
+ * its longest), the outfit's day inside the new trip and a saved outfit
+ * that is the caller's, so a refused outfit leaves no trip behind. What
+ * only the writers can judge (a piece to buy, a garment gone) still
+ * refuses after the trip exists; the retry finds the same trip.
  */
-async function createTrip(
+async function readNewTrip(
   ctx: ToolContext,
   input: NewTripInput,
-): Promise<{ id: number; created: boolean }> {
+  outfit: { outfitId: number | undefined; date: string | undefined },
+): Promise<TripFields> {
   const form = readTripForm({
     name: input.name,
     destination: input.place,
@@ -219,23 +221,55 @@ async function createTrip(
     endsOn: input.endsOn,
   });
   if (!form.ok) throw refusedForm(form.errors);
-  const { id, created } = await addTrip(
-    { db: ctx.db, logger: ctx.webLogger },
-    actorOf(ctx),
-    {
-      fields: form.fields,
-      place: null,
-      today: todayIn(ctx.timeZone, new Date()),
-      clientId: newTripClientId(input),
-    },
-  );
-  return { id, created };
+  const { startsOn, endsOn } = form.fields;
+  const { date } = outfit;
+  // ISO dates compare as strings.
+  if (date !== undefined && (date < startsOn || date > endsOn)) {
+    throw new HttpError(400, t('trips.NOT_A_TRIP_DAY', { startsOn, endsOn }));
+  }
+  if (outfit.outfitId !== undefined) {
+    await requireOutfit(ctx.db, actorOf(ctx), outfit.outfitId);
+  }
+  return form.fields;
+}
+
+/**
+ * addTrip for a newTrip. The place is only the destination's text: an
+ * agent holds no search result's coordinates, so the trip is unlocated and
+ * the person's Find locates it. A retry answers the first trip, whatever
+ * its place says; one the owner deleted since is refused, not made again.
+ */
+async function createTrip(
+  ctx: ToolContext,
+  input: NewTripInput,
+  outfit: { outfitId: number | undefined; date: string | undefined },
+): Promise<{ id: number; created: boolean }> {
+  const fields = await readNewTrip(ctx, input, outfit);
+  try {
+    const { id, created } = await addTrip(
+      { db: ctx.db, logger: ctx.webLogger },
+      actorOf(ctx),
+      {
+        fields,
+        place: null,
+        today: todayIn(ctx.timeZone, new Date()),
+        clientId: newTripClientId(input),
+      },
+    );
+    return { id, created };
+  } catch (err) {
+    if (err instanceof HttpError && err.statusCode === 410) {
+      throw new HttpError(409, t('refusal.trip.deletedByOwner'));
+    }
+    throw err;
+  }
 }
 
 /**
  * plan_trip_outfit's one-of checks (optional fields, never a union: MCP
  * clients refuse one): a trip named one way, an outfit at most one way, and
- * something to do. Answers whether an outfit is given.
+ * something to do, and no outfit's day, occasion or name without an outfit.
+ * Answers whether an outfit is given.
  */
 function refuseUnlessPlan(input: {
   tripId: number | undefined;
@@ -243,8 +277,10 @@ function refuseUnlessPlan(input: {
   outfitId: number | undefined;
   garmentIds: number[] | undefined;
   extras: string[] | undefined;
+  /** What only an outfit takes: its day, occasion and name. */
+  slot: unknown[];
 }): boolean {
-  const { tripId, newTrip, outfitId, garmentIds, extras } = input;
+  const { tripId, newTrip, outfitId, garmentIds, extras, slot } = input;
   if ((tripId === undefined) === (newTrip === undefined)) {
     throw new HttpError(400, t('refusal.trip.tripOrNewTrip'));
   }
@@ -252,6 +288,9 @@ function refuseUnlessPlan(input: {
     throw new HttpError(400, t('refusal.trip.outfitOrGarments'));
   }
   const hasOutfit = outfitId !== undefined || garmentIds !== undefined;
+  if (!hasOutfit && slot.some((given) => given !== undefined)) {
+    throw new HttpError(400, t('refusal.trip.slotWithoutOutfit'));
+  }
   if (!newTrip && !hasOutfit && extras === undefined) {
     throw new HttpError(400, t('refusal.trip.nothingToDo'));
   }
@@ -406,7 +445,7 @@ export const tripTools = [
     name: 'plan_trip_outfit',
     title: 'Plan a trip: create it, add outfits and packing extras',
     description:
-      'WRITES: plans one of your trips: an existing one (tripId, from list_trips) or a new one (newTrip: name, startsOn, endsOn, optionally place, the destination as text; the app locates it later). Optionally an outfit on it, for one of its days (date) and an occasion: a saved outfit (outfitId, from list_outfits) or an idea from suggest_outfits (garmentIds: saved as an outfit named after its garments unless you give a name, or reused when you already have one of exactly these garments); not both. An incomplete outfit (toBuy in list_outfits) is refused until its pieces are bought. Optionally extras: packing items beyond garments (charger, umbrella). Give at least a newTrip, an outfit or extras. The packing list (get_trip) follows. Safe to retry: the same newTrip is one trip, the same outfit on the same day is on the trip once and keeps its occasion, an extra already there is not added again.',
+      'WRITES: plans one of your trips: an existing one (tripId, from list_trips) or a new one (newTrip: name, startsOn, endsOn, optionally place, the destination as text: the owner locates it with Find on the trip page, which weather-matched ideas need; the same name and dates is the same trip, tripCreated false). Optionally an outfit on it, for one of its days (date) and an occasion: a saved outfit (outfitId, from list_outfits) or an idea from suggest_outfits (garmentIds: saved as an outfit named after its garments unless you give a name, or reused when you already have one of exactly these garments); not both. An incomplete outfit (toBuy in list_outfits) is refused until its pieces are bought. Optionally extras: packing items beyond garments (charger, umbrella). Give at least a newTrip, an outfit or extras. The packing list (get_trip) follows. Safe to retry: the same outfit on the same day is on the trip once and keeps its occasion, an extra already there is not added again.',
     input: z.object({
       tripId: rowId()
         .optional()
@@ -455,10 +494,13 @@ export const tripTools = [
         outfitId,
         garmentIds,
         extras,
+        slot: [date, occasion, name],
       });
-      const made = newTrip ? await createTrip(ctx, newTrip) : undefined;
+      const made = newTrip
+        ? await createTrip(ctx, newTrip, { outfitId, date })
+        : undefined;
       const onTrip = made?.id ?? tripId!;
-      const extrasAdded = await addExtras(ctx, onTrip, extras ?? []);
+      // The outfit before the extras: a refused outfit leaves nothing else written.
       const planned = hasOutfit
         ? await planOnTrip(ctx, {
             tripId: onTrip,
@@ -469,9 +511,14 @@ export const tripTools = [
             occasion,
           })
         : undefined;
+      const extrasAdded = await addExtras(ctx, onTrip, extras ?? []);
       return {
         tripId: onTrip,
         tripCreated: made?.created ?? false,
+        ...(made?.created && {
+          located: false,
+          hint: t('trips.LOCATE_HINT'),
+        }),
         extrasAdded,
         ...plannedAnswer(planned, { date, occasion }),
       };
