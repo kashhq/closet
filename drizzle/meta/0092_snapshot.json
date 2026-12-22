@@ -1,5 +1,5 @@
 {
-  "id": "f6aff45e-b0bb-40ed-b940-727ee7770b6e",
+  "id": "d732e731-f7c7-4d60-8031-3ffcb9bb8ea4",
   "prevId": "5ac363f5-6b98-407f-834d-ef661a5dfcc9",
   "version": "7",
   "dialect": "postgresql",
@@ -3119,7 +3119,7 @@
         },
         "housekeeping_proposal_line_brand_check": {
           "name": "housekeeping_proposal_line_brand_check",
-          "value": "(\"housekeeping_proposal_line\".\"field\" = 'brandSize') = (\"housekeeping_proposal_line\".\"brand\" is not null) and (\"housekeeping_proposal_line\".\"field\" = 'brandSize' or num_nonnulls(\"housekeeping_proposal_line\".\"size\", \"housekeeping_proposal_line\".\"note\") = 0) and (\"housekeeping_proposal_line\".\"brand\" is null or (length(trim(\"housekeeping_proposal_line\".\"brand\")) > 0 and num_nonnulls(\"housekeeping_proposal_line\".\"size\", \"housekeeping_proposal_line\".\"note\") > 0))"
+          "value": "(\"housekeeping_proposal_line\".\"field\" = 'brandSize') = (\"housekeeping_proposal_line\".\"brand\" is not null) and (\"housekeeping_proposal_line\".\"field\" = 'brandSize' or num_nonnulls(\"housekeeping_proposal_line\".\"size\", \"housekeeping_proposal_line\".\"note\") = 0) and (\"housekeeping_proposal_line\".\"brand\" is null or (length(trim(\"housekeeping_proposal_line\".\"brand\")) > 0 and num_nonnulls(\"housekeeping_proposal_line\".\"size\", \"housekeeping_proposal_line\".\"note\") > 0)) and char_length(\"housekeeping_proposal_line\".\"brand\") <= 100 and char_length(\"housekeeping_proposal_line\".\"size\") <= 40 and char_length(\"housekeeping_proposal_line\".\"note\") <= 200"
         },
         "housekeeping_proposal_line_decision_check": {
           "name": "housekeeping_proposal_line_decision_check",

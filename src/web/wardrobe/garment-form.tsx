@@ -1,3 +1,4 @@
+import { BRAND_MAX, SIZE_MAX } from '../../wardrobe/brands';
 import {
   NEVER_WASH,
   QUANTITY_MAX,
@@ -58,7 +59,6 @@ import {
   WISHLIST_PATH,
 } from './urls';
 import {
-  BRAND_MAX,
   CARE_NOTE_MAX,
   type CareFormValues,
   CATEGORY_MAX,
@@ -74,7 +74,6 @@ import {
   RATING_INPUT_MAX,
   RETAILER_MAX,
   REVIEW_COUNT_INPUT_MAX,
-  SIZE_MAX,
   SOURCE_URL_MAX,
   STYLE_CODE_MAX,
   TEXT_MAX,

@@ -3,11 +3,9 @@ import type { FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import {
   ARCHIVE_PROPOSAL_MAX,
-  type HousekeepingAction,
   PROPOSAL_TEXT_SENT_MAX,
 } from '../../wardrobe/housekeeping';
 import { PROFILE_PROPOSAL_MAX } from '../../wardrobe/profile-lines';
-import { t } from '../i18n';
 import { PHOTO_CHOICES } from '../../wardrobe/merge';
 import { literals } from '../api/resource';
 import type { WebOptions } from '../plugin';
@@ -19,6 +17,8 @@ import { viewContext } from '../view-context';
 import {
   listProposals,
   mergeProposedPair,
+  NoneTicked,
+  type ProposalOutcomeView,
   PROPOSALS_PAGE_SIZE,
   requireProposalPage,
   transitionProposal,
@@ -119,7 +119,7 @@ export const housekeepingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     actor: Actor,
     id: number,
     reply: FastifyReply,
-    refused?: (action: HousekeepingAction) => string,
+    refused?: string,
   ) {
     const { row, live } = await requireProposalPage(deps, actor, id);
     return renderPage(
@@ -130,9 +130,9 @@ export const housekeepingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         live={live}
         timeZone={config.timeZone}
         now={new Date()}
-        refused={refused && { message: refused(row.action) }}
+        refused={refused === undefined ? undefined : { message: refused }}
       />,
-      refused && { status: 400 },
+      refused === undefined ? undefined : { status: 400 },
     );
   }
 
@@ -147,27 +147,20 @@ export const housekeepingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     `${HOUSEKEEPING_PATH}/:id/confirm`,
     { schema: { params: ProposalParams, body: ConfirmBody } },
     async (request, reply) => {
-      const garmentIds = request.body?.garmentIds ?? [];
-      const lines = request.body?.lines ?? [];
-      if (garmentIds.length === 0 && lines.length === 0) {
-        return proposalPage(
-          actorOf(request),
-          request.params.id,
-          reply,
-          (action) =>
-            t(
-              action === 'profile'
-                ? 'refusal.housekeeping.noneTickedLines'
-                : 'refusal.housekeeping.noneTicked',
-            ),
-        );
+      const actor = actorOf(request);
+      const { id } = request.params;
+      let confirmed: ProposalOutcomeView;
+      try {
+        confirmed = await transitionProposal(deps, actor, {
+          kind: 'confirm',
+          id,
+          garmentIds: request.body?.garmentIds ?? [],
+          lines: request.body?.lines ?? [],
+        });
+      } catch (error) {
+        if (!(error instanceof NoneTicked)) throw error;
+        return proposalPage(actor, id, reply, error.message);
       }
-      const confirmed = await transitionProposal(deps, actorOf(request), {
-        kind: 'confirm',
-        id: request.params.id,
-        garmentIds,
-        lines,
-      });
       if (!confirmed.changed) {
         return reply.redirect(proposalUrl(confirmed.id), 303);
       }

@@ -18,9 +18,12 @@ import {
   type LineDecision,
   lineChanges,
   lineKey,
+  type LineOf,
   lineSubject,
+  type LiveProfile,
   type ProfileLine,
   profileChange,
+  type ProfileLineField,
   PROFILE_PROPOSAL_MAX,
 } from '../../wardrobe/profile-lines';
 import { STYLE_NOTES_MAX } from '../../wardrobe/style';
@@ -214,6 +217,26 @@ const DISMISS_RULE: TextRule = {
     t('refusal.housekeeping.reasonTooLong', { max: DISMISS_REASON_MAX }),
 };
 
+/**
+ * A confirm with none of the proposal's garments or lines ticked (400),
+ * judged after the proposal's own state (a repeat, a decided proposal, a
+ * merge or bought, which take no ticks), so its page can draw the
+ * proposal again with the message (routes.tsx); the API's plain 400.
+ */
+export class NoneTicked extends HttpError {
+  constructor(action: 'archive' | 'profile') {
+    super(
+      400,
+      t(
+        action === 'profile'
+          ? 'refusal.housekeeping.noneTickedLines'
+          : 'refusal.housekeeping.noneTicked',
+      ),
+    );
+    this.name = 'NoneTicked';
+  }
+}
+
 function proposalNotFound(actor: Actor, id: number): NotFound {
   return new NotFound('housekeepingProposal', {
     logDetail: `housekeeping proposal ${id} is not user ${actor.userId}'s`,
@@ -395,54 +418,70 @@ function checkedLines(lines: readonly ProfileLine[]): ProfileLine[] {
 }
 
 /**
- * One line as the profile's and the sizes' own readers take it: notes
- * trimmed (blank is none), a ceiling read like the Style page's (a price,
- * above 0), a brand size like the Sizes editor's (readBrandSizeForm: the
- * brand's spelling, the size normalized, a size or a note). The sets and
- * bands are the tool's enums already.
+ * Each field's line as the profile's and the sizes' own readers take it:
+ * notes trimmed (blank is none), a ceiling read like the Style page's (a
+ * price, above 0), a brand size like the Sizes editor's
+ * (readBrandSizeForm: the brand's spelling, the size normalized, a size or
+ * a note). The sets and bands are the tool's enums already. Keyed as
+ * profile-lines.ts's LINE_FIELDS: a new field is a type error until it is
+ * read.
  */
-function checkedLine(line: ProfileLine): ProfileLine {
-  switch (line.field) {
-    case 'notes': {
-      const notes = line.value === null ? '' : storedText(line.value);
-      if (notes.length > STYLE_NOTES_MAX) {
-        throw new HttpError(
-          400,
-          t('refusal.housekeeping.notesTooLong', { max: STYLE_NOTES_MAX }),
-        );
-      }
-      return { field: 'notes', value: notes || null };
+const LINE_READERS: {
+  [F in ProfileLineField]: (line: LineOf<F>) => LineOf<F>;
+} = {
+  styles: asGiven,
+  palette: asGiven,
+  avoidedMaterials: asGiven,
+  budget: asGiven,
+  warmthTendency: asGiven,
+  notes: (line) => {
+    const notes = line.value === null ? '' : storedText(line.value);
+    if (notes.length > STYLE_NOTES_MAX) {
+      throw new HttpError(
+        400,
+        t('refusal.housekeeping.notesTooLong', { max: STYLE_NOTES_MAX }),
+      );
     }
-    case 'categoryBudget': {
-      if (line.ceiling === null) return line;
-      const read = readPrice(line.ceiling);
-      if ('error' in read) throw new HttpError(400, read.error);
-      if (read.price === null || Number(read.price) === 0) {
-        throw new HttpError(400, t('validation.CEILING_NOT_POSITIVE'));
-      }
-      return { ...line, ceiling: read.price };
+    return { field: 'notes', value: notes || null };
+  },
+  categoryBudget: (line) => {
+    if (line.ceiling === null) return line;
+    const read = readPrice(line.ceiling);
+    if ('error' in read) throw new HttpError(400, read.error);
+    if (read.price === null || Number(read.price) === 0) {
+      throw new HttpError(400, t('validation.CEILING_NOT_POSITIVE'));
     }
-    case 'brandSize': {
-      const read = readBrandSizeForm({
-        brand: line.brand,
-        size: line.size ?? undefined,
-        note: line.note ?? undefined,
+    return { ...line, ceiling: read.price };
+  },
+  brandSize: (line) => {
+    const read = readBrandSizeForm({
+      brand: line.brand,
+      size: line.size ?? undefined,
+      note: line.note ?? undefined,
+    });
+    if (!read.ok) {
+      const [message] = Object.values(read.errors).flat();
+      throw new HttpError(400, message, {
+        logDetail: `brand size line: ${Object.keys(read.errors).join(', ')}`,
       });
-      if (!read.ok) {
-        const [message] = Object.values(read.errors).flat();
-        throw new HttpError(400, message, {
-          logDetail: `brand size line: ${Object.keys(read.errors).join(', ')}`,
-        });
-      }
-      return { field: 'brandSize', ...read.fields };
     }
-    case 'styles':
-    case 'palette':
-    case 'avoidedMaterials':
-    case 'budget':
-    case 'warmthTendency':
-      return line;
-  }
+    return { field: 'brandSize', ...read.fields };
+  },
+};
+
+function asGiven<Line>(line: Line): Line {
+  return line;
+}
+
+/** The field's reader, typed by the field (profile-lines.ts's rulesOf). */
+function readerOf<F extends ProfileLineField>(
+  field: F,
+): (line: LineOf<F>) => LineOf<F> {
+  return LINE_READERS[field];
+}
+
+function checkedLine(line: ProfileLine): ProfileLine {
+  return readerOf(line.field)(line);
 }
 
 /**
@@ -716,7 +755,9 @@ type Confirmed =
  * the outcome written with the move. A ticked id the proposal no longer
  * names (its garment deleted since the page was drawn) is passed over. A
  * profile proposal's ticked lines are written instead (confirmLines).
- * Nothing ticked is a 400 (Dismiss says no to all).
+ * Nothing ticked is NoneTicked (Dismiss says no to all), judged after the
+ * proposal's state and action: a repeat is unchanged and a merge or bought
+ * its 409, whatever was posted.
  */
 async function confirmProposal(
   { db, logger }: ActionDeps<Queryable>,
@@ -754,9 +795,7 @@ async function confirmProposal(
             ),
           );
         }
-        if (garmentIds.length === 0) {
-          throw new HttpError(400, t('refusal.housekeeping.noneTicked'));
-        }
+        if (garmentIds.length === 0) throw new NoneTicked('archive');
         const ticked = new Set(garmentIds);
         const chosen = state.garmentIds.filter((garmentId) =>
           ticked.has(garmentId),
@@ -818,20 +857,16 @@ async function confirmLines(
 ): Promise<ProfileWritten> {
   const chosen = new Set(ticked);
   if (!rows.some((row) => chosen.has(row.position))) {
-    throw new HttpError(400, t('refusal.housekeeping.noneTickedLines'));
+    throw new NoneTicked('profile');
   }
   const live = await liveProfileOf(tx, actor.userId);
   const decisions = new Map<number, LineDecision>();
   const done: ProfileLine[] = [];
   for (const row of rows) {
     const line = profileLineOf(row);
-    if (!chosen.has(row.position)) decisions.set(row.position, 'unticked');
-    else if (!lineChanges(line, live)) {
-      decisions.set(row.position, 'already_set');
-    } else {
-      decisions.set(row.position, 'done');
-      done.push(line);
-    }
+    const decision = lineDecision(line, chosen.has(row.position), live);
+    decisions.set(row.position, decision);
+    if (decision === 'done') done.push(line);
   }
   const change = profileChange(live.profile, done);
   const saved =
@@ -839,26 +874,48 @@ async function confirmLines(
   if (saved) await saveStyleProfile(tx, actor.userId, saved);
   const brands: ProfileWritten['brands'] = [];
   for (const line of done) {
-    if (line.field !== 'brandSize') continue;
-    const fields = { brand: line.brand, size: line.size, note: line.note };
-    const row = live.brands.get(brandKey(line.brand));
-    // Under the owner lock, a brandKey's row is the one read above: no
-    // other writer can take the brand meanwhile.
-    if (row) {
-      if ((await updateBrandSize(tx, actor, row.id, fields)) === BRAND_TAKEN) {
-        throw new Error(`brand size ${row.id} taken under the owner lock`);
-      }
-      brands.push({ id: row.id, added: false });
-    } else {
-      const added = await addBrandSize(tx, actor.userId, fields);
-      if (added === BRAND_TAKEN) {
-        throw new Error('a brand size taken under the owner lock');
-      }
-      brands.push({ id: added, added: true });
+    if (line.field === 'brandSize') {
+      brands.push(await writeBrandLine(tx, actor, line, live));
     }
   }
   await writeLinesDecided(tx, id, decisions);
   return { saved, brands, decisions };
+}
+
+function lineDecision(
+  line: ProfileLine,
+  ticked: boolean,
+  live: LiveProfile,
+): LineDecision {
+  if (!ticked) return 'unticked';
+  return lineChanges(line, live) ? 'done' : 'already_set';
+}
+
+/**
+ * A ticked brand line written as the Sizes editor writes it: its brand's
+ * row updated, or added when the owner has none. Under the owner lock, a
+ * brandKey's row is the one `live` read: no other writer can take the
+ * brand meanwhile.
+ */
+async function writeBrandLine(
+  tx: Queryable,
+  actor: Actor,
+  line: LineOf<'brandSize'>,
+  live: LiveProfile,
+): Promise<ProfileWritten['brands'][number]> {
+  const fields = { brand: line.brand, size: line.size, note: line.note };
+  const row = live.brands.get(brandKey(line.brand));
+  if (row) {
+    if ((await updateBrandSize(tx, actor, row.id, fields)) === BRAND_TAKEN) {
+      throw new Error(`brand size ${row.id} taken under the owner lock`);
+    }
+    return { id: row.id, added: false };
+  }
+  const added = await addBrandSize(tx, actor.userId, fields);
+  if (added === BRAND_TAKEN) {
+    throw new Error('a brand size taken under the owner lock');
+  }
+  return { id: added, added: true };
 }
 
 /**

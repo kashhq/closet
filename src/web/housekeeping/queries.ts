@@ -26,6 +26,7 @@ import {
 import {
   type LineDecision,
   type LineOp,
+  type LineOf,
   type LiveProfile,
   type ProfileLine,
   type ProfileLineField,
@@ -170,75 +171,103 @@ const linesSql = sql<ProposalLineRow[]>`(
   where ${eq(housekeepingProposalLine.proposalId, housekeepingProposal.id)}
 )`;
 
-/**
- * A stored line as the change it proposes: the line's checks
- * (housekeeping_proposal_line_*_check) hold each field's columns to its
- * shape and sets, so the casts only name what the row is.
- */
-export function profileLineOf(row: ProposalLineRow): ProfileLine {
-  switch (row.field) {
-    case 'styles':
-      return { field: 'styles', op: row.op!, value: row.subject as Style };
-    case 'palette':
-      return {
-        field: 'palette',
-        op: row.op!,
-        value: row.subject as GarmentColor,
-      };
-    case 'avoidedMaterials':
-      return {
-        field: 'avoidedMaterials',
-        op: row.op!,
-        value: row.subject as AvoidableMaterial,
-      };
-    case 'budget':
-      return { field: 'budget', value: row.value as BudgetBand | null };
-    case 'warmthTendency':
-      return {
-        field: 'warmthTendency',
-        value: row.value as WarmthTendency | null,
-      };
-    case 'notes':
-      return { field: 'notes', value: row.value };
-    case 'categoryBudget':
-      return {
-        field: 'categoryBudget',
-        category: row.subject as BudgetedCategory,
-        ceiling: row.ceiling,
-      };
-    case 'brandSize':
-      return {
-        field: 'brandSize',
-        brand: row.brand!,
-        size: row.size,
-        note: row.note,
-      };
-  }
+/** A line's columns beyond its field and subject (lineSubject); those it does not name stay null. */
+type LineValueColumns = Partial<
+  Pick<ProposalLineRow, 'op' | 'value' | 'ceiling' | 'brand' | 'size' | 'note'>
+>;
+
+/** How one field's lines are stored. */
+interface LineStorage<F extends ProfileLineField> {
+  /**
+   * The stored row as the line: the line's checks
+   * (housekeeping_proposal_line_*_check) hold each field's columns to its
+   * shape and sets, so a cast only names what the row is.
+   */
+  read(row: ProposalLineRow): LineOf<F>;
+  columns(line: LineOf<F>): LineValueColumns;
 }
 
-/** A line's columns as stored: the key and the value columns of its field, the rest null. */
+// A set line's value is its subject (the key), so it stores only its op.
+const setColumns = ({ op }: { op: LineOp }) => ({ op });
+const scalarColumns = ({ value }: { value: string | null }) => ({ value });
+
+/** Keyed as profile-lines.ts's LINE_FIELDS: a new field is a type error until it is stored. */
+const LINE_STORAGE: { [F in ProfileLineField]: LineStorage<F> } = {
+  styles: {
+    read: (row) => ({
+      field: 'styles',
+      op: row.op!,
+      value: row.subject as Style,
+    }),
+    columns: setColumns,
+  },
+  palette: {
+    read: (row) => ({
+      field: 'palette',
+      op: row.op!,
+      value: row.subject as GarmentColor,
+    }),
+    columns: setColumns,
+  },
+  avoidedMaterials: {
+    read: (row) => ({
+      field: 'avoidedMaterials',
+      op: row.op!,
+      value: row.subject as AvoidableMaterial,
+    }),
+    columns: setColumns,
+  },
+  budget: {
+    read: (row) => ({ field: 'budget', value: row.value as BudgetBand | null }),
+    columns: scalarColumns,
+  },
+  warmthTendency: {
+    read: (row) => ({
+      field: 'warmthTendency',
+      value: row.value as WarmthTendency | null,
+    }),
+    columns: scalarColumns,
+  },
+  notes: {
+    read: (row) => ({ field: 'notes', value: row.value }),
+    columns: scalarColumns,
+  },
+  categoryBudget: {
+    read: (row) => ({
+      field: 'categoryBudget',
+      category: row.subject as BudgetedCategory,
+      ceiling: row.ceiling,
+    }),
+    columns: ({ ceiling }) => ({ ceiling }),
+  },
+  brandSize: {
+    read: (row) => ({
+      field: 'brandSize',
+      brand: row.brand!,
+      size: row.size,
+      note: row.note,
+    }),
+    columns: ({ brand, size, note }) => ({ brand, size, note }),
+  },
+};
+
+/** The field's storage, typed by the field (profile-lines.ts's rulesOf). */
+function storageOf<F extends ProfileLineField>(field: F): LineStorage<F> {
+  return LINE_STORAGE[field];
+}
+
+/** A stored line as the change it proposes. */
+export function profileLineOf(row: ProposalLineRow): ProfileLine {
+  return storageOf(row.field).read(row);
+}
+
+/** A line's columns as stored: its field, its key and its value columns, the rest null. */
 function lineColumns(line: ProfileLine) {
-  const subject = lineSubject(line);
-  switch (line.field) {
-    case 'styles':
-    case 'palette':
-    case 'avoidedMaterials':
-      return { field: line.field, subject, op: line.op };
-    case 'budget':
-    case 'warmthTendency':
-    case 'notes':
-      return { field: line.field, subject, value: line.value };
-    case 'categoryBudget':
-      return { field: line.field, subject, ceiling: line.ceiling };
-    case 'brandSize':
-      return {
-        field: line.field,
-        subject,
-        brand: line.brand,
-        size: line.size,
-        note: line.note,
-      };
-  }
+  return {
+    field: line.field,
+    subject: lineSubject(line),
+    ...storageOf(line.field).columns(line),
+  };
 }
 
 const itemsSql = sql<ProposalItemRow[]>`(
@@ -441,19 +470,19 @@ export interface LineChange {
   note: string | null;
 }
 
-/** A stored line as the change it tells (LineChange). */
+const NO_CHANGE = {
+  op: null,
+  value: null,
+  category: null,
+  ceiling: null,
+  brand: null,
+  size: null,
+  note: null,
+} as const satisfies Omit<LineChange, 'field'>;
+
+/** A stored line as the change it tells (LineChange): the line's own keys, the rest null. */
 export function lineChangeOf(row: ProposalLineRow): LineChange {
-  return {
-    field: row.field,
-    op: row.op,
-    value: row.op === null ? row.value : row.subject,
-    category:
-      row.field === 'categoryBudget' ? (row.subject as BudgetedCategory) : null,
-    ceiling: row.ceiling,
-    brand: row.brand,
-    size: row.size,
-    note: row.note,
-  };
+  return { ...NO_CHANGE, ...profileLineOf(row) };
 }
 
 /** A profile proposal's line as the agent's feedback tells it: the change, and what became of it. */

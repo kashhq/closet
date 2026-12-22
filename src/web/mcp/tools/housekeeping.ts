@@ -1,3 +1,4 @@
+import { BRAND_MAX, SIZE_MAX, BRAND_NOTE_MAX } from '../../../wardrobe/brands';
 import * as z from 'zod';
 import {
   ARCHIVE_PROPOSAL_MAX,
@@ -10,8 +11,11 @@ import {
 } from '../../../wardrobe/housekeeping';
 import { CURRENCY_PATTERN } from '../../../wardrobe/money';
 import {
+  type LineOf,
   type LineOp,
   type ProfileLine,
+  PROFILE_LINE_FIELDS,
+  type ProfileLineField,
   PROFILE_PROPOSAL_MAX,
 } from '../../../wardrobe/profile-lines';
 import { GARMENT_COLORS } from '../../../wardrobe/properties';
@@ -23,8 +27,6 @@ import {
   STYLES,
   WARMTH_TENDENCIES,
 } from '../../../wardrobe/style';
-import { BRAND_NOTE_MAX } from '../../sizes/validation';
-import { BRAND_MAX, SIZE_MAX } from '../../wardrobe/garment-input';
 import { transitionProposal } from '../../housekeeping/proposal-actions';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { centsPriceInput, isoDate, rowId } from './common';
@@ -133,46 +135,65 @@ const ProfileChanges = z
 
 type ProfileChanges = z.infer<typeof ProfileChanges>;
 
-/** The changes as lines, in the order the owner reads them: each set's adds then removes, the scalars, the ceilings, the brands. */
-function profileLines(changes: ProfileChanges): ProfileLine[] {
-  const ops = <T extends string>(
-    change: { add?: T[]; remove?: T[] } | undefined,
-  ): { op: LineOp; value: T }[] => [
+/** A set's change as its lines: the adds, then the removes. */
+function ops<T extends string>(
+  change: { add?: T[]; remove?: T[] } | undefined,
+): { op: LineOp; value: T }[] {
+  return [
     ...(change?.add ?? []).map((value) => ({ op: 'add' as const, value })),
     ...(change?.remove ?? []).map((value) => ({
       op: 'remove' as const,
       value,
     })),
   ];
-  return [
-    ...ops(changes.styles).map((op) => ({ field: 'styles' as const, ...op })),
-    ...ops(changes.palette).map((op) => ({ field: 'palette' as const, ...op })),
-    ...ops(changes.avoidedMaterials).map((op) => ({
-      field: 'avoidedMaterials' as const,
-      ...op,
-    })),
-    ...(changes.budget === undefined
-      ? []
-      : [{ field: 'budget' as const, value: changes.budget }]),
-    ...(changes.warmthTendency === undefined
-      ? []
-      : [{ field: 'warmthTendency' as const, value: changes.warmthTendency }]),
-    ...(changes.notes === undefined
-      ? []
-      : [{ field: 'notes' as const, value: changes.notes }]),
-    ...(changes.categoryBudgets ?? []).map(({ category, ceiling }) => ({
-      field: 'categoryBudget' as const,
+}
+
+/** A scalar's change as its line, if given (null clears). */
+function given<T>(value: T | undefined): T[] {
+  return value === undefined ? [] : [value];
+}
+
+/** Each field's lines of the changes; keyed as profile-lines.ts's LINE_FIELDS, a new field is a type error until the tool proposes it. */
+const LINES_OF: {
+  [F in ProfileLineField]: (changes: ProfileChanges) => LineOf<F>[];
+} = {
+  styles: ({ styles }) => ops(styles).map((op) => ({ field: 'styles', ...op })),
+  palette: ({ palette }) =>
+    ops(palette).map((op) => ({ field: 'palette', ...op })),
+  avoidedMaterials: ({ avoidedMaterials }) =>
+    ops(avoidedMaterials).map((op) => ({ field: 'avoidedMaterials', ...op })),
+  budget: ({ budget }) =>
+    given(budget).map((value) => ({ field: 'budget', value })),
+  warmthTendency: ({ warmthTendency }) =>
+    given(warmthTendency).map((value) => ({ field: 'warmthTendency', value })),
+  notes: ({ notes }) =>
+    given(notes).map((value) => ({ field: 'notes', value })),
+  categoryBudget: ({ categoryBudgets }) =>
+    (categoryBudgets ?? []).map(({ category, ceiling }) => ({
+      field: 'categoryBudget',
       category,
       // As the form stores it: '80.00'.
       ceiling: ceiling === null ? null : ceiling.toFixed(2),
     })),
-    ...(changes.brandSizes ?? []).map(({ brand, size, note }) => ({
-      field: 'brandSize' as const,
+  brandSize: ({ brandSizes }) =>
+    (brandSizes ?? []).map(({ brand, size, note }) => ({
+      field: 'brandSize',
       brand,
       size: size ?? null,
       note: note ?? null,
     })),
-  ];
+};
+
+/** The field's lines, typed by the field (profile-lines.ts's rulesOf). */
+function linesOf<F extends ProfileLineField>(
+  field: F,
+): (changes: ProfileChanges) => LineOf<F>[] {
+  return LINES_OF[field];
+}
+
+/** The changes as lines, in the order the owner reads them: PROFILE_LINE_FIELDS' (each set's adds then removes, the scalars, the ceilings, the brands). */
+function profileLines(changes: ProfileChanges): ProfileLine[] {
+  return PROFILE_LINE_FIELDS.flatMap((field) => linesOf(field)(changes));
 }
 
 const ProposeInput = z

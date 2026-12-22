@@ -312,6 +312,15 @@ describe('the owner decides', () => {
       'Tick at least one garment, or dismiss the proposal',
     );
     expect(none.body).toContain('name="garmentIds"');
+    // A profile's lines tick no garment: the same page again.
+    const linesOnly = await form(o, `/housekeeping/${id}/confirm`, [
+      ['lines', '0'],
+    ]);
+    expect(linesOnly.statusCode).toBe(400);
+    expect(unescapeHtml(linesOnly.body)).toContain(
+      'Tick at least one garment, or dismiss the proposal',
+    );
+    expect((await api(o, 'POST', `/${id}/confirm`, {})).statusCode).toBe(400);
     const first = await api(o, 'POST', `/${id}/confirm`, { garmentIds: [g] });
     expect(first.json()).toEqual({
       id,
@@ -321,6 +330,10 @@ describe('the owner decides', () => {
     });
     const second = await api(o, 'POST', `/${id}/confirm`, { garmentIds: [g] });
     expect(second.json()).toEqual({ id, status: 'confirmed', changed: false });
+    // A repeat with nothing ticked is a repeat, back on the proposal.
+    const emptyRepeat = await form(o, `/housekeeping/${id}/confirm`, []);
+    expect(emptyRepeat.statusCode).toBe(303);
+    expect(emptyRepeat.headers.location).toBe(`/housekeeping/${id}`);
   });
 
   it('dismisses with an optional word; the agent may not propose those garments again for the block’s days', async () => {
@@ -688,6 +701,12 @@ describe('merge proposals', () => {
       garmentIds: [first.drop],
     });
     expect(confirm.statusCode).toBe(409);
+    // Nothing ticked is the same refusal: a merge takes no ticks.
+    const empty = await form(o, `/housekeeping/${id}/confirm`, []);
+    expect(empty.statusCode).toBe(409);
+    expect(unescapeHtml(empty.body)).toContain(
+      'Review each pair of a merge proposal on its own',
+    );
     expect((await review(o, id, 0)).statusCode).toBe(303);
     await asFixture(t.db, (tx) => deleteGarment(tx, second.keep, o.id));
     const gone = await review(o, id, 1);
@@ -961,6 +980,12 @@ describe('bought proposals', () => {
     });
     expect(confirm.statusCode).toBe(409);
     expect(confirm.json<{ detail: string }>().detail).toBe(
+      'Confirm a purchase with its day and price',
+    );
+    // Nothing ticked is the same refusal: a bought takes no ticks.
+    const empty = await form(o, `/housekeeping/${id}/confirm`, []);
+    expect(empty.statusCode).toBe(409);
+    expect(unescapeHtml(empty.body)).toContain(
       'Confirm a purchase with its day and price',
     );
     const archiveId = await proposed(o, [await o.garment('Archive me')]);
@@ -1464,7 +1489,14 @@ describe('profile proposals (#1492)', () => {
     );
     expect(redrawn).toContain('name="lines"');
     expect(redrawn).not.toMatch(/name="lines"[^>]*checked/);
-    // A garment confirm is no profile confirm.
+    // A garment ticks no line: the same page again, and the API's 400.
+    const garmentsOnly = await form(o, `/housekeeping/${id}/confirm`, [
+      ['garmentIds', '1'],
+    ]);
+    expect(garmentsOnly.statusCode).toBe(400);
+    expect(unescapeHtml(garmentsOnly.body)).toContain(
+      'Tick at least one change, or dismiss the proposal',
+    );
     expect(
       (await api(o, 'POST', `/${id}/confirm`, { garmentIds: [1] })).statusCode,
     ).toBe(400);

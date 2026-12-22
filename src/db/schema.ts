@@ -96,6 +96,7 @@ import {
   SESSION_TITLE_MAX,
   type SessionState,
 } from '../wardrobe/styling-sessions';
+import { BRAND_MAX, BRAND_NOTE_MAX, SIZE_MAX } from '../wardrobe/brands';
 import { GARMENT_STATUSES, type GarmentStatus } from '../wardrobe/status';
 import {
   DISMISS_REASONS,
@@ -3300,10 +3301,11 @@ export const housekeepingProposalLine = pgTable(
       'housekeeping_proposal_line_ceiling_check',
       sql`(${table.ceiling} is null or ${table.field} = 'categoryBudget') and (${table.field} <> 'categoryBudget' or ${table.subject} in (${sqlList(BUDGETED_CATEGORIES)})) and ${table.ceiling} > 0`,
     ),
-    // A brand line: its spelling, and a size or a note (brand_size's own check).
+    // A brand line: its spelling, and a size or a note (brand_size's own
+    // check), each within the Sizes editor's caps.
     check(
       'housekeeping_proposal_line_brand_check',
-      sql`(${table.field} = 'brandSize') = (${table.brand} is not null) and (${table.field} = 'brandSize' or num_nonnulls(${table.size}, ${table.note}) = 0) and (${table.brand} is null or (length(trim(${table.brand})) > 0 and num_nonnulls(${table.size}, ${table.note}) > 0))`,
+      sql`(${table.field} = 'brandSize') = (${table.brand} is not null) and (${table.field} = 'brandSize' or num_nonnulls(${table.size}, ${table.note}) = 0) and (${table.brand} is null or (length(trim(${table.brand})) > 0 and num_nonnulls(${table.size}, ${table.note}) > 0)) and char_length(${table.brand}) <= ${sql.raw(String(BRAND_MAX))} and char_length(${table.size}) <= ${sql.raw(String(SIZE_MAX))} and char_length(${table.note}) <= ${sql.raw(String(BRAND_NOTE_MAX))}`,
     ),
     check(
       'housekeeping_proposal_line_decision_check',

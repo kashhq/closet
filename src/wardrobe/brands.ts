@@ -6,6 +6,18 @@
  */
 
 /**
+ * The caps of a brand and its size as people type them: a garment's brand
+ * and size, the Sizes editor's rows, and an agent's proposed brand line
+ * (housekeeping_proposal_line_brand_check). The inputs carry the same
+ * maxlength, so a person never meets them.
+ */
+export const BRAND_MAX = 100;
+/** A size as on the label ("X-Large", "32/34"). */
+export const SIZE_MAX = 40;
+/** A brand note's cap: a line, not an essay. */
+export const BRAND_NOTE_MAX = 200;
+
+/**
  * The brand as it is shown and stored: trimmed, runs of spaces made one, in
  * Unicode's composed form (NFC), so an "é" typed as e + accent is the "é".
  */

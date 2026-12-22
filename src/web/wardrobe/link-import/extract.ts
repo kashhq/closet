@@ -1,3 +1,4 @@
+import { BRAND_MAX } from '../../../wardrobe/brands';
 import type {
   GarmentCategory,
   Material,
@@ -5,7 +6,7 @@ import type {
   Warmth,
 } from '../../../wardrobe/properties';
 import type { GarmentColor } from '../../../wardrobe/properties';
-import { BRAND_MAX, NAME_MAX } from '../garment-input';
+import { NAME_MAX } from '../garment-input';
 import {
   guessColors,
   guessFabricWeight,

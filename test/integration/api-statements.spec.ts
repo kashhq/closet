@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { addDays } from '../../src/calendar-date';
+import { brandKey } from '../../src/wardrobe/brands';
 import {
   housekeepingProposal,
   housekeepingProposalLine,
@@ -1080,6 +1081,48 @@ describe('API statements per route', () => {
           page: 'POST /housekeeping/:id/confirm',
           form: { lines: '0' },
           json: { lines: [0] },
+        },
+      ],
+    );
+
+    // Two brand lines: one brand the owner has (its size changed), one
+    // they have not (added), each new every setup.
+    const brandProposalRow = async () => {
+      const kept = await brandRow(t, cookie, `Kept ${++runs}`);
+      const [{ id }] = await t.db
+        .insert(housekeepingProposal)
+        .values({ ownerId: userId, action: 'profile', reason: 'Counted' })
+        .returning({ id: housekeepingProposal.id });
+      await t.db.insert(housekeepingProposalLine).values(
+        [kept.brand, `Added ${runs}`].map((brand, position) => ({
+          proposalId: id,
+          action: 'profile' as const,
+          position,
+          field: 'brandSize' as const,
+          subject: brandKey(brand),
+          brand,
+          size: 'L',
+        })),
+      );
+      return { id };
+    };
+
+    // As above without the profile's save: the existing brand's update,
+    // then the new brand's insert in addBrandSize's own savepoint (taken,
+    // the insert, released).
+    twins.itCounts(
+      {
+        app: () => t,
+        token: () => token,
+        cookie: () => cookie,
+        setup: brandProposalRow,
+        statements: 12,
+      },
+      [
+        {
+          page: 'POST /housekeeping/:id/confirm',
+          form: { lines: ['0', '1'] },
+          json: { lines: [0, 1] },
         },
       ],
     );

@@ -1,3 +1,4 @@
+import { BRAND_MAX } from '../../wardrobe/brands';
 import { CloneType, type Static, type TSchema, Type } from '@sinclair/typebox';
 import {
   LENGTH_MAX_CM,
@@ -8,7 +9,6 @@ import {
   MEASUREMENTS,
 } from '../../wardrobe/measurements';
 import { literals, Nullable, withoutNulls } from '../api/resource';
-import { BRAND_MAX } from '../wardrobe/garment-input';
 import type { BrandSize, BodyMeasurements } from './queries';
 import { BrandSizeBody, type BrandSizeField } from './validation';
 
