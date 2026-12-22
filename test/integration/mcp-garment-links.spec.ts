@@ -10,7 +10,15 @@ import {
   vi,
 } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { garment, pendingPhoto } from '../../src/db/schema';
+import {
+  agentRound,
+  garment,
+  optionGroup,
+  outfit,
+  pendingPhoto,
+  personalAccessToken,
+  stylingSession,
+} from '../../src/db/schema';
 import { t as text } from '../../src/web/i18n';
 import { acceptInvite, createInvite } from '../../src/web/sharing/queries';
 import {
@@ -37,7 +45,9 @@ import { callTool, createAccessToken, startSession, tool } from './mcp';
  * replaces its photo from an image link (`photoUrl`: fetched as a pending
  * photo, claimed and swapped in, its cutout queued); add_garment_from_link
  * takes both as overrides of the import. Five fetches between them: the
- * tools share one 10-a-minute budget.
+ * tools share one 10-a-minute budget, which a call waits out once (#1490):
+ * here the wait is recorded and passes no time unless a spec moves the
+ * faked clock, so the retry finds a spent window still spent.
  */
 describe('MCP garment links: sourceUrl and photoUrl', () => {
   let t: TestApp;
@@ -47,6 +57,22 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
   let photographed: number;
 
   type Answer = { garment: { id: number; sourceUrl: string | null } };
+
+  /** Each link-import wait (AppOptions.linkImportWait), with the app's connections checked out meanwhile. */
+  const waits: { ms: number; checkedOut: number }[] = [];
+  /** Whether a wait moves the faked clock past the spent window. */
+  let passTime = false;
+
+  /** A product page of the stand-in shop, its photo the tee's. */
+  const page = (slug: string) => {
+    sites.serve(
+      `/products/${slug}`,
+      html(`<!doctype html><html><head><title>${slug}</title>
+      <meta property="og:image" content="${sites.url('/img/tee.jpg')}">
+      </head><body></body></html>`),
+    );
+    return sites.url(`/products/${slug}`);
+  };
 
   beforeAll(async () => {
     sites = await startLinkSites();
@@ -62,7 +88,18 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
         image: [sites.url('/img/tee.jpg')],
       })}</script></head><body></body></html>`),
     );
-    t = await createTestApp({}, { outboundFetch: sites.outboundFetch });
+    t = await createTestApp(
+      {},
+      {
+        outboundFetch: sites.outboundFetch,
+        linkImportWait: (ms) => {
+          const pool = t.db.$client;
+          waits.push({ ms, checkedOut: pool.totalCount - pool.idleCount });
+          if (passTime) vi.setSystemTime(Date.now() + ms);
+          return Promise.resolve();
+        },
+      },
+    );
     photographed = await createGarment(t, {
       name: 'Field jacket',
       category: 'outerwear',
@@ -284,15 +321,6 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       }[];
       retryAfterSeconds?: number;
     };
-    const page = (slug: string) => {
-      sites.serve(
-        `/products/${slug}`,
-        html(`<!doctype html><html><head><title>${slug}</title>
-        <meta property="og:image" content="${sites.url('/img/tee.jpg')}">
-        </head><body></body></html>`),
-      );
-      return sites.url(`/products/${slug}`);
-    };
     const need = async (name: string) =>
       (
         await tool<{ id: number }>(t, rounds.token, 'create_option_group', {
@@ -396,9 +424,10 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       expect(await picksOf(coats)).toEqual([]);
     });
 
-    it('leaves the rest rate_limited once the budget is spent, and a retry completes the round without duplicates', async () => {
+    it('leaves the rest rate_limited once the budget is spent past its one wait, and a retry completes the round without duplicates', async () => {
       // Two of the minute's ten went on the mixed batch: eight remain.
       const [boots, scarves] = [await need('Boots'), await need('A scarf')];
+      waits.length = 0;
       const round = [
         ...['boot-1', 'boot-2', 'boot-3', 'boot-4', 'boot-5'].map((slug) =>
           option(boots, page(slug)),
@@ -418,6 +447,8 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       expect(cut.options[9].error).toBe(text('refusal.rateLimit.linkImport'));
       expect(cut.retryAfterSeconds).toBeGreaterThan(0);
       expect(cut.retryAfterSeconds).toBeLessThanOrEqual(60);
+      // The ninth waited once (no time passed here), the tenth not at all.
+      expect(waits.map((wait) => wait.ms)).toEqual([expect.any(Number)]);
 
       vi.useFakeTimers({ toFake: ['Date'] });
       let retried: Answers;
@@ -511,6 +542,191 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
         { index: 0, status: 'existing', garmentId: pick.id },
       ]);
       expect(await picksOf(shots)).toHaveLength(1);
+    });
+  });
+
+  /**
+   * #1490: a one-off shopping ask without ceremony. suggest_garment opens
+   * the session and the need by name, the later writes file into the only
+   * open session, and finish_round ends the feedback the round was served.
+   */
+  describe('a shopping round without ceremony', () => {
+    afterEach(() => {
+      passTime = false;
+      vi.useRealTimers();
+    });
+
+    it('is seven calls: the context, three products (the first opening the session and the need), goes_with_closet, an outfit, finish_round without a session or cursor', async () => {
+      const cookie = await t.register('shopper@example.com');
+      const token = await createAccessToken(t, { cookie });
+      const ownerId = await userIdOf(t, 'shopper@example.com');
+      const tee = await createGarment(t, {
+        name: 'White tee',
+        category: 'tops',
+        cookie,
+      });
+      const trousers = await createGarment(t, {
+        name: 'Grey trousers',
+        category: 'bottoms',
+        cookie,
+      });
+      let calls = 0;
+      const call = <T>(name: string, args: Record<string, unknown> = {}) => {
+        calls += 1;
+        return tool<T>(t, token, name, args);
+      };
+      type Suggested = { id: number; groupId: number; sessionId: number };
+      const jacket = (slug: string) => ({
+        url: page(slug),
+        name: 'Rain jacket',
+        category: 'outerwear',
+      });
+
+      const context = await call<{ feedback: { until: string } }>(
+        'get_styling_context',
+      );
+      const first = await call<Suggested>('suggest_garment', {
+        ...jacket('rain-jacket-1'),
+        needName: 'A rain jacket',
+        budget: 250,
+        needNote: 'Over the grey trousers',
+        sessionTitle: 'Rain jacket',
+        sessionBrief: 'One rain jacket',
+        rank: 1,
+      });
+      // The open need by name (any case) and the only open session.
+      const second = await call<Suggested>('suggest_garment', {
+        ...jacket('rain-jacket-2'),
+        needName: 'a RAIN jacket',
+        rank: 2,
+      });
+      const third = await call<Suggested>('suggest_garment', {
+        ...jacket('rain-jacket-3'),
+        groupId: first.groupId,
+        rank: 3,
+      });
+      await call('goes_with_closet', { garmentId: first.id });
+      const proposed = await call<{ id: number }>('suggest_outfit', {
+        garmentIds: [first.id, tee, trousers],
+        note: 'For a wet commute',
+      });
+      const finished = await call<{
+        round: { pieces: number; outfits: number } | null;
+        feedbackRead: boolean;
+      }>('finish_round', { summary: 'A rain jacket' });
+      expect(calls).toBe(7);
+
+      const sessions = await t.db
+        .select({
+          id: stylingSession.id,
+          title: stylingSession.title,
+          brief: stylingSession.brief,
+        })
+        .from(stylingSession)
+        .where(eq(stylingSession.ownerId, ownerId));
+      expect(sessions).toEqual([
+        { id: first.sessionId, title: 'Rain jacket', brief: 'One rain jacket' },
+      ]);
+      expect(
+        await t.db
+          .select({
+            id: optionGroup.id,
+            name: optionGroup.name,
+            budget: optionGroup.budget,
+            sessionId: optionGroup.sessionId,
+          })
+          .from(optionGroup)
+          .where(eq(optionGroup.ownerId, ownerId)),
+      ).toEqual([
+        {
+          id: first.groupId,
+          name: 'A rain jacket',
+          budget: '250.00',
+          sessionId: first.sessionId,
+        },
+      ]);
+      expect([second, third]).toEqual([
+        expect.objectContaining({
+          groupId: first.groupId,
+          sessionId: first.sessionId,
+        }),
+        expect.objectContaining({
+          groupId: first.groupId,
+          sessionId: first.sessionId,
+        }),
+      ]);
+      expect(
+        (
+          await t.db
+            .select({ id: garment.id })
+            .from(garment)
+            .where(eq(garment.suggestionGroupId, first.groupId))
+            .orderBy(garment.id)
+        ).map((pick) => pick.id),
+      ).toEqual([first.id, second.id, third.id]);
+      const [proposal] = await t.db
+        .select({ sessionId: outfit.sessionId })
+        .from(outfit)
+        .where(eq(outfit.id, proposed.id));
+      expect(proposal.sessionId).toBe(first.sessionId);
+      expect(finished).toMatchObject({
+        round: { pieces: 3, outfits: 1 },
+        feedbackRead: true,
+      });
+      expect(
+        await t.db
+          .select({ sessionId: agentRound.sessionId })
+          .from(agentRound)
+          .where(eq(agentRound.ownerId, ownerId)),
+      ).toEqual([{ sessionId: first.sessionId }]);
+      // The cursor moved to the `until` the context served.
+      const [cursor] = await t.db
+        .select({ at: personalAccessToken.feedbackReadAt })
+        .from(personalAccessToken)
+        .where(eq(personalAccessToken.userId, ownerId));
+      expect(cursor.at!.toISOString()).toBe(
+        new Date(context.feedback.until).toISOString(),
+      );
+    });
+
+    it('waits out a spent link-import minute inside the call, holding no connection, and goes ahead', async () => {
+      const cookie = await t.register('waiter@example.com');
+      const token = await createAccessToken(t, { cookie });
+      const product = (slug: string, needName: string) => ({
+        url: page(slug),
+        needName,
+        sessionTitle: 'Accessories',
+      });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      passTime = true;
+      waits.length = 0;
+      const spent = await tool<{ options: { status: string }[] }>(
+        t,
+        token,
+        'suggest_garment',
+        {
+          options: [
+            ...[1, 2, 3, 4, 5].map((n) => product(`belt-${n}`, 'A belt')),
+            ...[1, 2, 3, 4, 5].map((n) => product(`cap-${n}`, 'A cap')),
+          ],
+        },
+      );
+      expect(spent.options.map((answer) => answer.status)).toEqual(
+        Array<string>(10).fill('created'),
+      );
+      expect(waits).toEqual([]);
+
+      const waited = await tool<{ id: number }>(t, token, 'suggest_garment', {
+        ...product('scarf-1', 'A scarf'),
+      });
+      expect(waits).toEqual([
+        { ms: expect.any(Number) as number, checkedOut: 0 },
+      ]);
+      expect(waits[0].ms).toBeGreaterThan(0);
+      expect(waits[0].ms).toBeLessThanOrEqual(60_000);
+      expect(await garmentRow(t, waited.id)).toMatchObject({
+        sourceUrl: sites.url('/products/scarf-1'),
+      });
     });
   });
 });

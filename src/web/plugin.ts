@@ -142,6 +142,8 @@ export interface WebOptions {
   photoUploadMax?: number;
   /** AppOptions.signInAccountMax: SIGN_IN_ACCOUNT_LIMIT's max, for the specs alone. */
   signInAccountMax?: number;
+  /** AppOptions.linkImportWait: the MCP link-import budget's wait, for the specs alone. */
+  linkImportWait?: (ms: number) => Promise<void>;
   /**
    * The process's one Photos, built by createApp() (its thumb single-flight
    * must be shared): garment writes store through it, /file/** serves

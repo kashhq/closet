@@ -35,9 +35,11 @@ export const LinkOverrideInput = {
 
 /**
  * One fetch spent from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
- * routes.ts), else the 429 with the seconds until the window ends: after
- * the call is authorized (a refused call spends none), before anything is
- * fetched. suggest_garment's `options` read the 429 as its items'
+ * routes.ts), a spent window waited out once inside the call (#1490), else
+ * the 429 with the seconds until the window ends: after the call is
+ * authorized (a refused call spends none), before anything is fetched, and
+ * never inside a transaction (the wait would hold its connection and
+ * lock). suggest_garment's `options` read the 429 as its items'
  * `rate_limited`.
  */
 export async function spendLinkImport(ctx: ToolContext): Promise<void> {

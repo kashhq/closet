@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import type {
@@ -13,7 +14,13 @@ import type { WebOptions } from '../plugin';
 import { MCP_LIMIT, MCP_LINK_IMPORT_LIMIT } from '../security/rate-limit';
 import { requestOrigin } from '../security/origin';
 import { INSTRUCTIONS, READ_ONLY_INSTRUCTIONS } from './instructions';
-import { registerTools, scopedTools, type ToolContext } from './tool';
+import {
+  type LinkImportTurn,
+  registerTools,
+  scopedTools,
+  type ServedFeedback,
+  type ToolContext,
+} from './tool';
 import { mcpTools } from './tools';
 
 // Array elements and object keys one tool call's arguments may hold, checked
@@ -60,9 +67,27 @@ export const mcpRoutes: FastifyPluginCallback<
     metrics,
     bearerRefusalLimit,
     refusalSummaries,
+    linkImportWait = (ms: number) => sleep(ms),
   } = options;
   const tools = mcpTools({ weather: weather !== undefined });
   const linkImportLimit = app.createRateLimit(MCP_LINK_IMPORT_LIMIT);
+  // `isAllowed` is the plugin's allow list; the count is isExceeded.
+  const linkImportTurn = async (
+    request: FastifyRequest,
+  ): Promise<LinkImportTurn> => {
+    const verdict = await linkImportLimit(request);
+    if (verdict.isAllowed || !verdict.isExceeded) return { allowed: true };
+    return { allowed: false, retryAfterSeconds: verdict.ttlInSeconds };
+  };
+  // Each token's last served feedback `until` (ToolContext.feedbackServed):
+  // one entry per token that read feedback since the boot, a household's few.
+  const servedFeedback = new Map<number, string>();
+  const feedbackServedBy = (tokenId: number): ServedFeedback => ({
+    last: () => servedFeedback.get(tokenId),
+    record: (until) => {
+      servedFeedback.set(tokenId, until);
+    },
+  });
   // With OAuth on, a refusal names its metadata, and a refused token says
   // invalid_token (src/web/oauth/discovery.ts).
   const challenges = {
@@ -123,13 +148,21 @@ export const mcpRoutes: FastifyPluginCallback<
         userId: auth.user.id,
         tokenId: auth.tokenId,
         scope: auth.scope,
-        // `isAllowed` is the plugin's allow list; the count is isExceeded.
+        // A spent budget is waited out once (#1490): a fixed window's wait
+        // is never longer than the window, so a call waits at most a
+        // minute, then tries again; one still refused (other calls took
+        // the new window) is the tool's 429. The caller holds no
+        // connection or lock here (spendLinkImport's callers).
         allowLinkImport: async () => {
-          const verdict = await linkImportLimit(request);
-          if (verdict.isAllowed || !verdict.isExceeded)
-            return { allowed: true };
-          return { allowed: false, retryAfterSeconds: verdict.ttlInSeconds };
+          const turn = await linkImportTurn(request);
+          if (turn.allowed) return turn;
+          mcpLogger.info(
+            `MCP link import budget spent for user ${auth.user.id} (token ${auth.tokenId}): waiting ${turn.retryAfterSeconds}s`,
+          );
+          await linkImportWait(turn.retryAfterSeconds * 1000);
+          return linkImportTurn(request);
         },
+        feedbackServed: feedbackServedBy(auth.tokenId),
       };
       const { granted, withheld } = scopedTools(tools, auth.scope);
       const called = calledTool(request.body);

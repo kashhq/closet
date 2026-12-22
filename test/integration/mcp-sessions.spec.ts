@@ -13,11 +13,11 @@ import {
   MAX_OPEN_SESSIONS,
   SESSIONS_PAGE_SIZE,
 } from '../../src/wardrobe/styling-sessions';
-import { SESSION_REQUIRED } from '../../src/web/mcp/tools/sessions';
 import { transitionRequest } from '../../src/web/requests/request-actions';
 import { markSuggestedProduct } from '../../src/web/wishlist/decisions';
 import { insertSession } from '../../src/web/wishlist/sessions';
 import { createGarment, createWishlistItem } from './garments';
+import { t as text } from '../../src/web/i18n';
 import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
 import { interleave } from './interleave';
 import { callTool, mcpRequest, mintToken, tool } from './mcp';
@@ -29,8 +29,9 @@ import { callTool, mcpRequest, mintToken, tool } from './mcp';
  * the request it answers, abandoned empty sessions pruned), list_sessions
  * (what holds something, open first, then past by verdict, with the latest
  * round and the counts, a page at a time), the session every suggestion
- * write names (required: refused without one, when it is not the owner's,
- * not open, or an empty one past the cap), finish_round per session, and
+ * write names (or the only open one, #1490: refused with none or several,
+ * when it is not the owner's, not open, or an empty one past the cap),
+ * finish_round per session, and
  * the reads scoped to one. A Set aside during suggest_garment's fetch is
  * mcp-agent-races.spec.ts' (it has the link sites).
  * Each describe has an account of its own, so its sessions are its own.
@@ -417,10 +418,26 @@ describe('MCP: styling sessions', () => {
   });
 
   describe('the session a suggestion write names', () => {
-    it('refuses each write without one, telling the agent to call start_session, writing nothing', async () => {
+    it('files a write without one into the only open session, and refuses it naming them with none or several, writing nothing', async () => {
       const agent = await agentAccount();
-      const sessionId = (await start(agent.token, { title: 'Work' })).id;
-      const needId = (await need(agent.token, sessionId, 'A navy blazer')).id;
+      const none = await callTool(t, agent.token, 'create_option_group', {
+        name: 'A trench',
+      });
+      expect(none).toEqual({
+        isError: true,
+        value: { error: text('refusal.session.noneOpen') },
+      });
+
+      const work = (await start(agent.token, { title: 'Work' })).id;
+      const needId = (
+        await tool<{ id: number }>(t, agent.token, 'create_option_group', {
+          name: 'A navy blazer',
+        })
+      ).id;
+      expect(await sessionOf(needId)).toBe(work);
+
+      // An empty session just started counts: it is not abandoned yet.
+      const weekend = (await start(agent.token, { title: 'Weekend' })).id;
       const tee = await closetGarment(agent, 'Tee', 'tops');
       const jeans = await closetGarment(agent, 'Jeans', 'bottoms');
       const calls: [string, Record<string, unknown>][] = [
@@ -432,10 +449,14 @@ describe('MCP: styling sessions', () => {
         ['suggest_outfit', { garmentIds: [tee, jeans] }],
         ['finish_round', { summary: 'Layers' }],
       ];
+      const several = text('refusal.session.severalOpen', {
+        sessions: `${work} "Work", ${weekend} "Weekend"`,
+      });
       for (const [name, args] of calls) {
-        const refused = await callTool(t, agent.token, name, args);
-        expect(refused.isError, name).toBe(true);
-        expect(refused.value.error, name).toContain(SESSION_REQUIRED);
+        expect(await callTool(t, agent.token, name, args), name).toEqual({
+          isError: true,
+          value: { error: several },
+        });
       }
       expect(
         await t.db

@@ -197,6 +197,12 @@ export interface AppOptions {
    */
   signInAccountMax?: number;
   /**
+   * How /mcp waits out a spent link-import budget (src/web/mcp/routes.ts):
+   * a spec passes one that moves its faked clock instead of sleeping a
+   * minute. Production never passes it (a timer).
+   */
+  linkImportWait?: (ms: number) => Promise<void>;
+  /**
    * The identity provider's stand-in (test/support/oidc-provider.ts): the
    * SSO specs and the e2e server pass it, so no test reaches a real
    * provider; production never does.
@@ -706,6 +712,7 @@ export async function createApp(
     errors,
     photoUploadMax: options.photoUploadMax,
     signInAccountMax: options.signInAccountMax,
+    linkImportWait: options.linkImportWait,
   });
 
   return {

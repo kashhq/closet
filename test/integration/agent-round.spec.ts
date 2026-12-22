@@ -458,12 +458,14 @@ describe('a round of the agent’s', () => {
     });
   });
 
+  // The token read its feedback above, so each round here hands that read's
+  // `until` back without being given it (#1490): feedbackRead is true.
   describe('a round of questions alone (#1424)', () => {
     it('stores nothing with neither questions nor anything new', async () => {
       const quiet = await startSession(t, token, 'Nothing yet');
       expect(await finish({ sessionId: quiet })).toEqual({
         round: null,
-        feedbackRead: false,
+        feedbackRead: true,
       });
       expect(
         await t.db
@@ -500,7 +502,7 @@ describe('a round of the agent’s', () => {
           repeated: false,
         },
         notified: 1,
-        feedbackRead: false,
+        feedbackRead: true,
       });
       const roundId = finished.round!.id;
       expect(sent.map((s) => s.payload)).toEqual([
@@ -609,7 +611,7 @@ describe('a round of the agent’s', () => {
       ).toEqual({
         round: { ...followUp.round, repeated: true },
         notified: 0,
-        feedbackRead: false,
+        feedbackRead: true,
       });
       expect(sent).toEqual([]);
       expect(
