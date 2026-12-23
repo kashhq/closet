@@ -83,6 +83,13 @@ describe('the server instructions', () => {
     );
   });
 
+  // #1490: a one-off shopping ask cost 12 to 16 calls, most of them ceremony.
+  it('lets a one-off ask skip start_session and create_option_group', () => {
+    expect(INSTRUCTIONS).toMatch(
+      /A one-off ask[^.]*may skip both: the first suggest_garment with needName[^.]*sessionTitle opens the session and the need/,
+    );
+  });
+
   it('catches a misspelled tool name', () => {
     expect(
       unknownNames(

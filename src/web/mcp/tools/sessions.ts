@@ -10,10 +10,11 @@ import {
 import { agentNameOf } from '../../write-origin';
 import {
   listSessions,
+  soleOpenSession,
   startSession,
   withdrawSession,
 } from '../../wishlist/session-actions';
-import type { SessionSummary } from '../../wishlist/sessions';
+import type { OpenSession, SessionSummary } from '../../wishlist/sessions';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { rowId } from './common';
 
@@ -25,27 +26,67 @@ const deps = (ctx: ToolContext) => ({ db: ctx.db, logger: ctx.webLogger });
  * 4): the named pieces of the agent's work. start_session opens one,
  * list_sessions reads them with where each stands, withdraw_session
  * retires one the agent no longer stands behind (#1383), and every
- * suggestion write names one (sessionIdInput). The caller's own wardrobe, no ownerId,
+ * suggestion write names one (sessionIdInput) or files into the only open
+ * one (sessionFor). The caller's own wardrobe, no ownerId,
  * as every suggestion tool (tools/suggestions.ts).
  */
 
 /**
- * What an agent that left sessionId out is told (plan section 4.2, the
- * owner's decision 3: no Unsorted bucket): the SDK refuses the call with
- * it before the tool runs, so a stale prompt fails loudly at its first
- * write.
- */
-export const SESSION_REQUIRED =
-  'Every suggestion belongs to a styling session: call start_session(title, brief) once for this piece of work, then pass its id as sessionId.';
-
-/**
  * The session a suggestion write belongs to: create_option_group,
- * suggest_garment, suggest_outfit and finish_round require it.
+ * suggest_garment, suggest_outfit, finish_round and create_garment's
+ * suggestion take it. Omitted, it is the only open session the calling
+ * token started (sessionFor, #1490), named back in the answer
+ * (defaultedSessionOut); with none or several the write is refused naming
+ * them, so a stale prompt still fails loudly at its first write.
  */
 export const sessionIdInput = () =>
-  rowId(SESSION_REQUIRED).describe(
-    'The styling session this belongs to, from start_session (or an open one from list_sessions).',
-  );
+  rowId()
+    .optional()
+    .describe(
+      'The styling session this belongs to, from start_session or list_sessions. Omit it while exactly one session you started is open: that one is used, and the answer names it (defaultedSession).',
+    );
+
+/** A write's session: its id, and the session it fell to when none was named. */
+export interface WriteSession {
+  id: number;
+  defaulted: OpenSession | undefined;
+}
+
+/** The session a write files into: the one it names, else the calling token's only open one. */
+export async function sessionFor(
+  ctx: ToolContext,
+  sessionId: number | undefined,
+): Promise<WriteSession> {
+  if (sessionId !== undefined) return { id: sessionId, defaulted: undefined };
+  const defaulted = await soleOpenSession(ctx.db, actorOf(ctx), ctx.tokenId);
+  return { id: defaulted.id, defaulted };
+}
+
+/**
+ * A defaulted write's answer field naming the session it used (#1490), so
+ * an agent that meant another notices; nothing when the write named one.
+ */
+export const defaultedSessionOut = ({ defaulted }: WriteSession) =>
+  defaulted && {
+    defaultedSession: { id: defaulted.id, title: defaulted.title },
+  };
+
+/** start_session's write, for start_session and suggest_garment's `sessionTitle` (#1490). */
+export function startSessionFor(
+  ctx: ToolContext,
+  session: { title: string; brief: string | null; requestId: number | null },
+): Promise<{ id: number; alreadyOpen: boolean }> {
+  return startSession(deps(ctx), actorOf(ctx), {
+    ...session,
+    tokenId: ctx.tokenId,
+  });
+}
+
+/** start_session's title and brief, also suggest_garment's sessionTitle and sessionBrief. */
+export const sessionTitleInput = () =>
+  z.string().trim().min(1).max(SESSION_TITLE_MAX);
+export const sessionBriefInput = () =>
+  z.string().trim().min(1).max(SESSION_BRIEF_MAX);
 
 /** A read's optional scope to one session (list_suggestions, get_suggestion_feedback). */
 export const sessionScopeInput = () =>
@@ -83,21 +124,12 @@ export const sessionTools = [
   defineTool({
     name: 'start_session',
     title: 'Start a styling session',
-    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round. An open session of the same title is answered, not duplicated (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one of them (list_sessions) instead. A session still empty ${EMPTY_SESSION_TTL_MS / 60_000} minutes after it started is removed at the next start_session: fill it in the conversation that opens it.`,
+    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round (while it is the only open session they use it without one). A one-off ask needs no call: suggest_garment's sessionTitle opens the session (or answers the open one of that title) with its first product. An open session of the same title is answered, not duplicated (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one of them (list_sessions) instead. A session still empty ${EMPTY_SESSION_TTL_MS / 60_000} minutes after it started is removed at the next start_session: fill it in the conversation that opens it.`,
     input: z.object({
-      title: z
-        .string()
-        .trim()
-        .min(1)
-        .max(SESSION_TITLE_MAX)
-        .describe(
-          'The piece of work in a few words, shown as its card’s title and never changed: "Autumn office layers".',
-        ),
-      brief: z
-        .string()
-        .trim()
-        .min(1)
-        .max(SESSION_BRIEF_MAX)
+      title: sessionTitleInput().describe(
+        'The piece of work in a few words, shown as its card’s title and never changed: "Autumn office layers".',
+      ),
+      brief: sessionBriefInput()
         .optional()
         .describe('What you set out to do in it, for the owner.'),
       requestId: rowId()
@@ -108,11 +140,10 @@ export const sessionTools = [
     // The same title again answers the open session (alreadyOpen).
     idempotent: true,
     async run({ title, brief, requestId }, ctx) {
-      const started = await startSession(deps(ctx), actorOf(ctx), {
+      const started = await startSessionFor(ctx, {
         title,
         brief: brief ?? null,
         requestId: requestId ?? null,
-        tokenId: ctx.tokenId,
       });
       return started.alreadyOpen
         ? { id: started.id, alreadyOpen: true }

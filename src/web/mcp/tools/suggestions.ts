@@ -24,6 +24,7 @@ import {
   checkSuggestionRoom,
   createNeed,
   finishAgentRound,
+  needNamed,
   logSuggestedPick,
   markSuggestedPick,
   openPickOrRoom,
@@ -51,13 +52,18 @@ import { readPiecesConflicts } from '../../style/constraints';
 import { detailsChanges, GarmentDetailsInput } from './garment-details';
 import {
   addGarmentFromLink,
+  CallAbandoned,
   LinkOverrideInput,
   spendLinkImport,
 } from './link-import';
 import {
-  SESSION_REQUIRED,
+  defaultedSessionOut,
+  sessionBriefInput,
+  sessionFor,
   sessionIdInput,
   sessionScopeInput,
+  sessionTitleInput,
+  startSessionFor,
 } from './sessions';
 
 /** What the write actions take (#712): the tool's database and the Web logger its op line goes to. */
@@ -183,20 +189,20 @@ function withdrawnOut(rows: readonly SetAsideRow[]) {
 }
 
 /** update_need's fields: create_option_group's, null clearing the budget or note. */
-const needName = () =>
+const needNameInput = () =>
   z
     .string()
     .trim()
     .min(1)
     .max(NEED_NAME_MAX)
     .describe('What it is, in plain words: "White leather sneakers".');
-const needBudget = () =>
+const needBudgetInput = () =>
   z
     .number()
     .nonnegative()
     .max(99_999_999)
     .describe('The most one should cost, in US dollars.');
-const needNote = () =>
+const needNoteInput = () =>
   z
     .string()
     .trim()
@@ -206,11 +212,47 @@ const needNote = () =>
       'Why the wardrobe needs it, naming the closet pieces it pairs with: shown behind a tap.',
     );
 
-/** One product suggest_garment takes: the call's own fields, or one of its `options` (#1442). */
-const SuggestOptionInput = z.object({
+/** A need's budget as the writers store it: per piece, '300.00'; null for none. */
+const storedBudget = (budget: number | undefined) =>
+  budget === undefined ? null : budget.toFixed(2);
+
+/**
+ * One product suggest_garment takes: the call's own fields, or one of its
+ * `options` (#1442). Its need and session each by id or by name (#1490):
+ * optional fields and a one-of check (productPlacementIssues), never a
+ * union, which MCP clients refuse.
+ */
+const SuggestOptionFields = z.object({
   url: fetchedLinkInput(),
-  groupId: rowId().describe('The need, from create_option_group.'),
+  groupId: rowId()
+    .optional()
+    .describe(
+      'The need, from create_option_group or list_suggestions; or give needName.',
+    ),
+  needName: needNameInput()
+    .optional()
+    .describe(
+      'The need by name instead of groupId, in plain words ("A rain jacket"): your open need of that name is added to, otherwise it is created as create_option_group creates it (refused alike when the owner chose or set aside a need of that name).',
+    ),
+  budget: needBudgetInput()
+    .optional()
+    .describe(
+      'With needName, a new need’s budget: the most one should cost, in US dollars.',
+    ),
+  needNote: needNoteInput()
+    .optional()
+    .describe(
+      'With needName, a new need’s note: why the wardrobe needs it, naming the closet pieces it pairs with.',
+    ),
   sessionId: sessionIdInput(),
+  sessionTitle: sessionTitleInput()
+    .optional()
+    .describe(
+      'The session by title instead of sessionId: the open session of that title, otherwise a new one, as start_session opens it.',
+    ),
+  sessionBrief: sessionBriefInput()
+    .optional()
+    .describe('With sessionTitle, a new session’s brief.'),
   note: z
     .string()
     .trim()
@@ -234,7 +276,72 @@ const SuggestOptionInput = z.object({
   ...LinkOverrideInput,
 });
 
-type SuggestOption = z.output<typeof SuggestOptionInput>;
+/** A product as the agent names it: its need and session by id or by name. */
+type SuggestInput = z.output<typeof SuggestOptionFields>;
+
+/** A product placed (placeOption): its need's and session's ids. */
+type SuggestOption = Omit<
+  SuggestInput,
+  | 'groupId'
+  | 'needName'
+  | 'budget'
+  | 'needNote'
+  | 'sessionId'
+  | 'sessionTitle'
+  | 'sessionBrief'
+> & { groupId: number; sessionId: number };
+
+/**
+ * A product's one-of checks (#1490): its need by groupId or needName,
+ * exactly one; its session by sessionId or sessionTitle, at most one
+ * (neither: the only open session); a new need's and session's words only
+ * beside the name that creates them.
+ */
+function productPlacementIssues(
+  product: Partial<SuggestInput>,
+): { path: string; message: string }[] {
+  const given = (value: unknown) => value !== undefined;
+  const issues: { path: string; message: string }[] = [];
+  if (given(product.groupId) === given(product.needName)) {
+    issues.push({
+      path: 'groupId',
+      message: given(product.groupId)
+        ? 'Give groupId or needName, not both.'
+        : 'Give the need: groupId (from create_option_group) or needName.',
+    });
+  }
+  if (
+    !given(product.needName) &&
+    (given(product.budget) || given(product.needNote))
+  ) {
+    issues.push({
+      path: 'needName',
+      message:
+        'budget and needNote describe a new need: give them with needName (update_need corrects one).',
+    });
+  }
+  if (given(product.sessionId) && given(product.sessionTitle)) {
+    issues.push({
+      path: 'sessionId',
+      message: 'Give sessionId or sessionTitle, not both.',
+    });
+  }
+  if (!given(product.sessionTitle) && given(product.sessionBrief)) {
+    issues.push({
+      path: 'sessionTitle',
+      message:
+        'sessionBrief describes a new session: give it with sessionTitle.',
+    });
+  }
+  return issues;
+}
+
+/** One of suggest_garment's `options`: a product's fields, checked as the one-product form is. */
+const SuggestOptionInput = SuggestOptionFields.superRefine((product, check) => {
+  for (const { path, message } of productPlacementIssues(product)) {
+    check.addIssue({ code: 'custom', path: [path], message });
+  }
+});
 
 /**
  * The most `options` one call takes (owner decision on #1442): one window
@@ -243,13 +350,74 @@ type SuggestOption = z.output<typeof SuggestOptionInput>;
  */
 export const OPTIONS_PER_CALL = MCP_LINK_IMPORT_LIMIT.max;
 
-/** The one-option form names its product, need and session; the schema's refinement and run read it alike. */
-function isOneOption(args: Partial<SuggestOption>): args is SuggestOption {
-  return (
-    args.url !== undefined &&
-    args.groupId !== undefined &&
-    args.sessionId !== undefined
-  );
+/**
+ * What a product's placement tells the agent beside its answer (#1490):
+ * the session a write fell to when it named none (defaultedSessionOut),
+ * and the open need a needName reused with the budget and note it kept,
+ * so a budget or needNote the call gave and the need did not take shows.
+ */
+type PlacementOut = {
+  defaultedSession?: { id: number; title: string };
+  needReused?: { id: number; budget: string | null; note: string | null };
+};
+
+/**
+ * A product's need and session as ids (#1490): the session named, opened
+ * by title through start_session's writer, or the calling token's only
+ * open one (sessionFor); then the need named, or by name through needNamed
+ * (create_option_group's writer, an open need of the name answered). The
+ * writes come before the room check and the fetch, so a product refused
+ * after them leaves its new session and need for the retry to find by name.
+ */
+async function placeOption(
+  ctx: ToolContext,
+  actor: Actor,
+  {
+    groupId,
+    needName,
+    budget,
+    needNote,
+    sessionId,
+    sessionTitle,
+    sessionBrief,
+    ...product
+  }: SuggestInput,
+): Promise<{ option: SuggestOption; out: PlacementOut }> {
+  const session =
+    sessionTitle === undefined
+      ? await sessionFor(ctx, sessionId)
+      : {
+          id: (
+            await startSessionFor(ctx, {
+              title: sessionTitle,
+              brief: sessionBrief ?? null,
+              requestId: null,
+            })
+          ).id,
+          defaulted: undefined,
+        };
+  const out: PlacementOut = { ...defaultedSessionOut(session) };
+  if (groupId !== undefined) {
+    return { option: { ...product, groupId, sessionId: session.id }, out };
+  }
+  // productPlacementIssues lets no product through without one of them.
+  if (needName === undefined) {
+    throw new Error('suggest_garment called without a need');
+  }
+  const need = await needNamed(deps(ctx), actor, {
+    name: needName,
+    budget: storedBudget(budget),
+    note: needNote ?? null,
+    tokenId: ctx.tokenId,
+    sessionId: session.id,
+  });
+  if (!need.created) {
+    out.needReused = { id: need.id, budget: need.budget, note: need.note };
+  }
+  return {
+    option: { ...product, groupId: need.id, sessionId: session.id },
+    out,
+  };
 }
 
 /** The product a pick keeps and is judged by ("suggested before"): a sourceUrl over `url`. */
@@ -313,19 +481,22 @@ async function addSuggestedOption(
   return saved;
 }
 
-type OptionAnswer =
-  | { index: number; status: 'created' | 'existing'; garmentId: number }
-  | { index: number; status: 'refused' | 'rate_limited'; error: string };
+type OptionAnswer = PlacementOut &
+  (
+    | { index: number; status: 'created' | 'existing'; garmentId: number }
+    | { index: number; status: 'refused' | 'rate_limited'; error: string }
+  );
 
 /** The option the budget ran out on: its answer, and the seconds until the window ends. */
 interface RateLimited {
   answer: OptionAnswer;
+  error: string;
   retryAfterSeconds: number;
 }
 
 /**
- * One of suggest_garment's `options` tried: `existing` before any spend
- * (openPickOrRoom), else the one-product path. A 4xx refusal is this
+ * One of suggest_garment's `options` tried: placed (placeOption), then
+ * `existing` before any spend (openPickOrRoom), else the one-product path. A 4xx refusal is this
  * option's answer, a 429 the budget's end; a 5xx or an unexpected error is
  * thrown, ending the call.
  */
@@ -333,9 +504,14 @@ async function tryOption(
   ctx: ToolContext,
   actor: Actor,
   index: number,
-  option: SuggestOption,
+  input: SuggestInput,
 ): Promise<OptionAnswer | RateLimited> {
+  // What a placement told is answered even when the option then fails.
+  let out: PlacementOut = {};
   try {
+    const placed = await placeOption(ctx, actor, input);
+    const { option } = placed;
+    out = placed.out;
     const open = await openPickOrRoom(
       ctx.db,
       actor,
@@ -343,16 +519,22 @@ async function tryOption(
       productOf(option),
       option.sessionId,
     );
-    if (open) return { index, status: 'existing', garmentId: open.id };
+    if (open) return { index, status: 'existing', garmentId: open.id, ...out };
     const saved = await addSuggestedOption(ctx, actor, option);
-    return { index, status: 'created', garmentId: saved.id };
+    return { index, status: 'created', garmentId: saved.id, ...out };
   } catch (error) {
     const { status, message, retryAfterSeconds, unexpected } =
       describeError(error);
-    if (unexpected || status >= 500) throw error;
-    if (status !== 429) return { index, status: 'refused', error: message };
+    // The client gone, nothing more is placed: the rest are not tried.
+    if (unexpected || status >= 500 || error instanceof CallAbandoned) {
+      throw error;
+    }
+    if (status !== 429) {
+      return { index, status: 'refused', error: message, ...out };
+    }
     return {
-      answer: { index, status: 'rate_limited', error: message },
+      answer: { index, status: 'rate_limited', error: message, ...out },
+      error: message,
       retryAfterSeconds:
         retryAfterSeconds ?? MCP_LINK_IMPORT_LIMIT.timeWindow / 1000,
     };
@@ -371,14 +553,15 @@ async function tryOption(
  */
 async function suggestOptions(
   ctx: ToolContext,
-  options: readonly SuggestOption[],
+  options: readonly SuggestInput[],
 ) {
   const actor = actorOf(ctx);
   const answers: OptionAnswer[] = [];
   let limited: RateLimited | undefined;
   for (const [index, option] of options.entries()) {
     if (limited) {
-      answers.push({ ...limited.answer, index });
+      // Untried: only the refusal, not the placement the spent one told.
+      answers.push({ index, status: 'rate_limited', error: limited.error });
       continue;
     }
     const tried = await tryOption(ctx, actor, index, option);
@@ -426,10 +609,11 @@ function logUnsaved(ctx: ToolContext, answers: readonly OptionAnswer[]) {
 }
 
 /** suggest_garment's one product, answered with the garment as it was saved. */
-async function suggestOneOption(ctx: ToolContext, option: SuggestOption) {
+async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
+  const actor = actorOf(ctx);
+  const { option, out } = await placeOption(ctx, actor, input);
   // The need's room before the rate limit and the fetch, so a refused
   // call spends neither.
-  const actor = actorOf(ctx);
   await checkSuggestionRoom(
     ctx.db,
     actor,
@@ -448,6 +632,7 @@ async function suggestOneOption(ctx: ToolContext, option: SuggestOption) {
   return {
     id: suggested.id,
     groupId: option.groupId,
+    sessionId: option.sessionId,
     name: suggested.name,
     brand: suggested.brand,
     category: suggested.category,
@@ -459,6 +644,7 @@ async function suggestOneOption(ctx: ToolContext, option: SuggestOption) {
     notices: saved.notices,
     confidence: saved.confidence,
     conflicts: conflicts(saved.id),
+    ...out,
   };
 }
 
@@ -571,7 +757,9 @@ async function dryRunOutfit(
 
 /**
  * get_suggestion_feedback's read, a pure one: the token's cursor is only
- * read (finish_round moves it). get_styling_context reads it too.
+ * read (finish_round moves it). get_styling_context reads it too. An
+ * unscoped read's `until` is recorded as the token's last served
+ * (ToolContext.feedbackServed), finish_round's default feedbackUntil.
  */
 export async function readAgentFeedback(
   ctx: ToolContext,
@@ -583,6 +771,7 @@ export async function readAgentFeedback(
     all,
     sessionId,
   });
+  if (feedback.until !== null) ctx.feedbackServed.record(feedback.until);
   ctx.webLogger.debug(
     `Suggestion feedback read by user ${ctx.userId} (MCP, token ${ctx.tokenId}${all ? ', all' : ''}${sessionId === null ? '' : `, session ${sessionId}`}): ${feedback.needs.length} needs, ${feedback.picksSetAside.length} set aside, ${feedback.purchases.length} purchases, ${feedback.outfits.length} outfits, ${feedback.housekeeping.length} housekeeping`,
   );
@@ -652,24 +841,25 @@ export const suggestionTools = [
   defineTool({
     name: 'create_option_group',
     title: 'Create a need',
-    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again (but one set aside with its whole session, or withdrawn, may come round in another). Its sessionId (start_session) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished, or an empty session past the open-session cap). Answers the need's id.`,
+    description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again (but one set aside with its whole session, or withdrawn, may come round in another). Its sessionId (start_session; omit it while exactly one session is open) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished, or an empty session past the open-session cap). A one-off ask may skip this call: suggest_garment's needName creates the need with its first product. Answers the need's id.`,
     input: z.object({
-      name: needName(),
-      budget: needBudget().optional(),
-      note: needNote().optional(),
+      name: needNameInput(),
+      budget: needBudgetInput().optional(),
+      note: needNoteInput().optional(),
       sessionId: sessionIdInput(),
     }),
     writes: true,
     idempotent: false,
     async run({ name, budget, note, sessionId }, ctx) {
+      const session = await sessionFor(ctx, sessionId);
       const id = await createNeed(deps(ctx), actorOf(ctx), {
         name,
-        budget: budget === undefined ? null : budget.toFixed(2),
+        budget: storedBudget(budget),
         note: note ?? null,
         tokenId: ctx.tokenId,
-        sessionId,
+        sessionId: session.id,
       });
-      return { id };
+      return { id, ...defaultedSessionOut(session) };
     },
   }),
 
@@ -681,9 +871,9 @@ export const suggestionTools = [
     input: z
       .object({
         needId: rowId().describe('The need, from list_suggestions.'),
-        name: needName().optional(),
-        budget: needBudget().nullable().optional(),
-        note: needNote().nullable().optional(),
+        name: needNameInput().optional(),
+        budget: needBudgetInput().nullable().optional(),
+        note: needNoteInput().nullable().optional(),
       })
       .refine(
         (args) =>
@@ -756,8 +946,8 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest products for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need (create_option_group), with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, groupId and sessionId), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` once the minute's link imports are spent, the rest left untried, with \`retryAfterSeconds\`. To finish the round, wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice. The garment saved (each option in place, \`created\` or \`existing\`) answers \`conflicts\`: ${CONFLICTS_DESCRIPTION}`,
-    input: SuggestOptionInput.partial()
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need, with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. The need is groupId (create_option_group) or needName: your open need of that name, else a new one (budget and needNote describe it), so a one-off ask needs no create_option_group. The session is sessionId, or sessionTitle (the open session of that title, else a new one, sessionBrief its brief), or neither while exactly one session you started is open (the answer's defaultedSession names it): a first product with needName and sessionTitle needs no start_session either; the answer names both ids. A needName that names your open need adds to it as it stands: the answer's needReused gives its budget and note, and a budget or needNote you gave is not taken (update_need changes them). Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute: a call that finds the minute spent waits for the next one and goes ahead when it begins within 30 seconds and no other call of yours is waiting; otherwise it answers rate_limited with retryAfterSeconds. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, need and session), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` when the next minute was spent too (by other calls alongside), the rest left untried, with \`retryAfterSeconds\`. Then wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice. The garment saved (each option in place, \`created\` or \`existing\`) answers \`conflicts\`: ${CONFLICTS_DESCRIPTION}`,
+    input: SuggestOptionFields.partial()
       .extend({
         options: z
           .array(SuggestOptionInput)
@@ -768,6 +958,7 @@ export const suggestionTools = [
             `Several products, up to ${OPTIONS_PER_CALL}, each with one product's fields; given instead of them.`,
           ),
       })
+      // One object, not a union: MCP clients refuse a top-level union schema.
       .superRefine(({ options, ...one }, check) => {
         if (options !== undefined) {
           if (Object.values(one).some((value) => value !== undefined)) {
@@ -787,19 +978,8 @@ export const suggestionTools = [
             message: 'Give url (one product) or options (several).',
           });
         }
-        if (one.groupId === undefined) {
-          check.addIssue({
-            code: 'custom',
-            path: ['groupId'],
-            message: 'Give groupId: the need, from create_option_group.',
-          });
-        }
-        if (one.sessionId === undefined) {
-          check.addIssue({
-            code: 'custom',
-            path: ['sessionId'],
-            message: SESSION_REQUIRED,
-          });
+        for (const { path, message } of productPlacementIssues(one)) {
+          check.addIssue({ code: 'custom', path: [path], message });
         }
       }),
     writes: true,
@@ -807,20 +987,20 @@ export const suggestionTools = [
     // `existing` (#1442).
     idempotent: false,
     openWorld: true,
-    async run({ options, ...one }, ctx) {
+    async run({ options, url, ...one }, ctx) {
       if (options !== undefined) return suggestOptions(ctx, options);
-      // The refinement lets no call through without them.
-      if (!isOneOption(one)) {
+      // The refinement lets no call through without one.
+      if (url === undefined) {
         throw new Error('suggest_garment called without a product');
       }
-      return suggestOneOption(ctx, one);
+      return suggestOneOption(ctx, { ...one, url });
     },
   }),
 
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing. dryRun: true writes nothing and refuses nothing: it answers whether the call would propose (wouldPropose), the refusal the real call would give (refusal, with its status), or the outfit it already is in this session (alreadyProposed), and scores the outfit as suggest_outfits scores an idea for date and occasion (today, all-day when omitted): its fit to the forecast and the occasion's formality, problems, fits, brokenRules (your outfit rules and clashes it breaks, in the app's words) and the garments it brings back into rotation, plus coloursGo (within the two accent colours and one patterned piece ideas keep), and conflicts: each piece still to buy (an option or wishlist item; closet garments are never judged) whose constraints warn, by garmentId, with its conflicts (${CONFLICTS_DESCRIPTION}). A dry run needs no room in the session, only an open one of yours; date and occasion are for a dry run only.`,
+    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing; omit it while exactly one session you started is open. dryRun: true writes nothing and refuses nothing: it answers whether the call would propose (wouldPropose), the refusal the real call would give (refusal, with its status), or the outfit it already is in this session (alreadyProposed), and scores the outfit as suggest_outfits scores an idea for date and occasion (today, all-day when omitted): its fit to the forecast and the occasion's formality, problems, fits, brokenRules (your outfit rules and clashes it breaks, in the app's words) and the garments it brings back into rotation, plus coloursGo (within the two accent colours and one patterned piece ideas keep), and conflicts: each piece still to buy (an option or wishlist item; closet garments are never judged) whose constraints warn, by garmentId, with its conflicts (${CONFLICTS_DESCRIPTION}). A dry run needs no room in the session, only an open one of yours; date and occasion are for a dry run only.`,
     input: z
       .object({
         garmentIds: z
@@ -867,30 +1047,39 @@ export const suggestionTools = [
       { garmentIds, note, name, sessionId, dryRun, date, occasion },
       ctx,
     ) {
+      const session = await sessionFor(ctx, sessionId);
+      const told = defaultedSessionOut(session);
       if (dryRun) {
-        return dryRunOutfit(ctx, {
-          garmentIds,
-          sessionId,
-          date,
-          occasion: occasion ?? DEFAULT_OCCASION,
-        });
+        return {
+          ...(await dryRunOutfit(ctx, {
+            garmentIds,
+            sessionId: session.id,
+            date,
+            occasion: occasion ?? DEFAULT_OCCASION,
+          })),
+          ...told,
+        };
       }
       const proposed = await proposeOutfitTo(
         deps(ctx),
         actorOf(ctx),
         { garmentIds, name: name ?? null },
-        { tokenId: ctx.tokenId, note: note ?? null, sessionId },
+        { tokenId: ctx.tokenId, note: note ?? null, sessionId: session.id },
       );
       if ('alreadyProposed' in proposed) {
-        return { id: proposed.id, alreadyProposed: proposed.alreadyProposed };
+        return {
+          id: proposed.id,
+          alreadyProposed: proposed.alreadyProposed,
+          ...told,
+        };
       }
-      return { id: proposed.id };
+      return { id: proposed.id, ...told };
     },
   }),
   defineTool({
     name: 'finish_round',
     title: 'Finish a round of suggestions',
-    description: `WRITES: ends a styling session's round of suggestions (sessionId), once per session you worked on, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested in that session since its last round and they have not decided yet) and one notification on the devices where they turned rounds on. Give feedbackUntil, the \`until\` of this conversation's unscoped get_suggestion_feedback (once, on any of the session rounds): what it told you is then not told again (what it did not, a decision made since, still is). questions, at most ${SESSION_QUESTIONS_MAX}, are what you need the owner to tell you before the next round; they are kept even when the round brings nothing else (ask before you suggest, or follow up on the owner's answers): the card and notification then say "2 questions for you", and the owner answers each on the session's page, which list_agent_requests then gives you as a request naming the question; on a session that holds nothing yet they count against the open-session cap, as its first need would, and a session the owner left takes none. The same questions again with nothing new answer the round already stored (repeated: true), so a retry is safe. With nothing new in the session since its last round and no questions there is no round, card or notification (round: null), and feedbackUntil still ends what you read. The answer's round counts what it brought: outfits, pieces and questions. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit in the session, with no summary and your feedback told again.`,
+    description: `WRITES: ends a styling session's round of suggestions (sessionId; omit it while exactly one session is open), once per session you worked on, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested in that session since its last round and they have not decided yet) and one notification on the devices where they turned rounds on. feedbackUntil is the \`until\` of this conversation's unscoped get_suggestion_feedback or get_styling_context (once, on any of the session rounds); omitted, the last one you were given is used: what it told you is then not told again (what it did not, a decision made since, still is). The answer's feedbackRead says whether one was used (none after a server restart: what you read is told again). questions, at most ${SESSION_QUESTIONS_MAX}, are what you need the owner to tell you before the next round; they are kept even when the round brings nothing else (ask before you suggest, or follow up on the owner's answers): the card and notification then say "2 questions for you", and the owner answers each on the session's page, which list_agent_requests then gives you as a request naming the question; on a session that holds nothing yet they count against the open-session cap, as its first need would, and a session the owner left takes none. The same questions again with nothing new answer the round already stored (repeated: true), so a retry is safe. With nothing new in the session since its last round and no questions there is no round, card or notification (round: null), and feedbackUntil still ends what you read. The answer's round counts what it brought: outfits, pieces and questions. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit in the session, with no summary and your feedback told again.`,
     input: z.object({
       sessionId: sessionIdInput(),
       summary: z
@@ -914,25 +1103,29 @@ export const suggestionTools = [
         .datetime({ offset: true })
         .optional()
         .describe(
-          'The `until` of your get_suggestion_feedback in this conversation.',
+          'The `until` of your get_suggestion_feedback (or get_styling_context’s feedback) in this conversation. Omit it to use the one you were last given.',
         ),
     }),
     writes: true,
     idempotent: false,
     async run({ sessionId, summary, questions, feedbackUntil }, ctx) {
+      // Given, it wins; else the `until` this token was last served (#1490).
+      const until = feedbackUntil ?? ctx.feedbackServed.last();
+      const session = await sessionFor(ctx, sessionId);
+      const told = defaultedSessionOut(session);
       const finished = await finishAgentRound(
         deps(ctx),
         actorOf(ctx),
-        sessionId,
+        session.id,
         {
           tokenId: ctx.tokenId,
           summary: summary ?? null,
           questions: questions ?? null,
-          feedbackUntil: feedbackUntil ?? null,
+          feedbackUntil: until ?? null,
         },
       );
       if (!finished.ok) {
-        return { round: null, feedbackRead: feedbackUntil !== undefined };
+        return { round: null, feedbackRead: until !== undefined, ...told };
       }
       // A retry's round was notified when it was stored.
       const [notified] = finished.repeated
@@ -949,7 +1142,8 @@ export const suggestionTools = [
           repeated: finished.repeated,
         },
         notified,
-        feedbackRead: feedbackUntil !== undefined,
+        feedbackRead: until !== undefined,
+        ...told,
       };
     },
   }),

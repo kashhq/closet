@@ -432,7 +432,10 @@
       "stillWaiting": "Decide or set aside what is still open first",
       "titleOpen": "Another open session has this title now: finish or set that one aside first",
       "reopenTooMany": "You have {max} sessions open: finish or set one aside first",
-      "otherNeed": "Need {id} is in the session \"{title}\" (id {sessionId}): pass that sessionId, or create the need in this session."
+      "otherNeed": "Need {id} is in the session \"{title}\" (id {sessionId}): pass that sessionId, or create the need in this session.",
+      "noneOpen": "No styling session you started is open: call start_session (title, brief), or give suggest_garment a sessionTitle, then pass its id as sessionId (another agent's open session is used only by its id, from list_sessions).",
+      "severalOpen": "Several styling sessions you started are open ({sessions}): pass the one this belongs to as sessionId.",
+      "named": "{id} \"{title}\""
     },
     "form": {
       "reminderTime": "body/{kind} must be one of the reminder times",
@@ -482,11 +485,12 @@
       "nothingToDo": "Nothing to plan: give an outfit (outfitId or garmentIds) or extras"
     },
     "rateLimit": {
-      "linkImport": "Too many link imports: try again in a minute"
+      "linkImport": "Too many link imports: try again in a minute",
+      "abandoned": "The call was abandoned: the client disconnected while it waited for the link-import window"
     },
     "createGarment": {
       "misplaced": "Not for destination {destination}: {fields}",
-      "suggestionNeeds": "A suggestion needs {fields}: the need, its session and the product link"
+      "suggestionNeeds": "A suggestion needs {fields}: the need and the product link"
     },
     "coverage": {
       "minAboveMax": "{property}: min is above max"

@@ -296,6 +296,8 @@ export interface TestAppOptions {
   photoUploadMax?: AppOptions['photoUploadMax'];
   /** SIGN_IN_ACCOUNT_LIMIT's max (AppOptions.signInAccountMax). */
   signInAccountMax?: AppOptions['signInAccountMax'];
+  /** The MCP link-import budget's wait (AppOptions.linkImportWait). */
+  linkImportWait?: AppOptions['linkImportWait'];
   /** The identity provider's stand-in (createOidcProvider().options, test/support/oidc-provider.ts). */
   sso?: AppOptions['sso'];
 }
@@ -378,6 +380,7 @@ export async function createTestApp(
         heicDecoder: options.heicDecoder,
         photoUploadMax: options.photoUploadMax,
         signInAccountMax: options.signInAccountMax,
+        linkImportWait: options.linkImportWait,
         sso: options.sso,
       }));
     await app.ready();

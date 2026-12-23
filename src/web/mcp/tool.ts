@@ -60,15 +60,35 @@ export interface ToolContext {
   tokenId: number;
   /**
    * One fetch from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
-   * per user), counted when allowed; refused past it, with the seconds
-   * until the window ends. Spent only through spendLinkImport.
+   * per user), counted when allowed. A spent budget is waited out once,
+   * inside the call (#1490; routes.ts says when it is not), refused with
+   * the seconds until the window ends when it is not waited or the window
+   * after the wait is spent too, and abandoned when the client disconnects
+   * during the wait. Holds nothing while it waits, so it is called outside
+   * any transaction. Spent only through spendLinkImport.
    */
   allowLinkImport(): Promise<LinkImportTurn>;
+  /**
+   * The `until` this token's last unscoped feedback read answered in this
+   * process (readAgentFeedback records it): finish_round's feedbackUntil
+   * when the agent gives none (#1490). Process memory, never stored: after
+   * a restart it is undefined and finish_round moves no cursor, so what
+   * was read is told again, never lost.
+   */
+  feedbackServed: ServedFeedback;
+}
+
+/** ToolContext.feedbackServed: one token's last served `until`. */
+export interface ServedFeedback {
+  last(): string | undefined;
+  record(until: string): void;
 }
 
 export type LinkImportTurn =
   | { allowed: true }
-  | { allowed: false; retryAfterSeconds: number };
+  | { allowed: false; retryAfterSeconds: number }
+  /** The client disconnected while the call waited: go no further. */
+  | { allowed: false; abandoned: true };
 
 export interface ClosetTool<Input extends z.ZodObject> {
   name: string;

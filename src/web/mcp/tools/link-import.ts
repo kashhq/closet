@@ -30,19 +30,35 @@ export const LinkOverrideInput = {
 };
 
 /**
+ * A call whose client disconnected while it waited for the link-import
+ * window (#1490): nothing more is fetched or written, and suggest_garment's
+ * `options` end the call on it rather than try the next. 499, nginx's
+ * "client closed request": nobody reads the answer, the log line names it.
+ */
+export class CallAbandoned extends HttpError {
+  constructor() {
+    super(499, t('refusal.rateLimit.abandoned'), {
+      logDetail: 'client disconnected during the link-import wait',
+    });
+  }
+}
+
+/**
  * One fetch spent from the tools' link-import budget (MCP_LINK_IMPORT_LIMIT,
- * routes.ts), else the 429 with the seconds until the window ends: after
- * the call is authorized (a refused call spends none), before anything is
- * fetched. suggest_garment's `options` read the 429 as its items'
- * `rate_limited`.
+ * routes.ts), a spent window waited out once inside the call (#1490), else
+ * the 429 with the seconds until the window ends, or CallAbandoned when
+ * the client went during the wait: after the call is authorized (a
+ * refused call spends none), before anything is fetched, and never inside
+ * a transaction (the wait would hold its connection and lock).
+ * suggest_garment's `options` read the 429 as its items' `rate_limited`.
  */
 export async function spendLinkImport(ctx: ToolContext): Promise<void> {
   const turn = await ctx.allowLinkImport();
-  if (!turn.allowed) {
-    throw new HttpError(429, t('refusal.rateLimit.linkImport'), {
-      retryAfterSeconds: turn.retryAfterSeconds,
-    });
-  }
+  if (turn.allowed) return;
+  if ('abandoned' in turn) throw new CallAbandoned();
+  throw new HttpError(429, t('refusal.rateLimit.linkImport'), {
+    retryAfterSeconds: turn.retryAfterSeconds,
+  });
 }
 
 /**

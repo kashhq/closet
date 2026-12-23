@@ -72,6 +72,7 @@ describe('PLACEHOLDER_KINDS (#1100)', () => {
       'outfits.agent.TO_BUY_PRICED',
       'refusal.form.fieldErrors',
       'refusal.housekeeping.garment',
+      'refusal.session.named',
       'sizes.BRAND_NOTE',
       'today.push.PLANNED',
       'trips.DATE_RANGE',

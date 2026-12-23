@@ -216,6 +216,7 @@ export async function exchangeCode(
       actor,
       tokenId: minted.id,
       replacedIds: minted.replacedIds,
+      carriedSessions: minted.carriedSessions,
       result: {
         granted: true,
         tokens: issued(minted.token, refreshToken, scope),
@@ -233,6 +234,7 @@ export async function exchangeCode(
       codeId: code.id,
       clientHost: new URL(code.clientId).hostname,
       replacedIds: outcome.replacedIds,
+      carriedSessions: outcome.carriedSessions,
       readOnly: code.readOnly,
       ownWardrobeOnly: code.ownWardrobeOnly,
     });

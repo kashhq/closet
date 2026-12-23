@@ -89,6 +89,8 @@ export const PLACEHOLDER_KINDS = {
   'refusal.session.tooMany': { max: 'data' },
   'refusal.session.reopenTooMany': { max: 'data' },
   'refusal.session.otherNeed': { id: 'data', title: 'data', sessionId: 'data' },
+  'refusal.session.severalOpen': { sessions: 'data' },
+  'refusal.session.named': { id: 'data', title: 'data' },
   'refusal.outfit.otherSession': {
     id: 'data',
     title: 'data',
@@ -518,6 +520,7 @@ export const DATA_ONLY_KEYS = [
   'gallery.PAIR',
   'housekeeping.line.BRAND',
   'refusal.housekeeping.garment',
+  'refusal.session.named',
   'outfits.agent.TO_BUY_PRICED',
   'sizes.BRAND_NOTE',
   'weather.DAY_HIGH',

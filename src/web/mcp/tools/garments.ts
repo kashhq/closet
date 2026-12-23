@@ -69,7 +69,7 @@ import {
   MAX_OPTIONS_PER_GROUP,
   PICK_NOTE_MAX,
 } from '../../../wardrobe/suggestions';
-import { sessionIdInput } from './sessions';
+import { defaultedSessionOut, sessionFor, sessionIdInput } from './sessions';
 import {
   garmentIn,
   garmentPhotoIn,
@@ -367,7 +367,8 @@ async function savedGarmentOut(
 /** A suggestion's own inputs, checked present (placementOf). */
 interface SuggestionPlacement {
   groupId: number;
-  sessionId: number;
+  /** Omitted: the caller's only open session (sessionFor). */
+  sessionId: number | undefined;
   sourceUrl: string;
   note: string | null;
   rank: number | null;
@@ -425,7 +426,7 @@ function placementOf(
     : { entry: destination, pick: undefined };
 }
 
-/** A suggestion's need, session and product link, each required (a 400 naming the missing). */
+/** A suggestion's need and product link, each required (a 400 naming the missing), and its session if named. */
 function suggestionPlacement({
   groupId,
   sessionId,
@@ -433,8 +434,8 @@ function suggestionPlacement({
   note,
   rank,
 }: PlacedInputs & { sourceUrl?: string | null }): SuggestionPlacement {
-  if (groupId === undefined || sessionId === undefined || !sourceUrl) {
-    const missing = Object.entries({ groupId, sessionId, sourceUrl })
+  if (groupId === undefined || !sourceUrl) {
+    const missing = Object.entries({ groupId, sourceUrl })
       .filter(([, value]) => value === undefined || value === null)
       .map(([key]) => key);
     throw new HttpError(
@@ -450,6 +451,26 @@ function suggestionPlacement({
     sourceUrl,
     note: note ?? null,
     rank: rank ?? null,
+  };
+}
+
+/**
+ * A suggestion's placement with its session: the one named, else the
+ * caller's only open one, `told` naming that default for the answer (none:
+ * not a suggestion, nothing told).
+ */
+async function placedInSession(
+  ctx: ToolContext,
+  placement: SuggestionPlacement | undefined,
+): Promise<{
+  pick: (SuggestionPlacement & { sessionId: number }) | undefined;
+  told: ReturnType<typeof defaultedSessionOut>;
+}> {
+  if (!placement) return { pick: undefined, told: undefined };
+  const session = await sessionFor(ctx, placement.sessionId);
+  return {
+    pick: { ...placement, sessionId: session.id },
+    told: defaultedSessionOut(session),
   };
 }
 
@@ -833,11 +854,9 @@ export const garmentTools = [
       groupId: rowId()
         .optional()
         .describe('The need, from create_option_group: `suggestion` only.'),
-      sessionId: sessionIdInput()
-        .optional()
-        .describe(
-          "The need's styling session: `suggestion` only, and required there.",
-        ),
+      sessionId: sessionIdInput().describe(
+        "The need's styling session: `suggestion` only; omit it while exactly one session is open.",
+      ),
       note: z
         .string()
         .trim()
@@ -872,7 +891,7 @@ export const garmentTools = [
         rank,
         ...details
       } = args;
-      const { entry, pick } = placementOf({
+      const { entry, pick: placement } = placementOf({
         destination,
         ownerId,
         replacesGarmentId,
@@ -883,6 +902,7 @@ export const garmentTools = [
         sourceUrl: details.sourceUrl,
       });
       const actor = actorOf(ctx);
+      const { pick, told } = await placedInSession(ctx, placement);
       // The wardrobe (and a suggestion's room) before the budget and the
       // fetch, so a refused call spends neither. A suggestion is always on
       // the caller's own wishlist.
@@ -949,6 +969,7 @@ export const garmentTools = [
       return {
         ...(await savedGarmentOut(ctx, access, id)),
         conflicts: conflicts(id),
+        ...told,
       };
     },
   }),

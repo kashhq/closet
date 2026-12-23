@@ -102,6 +102,9 @@ describe('the MCP endpoint', () => {
     expect(accepted.accepted).toBe(true);
   };
 
+  /** Each wait out of a spent link-import budget (AppOptions.linkImportWait, #1490). */
+  const linkImportWaits: number[] = [];
+
   beforeAll(async () => {
     sites = await startLinkSites();
     sites.serve('/img/tee.jpg', jpeg(await productShot('#223355')));
@@ -123,7 +126,17 @@ describe('the MCP endpoint', () => {
       type: 'text/html',
       body: '<title>Too many requests</title>',
     });
-    t = await createTestApp({}, { outboundFetch: sites.outboundFetch });
+    t = await createTestApp(
+      {},
+      {
+        outboundFetch: sites.outboundFetch,
+        // No time passes: a spent budget's one retry finds it spent still.
+        linkImportWait: (ms) => {
+          linkImportWaits.push(ms);
+          return Promise.resolve();
+        },
+      },
+    );
 
     garments.tee = await addGarment('White Tee', {
       category: 'tops',
@@ -1618,16 +1631,19 @@ describe('the MCP endpoint', () => {
         );
         expect(answer.value.error).not.toMatch(/Too many/);
       }
+      expect(linkImportWaits).toEqual([]);
       const refused = await callTool(
         t,
         importer.token,
         'add_garment_from_link',
         blocked,
       );
+      // More than 30 s of the window left: refused without a wait.
       expect(refused).toEqual({
         isError: true,
         value: { error: 'Too many link imports: try again in a minute' },
       });
+      expect(linkImportWaits).toEqual([]);
     });
   });
 

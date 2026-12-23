@@ -13,6 +13,7 @@ import {
   oauthAuthorizationCode,
   oauthRetiredRefreshToken,
   personalAccessToken,
+  stylingSession,
   user,
 } from '../../src/db/schema';
 import {
@@ -38,7 +39,7 @@ import {
   userIdOf,
 } from './harness';
 import { backendPid, interleave, waitForBlockedOn } from './interleave';
-import { mcpRequest } from './mcp';
+import { mcpRequest, tool } from './mcp';
 
 /**
  * OAuth's token endpoint (#1291; src/web/oauth/AGENTS.md, plan 4.2 steps
@@ -495,6 +496,45 @@ describe('OAuth token endpoint', () => {
       // The first client's grant stands beside it, cursor and all.
       expect((await grantOf(again.access_token)).revokedAt).toBeNull();
     });
+    it('carries the replaced grant’s open sessions to the reconnect, so its writes still default to the round in flight (#1490)', async () => {
+      const writes = { readOnly: false, ownWardrobeOnly: false };
+      const old = await connect(writes);
+      const withdrawn = await tool<{ id: number }>(
+        t,
+        old.access_token,
+        'start_session',
+        { title: 'Withdrawn first' },
+      );
+      await tool(t, old.access_token, 'withdraw_session', {
+        sessionId: withdrawn.id,
+      });
+      const open = await tool<{ id: number }>(
+        t,
+        old.access_token,
+        'start_session',
+        { title: 'Before the reconnect' },
+      );
+
+      const again = await connect(writes);
+      expect(t.logs.ops('oauth.grant.minted').at(-1)).toMatchObject({
+        carriedSessions: 1,
+      });
+      expect(
+        await tool(t, again.access_token, 'create_option_group', {
+          name: 'A raincoat',
+        }),
+      ).toEqual({
+        id: expect.any(Number),
+        defaultedSession: { id: open.id, title: 'Before the reconnect' },
+      });
+      // A session no longer open keeps the grant that worked it.
+      const [kept] = await t.db
+        .select({ tokenId: stylingSession.tokenId })
+        .from(stylingSession)
+        .where(eq(stylingSession.id, withdrawn.id));
+      expect(kept.tokenId).toBe((await grantOf(old.access_token)).id);
+    });
+
     it('leaves a grant idle past its days out of the cap, and Agent Access says it expired', async () => {
       const idle = await connect();
       await t.db
