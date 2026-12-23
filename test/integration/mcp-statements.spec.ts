@@ -468,7 +468,7 @@ describe('MCP statements per tool (#172)', () => {
       () => ({ outfitId: ids.outfit, date: day(5), occasion: 'evening' }),
       6, // 7: the day's entries read again for the occasion kept
     ],
-    ['suggest_outfits', () => ({ date: day(1), occasion: 'work' }), 2],
+    ['outfit_ideas', () => ({ date: day(1), occasion: 'work' }), 2],
     // Saved looks (#22d): the list's one statement, the match view's one.
     ['list_inspiration', () => ({}), 2],
     ['get_inspiration', () => ({ id: ids.look }), 2],

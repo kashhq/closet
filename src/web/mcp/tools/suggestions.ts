@@ -714,11 +714,12 @@ function staleOptionsOut(
 }
 
 /**
- * suggest_outfit with dryRun (#1476): dryRunProposal's checks and the Ideas
- * tab's score, answered as suggest_outfits answers an idea (dayOut,
- * ideaOut). A refusal is part of the answer, never the tool error.
+ * suggest_outfit's checks, for dryRun (#1476) and ifFits (#1491):
+ * dryRunProposal's checks and the Ideas tab's score, answered as
+ * outfit_ideas answers an idea (dayOut, ideaOut). A refusal is part of the
+ * answer, never the tool error.
  */
-async function dryRunOutfit(
+async function checkOutfit(
   ctx: ToolContext,
   input: {
     garmentIds: number[];
@@ -737,7 +738,6 @@ async function dryRunOutfit(
     now,
   );
   return {
-    dryRun: true,
     wouldPropose: refusal === null && alreadyProposed === null,
     alreadyProposed,
     refusal: refusal && {
@@ -753,6 +753,59 @@ async function dryRunOutfit(
       conflicts: conflictsOut(piece.conflicts),
     })),
   };
+}
+
+/**
+ * What ifFits writes on (#1491): the proposal would go ahead (no refusal,
+ * not proposed already) and the outfit fits as an Ideas card does, no rule
+ * broken. conflicts and coloursGo are answered and never stop it: a
+ * conflict is a warning (INSTRUCTIONS), and the note says why the piece is
+ * worth it.
+ */
+function checksPass(checked: Awaited<ReturnType<typeof checkOutfit>>) {
+  return (
+    checked.wouldPropose &&
+    checked.outfit.fits &&
+    checked.outfit.brokenRules.length === 0
+  );
+}
+
+interface OutfitProposal {
+  garmentIds: number[];
+  name: string | null;
+  note: string | null;
+  sessionId: number;
+}
+
+/** suggest_outfit's write, plain or after ifFits' checks: the outfit's id, and alreadyProposed when it was. */
+async function proposeOutfitOut(ctx: ToolContext, input: OutfitProposal) {
+  const proposed = await proposeOutfitTo(
+    deps(ctx),
+    actorOf(ctx),
+    { garmentIds: input.garmentIds, name: input.name },
+    { tokenId: ctx.tokenId, note: input.note, sessionId: input.sessionId },
+  );
+  return 'alreadyProposed' in proposed
+    ? { id: proposed.id, alreadyProposed: proposed.alreadyProposed }
+    : { id: proposed.id };
+}
+
+/**
+ * suggest_outfit with ifFits (#1491): the checks, then the plain write only
+ * when they pass. proposeOutfitTo judges the garments and the session again
+ * as it writes, so what changed since the check (or a session with no room,
+ * which the check never asks) is its refusal, the tool error, with nothing
+ * written; a concurrent identical proposal answers alreadyProposed.
+ */
+async function proposeIfFits(
+  ctx: ToolContext,
+  check: Parameters<typeof checkOutfit>[1],
+  proposal: OutfitProposal,
+) {
+  const checked = await checkOutfit(ctx, check);
+  if (!checksPass(checked)) return { proposed: false, ...checked };
+  const written = await proposeOutfitOut(ctx, proposal);
+  return { proposed: !('alreadyProposed' in written), ...checked, ...written };
 }
 
 /**
@@ -783,7 +836,7 @@ export const suggestionTools = [
     name: 'list_suggestions',
     title: 'List your suggestions',
     description:
-      'What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with the outfits it unlocks with the owner\'s closet, `unlocks`, a number or "50+"; the owner sees options sorted by it), `readyToBuy` (needs the owner chose an option for, not bought yet), `stillLooking` (open needs with no open option: give them options), `setAside` (needs and options the owner turned down, with the reason and their note: never propose them again), `withdrawn` (needs and options you took back with withdraw_suggestion, or with their whole session with withdraw_session, and the owner has not restored: no signal, you may propose them again), `sessionSetAside` (needs the owner set aside with their whole session: "not this batch", no signal about each, so you may propose them again in another session), and your outfits (`outfits`: proposed, loved, or declined with a reason, `session_set_aside` when with its whole session and `withdrawn` when you withdrew it (withdraw_session, or a piece of it with withdraw_suggestion), both of which you may propose again; pieces set aside make an outfit need a replacement). Every need, option and outfit names its styling session (`sessionId`); `sessionId` given, only that session\'s. Needs settled by a purchase have left the inbox: get_suggestion_feedback tells of them.',
+      "What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with `unlocks`, the outfits it makes with the closet), `readyToBuy` (chosen, not bought), `stillLooking` (open needs with no open option: give them options), `setAside` (turned down, with the reason and note: never propose them again), `withdrawn` (taken back by you: no signal, you may propose them again), `sessionSetAside` (set aside with their whole session: you may propose them again in another session), and your `outfits` (proposed, loved, declined with a reason, `session_set_aside` or `withdrawn`, the last two proposable again). Every item names its `sessionId`; `sessionId` given, only that session's. Needs settled by a purchase are in get_suggestion_feedback.",
     input: z.object({
       sessionId: sessionScopeInput(),
       staleAfterDays: z
@@ -819,7 +872,7 @@ export const suggestionTools = [
     name: 'get_suggestion_feedback',
     title: 'Get the owner’s feedback on your suggestions',
     description:
-      'What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen an option, bought, or set aside with a reason and their note), `picksSetAside` (options turned down: the reason, too_pricey, colour, style, already_have, fit_size or not_now, and their note; chose_another when they chose a sibling; returned after buying), `purchases` (with the price paid; `different: true` when they bought something else for the need), `outfits` (your outfits they loved, sent back with Change this (`reaction: revise`, their `ownerNote` saying what to change: propose the changed outfit with suggest_outfit), declined with a reason, or undid), `wears`: every bought suggestion with how often it has been worn, on every call, and `housekeeping`: your propose_housekeeping proposals the owner confirmed (each garment’s outcome: done archived, unticked kept, not_in_closet or not_on_wishlist no longer where you found it), dismissed (with their `dismissReason`) or let expire; never propose a kept garment again soon. Read it first in every conversation and act on every reason. It changes nothing: what it tells stays new until you end a round with finish_round and this answer’s `until` (a few seconds behind the read, so nothing committed meanwhile is missed), so an answer lost on the way is told again. Every item names its styling session (`sessionId`). `sessionId` given, only that session’s, and `until` is null: what is new is tracked across all your sessions, so only an unscoped read’s `until` ends what you read. An item may be told twice; its id says which. `all: true` answers everything.',
+      "What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen, bought, set aside with a reason and note), `picksSetAside` (options turned down: too_pricey, colour, style, already_have, fit_size, not_now, chose_another, returned, and their note), `purchases` (price paid; `different` when they bought something else), `outfits` (loved, declined with a reason, undone, or `reaction: revise` with an `ownerNote` saying what to change: propose the changed outfit with suggest_outfit), `wears` (each bought suggestion's wear count) and `housekeeping` (your proposals confirmed, dismissed or expired; never propose a kept garment again soon). Act on every reason. It changes nothing: it stays new until finish_round ends a round with this answer's `until`, so a lost answer is told again. Every item names its `sessionId`; `sessionId` given, only that session's, with `until` null. `all: true` answers everything.",
     input: z.object({
       all: z
         .boolean()
@@ -907,7 +960,7 @@ export const suggestionTools = [
     name: 'withdraw_suggestion',
     title: 'Withdraw a suggestion',
     description:
-      "WRITES: takes back one of your suggestions the owner has not decided yet, because it was superseded or a mistake: a need (`needId`, with its open options) or one option (`garmentId`, of an open need, or a lone one). Your proposed outfits (suggest_outfit) that hold an option it withdraws are withdrawn with it, so none points at what you took back; the owner's Undo brings them back too. Nothing is deleted: the owner sees it withdrawn by you, apart from what they set aside, and may Undo it. To start a whole session over, use withdraw_session instead of withdrawing need by need. It teaches nothing and is not feedback: it is no 'never again', so you may suggest the product or the need later, and it never appears in get_suggestion_feedback. To correct a need's name, budget or note use update_need instead of withdrawing and recreating it. Refused (409) once the owner chose, bought or set it aside, or it is withdrawn already; never withdraw to tidy away what the owner turned down. Answers the need, the options withdrawn and the outfits withdrawn with them.",
+      "WRITES: takes back one of your suggestions the owner has not decided yet, because it was superseded or a mistake: a need (`needId`, with its open options) or one option (`garmentId`). Your proposed outfits holding an option it withdraws are withdrawn with it. Nothing is deleted: the owner sees it withdrawn by you and may Undo it. To start a whole session over, use withdraw_session; to correct a need's name, budget or note, update_need. It teaches nothing and is no 'never again': you may suggest the product or need later, and it never appears in get_suggestion_feedback. Refused (409) once the owner chose, bought or set it aside, or it is withdrawn already; never withdraw to tidy away what the owner turned down. Answers the need, the options withdrawn and the outfits withdrawn with them.",
     input: z
       .object({
         needId: rowId().optional().describe('A need, from list_suggestions.'),
@@ -946,7 +999,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest products for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need, with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. The need is groupId (create_option_group) or needName: your open need of that name, else a new one (budget and needNote describe it), so a one-off ask needs no create_option_group. The session is sessionId, or sessionTitle (the open session of that title, else a new one, sessionBrief its brief), or neither while exactly one session you started is open (the answer's defaultedSession names it): a first product with needName and sessionTitle needs no start_session either; the answer names both ids. A needName that names your open need adds to it as it stands: the answer's needReused gives its budget and note, and a budget or needNote you gave is not taken (update_need changes them). Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute: a call that finds the minute spent waits for the next one and goes ahead when it begins within 30 seconds and no other call of yours is waiting; otherwise it answers rate_limited with retryAfterSeconds. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, need and session), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` when the next minute was spent too (by other calls alongside), the rest left untried, with \`retryAfterSeconds\`. Then wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice. The garment saved (each option in place, \`created\` or \`existing\`) answers \`conflicts\`: ${CONFLICTS_DESCRIPTION}`,
+    description: `WRITES: fetches a product page and adds it to the owner's wishlist as one of your options for a need, with your note and rank; buying is the owner's. The need: groupId (create_option_group) or needName (your open need of that name, else a new one with budget and needNote). The session: sessionId, sessionTitle (that open session, else a new one with sessionBrief), or neither while one session you started is open. Refused: a need decided or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before, above all one the owner set aside. Details go in update_garment's fields, never the note: the listed price and currency (a sale's regular price too), the size to buy (get_sizes). ${MCP_LINK_IMPORT_LIMIT.max} link imports a minute: a spent minute is waited out once, else rate_limited with retryAfterSeconds. blocked-by-site: use create_garment, destination suggestion. Several at once: options (up to ${OPTIONS_PER_CALL}), answered by index. Answers ${CONFLICTS_DESCRIPTION}.`,
     input: SuggestOptionFields.partial()
       .extend({
         options: z
@@ -1000,7 +1053,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing; omit it while exactly one session you started is open. dryRun: true writes nothing and refuses nothing: it answers whether the call would propose (wouldPropose), the refusal the real call would give (refusal, with its status), or the outfit it already is in this session (alreadyProposed), and scores the outfit as suggest_outfits scores an idea for date and occasion (today, all-day when omitted): its fit to the forecast and the occasion's formality, problems, fits, brokenRules (your outfit rules and clashes it breaks, in the app's words) and the garments it brings back into rotation, plus coloursGo (within the two accent colours and one patterned piece ideas keep), and conflicts: each piece still to buy (an option or wishlist item; closet garments are never judged) whose constraints warn, by garmentId, with its conflicts (${CONFLICTS_DESCRIPTION}). A dry run needs no room in the session, only an open one of yours; date and occasion are for a dry run only.`,
+    description: `WRITES: proposes an outfit to the owner (their Outfits tab, with your note): closet garments and your open options or the owner's wishlist items, in the order worn (outer layer, top, bottom, shoes, accessories); closet-only is welcome. Refused, writing nothing: an outfit of the owner's own, one they declined, one you proposed in another session, an option set aside, a sessionId not open (omit it while one session you started is open); one proposed already in this session is answered (alreadyProposed). dryRun: true writes nothing and answers the checks: wouldPropose, refusal, the outfit scored as outfit_ideas scores an idea for date and occasion (fits, problems, brokenRules, coloursGo) and, for pieces still to buy, ${CONFLICTS_DESCRIPTION}. ifFits: true runs the same checks and proposes only when it would go ahead, fits and breaks no rule (proposed says which); else it answers them, writing nothing.`,
     input: z
       .object({
         garmentIds: z
@@ -1023,63 +1076,76 @@ export const suggestionTools = [
           .describe(
             'Check and score the outfit without proposing it: nothing is written.',
           ),
+        ifFits: z
+          .boolean()
+          .optional()
+          .describe(
+            'Check and score the outfit as dryRun does, then propose it only if the checks pass.',
+          ),
         date: isoDate()
           .optional()
           .describe(
-            'A dry run: the day it is scored for, YYYY-MM-DD. Omit for today.',
+            'With dryRun or ifFits: the day it is scored for, YYYY-MM-DD. Omit for today.',
           ),
         occasion: occasionInput,
       })
       // One object, not a union: MCP clients refuse a top-level union schema.
-      .refine(
-        (args) =>
-          args.dryRun === true ||
-          (args.date === undefined && args.occasion === undefined),
-        {
-          path: ['dryRun'],
-          message: 'date and occasion score a dry run: give dryRun: true.',
-        },
-      ),
+      .superRefine((args, check) => {
+        const checks = args.dryRun === true || args.ifFits === true;
+        if (args.dryRun === true && args.ifFits === true) {
+          check.addIssue({
+            code: 'custom',
+            path: ['ifFits'],
+            message:
+              'Give dryRun (check only) or ifFits (check, then propose), not both.',
+          });
+        }
+        if (
+          !checks &&
+          (args.date !== undefined || args.occasion !== undefined)
+        ) {
+          check.addIssue({
+            code: 'custom',
+            path: ['dryRun'],
+            message:
+              'date and occasion score the checks: give dryRun or ifFits: true.',
+          });
+        }
+      }),
     writes: true,
     // A retry answers the outfit it proposed (alreadyProposed).
     idempotent: true,
     async run(
-      { garmentIds, note, name, sessionId, dryRun, date, occasion },
+      { garmentIds, note, name, sessionId, dryRun, ifFits, date, occasion },
       ctx,
     ) {
       const session = await sessionFor(ctx, sessionId);
       const told = defaultedSessionOut(session);
+      const check = {
+        garmentIds,
+        sessionId: session.id,
+        date,
+        occasion: occasion ?? DEFAULT_OCCASION,
+      };
+      const proposal = {
+        garmentIds,
+        name: name ?? null,
+        note: note ?? null,
+        sessionId: session.id,
+      };
       if (dryRun) {
-        return {
-          ...(await dryRunOutfit(ctx, {
-            garmentIds,
-            sessionId: session.id,
-            date,
-            occasion: occasion ?? DEFAULT_OCCASION,
-          })),
-          ...told,
-        };
+        return { dryRun: true, ...(await checkOutfit(ctx, check)), ...told };
       }
-      const proposed = await proposeOutfitTo(
-        deps(ctx),
-        actorOf(ctx),
-        { garmentIds, name: name ?? null },
-        { tokenId: ctx.tokenId, note: note ?? null, sessionId: session.id },
-      );
-      if ('alreadyProposed' in proposed) {
-        return {
-          id: proposed.id,
-          alreadyProposed: proposed.alreadyProposed,
-          ...told,
-        };
-      }
-      return { id: proposed.id, ...told };
+      const answer = ifFits
+        ? await proposeIfFits(ctx, check, proposal)
+        : await proposeOutfitOut(ctx, proposal);
+      return { ...answer, ...told };
     },
   }),
   defineTool({
     name: 'finish_round',
     title: 'Finish a round of suggestions',
-    description: `WRITES: ends a styling session's round of suggestions (sessionId; omit it while exactly one session is open), once per session you worked on, at the end of a conversation. The owner gets one card on Today ("<your name>: 3 outfits, 7 pieces to consider", what you proposed and suggested in that session since its last round and they have not decided yet) and one notification on the devices where they turned rounds on. feedbackUntil is the \`until\` of this conversation's unscoped get_suggestion_feedback or get_styling_context (once, on any of the session rounds); omitted, the last one you were given is used: what it told you is then not told again (what it did not, a decision made since, still is). The answer's feedbackRead says whether one was used (none after a server restart: what you read is told again). questions, at most ${SESSION_QUESTIONS_MAX}, are what you need the owner to tell you before the next round; they are kept even when the round brings nothing else (ask before you suggest, or follow up on the owner's answers): the card and notification then say "2 questions for you", and the owner answers each on the session's page, which list_agent_requests then gives you as a request naming the question; on a session that holds nothing yet they count against the open-session cap, as its first need would, and a session the owner left takes none. The same questions again with nothing new answer the round already stored (repeated: true), so a retry is safe. With nothing new in the session since its last round and no questions there is no round, card or notification (round: null), and feedbackUntil still ends what you read. The answer's round counts what it brought: outfits, pieces and questions. summary is one line on the card, at most ${ROUND_SUMMARY_MAX} characters. A round you leave open is closed for you ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion or outfit in the session, with no summary and your feedback told again.`,
+    description: `WRITES: ends a styling session's round (sessionId; omit it while exactly one session is open), once per session you worked on, at the end of a conversation. The owner gets one card on Today (what you brought in that session since its last round, still undecided) and one notification. feedbackUntil is the \`until\` of this conversation's unscoped get_suggestion_feedback or get_styling_context; omitted, the last one you were given is used (feedbackRead says whether one was): what it told you is not told again. questions (at most ${SESSION_QUESTIONS_MAX}) are what you need the owner to tell you before the next round, kept even when the round brings nothing else; their answers come back through list_agent_requests. A retry answers the stored round (repeated: true). Nothing new and no questions: no round, card or notification (round: null), and feedbackUntil still ends what you read. summary is one line on the card. A round left open closes itself ${QUIET_PERIOD_MS / 60_000} minutes after your last suggestion, with no summary and your feedback told again.`,
     input: z.object({
       sessionId: sessionIdInput(),
       summary: z

@@ -113,7 +113,7 @@ import { garmentNotFound } from '../wardrobe/garment-access';
  * (src/wardrobe/generator.ts) fed from the database and the forecast. The
  * one entry point every surface calls, so none grows its own suggestion
  * logic (docs/plans/2026-09-26-redesign.md, section 1): the gallery's Ideas
- * (routes.tsx), the MCP tool suggest_outfits, Today (#15: its occasions, a
+ * (routes.tsx), the MCP tool outfit_ideas, Today (#15: its occasions, a
  * page of 3) and Styling's Shuffle (#42: its locked rows are `locked`, the
  * first idea fills the rest). Three siblings below draw from another pool:
  * goesWithCloset ("Goes with my closet", #18b: the whole closet with a
@@ -192,7 +192,7 @@ export interface IdeasScope {
 }
 
 /**
- * `?capsule=` and `?with=` (the page, suggest_outfits) as rows: the owner's
+ * `?capsule=` and `?with=` (the page, outfit_ideas) as rows: the owner's
  * own capsule, the owner's garment in the closet. Either named and not
  * found is a 404 like an unknown id (outfits are private, so another
  * person's capsule or garment is never one).
@@ -357,7 +357,7 @@ async function withClosetRainGear(
 
 /**
  * Page `page` (1-based) of `pageSize` ideas, for the surfaces that page
- * (the Ideas strip, suggest_outfits): ideasFor, with `more` false on
+ * (the Ideas strip, outfit_ideas): ideasFor, with `more` false on
  * MAX_IDEAS_PAGE, the last page they go to, so neither offers a page its
  * own input refuses (the strip's sentinel would fetch page 1 again).
  */

@@ -121,7 +121,7 @@ combination simply applies together as filters.
 | Today's ideas (`todayIdeas`) | yes | |
 | Styling's Shuffle (`ideasFor` with locks) | yes | lock beats rule |
 | Trip ideas (`for=trip:`) | yes | |
-| `suggest_outfits` (MCP) | yes | |
+| `outfit_ideas` (MCP) | yes | |
 | "Goes with my closet" (#18b) | yes | kind rules match the wishlist item by its type; its count may fall |
 | Week auto-plan (`planWeek`) and the daily re-plan's swaps | yes | read in `readWeek` under the owner lock |
 | Shared wardrobe's Shuffle (`browseIdea`) | no | ignores the owner's clashes today; rules are private |
@@ -182,7 +182,7 @@ gets a 404.
 
 ## 5. MCP
 
-Rules reach `suggest_outfits`, `plan_week` and `goes_with_closet` without any change. Plain language
+Rules reach `outfit_ideas`, `plan_week` and `goes_with_closet` without any change. Plain language
 is the one rule interface this plan does not exclude, and Claude is where the owner would say "stop
 suggesting shorts with a blazer". So there are two tools, owner-only through the token:
 
@@ -227,7 +227,7 @@ suggesting shorts with a blazer". So there are two tools, owner-only through the
   - the writers: ownership 404, refused pairs 400, idempotent `already`, and newest-wins between never
     and always on one pair;
   - one spec per entry point showing a rule honoured: the Ideas page and `/more`, Today, Shuffle,
-    `suggest_outfits`, `plan_week` and a re-plan swap, and `goes_with_closet`'s count;
+    `outfit_ideas`, `plan_week` and a re-plan swap, and `goes_with_closet`'s count;
   - `browseIdea` ignoring rules;
   - Styling's Save and the pick unaffected;
   - the garment page's and the profile's lists;

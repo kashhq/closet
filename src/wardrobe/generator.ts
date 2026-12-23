@@ -31,7 +31,7 @@ import {
  * and the one place suggestion rules live. Its callers:
  * - the Outfits page's Ideas (src/web/gallery), through ideasFor, which
  *   reads the pool, the weather and the owner's rows;
- * - the MCP tool suggest_outfits (src/web/mcp/tools/gallery.ts);
+ * - the MCP tool outfit_ideas (src/web/mcp/tools/gallery.ts);
  * - "Goes with my closet" (#18b, src/wardrobe/goes-with.ts): the whole
  *   closet as the pool and one wishlist item `locked`;
  * - Styling's Shuffle (#42, src/web/styling): its locked rows are

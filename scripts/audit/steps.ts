@@ -3013,7 +3013,7 @@ const tools: Step[] = [
     date: day(f, 5),
     occasion: 'evening',
   })),
-  mcp('suggest_outfits', (f) => ({ date: day(f, 1), occasion: 'work' })),
+  mcp('outfit_ideas', (f) => ({ date: day(f, 1), occasion: 'work' })),
   mcp('goes_with_closet', (f) => ({ garmentId: f.ids.wishlistId })),
   mcp('pick_outfit', (f) => ({
     garmentIds: f.ids.outfitGarmentIds,

@@ -13539,12 +13539,12 @@
    ]
   },
   {
-   "id": "172 suggest_outfits",
+   "id": "172 outfit_ideas",
    "issue": 172,
    "area": "MCP tools",
-   "name": "suggest_outfits",
+   "name": "outfit_ideas",
    "kind": "mcp",
-   "target": "mcp suggest_outfits",
+   "target": "mcp outfit_ideas",
    "status": 200,
    "serverMs": {
     "n": 20,

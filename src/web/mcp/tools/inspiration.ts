@@ -55,9 +55,8 @@ const pieceInput = z.object({
     .string()
     .max(40)
     .optional()
-    .describe(
-      "One of the role's types (listed in the description); omit for any.",
-    ),
+    // The types live here, not in the tool's description (#1491: at most 1 KB).
+    .describe(`One of the role's types (${ROLE_TYPES}); omit for any.`),
   colors: z
     .array(z.enum(GARMENT_COLORS))
     .max(INSPIRATION_PIECE_MAX_COLORS)
@@ -242,7 +241,7 @@ export const inspirationTools = [
   defineTool({
     name: 'set_inspiration_pieces',
     title: "Tag a saved look's pieces",
-    description: `WRITES: sets what a saved look of yours is made of, the whole list (at most ${INSPIRATION_MAX_PIECES}; [] clears it): each piece a role, optionally a type of that role, up to two colours (main first) and a pattern. Roles and their types: ${ROLE_TYPES}. A piece the look already has, the same in every part, is kept with what was chosen for it; the others are removed and the new ones added after them. Answers the look as get_inspiration does, matched against your closet. Calling it again with the same pieces changes nothing.`,
+    description: `WRITES: sets what a saved look of yours is made of, the whole list (at most ${INSPIRATION_MAX_PIECES}; [] clears it): each piece a role, optionally a type of that role (the type field lists each role's), up to two colours (main first) and a pattern. A piece the look already has, the same in every part, is kept with what was chosen for it; the others are removed and the new ones added after them. Answers the look as get_inspiration does, matched against your closet. Calling it again with the same pieces changes nothing.`,
     input: z.object({
       id: rowId(),
       pieces: z.array(pieceInput).max(INSPIRATION_MAX_PIECES),

@@ -55,9 +55,12 @@ export function styleProfileOut(
 
 /**
  * What every tool answering `conflicts` says of them (#1385): goes_with_closet,
- * suggest_garment, create_garment's suggestion and suggest_outfit's dry run.
+ * suggest_garment, create_garment's suggestion and suggest_outfit's checks.
+ * Short, as it sits in four descriptions of at most 1 KB (#1491); the rules
+ * are tools.md's.
  */
-export const CONFLICTS_DESCRIPTION = `conflicts says, in the app's words, what your style profile's constraints say against it, a warning, never a refusal: material (materials it lists that you avoid; none listed is no conflict, and a shop's materials can be wrong) and budget (a listed price in ${HOUSEHOLD_CURRENCY} over your ceiling for its category, from: category, else over your budget band, from: band; other and categories of your own have only the band, and another currency is never converted, so never judged).`;
+export const CONFLICTS_DESCRIPTION =
+  'conflicts (your style profile’s material or budget constraints against a piece: a warning, never a refusal)';
 
 /**
  * A piece's constraint conflicts (constraintConflicts, #1385) as every tool
@@ -86,7 +89,7 @@ export const styleTools = [
   defineTool({
     name: 'get_style_profile',
     title: 'Get my style profile',
-    description: `Your style profile: the styles you dress in, your budget band per piece (budget under $50, mid $50-150, premium $150-400, luxury above) and your palette (garment colours); and your constraints: avoidedMaterials (never offer a piece listing one knowingly), warmthTendency (runs-hot or runs-cold: lean lighter or warmer in weight and fabric; the warmth checks already take your temperature offset, so nothing else applies it) and categoryBudgets (the most per piece for a category in ${HOUSEHOLD_CURRENCY}, over the band; other and categories of your own have the band); each null when not set, and the profile null when you never saved one. And your week: the week template (Sunday first, weekday 0 to 6: the occasion of the day's outfit, all-day, work or daytime, or none, and the occasions around it, workout, evening, night-out) that plan_week fills, and the rhythm derived from it (how many days a week each occasion comes round). Your home city is the weather's (get_weather), not part of it. And your outfit rules, in the app's words, that suggest_outfits, Today and plan_week keep to: never (no outfit has a and b together) or always (an outfit with a also has b, when one can join it), each side a garment by name, a category or type, a colour or a pattern; and avoidedPairs, the pairs of your garments you said clash, which are never worn together either. Keep to both in any outfit you propose.`,
+    description: `Your style profile: the styles you dress in, your budget band per piece (budget under $50, mid $50-150, premium $150-400, luxury above) and your palette; your constraints: avoidedMaterials (never offer a piece listing one knowingly), warmthTendency (runs-hot or runs-cold: lean lighter or warmer) and categoryBudgets (the most per piece for a category in ${HOUSEHOLD_CURRENCY}, over the band); each null when not set, the profile null when never saved. Your week: the week template (Sunday first, weekday 0 to 6: each day's occasions) that plan_week fills, and its rhythm. Your outfit rules, in the app's words, that outfit_ideas, Today and plan_week keep to: never (a and b never together) or always (with a, also b), each side a garment, a category or type, a colour or a pattern; and avoidedPairs, garments you said clash. Keep to both in any outfit you propose.`,
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {

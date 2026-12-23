@@ -625,6 +625,77 @@ describe('MCP: the agent’s tools', () => {
       });
       expect(unscored.isError).toBe(true);
     });
+
+    it('ifFits proposes only an outfit that passes the checks, else answers them writing nothing (#1491)', async () => {
+      const polo = await createGarment(t, {
+        name: 'Navy polo',
+        category: 'tops',
+      });
+      const cords = await createGarment(t, {
+        name: 'Rust cords',
+        category: 'bottoms',
+      });
+      expect(await avoidPair(t.db, t.owner.id, polo, cords)).toBe('added');
+      const ifFits = (garmentIds: number[]) =>
+        tool<{
+          proposed: boolean;
+          id?: number;
+          wouldPropose: boolean;
+          outfit: { fits: boolean; brokenRules: string[] };
+        }>(t, token, 'suggest_outfit', {
+          sessionId: session,
+          garmentIds,
+          ifFits: true,
+          note: 'Easy Saturday',
+        });
+      const outfits = () => t.db.select({ id: outfit.id }).from(outfit);
+      const before = await outfits();
+
+      // A clash fails the checks: they come back, and nothing is written.
+      const clash = await ifFits([polo, cords, shoes]);
+      expect(clash).toMatchObject({
+        proposed: false,
+        wouldPropose: true,
+        outfit: {
+          fits: false,
+          brokenRules: [expect.stringContaining('Navy polo')],
+        },
+      });
+      expect(clash.id).toBeUndefined();
+      expect(await outfits()).toHaveLength(before.length);
+
+      // One that fits is proposed, as the plain call proposes it.
+      const fits = await ifFits([polo, jeans, shoes]);
+      expect(fits).toMatchObject({
+        proposed: true,
+        outfit: { fits: true, brokenRules: [] },
+      });
+      const [row] = await t.db
+        .select()
+        .from(outfit)
+        .where(eq(outfit.id, fits.id!));
+      expect(row).toMatchObject({
+        reaction: 'proposed',
+        proposalNote: 'Easy Saturday',
+        addedByTokenId: tokenId,
+      });
+
+      // Again: proposed already in this session, answered, nothing written.
+      expect(await ifFits([polo, jeans, shoes])).toMatchObject({
+        proposed: false,
+        alreadyProposed: { id: fits.id, reaction: 'proposed' },
+      });
+      expect(await outfits()).toHaveLength(before.length + 1);
+
+      // Check only, or check and propose: never both.
+      const both = await callTool(t, token, 'suggest_outfit', {
+        sessionId: session,
+        garmentIds: [polo, jeans],
+        dryRun: true,
+        ifFits: true,
+      });
+      expect(both.isError).toBe(true);
+    });
   });
 
   // #1385: the profile's constraints warn on what the agent puts before

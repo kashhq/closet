@@ -114,7 +114,7 @@ function violationOut(violation: GoesWithViolation, item: ClosetGarment) {
 }
 
 /**
- * What a day and occasion ask of an outfit, as suggest_outfits answers it
+ * What a day and occasion ask of an outfit, as outfit_ideas answers it
  * and suggest_outfit's dry run scores by: the occasion's formality and,
  * with a forecast for the day, its weather.
  */
@@ -136,7 +136,7 @@ export function dayOut(occasion: Occasion, weather: IdeasWeather | null) {
   };
 }
 
-/** An idea as suggest_outfits answers it, and suggest_outfit's dry run the outfit it scores. */
+/** An idea as outfit_ideas answers it, and suggest_outfit's dry run the outfit it scores. */
 export function ideaOut(idea: Idea<PoolGarment>) {
   return {
     name: ideaName(idea.garments),
@@ -172,9 +172,9 @@ const WARMTH_SENTENCES = {
  */
 export const galleryTools = [
   defineTool({
-    name: 'suggest_outfits',
-    title: 'Suggest outfits',
-    description: `Whole-outfit ideas from your own closet for a day and an occasion (today, all-day when omitted): top, bottom and shoes (or a dress and shoes), a layer when the weather asks for one, from garments that are clean and at home, favouring what you have worn least recently. At most two colours beyond the neutrals and one patterned piece; never a pair you said clashes or anything your outfit rules forbid (get_style_profile); never an outfit you already saved. Each idea says why: how it meets the forecast (when weather is on and the day is within the forecast) and the occasion's formality, and which garments it brings back into rotation; fits is false when it has any problem; brokenRules names, in the app's words, any of your outfit rules it breaks (the generator breaks none of its own accord). Optionally always with one garment (withGarmentId, "style this") or only from a capsule. Seeded: the same seed and page give the same ideas; another seed gives others. Save one with pick_outfit.`,
+    name: 'outfit_ideas',
+    title: 'Outfit ideas',
+    description: `Whole-outfit ideas from your own closet (a read: proposing one to the owner is suggest_outfit) for a day and an occasion (today, all-day when omitted): top, bottom and shoes (or a dress and shoes), a layer when the weather asks for one, from garments clean and at home, favouring the least recently worn. At most two colours beyond the neutrals and one patterned piece; never a pair you said clashes, anything your outfit rules forbid (get_style_profile) or an outfit you already saved. Each idea says why: how it meets the forecast and the occasion's formality, and which garments it brings back into rotation; fits is false when it has any problem; brokenRules names any of your outfit rules it breaks, in the app's words. Optionally always with one garment (withGarmentId, "style this") or only from a capsule. Seeded: the same seed and page give the same ideas; another seed gives others. Save one with pick_outfit.`,
     input: z.object({
       date: isoDate()
         .optional()
@@ -252,7 +252,7 @@ export const galleryTools = [
   defineTool({
     name: 'goes_with_closet',
     title: 'Goes with my closet',
-    description: `Judges a product against your whole closet: one of your wishlist items or options (garmentId, from list_wishlist or list_suggestions), or a candidate you have not saved yet (candidate: its details as suggest_garment takes them, category required; nothing is fetched or written), so check a candidate before you suggest it. Give exactly one. As a wishlist item's page in the app shows it: how many distinct outfits it makes with what you own (counted up to ${OUTFIT_COUNT_CAP}; capped: true means more), the best few (those dressed at the item's own formality first), each role it is worn with (how many of your bottoms, shoes, layers... go with it, and the best of them), and the closet garments near-identical to it (same category, type and colours: "do I need this?"; replacesIt marks the one a wishlist item replaces). The same rules as suggest_outfits (colours, patterns, your clashes), but not the weather or an occasion: a purchase is worn across seasons. violations says, in the app's words, what your outfit rules or forecast say against it: an outfit rule or clash it breaks with closet garments it would otherwise go with (rule, those garments) and, with weather on, a warmth no day of the next ${FORECAST_DAYS} suits (warmth). ${CONFLICTS_DESCRIPTION} Outfits here cannot be saved with pick_outfit until the item is bought (Bought it, in the app).`,
+    description: `Judges a product against your whole closet: one of your wishlist items or options (garmentId), or a candidate not saved yet (candidate: its details as suggest_garment takes them, category required; nothing is fetched or written): check a candidate before you suggest it. As a wishlist item's page shows it: how many outfits it makes with what you own (capped: true means more than ${OUTFIT_COUNT_CAP}), the best few, each role it is worn with, and the closet garments near-identical to it ("do I need this?"). outfit_ideas' rules, but no weather or occasion: a purchase is worn across seasons. violations: an outfit rule or clash it breaks with closet garments (rule) and, with weather on, a warmth no day of the next ${FORECAST_DAYS} suits (warmth). Answers ${CONFLICTS_DESCRIPTION}. Its outfits cannot be saved with pick_outfit until the item is bought.`,
     input: z
       .object({
         garmentId: rowId()
@@ -327,7 +327,7 @@ export const galleryTools = [
     name: 'pick_outfit',
     title: 'Save an outfit idea',
     description:
-      'WRITES: saves an idea from suggest_outfits (its garmentIds) as a new outfit of yours, named after its garments unless you give a name, and, with a date, plans it on that day for the occasion (all-day when omitted), all at once. The garments must be yours and in the closet. Safe to retry: if you already have an outfit of exactly these garments, it is reused (alreadySaved: true, nothing created) and only planned when a date is given.',
+      'WRITES: saves an idea from outfit_ideas (its garmentIds) as a new outfit of yours, named after its garments unless you give a name, and, with a date, plans it on that day for the occasion (all-day when omitted), all at once. The garments must be yours and in the closet. Safe to retry: if you already have an outfit of exactly these garments, it is reused (alreadySaved: true, nothing created) and only planned when a date is given.',
     input: z.object({
       garmentIds: z
         .array(rowId())
