@@ -1205,6 +1205,38 @@ describe('the MCP endpoint', () => {
       expect(await t.db.$count(outfit, eq(outfit.ownerId, viewer.id))).toBe(0);
     });
 
+    it('create_outfit with outfitId renames, sets and clears notes, and refuses the rest', async () => {
+      const edit = (args: Record<string, unknown>, as = token) =>
+        callTool(t, as, 'create_outfit', args);
+      const read = () =>
+        tool<{ name: string; notes: string | null }>(t, token, 'get_outfit', {
+          id: outfitId,
+        });
+      expect((await edit({ outfitId, name: '  Dinner  ' })).isError).toBe(
+        false,
+      );
+      expect(await read()).toMatchObject({ name: 'Dinner' });
+      await edit({ outfitId, notes: 'Wear the boots' });
+      expect(await read()).toMatchObject({
+        name: 'Dinner',
+        notes: 'Wear the boots',
+      });
+      await edit({ outfitId, notes: '  ' });
+      expect((await read()).notes).toBeNull();
+      expect((await edit({ outfitId })).isError).toBe(true);
+      expect(
+        (await edit({ outfitId, name: 'x', garmentIds: [garments.tee.id] }))
+          .isError,
+      ).toBe(true);
+      expect((await edit({ name: 'x' })).isError).toBe(true);
+      const foreign = await edit({ outfitId, name: 'Mine' }, viewer.token);
+      expect(foreign).toEqual({
+        value: { error: 'Outfit not found' },
+        isError: true,
+      });
+      expect(await read()).toMatchObject({ name: 'Dinner' });
+    });
+
     it('get_calendar shows the day; schedule_outfit adds outfits by occasion, each once a day', async () => {
       const calendar = await tool<{
         entries: { id: number; day: string; outfit: { id: number } }[];
