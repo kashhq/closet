@@ -175,7 +175,7 @@ export const outfitTools = [
     name: 'create_outfit',
     title: 'Create or rename an outfit',
     description:
-      'WRITES: saves a new outfit of your own garments, in the order given (outer layer, top, bottom, shoes, accessories reads best), optionally planned on a day as schedule_outfit would. Garments must be in your own wardrobe (clone a shared one first in the app): nothing is saved if any is not. Wishlist items may be in it: the outfit is then incomplete, and cannot be planned (a scheduleDate is refused, nothing saved) until they are bought. If you already have an outfit of exactly these garments it is the answer (alreadySaved: true, its own name and notes kept, nothing created), planned when a date is given, so a retry creates nothing. With outfitId (one of your own) it instead renames the outfit and/or sets its notes (an empty string clears them), with no garmentIds, scheduleDate or occasion; the garments stay. Editing makes the outfit yours: it stops being one of your proposals.',
+      'WRITES: saves a new outfit of your own garments, in the order given (outer layer, top, bottom, shoes, accessories reads best), optionally planned on a day as schedule_outfit would. Garments must be in your own wardrobe (clone a shared one first in the app): nothing is saved if any is not. Wishlist items may be in it: the outfit is then incomplete, and cannot be planned (a scheduleDate is refused, nothing saved) until they are bought. If you already have an outfit of exactly these garments it is the answer (alreadySaved: true, its own name and notes kept, nothing created), planned when a date is given, so a retry creates nothing. With outfitId (one of your own) it instead renames the outfit and/or sets its notes (an empty string clears them), with no garmentIds, scheduleDate or occasion; the garments stay.',
     input: z.object({
       garmentIds: z
         .array(rowId())
@@ -217,7 +217,11 @@ export const outfitTools = [
           { db: ctx.db, logger: ctx.webLogger },
           actorOf(ctx),
           outfitId,
-          { name: outfitText(name), notes: outfitText(notes) },
+          {
+            name: outfitText(name),
+            notes: outfitText(notes),
+            madeBy: originOf(ctx),
+          },
         );
         return { id: outfitId, edited: true };
       }

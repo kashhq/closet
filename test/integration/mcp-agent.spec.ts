@@ -4,11 +4,14 @@ import {
   garment,
   optionGroup,
   outfit,
+  outfitCalendar,
   outfitSlot,
   personalAccessToken,
   weekTemplate,
 } from '../../src/db/schema';
 import { MAX_OPTIONS_PER_GROUP } from '../../src/wardrobe/suggestions';
+import { pickIdea } from '../../src/web/outfits/pick';
+import { BY_PERSON } from '../../src/web/write-origin';
 import { avoidPair } from '../../src/web/gallery/queries';
 import { setGarmentStatus } from '../../src/web/wardrobe/status';
 import {
@@ -443,6 +446,80 @@ describe('MCP: the agent’s tools', () => {
       });
       expect(owners.isError).toBe(true);
       expect(owners.value.error).toContain(`outfit ${own.id}`);
+    });
+
+    it('an agent’s rename keeps its open proposal a proposal, and a planner’s one-off the planner’s', async () => {
+      const rows = (id: number) =>
+        t.db
+          .select({
+            origin: outfit.origin,
+            name: outfit.name,
+            notes: outfit.notes,
+            reaction: outfit.reaction,
+            proposedAt: outfit.proposedAt,
+            sessionId: outfit.sessionId,
+          })
+          .from(outfit)
+          .where(eq(outfit.id, id));
+      const entries = (id: number) =>
+        t.db
+          .select({
+            plannedBy: outfitCalendar.plannedBy,
+            plannedByTokenId: outfitCalendar.plannedByTokenId,
+          })
+          .from(outfitCalendar)
+          .where(eq(outfitCalendar.outfitId, id));
+
+      const top = await createGarment(t, {
+        name: 'Rename top',
+        category: 'tops',
+      });
+      const bottom = await createGarment(t, {
+        name: 'Rename bottom',
+        category: 'bottoms',
+      });
+      const proposed = await tool<{ id: number }>(t, token, 'suggest_outfit', {
+        sessionId: session,
+        garmentIds: [top, bottom],
+      });
+      const [proposalBefore] = await rows(proposed.id);
+      await tool(t, token, 'create_outfit', {
+        outfitId: proposed.id,
+        name: 'Quiet Sunday',
+        notes: 'Layer up',
+      });
+      const [proposalAfter] = await rows(proposed.id);
+      expect(proposalAfter).toEqual({
+        ...proposalBefore,
+        name: 'Quiet Sunday',
+        notes: 'Layer up',
+      });
+      expect(proposalAfter).toMatchObject({
+        origin: 'agent',
+        reaction: 'proposed',
+        sessionId: session,
+      });
+
+      const planned = await asFixture(t.db, (tx) =>
+        pickIdea(tx, t.owner.id, {
+          garmentIds: [shoes, tee],
+          plan: { day: t.today(), occasion: 'work' },
+          origin: 'planner',
+          madeBy: BY_PERSON,
+        }),
+      );
+      if (planned === 'not-found') throw new Error('garments not found');
+      const entriesBefore = await entries(planned.id);
+      expect(entriesBefore).not.toHaveLength(0);
+      await tool(t, token, 'create_outfit', {
+        outfitId: planned.id,
+        name: 'Renamed one-off',
+      });
+      expect((await rows(planned.id))[0]).toMatchObject({
+        origin: 'planner',
+        name: 'Renamed one-off',
+      });
+      expect(await entries(planned.id)).toEqual(entriesBefore);
     });
 
     it('refuses an option the owner set aside, and another’s garment, writing nothing', async () => {

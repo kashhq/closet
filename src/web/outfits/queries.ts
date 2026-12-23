@@ -47,7 +47,6 @@ import { insertEntry, type ScheduleOutcome } from '../calendar/queries';
 import {
   type AgentLabel,
   agentLabelSql,
-  BY_PERSON,
   OWNER_READS,
   type WriteOrigin,
 } from '../write-origin';
@@ -158,10 +157,11 @@ export interface OutfitInput {
 
 /**
  * An edit (updateOutfit): what is absent is left as it is. The outfit form
- * and Styling post every row; the API may send only a name. Always a
- * person's (the outfit becomes `person`, lockForEdit).
+ * and Styling post every row; the API may send only a name. `madeBy` is
+ * who edits: a person's edit makes the outfit `person` and claims the
+ * planner's entries (lockForEdit); the agent's changes only what it sent.
  */
-export type OutfitEdit = Omit<OutfitInput, 'slots' | 'origin' | 'madeBy'> & {
+export type OutfitEdit = Omit<OutfitInput, 'slots' | 'origin'> & {
   slots?: SlotInput[];
 };
 
@@ -1477,10 +1477,16 @@ export function updateOutfit(
   input: OutfitEdit,
 ): Promise<SaveResult | 'not-found'> {
   return ownerTransaction(db, ownerId, 'updateOutfit', async (tx) => {
-    const edited = await lockForEdit(tx, id, ownerId, {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.notes !== undefined && { notes: input.notes }),
-    });
+    const edited = await lockForEdit(
+      tx,
+      id,
+      ownerId,
+      {
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.notes !== undefined && { notes: input.notes }),
+      },
+      input.madeBy,
+    );
     if (!edited) return 'not-found';
     if (input.slots) {
       await insertSlots(tx, id, ownerId, input.slots, { replace: true });
@@ -1495,8 +1501,7 @@ export function updateOutfit(
             ownerId,
             outfitId: id,
             ...input.plan,
-            // An edit is always the person's (OutfitEdit).
-            chooser: BY_PERSON,
+            chooser: input.madeBy,
           })
         ).outcome
       : undefined;
@@ -1513,8 +1518,11 @@ export function updateOutfit(
  * updateOutfit's first statement: the owner's outfit locked FOR UPDATE
  * (two saves of one outfit take turns; without the lock both replace the
  * slots and collide on the (outfit_id, position) key), then, only once it
- * is, its `fields` written with origin `person` and the week planner's entries of it made the
- * person's (the claim). Undefined when the outfit is not the owner's:
+ * is, its `fields` written with origin `person` and the week planner's
+ * entries of it made the person's (the claim), both only for a person's
+ * edit: the agent's (`madeBy.agentTokenId`) writes its fields and nothing
+ * else, so renaming its own proposal or a planner's one-off changes neither
+ * the review state nor who chose the plan. Undefined when the outfit is not the owner's:
  * nothing written. One statement (#164; three before): each write reads
  * the locked row, so neither runs ahead of the lock, and no writer of
  * outfit_calendar can slip between the lock and the claim (they all hold
@@ -1525,7 +1533,9 @@ async function lockForEdit(
   id: number,
   ownerId: number,
   fields: { name?: string | null; notes?: string | null },
+  madeBy: WriteOrigin,
 ): Promise<{ claimed: number } | undefined> {
+  const byPerson = madeBy.agentTokenId === null;
   const locked = tx
     .select({ id: outfit.id })
     .from(outfit)
@@ -1537,7 +1547,7 @@ async function lockForEdit(
   // is theirs to keep, on Saved.
   const edited = tx
     .update(outfit)
-    .set({ ...fields, origin: 'person' })
+    .set({ ...fields, ...(byPerson && { origin: 'person' as const }) })
     .where(isLocked(outfit.id));
   const claimed = tx
     .update(outfitCalendar)
@@ -1546,6 +1556,7 @@ async function lockForEdit(
       and(
         isLocked(outfitCalendar.outfitId),
         eq(outfitCalendar.plannedBy, 'auto'),
+        byPerson ? undefined : sql`false`,
       ),
     )
     .returning({ id: outfitCalendar.id });
