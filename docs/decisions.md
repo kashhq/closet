@@ -2383,6 +2383,7 @@ Consequence: the rain-jacket round is 7 calls (`mcp-garment-links.spec.ts`); spe
 **Why:** "plan my Lisbon trip" stopped at "create the trip in the app first". A retried call must not make two trips.
 **Decision:** `newTrip { name, startsOn, endsOn, place? }` goes through `readTripForm` and `addTrip`, its `clientId` a uuid hashed from name and days (never the place: spellings of it are one trip). `trip.client_id` is unique per owner, so any of the owner's tokens retrying is the same trip. `place` is only the destination text (unlocated): an agent holds no search coordinates and the tool has no destination budget.
 **Consequence:** the same trip made again after the owner deleted it is a 409 telling the agent so (`addTrip`'s 410, createTripOnce's design); a different name or date makes a new one. The outfit's day and a saved outfit are checked before the trip is made, so a refusal leaves no orphan. Extras go through `addTripItem` per label, the unique label index keeping each once.
+
 ## 2026-12-22 — Style constraints: columns on the profile, one pure check that warns
 
 Why: #1385 part 1: the agent had no word on materials the owner avoids, how they run against the weather, or what a category may cost beside the band.
@@ -2400,3 +2401,9 @@ Consequence: the line's unique key is an expression index (`coalesce(subject, ''
 Why: `updateOutfit` made every edit `person` (#659) and claimed the planner's entries, so an agent renaming its open proposal would have kept it off the review card, and renaming a planner one-off would have put it on Saved.
 Decision: `OutfitEdit` carries `madeBy` (required, as `OutfitInput`'s). A person's edit is unchanged; an agent's writes only name/notes in the same statement: origin, `planned_by` and reaction untouched.
 Consequence: a new `editOutfit` caller says who it is (`BY_PERSON` on pages and the API, `originOf(ctx)` over MCP).
+
+## 2026-12-23 — suggest_outfit ifFits; outfit_ideas; tool descriptions at most 1 KB (#1491)
+
+Why: checking an outfit then proposing it took two calls; `suggest_outfit` and `suggest_outfits` differed by one letter and agents mixed them up; descriptions (51.9 KB in all, the longest 3.5 KB) load on every call.
+Decision: `ifFits: true` runs `dryRunProposal`'s checks and writes through the same `proposeOutfitTo` only when they pass (`wouldPropose` and no `breaks-rule`; the weather's problems only for a `date` given, formality's only for an `occasion` given, since the defaults, today and all-day, are a guess; `conflicts` warn, never stop it); `dryRun` and `ifFits` are exclusive. `suggest_outfits` is `outfit_ideas`, no alias (no client ships). Every description is at most 1024 characters (`mcp.spec.ts`); the detail lives in `src/web/mcp/tools.md`, "What a description leaves out".
+Consequence: a new tool detail goes in tools.md first and in the description (or INSTRUCTIONS) only if an agent needs it to choose or call the tool or to expect a refusal: agents never read tools.md; the write still refuses what changed since its check.

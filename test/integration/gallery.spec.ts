@@ -753,8 +753,8 @@ describe('outfit gallery', () => {
       token = await createAccessToken(t);
     });
 
-    it('suggest_outfits gives ideas with reasons, scoped like the page', async () => {
-      const answer = await callTool(t, token, 'suggest_outfits', {
+    it('outfit_ideas gives ideas with reasons, scoped like the page', async () => {
+      const answer = await callTool(t, token, 'outfit_ideas', {
         withGarmentId: shoes[1],
         seed: 7,
       });
@@ -781,12 +781,12 @@ describe('outfit gallery', () => {
         expect(idea.name).toContain('Brown boots');
         expect(idea).toMatchObject({ fits: true, problems: [] });
       }
-      const again = await callTool(t, token, 'suggest_outfits', {
+      const again = await callTool(t, token, 'outfit_ideas', {
         withGarmentId: shoes[1],
         seed: 7,
       });
       expect(again.value).toEqual(answer.value);
-      const refused = await callTool(t, token, 'suggest_outfits', {
+      const refused = await callTool(t, token, 'outfit_ideas', {
         capsuleId: 999999,
       });
       expect(refused).toMatchObject({
@@ -865,11 +865,11 @@ describe('outfit gallery', () => {
       expect(last.body).not.toContain('data-ideas-more');
     });
 
-    it('suggest_outfits says there is no more on the last page it takes', async () => {
+    it('outfit_ideas says there is no more on the last page it takes', async () => {
       const token = await createAccessToken(t, { cookie });
       const more = async (page: number) =>
         (
-          (await callTool(t, token, 'suggest_outfits', { seed: 3, page }))
+          (await callTool(t, token, 'outfit_ideas', { seed: 3, page }))
             .value as { more: boolean }
         ).more;
       expect(await more(49)).toBe(true);

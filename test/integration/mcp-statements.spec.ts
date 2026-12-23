@@ -18,6 +18,7 @@ import {
   addInspirationPiece,
   saveInspiration,
 } from '../../src/web/inspiration/queries';
+import { avoidPair } from '../../src/web/gallery/queries';
 import { createOptionGroup } from '../../src/web/wishlist/decisions';
 import { MCP_WRITES } from '../../src/web/api/operations';
 import { transitionRequest } from '../../src/web/requests/request-actions';
@@ -110,6 +111,12 @@ describe('MCP statements per tool (#172)', () => {
     claimable: 0,
   };
   let lookSets = 0;
+  let fittingSet = 0;
+  /** ifFits' proposals, one a call: closet triples with the wishlist item. */
+  const fittingSets = [
+    () => [ids.garment, ids.other, ids.wishlist],
+    () => [ids.other, ids.copies, ids.wishlist],
+  ];
   /** A closet garment with the wishlist item: a new set at every call. */
   const lookSet = () => [
     [ids.garment, ids.other, ids.copies][lookSets++ % 3],
@@ -214,6 +221,13 @@ describe('MCP statements per tool (#172)', () => {
       .orderBy(asc(garment.id))
       .limit(2);
     [ids.other, ids.copies] = closet.map((row) => row.id);
+    // ifFits' misfit (#1491): a pair said to clash, which no other case
+    // proposes together.
+    if (
+      (await avoidPair(t.db, ids.theo, ids.garment, ids.copies)) !== 'added'
+    ) {
+      throw new Error('The statements clash exists');
+    }
     // The newest closet garments, which no other case names: a proposal
     // each call (a garment in a pending proposal is refused).
     const proposable = await t.db
@@ -468,7 +482,7 @@ describe('MCP statements per tool (#172)', () => {
       () => ({ outfitId: ids.outfit, date: day(5), occasion: 'evening' }),
       6, // 7: the day's entries read again for the occasion kept
     ],
-    ['suggest_outfits', () => ({ date: day(1), occasion: 'work' }), 2],
+    ['outfit_ideas', () => ({ date: day(1), occasion: 'work' }), 2],
     // Saved looks (#22d): the list's one statement, the match view's one.
     ['list_inspiration', () => ({}), 2],
     ['get_inspiration', () => ({ id: ids.look }), 2],
@@ -652,6 +666,28 @@ describe('MCP statements per tool (#172)', () => {
         dryRun: true,
         date: day(1),
         occasion: 'work',
+      }),
+      2,
+    ],
+    // #1491: the dry run's statement, then the plain call's write; sets no
+    // other case proposes (lookSet's are pairs).
+    [
+      'suggest_outfit',
+      () => ({
+        garmentIds: fittingSets[fittingSet++](),
+        sessionId: ids.session,
+        ifFits: true,
+      }),
+      8,
+    ],
+    // A misfit (the clash) is the dry run's statement alone: no
+    // transaction, no lock.
+    [
+      'suggest_outfit',
+      () => ({
+        garmentIds: [ids.garment, ids.copies, ids.wishlist],
+        sessionId: ids.session,
+        ifFits: true,
       }),
       2,
     ],

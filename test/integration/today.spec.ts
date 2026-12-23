@@ -494,7 +494,7 @@ describe.each(ZONES)('"today" in $zone', ({ zone, instants }) => {
       const ideas = await tool<{
         day: IsoDate;
         ideas: { garments: { id: number; daysUnworn: number | null }[] }[];
-      }>(t, token, 'suggest_outfits', { withGarmentId: boots, limit: 12 });
+      }>(t, token, 'outfit_ideas', { withGarmentId: boots, limit: 12 });
       expect(ideas.day).toBe(today);
       const worn = ideas.ideas
         .flatMap((idea) => idea.garments)

@@ -87,7 +87,7 @@ export function ruleSentence(
 /**
  * A flagged idea's chips, one per rule it breaks: "Breaks: Never Black
  * with Stripes" (the Ideas cards' Reasons, Styling's Shuffle, and
- * suggest_outfits' brokenRules). A broken rule is a never-rule between two
+ * outfit_ideas' brokenRules). A broken rule is a never-rule between two
  * locked garments, so a side naming a garment names one of the idea's.
  */
 export function brokenRuleLabels(idea: {

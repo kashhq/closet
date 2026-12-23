@@ -53,10 +53,11 @@ describe('the server instructions', () => {
     expect(INSTRUCTIONS).toContain('other and the owner');
   });
 
-  // #1476: the agent learned only from the owner that an outfit broke a rule or fit no weather.
-  it('dry-runs an outfit before suggest_outfit proposes it', () => {
+  // #1476: the agent learned only from the owner that an outfit broke a rule
+  // or fit no weather; #1491: checking, then proposing, is one call.
+  it('proposes an outfit with ifFits, so one that fails the checks is never proposed', () => {
     expect(INSTRUCTIONS).toMatch(
-      /7\. suggest_outfit [^\n]*Dry-run an outfit before proposing it \(dryRun: true/,
+      /7\. suggest_outfit [^\n]*Propose each with ifFits: true and the day and occasion it is for/,
     );
   });
 

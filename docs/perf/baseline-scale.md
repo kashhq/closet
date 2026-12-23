@@ -294,7 +294,7 @@ Commit `08d9927`, persona `scale`, 2026-11-14T19:48:11.423Z. 20 runs per step af
 | get_outfit | `mcp get_outfit` | 200 | 3.2 | 4.0 |  | 2 | 2 | 0.3 | 0.3 |
 | create_outfit | `mcp create_outfit` | 200 | 18.6 | 23.4 |  | 7 | 7 | 0.1 | 0.1 |
 | schedule_outfit | `mcp schedule_outfit` | 200 | 13.5 | 24.1 |  | 6 | 4 | 0.2 | 0.2 |
-| suggest_outfits | `mcp suggest_outfits` | 200 | 16.6 | 21.4 |  | 3 | 26 | 3.9 | 0.9 |
+| outfit_ideas | `mcp outfit_ideas` | 200 | 16.6 | 21.4 |  | 3 | 26 | 3.9 | 0.9 |
 | goes_with_closet | `mcp goes_with_closet` | 200 | 41.0 | 42.2 |  | 2 | 2 | 2.3 | 0.6 (0.6–0.6) |
 | pick_outfit | `mcp pick_outfit` | 200 | 6.8 | 8.2 |  | 7 | 7 | 0.2 | 0.2 |
 | get_calendar | `mcp get_calendar` | 200 | 7.4 | 8.3 |  | 3 | 26 | 12.1 | 1.5 (1.5–1.5) |

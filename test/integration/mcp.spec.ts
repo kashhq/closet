@@ -390,7 +390,7 @@ describe('the MCP endpoint', () => {
           'start_session',
           'suggest_garment',
           'suggest_outfit',
-          'suggest_outfits',
+          'outfit_ideas',
           'update_garment',
           'update_need',
           'wardrobe_stats',
@@ -404,6 +404,15 @@ describe('the MCP endpoint', () => {
           !listed.annotations.readOnlyHint,
         );
       }
+    });
+
+    // #1491: every description is sent on every call, so each stays under
+    // 1 KB; the detail is tools.md's. The weather's included.
+    it('describes every tool in at most 1024 characters', () => {
+      const over = mcpTools({ weather: true })
+        .filter((tool) => tool.description.length > 1024)
+        .map((tool) => `${tool.name}: ${tool.description.length}`);
+      expect(over).toEqual([]);
     });
 
     it('refuses arguments outside the schema', async () => {

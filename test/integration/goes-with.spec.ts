@@ -383,11 +383,11 @@ describe('goes with my closet', () => {
       expect(await outfits()).toBe(before);
     });
 
-    it('is never in suggest_outfits, and pick_outfit refuses it', async () => {
+    it('is never in outfit_ideas, and pick_outfit refuses it', async () => {
       const answer = await tool<{ ideas: { garmentIds: number[] }[] }>(
         t,
         token,
-        'suggest_outfits',
+        'outfit_ideas',
         { limit: 12 },
       );
       expect(answer.ideas.length).toBeGreaterThan(0);

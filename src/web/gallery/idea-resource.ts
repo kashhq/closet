@@ -33,7 +33,7 @@ import type { PoolGarment } from './queries';
 
 /**
  * The API's ideas, picks and clashes (#193c; docs/plans/2026-11-12-json-
- * api.md section 6), mapped from what the Ideas cards and suggest_outfits
+ * api.md section 6), mapped from what the Ideas cards and outfit_ideas
  * read (ideasFor). Ideas are the token's user's own: their closet, their
  * capsules, their weather; a share never reaches one.
  */

@@ -394,7 +394,7 @@ const COVERAGE_SEED = 0;
  * Whether the closet can dress each situation in `occasionDays` (#1477):
  * the days grouped by occasion and weather band (weatherBand: days alike to
  * the matching are judged once), then each one's best idea, a page of one
- * from the generator as suggest_outfits draws (the occasion's demands, the
+ * from the generator as outfit_ideas draws (the occasion's demands, the
  * day's needs, the avoided pairs and outfit rules), but no saved outfit
  * skipped: a saved outfit dresses a situation too. A fit stops the draws
  * at once; a situation nothing dresses spends them (MAX_DRAWS, or every

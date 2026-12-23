@@ -434,7 +434,9 @@ export interface ProposalDryRun {
 }
 
 /**
- * suggest_outfit with dryRun (#1476): every check proposeOutfitTo makes
+ * suggest_outfit with dryRun (#1476), and ifFits before its write (#1491:
+ * the write is proposeOutfitTo, which judges everything again, so a check
+ * that passed never lets a stale state through): every check proposeOutfitTo makes
  * (the garments, the session, the outfit they already are, the slots),
  * judged by the same functions from one read (proposalPreviewColumns,
  * previewProposal), and the outfit scored as the Ideas tab scores an

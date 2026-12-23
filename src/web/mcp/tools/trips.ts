@@ -411,7 +411,7 @@ export const tripTools = [
   defineTool({
     name: 'get_trip',
     title: 'Get a trip',
-    description: `One of your trips as its page shows it: the days with their outfits (each for a day and an occasion, or for any day), and the packing list, derived from those outfits: every garment grouped by role, how many outfits hold it, its wears on the trip (one per day it is worn, whatever the occasions, plus one per outfit without a day), the copies needed (with a wash limit k, ceil(wears / k) since nothing is washed on the trip; one for what is never washed), the copies to pack (up to the quantity owned), whether it is marked packed, and warnings: too-few (you own fewer than the trip needs), wash (before departure, fewer clean copies now than to pack), away (lent or at the repair shop), archived. A finished trip's list has no warnings. Then the extras (charger, toiletries...) packed or not. With weather on and the destination located in the app, the destination's forecast for the trip's days within the 16-day forecast (forecastUnavailable when Open-Meteo has none for the place yet: typicalDays still come), from when the later days' forecast arrives, and meanwhile those later days' typical weather (typicalDays, each marked typical: the average of the last ${NORMAL_YEARS} years' days around that date at the destination, never a forecast: highs and lows, the feels-like range, the share of days with rain, and what such a day asks of an all-day outfit).`,
+    description: `One of your trips as its page shows it: the days with their outfits (each for a day and an occasion, or for any day), and the packing list, derived from those outfits: every garment grouped by role, how many outfits hold it, its wears on the trip, the copies needed (nothing is washed on the trip) and to pack, whether it is marked packed, and warnings: too-few, wash (fewer clean copies now than to pack), away (lent or at the repair shop), archived. Then the extras (charger, toiletries...) packed or not. With weather on and the destination located, its forecast for the trip's days within the 16-day forecast (forecastUnavailable when there is none yet), and for later days their typical weather (typicalDays, each marked typical: the last ${NORMAL_YEARS} years' average around that date, never a forecast, with what such a day asks of an outfit).`,
     input: z.object({ tripId: rowId().describe('The trip, from list_trips.') }),
     writes: false,
     async run({ tripId }, ctx) {
@@ -445,7 +445,7 @@ export const tripTools = [
     name: 'plan_trip_outfit',
     title: 'Plan a trip: create it, add outfits and packing extras',
     description:
-      'WRITES: plans one of your trips: an existing one (tripId, from list_trips) or a new one (newTrip: name, startsOn, endsOn, optionally place, the destination as text: the owner locates it with Find on the trip page, which weather-matched ideas need; the same name and dates is the same trip, tripCreated false). Optionally an outfit on it, for one of its days (date) and an occasion: a saved outfit (outfitId, from list_outfits) or an idea from suggest_outfits (garmentIds: saved as an outfit named after its garments unless you give a name, or reused when you already have one of exactly these garments); not both. An incomplete outfit (toBuy in list_outfits) is refused until its pieces are bought. Optionally extras: packing items beyond garments (charger, umbrella). Give at least a newTrip, an outfit or extras. The packing list (get_trip) follows. Safe to retry: the same outfit on the same day is on the trip once and keeps its occasion, an extra already there is not added again.',
+      'WRITES: plans one of your trips: an existing one (tripId, from list_trips) or a new one (newTrip: name, startsOn, endsOn, optionally place, the destination as text: the owner locates it with Find on the trip page, which weather-matched ideas need; the same name and dates is the same trip, tripCreated false). Optionally an outfit on it, for one of its days (date) and an occasion: a saved outfit (outfitId, from list_outfits) or an idea from outfit_ideas (garmentIds: saved as an outfit named after its garments unless you give a name, or reused when you already have one of exactly these garments); not both. An incomplete outfit (toBuy in list_outfits) is refused until its pieces are bought. Optionally extras: packing items beyond garments (charger, umbrella). Give at least a newTrip, an outfit or extras. The packing list (get_trip) follows. Safe to retry: the same outfit on the same day is on the trip once and keeps its occasion, an extra already there is not added again.',
     input: z.object({
       tripId: rowId()
         .optional()
@@ -465,7 +465,7 @@ export const tripTools = [
         .min(1)
         .max(8)
         .optional()
-        .describe("An idea's garmentIds, from suggest_outfits."),
+        .describe("An idea's garmentIds, from outfit_ideas."),
       date: isoDate()
         .optional()
         .describe(
