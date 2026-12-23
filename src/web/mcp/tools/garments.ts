@@ -678,7 +678,7 @@ export const garmentTools = [
     name: 'update_garment',
     title: 'Update a garment',
     description:
-      "WRITES: changes a garment's details (create_garment's fields: prices with their currencies, properties, care label...) and its condition, with the garment form's rules: anything not given stays, null clears a field (never category), a blank text is refused. Record facts in their fields, never in notes. A refused value changes nothing. A property the garment's role does not have (a sleeve on shoes) is not kept and is named in `ignored`. `photoUrl` replaces the photo with the image at that link (rate limited with the link imports), fetched after the other changes are saved: a refused photo answers an error with those changes kept. `repair` logs a repair or alteration (its cost counts in cost per wear; each call logs one more, answered as repairId), judged before anything is written: refused on a share, MANAGE included (Forbidden), a wishlist item (not bought yet) and a day after today. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
+      "WRITES: changes a garment's details (create_garment's fields: prices with their currencies, properties, care label...) and its condition, with the garment form's rules: anything not given stays, null clears a field (never category), a blank text is refused. Record facts in their fields, never in notes. A refused value changes nothing. A property the garment's role does not have (a sleeve on shoes) is not kept and is named in `ignored`. `photoUrl` replaces the photo with the image at that link (rate limited with the link imports), fetched after the other changes are saved: a refused photo answers an error with those changes and the repair kept (a retry is safe). `repair` logs a repair or alteration (its cost counts in cost per wear), answered as repairId; the same entry again is the one logged, not a second. Judged before anything is written: refused on a share, MANAGE included (Forbidden), a wishlist item and a day after today. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
     input: z.object({
       id: rowId(),
       ownerId: ownerIdInput,
@@ -705,8 +705,9 @@ export const garmentTools = [
       ),
     }),
     writes: true,
-    // A repair is logged again on every call.
-    idempotent: false,
+    // A repair is logged once: a retry answers the entry already there
+    // (addRepair's `once`).
+    idempotent: true,
     openWorld: true,
     async run(
       { id, ownerId, photoUrl, condition, conditionNote, repair, ...details },
@@ -726,7 +727,9 @@ export const garmentTools = [
         // A repair alone: nothing of the garment's own changes, so the
         // garment read to judge it is the answer's, its context (the
         // cost with the new repair) read after the entry.
-        const repairId = await logRepair(deps, actor, address, mend.entry);
+        const repairId = await logRepair(deps, actor, address, mend.entry, {
+          once: true,
+        });
         return {
           garment: await garmentForAgent(ctx, mend.garment, mend.access),
           ignored: [],
@@ -749,9 +752,11 @@ export const garmentTools = [
       );
       const { fields, ignored } = edit;
       // Before the photo, so a refused photo keeps the entry as it keeps
-      // the fields.
+      // the fields; the retry finds it (`once`) rather than logging another.
       const logged = mend && {
-        repairId: await logRepair(deps, actor, address, mend.entry),
+        repairId: await logRepair(deps, actor, address, mend.entry, {
+          once: true,
+        }),
       };
       if (photoUrl === undefined && fields.listedPrice === undefined) {
         // Every written value is stored as given, so the answer is the

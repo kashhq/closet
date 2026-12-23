@@ -205,20 +205,50 @@ export function repairCostSql(
   >`(select sum(${garmentRepair.cost})::text from ${garmentRepair} where ${garmentRepair.garmentId} = ${garmentId} and ${garmentRepair.day} <= ${through}::date)`;
 }
 
+/** What addRepair did: the entry's id, and whether it is a new one. */
+export interface LoggedRepair {
+  id: number;
+  /** False when `once` found the same entry already logged. */
+  added: boolean;
+}
+
 /**
- * Logs `entry` on the owner's garment, under the owner lock; the new id,
- * or undefined when the garment is not the owner's owned garment (gone, or
- * a wishlist item: nothing to mend before it is bought).
+ * Logs `entry` on the owner's garment, under the owner lock; the entry, or
+ * undefined when the garment is not the owner's owned garment (gone, or a
+ * wishlist item: nothing to mend before it is bought).
+ *
+ * `once` (update_garment's repair, #1501) answers an entry already logged
+ * with the same day, kind, note and cost instead of a second one: a tool
+ * call retried after its photo was refused logs its repair once, and cost
+ * per wear counts it once. The entry itself is the key (there is no client
+ * id column), so an identical entry the page logged that day is the same
+ * repair too. The page and the API log every post.
  */
 export function addRepair(
   db: Queryable,
   ownerId: number,
   garmentId: number,
   entry: NewRepair,
-): Promise<number | undefined> {
+  { once = false }: { once?: boolean } = {},
+): Promise<LoggedRepair | undefined> {
   return ownerTransaction(db, ownerId, 'addRepair', async (tx) => {
     const [owned] = await tx
-      .select({ id: garment.id })
+      .select({
+        id: garment.id,
+        // In the garment's read, under its lock: one statement either way.
+        logged: once
+          ? sql<number | null>`(
+              select ${garmentRepair.id} from ${garmentRepair}
+              where ${garmentRepair.garmentId} = ${garment.id}
+                and ${garmentRepair.day} = ${entry.day}::date
+                and ${garmentRepair.kind} = ${entry.kind}
+                and ${garmentRepair.note} = ${entry.note}
+                and ${garmentRepair.cost} is not distinct from ${entry.cost}::numeric
+              order by ${garmentRepair.id}
+              limit 1
+            )`
+          : sql<null>`null`,
+      })
       .from(garment)
       .where(
         and(
@@ -230,11 +260,12 @@ export function addRepair(
       // Held until the insert: a garment deleted meanwhile waits for it.
       .for('share');
     if (!owned) return undefined;
+    if (owned.logged !== null) return { id: owned.logged, added: false };
     const [row] = await tx
       .insert(garmentRepair)
       .values({ garmentId, ...entry })
       .returning({ id: garmentRepair.id });
-    return row.id;
+    return { id: row.id, added: true };
   });
 }
 

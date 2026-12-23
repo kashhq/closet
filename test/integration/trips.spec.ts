@@ -1901,6 +1901,58 @@ describe('trips', () => {
       expect(theirs.value.error).toBe('Trip not found');
     });
 
+    it('takes what follows a comma as a qualifier the label must hold, never picking a lone result it misses', async () => {
+      const maine = await plan(token, {
+        newTrip: {
+          name: 'Qualified (agent)',
+          ...dates(70),
+          place: 'Portland, Maine',
+        },
+      });
+      expect(maine).toMatchObject({
+        located: true,
+        destination: 'Portland, Maine, United States',
+      });
+      expect(await located(maine.tripId)).toMatchObject({
+        latitude: 43.66,
+        timeZone: 'America/New_York',
+      });
+      // The search's one Austin is in Texas: not Minnesota's, so not picked.
+      const missed = await plan(token, {
+        newTrip: {
+          name: 'Missed (agent)',
+          ...dates(74),
+          place: 'Austin, Minnesota',
+        },
+      });
+      expect(missed).toMatchObject({
+        located: false,
+        placeUnlocated: 'ambiguous',
+        candidates: ['Austin, Texas, United States'],
+      });
+      expect(await located(missed.tripId)).toMatchObject({
+        destination: 'Austin, Minnesota',
+        latitude: null,
+      });
+    });
+
+    it('searches nothing for a newTrip retry: the trip made is answered as saved', async () => {
+      const call = {
+        newTrip: { name: 'Retried (agent)', ...dates(78), place: 'Austin' },
+      };
+      const searches = () =>
+        stub.hits.filter((hit) => hit.startsWith('/v1/search?')).length;
+      const before = searches();
+      // Located or not (the spec's destinations may have spent the
+      // minute's budget), the first call searched once.
+      const made = await plan(token, call);
+      expect(made.tripCreated).toBe(true);
+      expect(searches()).toBe(before + 1);
+      const again = await plan(token, call);
+      expect(again).toMatchObject({ tripId: made.tripId, tripCreated: false });
+      expect(searches()).toBe(before + 1);
+    });
+
     it('spends the pages’ search and destination budgets, refused or unlocated as the page is', async () => {
       const cookie = await t.register('mcp-locate-budget@example.com');
       const bearer = await createAccessToken(t, { cookie });

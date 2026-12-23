@@ -335,13 +335,27 @@ export async function createTripOnce(
           : undefined;
       }),
     async () => {
-      const [first] = await db
-        .select({ id: trip.id })
-        .from(trip)
-        .where(and(eq(trip.ownerId, ownerId), eq(trip.clientId, clientId)));
-      return first && { id: first.id, away: 0, located: false };
+      const id = await tripIdOfClientId(db, ownerId, clientId);
+      return id === undefined ? undefined : { id, away: 0, located: false };
     },
   );
+}
+
+/**
+ * The owner's trip created with `clientId`, if one is: createTripOnce's
+ * retry, and plan_trip_outfit's before it searches a new trip's place, so
+ * a retry spends no search (#1501).
+ */
+export async function tripIdOfClientId(
+  db: Queryable,
+  ownerId: number,
+  clientId: string,
+): Promise<number | undefined> {
+  const [first] = await db
+    .select({ id: trip.id })
+    .from(trip)
+    .where(and(eq(trip.ownerId, ownerId), eq(trip.clientId, clientId)));
+  return first?.id;
 }
 
 /**

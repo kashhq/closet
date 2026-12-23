@@ -8,7 +8,12 @@ import { HttpError } from '../../errors';
 import { requireOutfit } from '../../outfits/outfit-actions';
 import { OUTFIT_NAME_MAX } from '../../outfits/queries';
 import { type TripForecast, tripForecast } from '../../trips/forecast';
-import { listTrips, type TripFields, type TripSlot } from '../../trips/queries';
+import {
+  listTrips,
+  type TripFields,
+  type TripSlot,
+  tripIdOfClientId,
+} from '../../trips/queries';
 import {
   addTrip,
   addTripItem,
@@ -271,31 +276,25 @@ type LocatedAnswer =
  * geocoding search (placeAnswer), counted on the user's search budget (the
  * 429 past it, as the page's, before anything is written). The search takes
  * a place's name alone, so it is asked for the text before the first comma.
- * A place is picked only when it is the one result, or the one result
- * labelled exactly as given (a candidate the agent passes back); else
- * none, with every result's label: never a guess.
+ * Never a guess: see pickPlace.
  */
 async function findPlace(
   ctx: ToolContext,
   weather: WeatherService,
   place: string,
 ): Promise<FoundPlace> {
-  const q = place.split(',')[0].trim();
-  if (q.length < PLACE_QUERY_MIN || q.length > PLACE_QUERY_MAX) {
+  const [name, ...qualifiers] = place.split(',').map((part) => part.trim());
+  if (name.length < PLACE_QUERY_MIN || name.length > PLACE_QUERY_MAX) {
     return { picked: null, why: 'not-found', candidates: [] };
   }
   await ctx.weatherBudget('search').enforce();
-  const answer = await placeAnswer(weather, { q });
+  const answer = await placeAnswer(weather, { q: name });
   if ('failed' in answer) {
     return { picked: null, why: 'search-failed', candidates: [] };
   }
   const { places } = answer;
-  const asked = place.trim().toLowerCase();
-  const labelled = places.filter(
-    (found) => found.label.toLowerCase() === asked,
-  );
-  const [only] = labelled.length === 1 ? labelled : places;
-  if (labelled.length === 1 || places.length === 1) {
+  const only = pickPlace(places, place, qualifiers.filter(Boolean));
+  if (only) {
     return {
       picked: {
         name: only.label,
@@ -308,6 +307,31 @@ async function findPlace(
     why: places.length === 0 ? 'not-found' : 'ambiguous',
     candidates: places.map((found) => found.label),
   };
+}
+
+/**
+ * The one result that is the place asked, or none. A qualifier ("Portland,
+ * Maine") narrows the results to those whose label holds every one of its
+ * parts, so a lone Springfield, Missouri is never Springfield, Illinois.
+ * Then the one left, or the one labelled exactly as asked (a candidate the
+ * agent passes back).
+ */
+function pickPlace<Found extends { label: string }>(
+  places: Found[],
+  asked: string,
+  qualifiers: string[],
+): Found | undefined {
+  const parts = qualifiers.map((part) => part.toLowerCase());
+  const matching = places.filter((found) => {
+    const label = found.label.toLowerCase();
+    return parts.every((part) => label.includes(part));
+  });
+  if (matching.length === 1) return matching[0];
+  const exact = asked.trim().toLowerCase();
+  const labelled = matching.filter(
+    (found) => found.label.toLowerCase() === exact,
+  );
+  return labelled.length === 1 ? labelled[0] : undefined;
 }
 
 /** An unlocated place's answer: why, the candidates, and what to do next. */
@@ -337,9 +361,16 @@ async function createTrip(
   outfit: { outfitId: number | undefined; date: string | undefined },
 ): Promise<{ id: number; created: boolean; location?: LocatedAnswer }> {
   const fields = await readNewTrip(ctx, input, outfit);
+  const clientId = newTripClientId(input);
+  // A retry of a trip already made answers it as saved (addTrip), so its
+  // place is not searched again: the retry spends no search.
+  const { weather } = ctx;
   const found =
-    input.place !== undefined && ctx.weather
-      ? await findPlace(ctx, ctx.weather, input.place)
+    input.place !== undefined &&
+    weather &&
+    (await tripIdOfClientId(ctx.db, actorOf(ctx).userId, clientId)) ===
+      undefined
+      ? await findPlace(ctx, weather, input.place)
       : undefined;
   try {
     const { id, created, placeUnlocated } = await addTrip(
@@ -352,7 +383,7 @@ async function createTrip(
           charge: () => ctx.weatherBudget('destination').within(),
         }),
         today: todayIn(ctx.timeZone, new Date()),
-        clientId: newTripClientId(input),
+        clientId,
       },
     );
     // A retry answers the first trip as it was saved: nothing to say.
@@ -617,7 +648,7 @@ export const tripTools = [
     name: 'plan_trip_outfit',
     title: 'Plan a trip: create it, add outfits and packing extras',
     description:
-      "WRITES: plans one of your trips: an existing one (tripId, from list_trips) or a new one (newTrip: name, startsOn, endsOn, optionally place; the same name and dates is the same trip, tripCreated false). A place (newTrip's, or place with tripId) is looked up as the trip page's Find does, and the trip located when the search finds one place, or one labelled exactly as given; else it stays unlocated and placeUnlocated says why: ambiguous (pass one of candidates back as place with tripId), not-found, search-failed, budget. A located trip keeps its place. Refused: too many place searches or places set this minute. Optionally an outfit for one of its days (date) and an occasion: a saved one (outfitId) or an idea (garmentIds, from outfit_ideas: saved as an outfit, or reused); not both. An incomplete outfit (toBuy) is refused until bought. Optionally extras: packing items beyond garments. Give a newTrip, an outfit, extras or a place. Safe to retry: an outfit on a day, or an extra, is on the trip once.",
+      "WRITES: plans one of your trips: an existing one (tripId, from list_trips) or a new one (newTrip: name, startsOn, endsOn, optionally place; the same name and dates is the same trip, tripCreated false). A place (newTrip's, or place with tripId) is looked up as the trip page's Find does, and the trip located when the search finds one place (its label holding what follows a comma: Portland, Maine), or one labelled exactly as given; else it stays unlocated and placeUnlocated says why: ambiguous (pass one of candidates back as place with tripId), not-found, search-failed, budget. A located trip keeps its place. Refused: too many place searches or places set this minute. Optionally an outfit for a day (date) and occasion: a saved one (outfitId) or an idea (garmentIds, from outfit_ideas); not both. An incomplete outfit (toBuy) is refused until bought. Optionally extras (packing items). Give a newTrip, an outfit, extras or a place. Safe to retry: an outfit on a day, or an extra, is on the trip once.",
     input: z.object({
       tripId: rowId()
         .optional()

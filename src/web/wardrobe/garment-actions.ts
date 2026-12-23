@@ -926,29 +926,39 @@ export function garmentNotOwnedYet(): HttpError {
 
 /**
  * Logs `entry` on the owner's garment (addRepair, under the owner lock,
- * judges the garment again); the new entry's id. A garment deleted or
- * moved to the wishlist since it was read is a 404.
+ * judges the garment again); the entry's id. A garment deleted or moved to
+ * the wishlist since it was read is a 404. `once` answers the same entry
+ * already logged instead of a second (addRepair's: update_garment, #1501).
  */
 export async function logRepair(
   { db, logger }: ActionDeps,
   actor: Actor,
   address: GarmentAddress,
   entry: NewRepair,
+  options: { once?: boolean } = {},
 ): Promise<number> {
   const { access } = await garmentWardrobe(db, actor, address, 'own');
-  const repairId = await addRepair(db, access.ownerId, address.id, entry);
-  if (repairId === undefined) {
+  const logged = await addRepair(
+    db,
+    access.ownerId,
+    address.id,
+    entry,
+    options,
+  );
+  if (logged === undefined) {
     throw new NotFound('garment', {
       logDetail: `garment ${address.id} gone or on the wishlist since it was read`,
     });
   }
   logOp(logger, actor, 'garment.repair.logged', {
     garmentId: address.id,
-    repairId,
+    repairId: logged.id,
     kind: entry.kind,
     day: entry.day,
+    // A retry's: the entry was already there, nothing written.
+    ...(!logged.added && { reused: true }),
   });
-  return repairId;
+  return logged.id;
 }
 
 /** Removes entry `repairId` from the owner's garment's log; another garment's entry is a 404. */

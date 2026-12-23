@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm';
 import {
   agentRound,
   garment,
+  garmentRepair,
   optionGroup,
   outfit,
   pendingPhoto,
@@ -44,7 +45,7 @@ import { callTool, createAccessToken, startSession, tool } from './mcp';
  * #1440: update_garment sets a garment's product link (`sourceUrl`) and
  * replaces its photo from an image link (`photoUrl`: fetched as a pending
  * photo, claimed and swapped in, its cutout queued); add_garment_from_link
- * takes both as overrides of the import. Five fetches between them: the
+ * takes both as overrides of the import. Seven fetches between them: the
  * tools share one 10-a-minute budget, which a call waits out once when
  * at most 30 s of it remain (#1490): here the wait is recorded and passes
  * no time unless a spec moves the faked clock, so the retry finds a spent
@@ -198,6 +199,39 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
 
     expect(await photoFileName(t, photographed)).toBe(before);
     expect(await t.db.$count(pendingPhoto)).toBe(0);
+  });
+
+  // #1501: the repair goes in before the photo, so the refusal keeps it; the
+  // retry answers that entry rather than logging (and costing) it twice.
+  it('a refused photoUrl keeps the repair, and the retried call logs it once', async () => {
+    const edit = {
+      id: photographed,
+      notes: 'Zip replaced at the tailor',
+      repair: { kind: 'repair', note: 'New zip', cost: 15 },
+    };
+    const call = { ...edit, photoUrl: sites.url('/img/gone.jpg') };
+    const repairs = () =>
+      t.db.$count(garmentRepair, eq(garmentRepair.garmentId, photographed));
+    const first = await callTool(t, token, 'update_garment', call);
+    expect(first.isError).toBe(true);
+    expect(first.value.error).toMatch(/^http-status: /);
+    expect(await repairs()).toBe(1);
+
+    const retried = await callTool(t, token, 'update_garment', call);
+    expect(retried.isError).toBe(true);
+    // And without the photo: still the one entry, answered as its repairId.
+    const done = await tool<{ repairId: number }>(
+      t,
+      token,
+      'update_garment',
+      edit,
+    );
+    expect(await repairs()).toBe(1);
+    const [logged] = await t.db
+      .select({ id: garmentRepair.id, cost: garmentRepair.cost })
+      .from(garmentRepair)
+      .where(eq(garmentRepair.garmentId, photographed));
+    expect(logged).toEqual({ id: done.repairId, cost: '15.00' });
   });
 
   it("refuses a VIEW share's photoUrl before fetching anything", async () => {
