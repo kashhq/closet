@@ -8,8 +8,9 @@ import { PROJECT_ROOT } from '../../project-root';
  * together, and updateTrip only clears them (#678), so a zone never outlives
  * its place. Behaviour per writer: the page and the API PUT (trips.spec.ts;
  * api-weather.spec.ts "asks a Tokyo trip's days in Tokyo's zone") and the
- * seed reach it through locateTrip / setTripDestination; no MCP tool or sync
- * route writes a trip's location. This spec holds the rest: no other module
+ * seed reach it through locateTrip / setTripDestination, and plan_trip_outfit
+ * through locateTrip (#1501, trips.spec.ts); no sync route writes a trip's
+ * location. This spec holds the rest: no other module
  * writes the trip's columns.
  */
 
@@ -62,6 +63,7 @@ describe('the writers of a trip’s destination', () => {
       'web/trips/trip-actions.ts',
     ]);
     expect(matching(/\blocateTrip\(/).sort()).toEqual([
+      'web/mcp/tools/trips.ts',
       'web/trips/api-routes.ts',
       'web/trips/routes.tsx',
       'web/trips/trip-actions.ts',

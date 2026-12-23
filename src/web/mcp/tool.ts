@@ -69,6 +69,13 @@ export interface ToolContext {
    */
   allowLinkImport(): Promise<LinkImportTurn>;
   /**
+   * The weather's place search and a trip destination's budgets
+   * (WEATHER_SEARCH_LIMIT, WEATHER_LOCATION_LIMIT), the very checkers the
+   * pages and the API count on (`weatherLimits`, per user), so the agent
+   * spends its user's budget, never one of its own (#1501).
+   */
+  weatherBudget(budget: 'search' | 'destination'): WeatherBudget;
+  /**
    * The `until` this token's last unscoped feedback read answered in this
    * process (readAgentFeedback records it): finish_round's feedbackUntil
    * when the agent gives none (#1490). Process memory, never stored: after
@@ -82,6 +89,16 @@ export interface ToolContext {
 export interface ServedFeedback {
   last(): string | undefined;
   record(until: string): void;
+}
+
+/**
+ * ToolContext.weatherBudget: one count, past the limit `enforce`'s 429
+ * (enforceLimit) or `within`'s false (withinLimit, addTrip's charge), each
+ * logging the refusal as the routes do.
+ */
+export interface WeatherBudget {
+  enforce(): Promise<void>;
+  within(): Promise<boolean>;
 }
 
 export type LinkImportTurn =

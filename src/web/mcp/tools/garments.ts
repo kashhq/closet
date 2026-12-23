@@ -9,7 +9,7 @@ import {
   MATERIALS,
   WARMTHS,
 } from '../../../wardrobe/properties';
-import { CARE_WASH } from '../../../wardrobe/care';
+import { CARE_WASH, REPAIR_KINDS } from '../../../wardrobe/care';
 import { todayIn } from '../../../calendar-date';
 import { type Projection, project } from '../../api/resource';
 import { HttpError } from '../../errors';
@@ -52,7 +52,9 @@ import type { Actor, GrantedAccess } from '../../sharing/access';
 import type { EntryStatus } from '../../../wardrobe/status';
 import type { WithGarment } from '../../wardrobe/writes';
 import {
+  centsPriceInput,
   fetchedLinkInput,
+  isoDate,
   ownerIdInput,
   pageCursorInput,
   refusedForm,
@@ -71,6 +73,8 @@ import {
 } from '../../../wardrobe/suggestions';
 import { defaultedSessionOut, sessionFor, sessionIdInput } from './sessions';
 import {
+  type AuthorizedGarment,
+  type GarmentAddress,
   garmentIn,
   garmentPhotoIn,
   searchGarments,
@@ -81,8 +85,11 @@ import {
   addGarmentCopies,
   addGarmentWithLinkPhoto,
   editGarment,
+  garmentToMend,
+  logRepair,
   replaceGarmentPhotoFromLink,
 } from '../../wardrobe/garment-actions';
+import { type NewRepair, readRepairForm } from '../../wardrobe/repairs';
 import { searchFilters } from '../../wardrobe/garment-search';
 import {
   readGarmentEdit,
@@ -194,6 +201,46 @@ async function garmentForAgent(
     // The care label's notes, also answered here since get_garment began.
     washingDetails: record.careLabel.notes,
   });
+}
+
+/** update_garment's repair (#1501): the repair log's form, as the API's RepairInput. */
+const RepairArgs = z.object({
+  kind: z.enum(REPAIR_KINDS),
+  note: z.string().trim().min(1).max(CARE_NOTE_MAX).describe('What was done.'),
+  on: isoDate()
+    .optional()
+    .describe('The day it was done, today or before (default today).'),
+  cost: centsPriceInput()
+    .optional()
+    .describe('What it cost, in the household currency.'),
+});
+
+/**
+ * update_garment's repair, judged before anything is written, as the page
+ * and the API judge it: the owner's own garment, never a wishlist item
+ * (garmentToMend), then the entry (readRepairForm: a day after today).
+ * logRepair, the page's and the API's writer, judges the garment again
+ * under the owner lock.
+ */
+async function repairToLog(
+  ctx: ToolContext,
+  actor: Actor,
+  address: GarmentAddress,
+  repair: z.output<typeof RepairArgs>,
+): Promise<AuthorizedGarment & { entry: NewRepair }> {
+  const mended = await garmentToMend(ctx.db, actor, address);
+  const today = todayIn(ctx.timeZone, new Date());
+  const form = readRepairForm(
+    {
+      kind: repair.kind,
+      note: repair.note,
+      day: repair.on ?? today,
+      cost: repair.cost?.toFixed(2),
+    },
+    today,
+  );
+  if (!form.ok) throw refusedForm(form.errors);
+  return { ...mended, entry: form.entry };
 }
 
 const SearchInput = z.object({
@@ -631,7 +678,7 @@ export const garmentTools = [
     name: 'update_garment',
     title: 'Update a garment',
     description:
-      "WRITES: changes a garment's details (create_garment's: name, category, colours, size, brand, notes, acquiredOn, sourceUrl, quantity, the listed, regular and paid prices with their currencies, retailer, style code, colour name, size fit, rating, review count, properties, care label) and its condition, with the garment form's rules: anything not given stays, null clears a field (never category), a blank text is refused. Record facts in their fields, never in notes. A refused value changes nothing. A property the garment's role does not have (a sleeve on shoes) is not kept and is named in `ignored`. `photoUrl` replaces the photo with the image at that link (rate limited with the link imports), fetched after the other changes are saved: a refused photo answers an error with those changes kept. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
+      "WRITES: changes a garment's details (create_garment's fields: prices with their currencies, properties, care label...) and its condition, with the garment form's rules: anything not given stays, null clears a field (never category), a blank text is refused. Record facts in their fields, never in notes. A refused value changes nothing. A property the garment's role does not have (a sleeve on shoes) is not kept and is named in `ignored`. `photoUrl` replaces the photo with the image at that link (rate limited with the link imports), fetched after the other changes are saved: a refused photo answers an error with those changes kept. `repair` logs a repair or alteration (its cost counts in cost per wear; each call logs one more, answered as repairId), judged before anything is written: refused on a share, MANAGE included (Forbidden), a wishlist item (not bought yet) and a day after today. Needs your own wardrobe or a MANAGE share. Does not archive or delete.",
     input: z.object({
       id: rowId(),
       ownerId: ownerIdInput,
@@ -653,18 +700,41 @@ export const garmentTools = [
         .describe(
           'A link to an image (not a page) to replace the photo with, e.g. the product photo of what the owner has.',
         ),
+      repair: RepairArgs.optional().describe(
+        "A repair or alteration to log (the owner's own garment only).",
+      ),
     }),
     writes: true,
-    idempotent: true,
+    // A repair is logged again on every call.
+    idempotent: false,
     openWorld: true,
     async run(
-      { id, ownerId, photoUrl, condition, conditionNote, ...details },
+      { id, ownerId, photoUrl, condition, conditionNote, repair, ...details },
       ctx,
     ) {
       const actor = actorOf(ctx);
       const address = { id, ownerId, unseen: 'wardrobe' } as const;
+      const deps = { db: ctx.db, logger: ctx.webLogger };
+      const mend = repair && (await repairToLog(ctx, actor, address, repair));
+      const edits = Object.values({
+        photoUrl,
+        condition,
+        conditionNote,
+        ...details,
+      }).some((given) => given !== undefined);
+      if (mend && !edits) {
+        // A repair alone: nothing of the garment's own changes, so the
+        // garment read to judge it is the answer's, its context (the
+        // cost with the new repair) read after the entry.
+        const repairId = await logRepair(deps, actor, address, mend.entry);
+        return {
+          garment: await garmentForAgent(ctx, mend.garment, mend.access),
+          ignored: [],
+          repairId,
+        };
+      }
       const { access, garment, edit } = await editGarment(
-        { db: ctx.db, logger: ctx.webLogger },
+        deps,
         actor,
         address,
         (stored) => {
@@ -678,17 +748,30 @@ export const garmentTools = [
         },
       );
       const { fields, ignored } = edit;
+      // Before the photo, so a refused photo keeps the entry as it keeps
+      // the fields.
+      const logged = mend && {
+        repairId: await logRepair(deps, actor, address, mend.entry),
+      };
       if (photoUrl === undefined && fields.listedPrice === undefined) {
         // Every written value is stored as given, so the answer is the
         // garment read before with them, not a second read (#372); a new
         // listed price is read back for its check time, stamped by the
         // database.
         const saved: GarmentDetail = { ...garment, ...fields };
-        return { garment: await garmentForAgent(ctx, saved, access), ignored };
+        return {
+          garment: await garmentForAgent(ctx, saved, access),
+          ignored,
+          ...logged,
+        };
       }
       if (photoUrl === undefined) {
         const saved = await garmentIn(ctx.db, access, id);
-        return { garment: await garmentForAgent(ctx, saved, access), ignored };
+        return {
+          garment: await garmentForAgent(ctx, saved, access),
+          ignored,
+          ...logged,
+        };
       }
       // After the fields (a refused one fetches nothing), and the budget
       // only once editGarment has authorized the garment. The answer is
@@ -712,6 +795,7 @@ export const garmentTools = [
       return {
         garment: await garmentForAgent(ctx, saved, access),
         ignored,
+        ...logged,
       };
     },
   }),

@@ -13,7 +13,7 @@ import {
 } from '../api/resource';
 import { outfitOrGarments } from '../outfits/outfit-resource';
 import { RowId } from '../schemas';
-import { enforceLimit } from '../security/rate-limit';
+import { enforceLimit, withinLimit } from '../security/rate-limit';
 import { type Actor, actorOf } from '../sharing/access';
 import { API_PREFIX } from '../surface';
 import { keptDestination, pickedPlace } from '../weather/place-input';
@@ -230,10 +230,11 @@ export const tripApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         fields: form.fields,
         place: newTripPlace(place ? pickedPlace(place) : null, {
           weatherEnabled: Boolean(weather),
-          budget: weatherLimits.destination,
-          request,
-          logger,
-          who: `user ${actor.userId}`,
+          charge: () =>
+            withinLimit(weatherLimits.destination, request, {
+              logger,
+              who: `user ${actor.userId}`,
+            }),
         }),
         today: today(),
         clientId,
