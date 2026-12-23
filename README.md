@@ -77,7 +77,7 @@ Open [http://localhost:3000](http://localhost:3000) and create an account: signi
 
 ### Upgrading
 
-Closet applies its database migrations at boot, so starting a newer image is the upgrade. Migrations only go forward: there is no downgrade. To go back, stop Closet and restore the **pair** taken before the upgrade, the Postgres dump and the `DATA_PATH` backup together (the nightly storage reconciliation deletes photos no database row references, so a mismatched pair loses photos). An older image on a newer database is unsupported; the known cases are in [docs/operations.md](docs/operations.md).
+Closet applies its database migrations at boot, so starting a newer image is the upgrade. Migrations only go forward: there is no downgrade. To go back, stop Closet and restore the **pair** taken before the upgrade, the Postgres dump and the `DATA_PATH` backup together (the nightly storage reconciliation quarantines photos no database row references into `.trash` for 30 days, so a mismatched pair loses them a month later; [docs/operations.md](docs/operations.md#backup-and-restore)). An older image on a newer database is unsupported; the known cases are in [docs/operations.md](docs/operations.md).
 
 Pin an immutable image tag, not `latest`, so a pull never upgrades you unannounced: `ghcr.io/kashhq/closet:sha-<7>`, the 7-character commit shown as `version` by `/health/ready` and the About page. Only the 10 newest `sha-*` tags are kept, so move the pin forward from time to time. Before changing the pin, take a database dump and a `DATA_PATH` backup.
 
@@ -328,7 +328,7 @@ Every photo is a set of files in storage (`<uuid>.webp` plus `-nobg` and
 `-thumb` variants) and one `file` row. Deleting a garment or an account
 removes both, and a nightly job (03:00 in `APP_TIMEZONE`, `MAINTENANCE_ENABLED`)
 keeps them describing each other: stored photo sets older than a day with no
-row are deleted, rows older than a day that no garment references are deleted
+row are moved into `DATA_PATH/.trash` (purged after 30 days), rows older than a day that no garment references are deleted
 with their files, and rows whose original is missing are logged. Run it by
 hand, on the NAS with `docker exec closet npm run maintenance:reconcile`, or
 locally after `npm run build`; `-- --dry-run` only reports.
