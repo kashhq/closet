@@ -1,5 +1,5 @@
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   garment,
   optionGroup,
@@ -19,6 +19,11 @@ import {
   suggestionRoom,
 } from '../../src/web/wishlist/decisions';
 import { FEEDBACK_MARGIN_MS } from '../../src/web/wishlist/feedback';
+import {
+  STUB_WEATHER_NOW,
+  startWeatherStub,
+  type WeatherStub,
+} from '../support/weather-stub';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import { createTestApp, type TestApp, userIdOf, asFixture } from './harness';
 import {
@@ -651,7 +656,8 @@ describe('MCP: the agent’s tools', () => {
       const outfits = () => t.db.select({ id: outfit.id }).from(outfit);
       const before = await outfits();
 
-      // A clash fails the checks: they come back, and nothing is written.
+      // A clash fails the checks, with no date or occasion named: they
+      // come back, and nothing is written.
       const clash = await ifFits([polo, cords, shoes]);
       expect(clash).toMatchObject({
         proposed: false,
@@ -695,6 +701,48 @@ describe('MCP: the agent’s tools', () => {
         ifFits: true,
       });
       expect(both.isError).toBe(true);
+    });
+
+    // The default occasion (all-day) is a guess: only one the call names
+    // holds the outfit to its formality.
+    it('ifFits holds an outfit to the formality of an occasion it names, never the default’s (#1491)', async () => {
+      const dressy = async (name: string, category: string) => {
+        const id = await createGarment(t, { name, category });
+        await asFixture(t.db, (tx) =>
+          tx.update(garment).set({ formality: 4 }).where(eq(garment.id, id)),
+        );
+        return id;
+      };
+      const garmentIds = [
+        await dressy('Silk shirt', 'tops'),
+        await dressy('Tuxedo trousers', 'bottoms'),
+        shoes,
+      ];
+      const ifFits = (extra: Record<string, unknown>) =>
+        tool<{
+          proposed: boolean;
+          id?: number;
+          outfit: { fits: boolean; problems: string[] };
+        }>(t, token, 'suggest_outfit', {
+          sessionId: session,
+          garmentIds,
+          ifFits: true,
+          ...extra,
+        });
+
+      const daytime = await ifFits({ occasion: 'daytime' });
+      expect(daytime).toMatchObject({
+        proposed: false,
+        outfit: { fits: false, problems: ['too-dressy'] },
+      });
+      expect(daytime.id).toBeUndefined();
+
+      // All day asks the same range, and is answered as unfit, yet proposed.
+      expect(await ifFits({})).toMatchObject({
+        proposed: true,
+        id: expect.any(Number),
+        outfit: { fits: false, problems: ['too-dressy'] },
+      });
     });
   });
 
@@ -1909,5 +1957,78 @@ describe('MCP: the agent’s tools', () => {
     // The belt bag and the scarf, which the owner bought in the app.
     expect(owned).toHaveLength(2);
     for (const row of owned) expect(row.boughtAt).not.toBeNull();
+  });
+});
+
+// #1491: the forecast is a guess at the day the outfit is for, until the
+// call names it. An app of its own: the rest of this file scores without
+// the weather.
+describe('MCP: suggest_outfit’s ifFits and the weather', () => {
+  let stub: WeatherStub;
+  let t: TestApp;
+
+  beforeAll(async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: STUB_WEATHER_NOW });
+    stub = await startWeatherStub();
+    t = await createTestApp(
+      { WEATHER_ENABLED: 'true' },
+      { weather: stub.options },
+    );
+    const home = await t.inject({
+      method: 'POST',
+      url: '/weather/home',
+      payload: { name: 'Fort Greene', latitude: 40.69, longitude: -73.97 },
+    });
+    expect(home.statusCode).toBe(303);
+  });
+
+  afterAll(async () => {
+    vi.useRealTimers();
+    await t?.cleanup();
+    await stub?.close();
+  });
+
+  it('holds an outfit to the forecast only for a date the call names', async () => {
+    const token = await createAccessToken(t);
+    const sessionId = await startSession(t, token);
+    // Winter wear on the stub's late-September day.
+    const warmest = async (name: string, category: string) => {
+      const id = await createGarment(t, { name, category });
+      await asFixture(t.db, (tx) =>
+        tx.update(garment).set({ warmth: 5 }).where(eq(garment.id, id)),
+      );
+      return id;
+    };
+    const garmentIds = [
+      await warmest('Down parka', 'outerwear'),
+      await warmest('Thick wool jumper', 'tops'),
+      await warmest('Lined trousers', 'bottoms'),
+      await warmest('Snow boots', 'footwear'),
+    ];
+    const ifFits = (extra: Record<string, unknown>) =>
+      tool<{
+        proposed: boolean;
+        id?: number;
+        outfit: { fits: boolean; problems: string[] };
+      }>(t, token, 'suggest_outfit', {
+        sessionId,
+        garmentIds,
+        ifFits: true,
+        ...extra,
+      });
+
+    const dated = await ifFits({ date: t.today() });
+    expect(dated).toMatchObject({ proposed: false, outfit: { fits: false } });
+    expect(dated.outfit.problems).toContain('too-warm');
+    expect(dated.id).toBeUndefined();
+
+    // Undated, the same day's forecast is answered and does not stop it.
+    const undated = await ifFits({});
+    expect(undated).toMatchObject({
+      proposed: true,
+      id: expect.any(Number),
+      outfit: { fits: false },
+    });
+    expect(undated.outfit.problems).toContain('too-warm');
   });
 });

@@ -7,7 +7,7 @@ Status: approved by the owner 2026-11-12, with every recommended option.
 - `generator_avoid` (gallery #9, "Say why not"): two specific garments the owner said clash. The
   generator never combines them again (`hardRules().compatible`, `src/wardrobe/generator.ts`).
 - Everything that suggests outfits goes through `generateIdeas`: Ideas, Today, Styling's shuffle,
-  the week planner (`week-planner.ts`), Goes-with's best outfits, MCP `outfit_ideas` and `plan_week`.
+  the week planner (`week-planner.ts`), Goes-with's best outfits, MCP `suggest_outfits` and `plan_week`.
   So one rule check there reaches them all.
 
 ## 2. The rule model

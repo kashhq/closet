@@ -244,7 +244,7 @@ list_agent_requests) to link it."
 ### 4.2 The session id on every suggestion write
 
 `create_option_group`, `suggest_garment`, `suggest_outfit` and `finish_round` take a required
-`sessionId`. (`outfit_ideas` is the gallery's read of ideas, not a suggestion; it is unchanged.)
+`sessionId`. (`suggest_outfits` is the gallery's read of ideas, not a suggestion; it is unchanged.)
 
 - **Missing**: the zod schema refuses it before the tool runs, with a custom message, so the SDK's
   `-32602` names the fix: "Every suggestion belongs to a styling session: call start_session(title,
