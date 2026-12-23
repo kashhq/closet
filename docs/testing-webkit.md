@@ -34,9 +34,12 @@ Each failing spec is one of two things:
   with the app working: offline navigations (setOffline fails them before
   the service worker answers), a service worker's own requests and console
   (only Chromium routes and reports them), push (no PushManager in the
-  Linux build), an XHR's timeout while a route holds its request (#978),
+  Linux build), an XHR's timeout while a route holds its request (#978;
+  evidence on file: against a real server that never answers, WebKit's XHR
+  timeout fires, so the skip hides no app bug),
   and swiping in mobile WebKit (no wheel, no touch swipe; the
-  `webkit` project runs those specs at 390 px with touch). A skip that hides
+  `webkit` project runs those specs at 390 px with touch, so the
+  scroll-chaining of #1132 is untested under touch). A skip that hides
   an app bug does not belong there: the failure stays, and the tracking
   issue says so.
 
