@@ -564,9 +564,10 @@ const AGENT = { agentRound: true } as const;
 
 /** Every MCP tool with `writes: true`, by name (src/web/mcp/tools/). */
 export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
-  // Its photoUrl (#1440) is the photo upload's change, by a link.
+  // Its photoUrl (#1440) is the photo upload's change, by a link; its
+  // repair (#1501) the repair log's entry.
   update_garment: {
-    api: ['updateGarment', 'replaceGarmentPhoto'],
+    api: ['updateGarment', 'replaceGarmentPhoto', 'logGarmentRepair'],
     attribution: EDITS,
   },
   add_garment_copy: { api: 'addGarmentCopies', attribution: EDITS },
@@ -597,8 +598,9 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     attribution: RECORDS,
   },
   mark_washed: { api: 'washGarments', attribution: RECORDS },
+  // Its undo (#1501) is the calendar's Undo.
   plan_week: {
-    api: 'planWeek',
+    api: ['planWeek', 'undoWeekPlan'],
     attribution: {
       none: "the week planner's choice (auto), whoever pressed the button: its re-plan may still swap it",
     },
@@ -613,9 +615,10 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     api: 'changeCapsuleMembers',
     attribution: { stamps: ['capsule'] },
   },
-  // A newTrip is POST /trips, its extras the extras' POST (#1493).
+  // A newTrip is POST /trips, its extras the extras' POST (#1493), a place
+  // with tripId the destination's PUT (#1501).
   plan_trip_outfit: {
-    api: ['addTripOutfit', 'createTrip', 'addTripItem'],
+    api: ['addTripOutfit', 'createTrip', 'addTripItem', 'setTripDestination'],
     attribution: { stamps: ['tripOutfit', 'outfit'] },
   },
   // A styling session (#1359): the owner's side is the session actions (PR B1).

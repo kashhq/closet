@@ -1560,7 +1560,7 @@ describe('trips', () => {
       });
       expect(nothing.isError).toBe(true);
       expect(nothing.value.error).toBe(
-        'Nothing to plan: give an outfit (outfitId or garmentIds) or extras',
+        'Nothing to plan: give an outfit (outfitId or garmentIds), extras or a place',
       );
       const neither = await callTool(t, token, 'plan_trip_outfit', {
         extras: ['Charger'],
@@ -1775,6 +1775,239 @@ describe('trips', () => {
         },
       });
       expect(twice.value.error).toBe('Give either tripId or newTrip');
+    });
+  });
+
+  // #1501: the trip page's Find (the weather's search) and its pick
+  // (locateTrip, or addTrip's located create), on the user's budgets.
+  describe('MCP plan_trip_outfit locates a trip', () => {
+    type Located = {
+      tripId: number;
+      tripCreated: boolean;
+      located: boolean;
+      destination?: string;
+      placeUnlocated?: string;
+      candidates?: string[];
+      hint?: string;
+    };
+    const plan = (bearer: string, args: Record<string, unknown>) =>
+      tool<Located>(t, bearer, 'plan_trip_outfit', args);
+    const located = async (id: number) => {
+      const [row] = await t.db.select().from(trip).where(eq(trip.id, id));
+      return row;
+    };
+    const dates = (from: number) => ({
+      startsOn: addDays(t.today(), from),
+      endsOn: addDays(t.today(), from + 2),
+    });
+
+    it('locates a new trip the search finds once, with its zone', async () => {
+      t.logs.clear();
+      const made = await plan(token, {
+        newTrip: { name: 'Located (agent)', ...dates(50), place: 'Austin' },
+      });
+      expect(made).toMatchObject({
+        tripCreated: true,
+        located: true,
+        destination: 'Austin, Texas, United States',
+      });
+      expect(made).not.toHaveProperty('hint');
+      expect(await located(made.tripId)).toMatchObject({
+        destination: 'Austin, Texas, United States',
+        latitude: 30.27,
+        longitude: -97.74,
+        timeZone: 'America/Chicago',
+      });
+      expect(JSON.stringify(t.logs.records)).not.toContain('Austin');
+    });
+
+    it('leaves an ambiguous place unlocated with its candidates, then locates the one passed back, once', async () => {
+      const made = await plan(token, {
+        newTrip: {
+          name: 'Ambiguous (agent)',
+          ...dates(54),
+          place: 'Springfield',
+        },
+        extras: ['Map'],
+      });
+      expect(made).toMatchObject({
+        tripCreated: true,
+        located: false,
+        placeUnlocated: 'ambiguous',
+        candidates: [
+          'Springfield, Illinois, United States',
+          'Springfield, Massachusetts, United States',
+        ],
+        hint: expect.stringContaining('candidate'),
+      });
+      expect(await located(made.tripId)).toMatchObject({
+        destination: 'Springfield',
+        latitude: null,
+      });
+      const unknown = await plan(token, {
+        tripId: made.tripId,
+        place: 'Atlantis',
+      });
+      expect(unknown).toMatchObject({
+        located: false,
+        placeUnlocated: 'not-found',
+      });
+      expect(unknown).not.toHaveProperty('candidates');
+      t.logs.clear();
+      let picked: Located;
+      const recorded = await recordQueries(async () => {
+        picked = await plan(token, {
+          tripId: made.tripId,
+          place: 'Springfield, Massachusetts, United States',
+        });
+      });
+      // The token, the trip read, setTripDestination's one statement.
+      expect(recorded.statements).toBe(3);
+      expect(picked!).toMatchObject({
+        tripCreated: false,
+        located: true,
+        destination: 'Springfield, Massachusetts, United States',
+        extrasAdded: 0,
+      });
+      expect(await located(made.tripId)).toMatchObject({
+        latitude: 42.1,
+        timeZone: 'America/New_York',
+      });
+      expect(t.logs.ops('trip.located')).toEqual([
+        expect.objectContaining({ tripId: made.tripId, surface: 'mcp' }),
+      ]);
+      // Located already: kept, nothing searched or set again.
+      const again = await plan(token, {
+        tripId: made.tripId,
+        place: 'Springfield',
+      });
+      expect(again).toMatchObject({
+        located: true,
+        destination: 'Springfield, Massachusetts, United States',
+      });
+      expect(t.logs.ops('trip.located')).toHaveLength(1);
+      const both = await callTool(t, token, 'plan_trip_outfit', {
+        newTrip: { name: 'Both', ...dates(60) },
+        place: 'Austin',
+      });
+      expect(both.value.error).toMatch(/goes in newTrip/);
+      const stranger = await t.register('mcp-locate-stranger@example.com');
+      const theirs = await callTool(
+        t,
+        await createAccessToken(t, { cookie: stranger }),
+        'plan_trip_outfit',
+        { tripId: made.tripId, place: 'Austin' },
+      );
+      expect(theirs.value.error).toBe('Trip not found');
+    });
+
+    it('takes what follows a comma as a qualifier the label must hold, never picking a lone result it misses', async () => {
+      const maine = await plan(token, {
+        newTrip: {
+          name: 'Qualified (agent)',
+          ...dates(70),
+          place: 'Portland, Maine',
+        },
+      });
+      expect(maine).toMatchObject({
+        located: true,
+        destination: 'Portland, Maine, United States',
+      });
+      expect(await located(maine.tripId)).toMatchObject({
+        latitude: 43.66,
+        timeZone: 'America/New_York',
+      });
+      // The search's one Austin is in Texas: not Minnesota's, so not picked.
+      const missed = await plan(token, {
+        newTrip: {
+          name: 'Missed (agent)',
+          ...dates(74),
+          place: 'Austin, Minnesota',
+        },
+      });
+      expect(missed).toMatchObject({
+        located: false,
+        placeUnlocated: 'ambiguous',
+        candidates: ['Austin, Texas, United States'],
+      });
+      expect(await located(missed.tripId)).toMatchObject({
+        destination: 'Austin, Minnesota',
+        latitude: null,
+      });
+    });
+
+    it('searches nothing for a newTrip retry: the trip made is answered as saved', async () => {
+      const call = {
+        newTrip: { name: 'Retried (agent)', ...dates(78), place: 'Austin' },
+      };
+      const searches = () =>
+        stub.hits.filter((hit) => hit.startsWith('/v1/search?')).length;
+      const before = searches();
+      // Located or not (the spec's destinations may have spent the
+      // minute's budget), the first call searched once.
+      const made = await plan(token, call);
+      expect(made.tripCreated).toBe(true);
+      expect(searches()).toBe(before + 1);
+      const again = await plan(token, call);
+      expect(again).toMatchObject({ tripId: made.tripId, tripCreated: false });
+      expect(searches()).toBe(before + 1);
+    });
+
+    it('spends the pages’ search and destination budgets, refused or unlocated as the page is', async () => {
+      const cookie = await t.register('mcp-locate-budget@example.com');
+      const bearer = await createAccessToken(t, { cookie });
+      const [spent, id] = await Promise.all(
+        ['Spent trip', 'Budget trip'].map(async (name, i) =>
+          plan(bearer, { newTrip: { name, ...dates(10 + i * 3) } }).then(
+            (made) => made.tripId,
+          ),
+        ),
+      );
+      // The destination's ten a minute, spent on the trip page.
+      for (let i = 0; i < 10; i++) {
+        const res = await post(
+          `/trips/${spent}/destination`,
+          {
+            name: `Stop ${i}`,
+            latitude: String(30 + i / 10),
+            longitude: '-97',
+          },
+          { cookie },
+        );
+        expect(res.statusCode).toBe(303);
+      }
+      const refused = await callTool(t, bearer, 'plan_trip_outfit', {
+        tripId: id,
+        place: 'Austin',
+      });
+      expect(refused.isError).toBe(true);
+      expect(refused.value.error).toMatch(/^Too many attempts/);
+      const made = await plan(bearer, {
+        newTrip: { name: 'Budget trip 2', ...dates(20), place: 'Austin' },
+      });
+      expect(made).toMatchObject({
+        tripCreated: true,
+        located: false,
+        placeUnlocated: 'budget',
+      });
+      // The weather page's search: two above, eighteen more spend it.
+      for (let i = 0; i < 18; i++) {
+        const res = await t.inject({
+          method: 'GET',
+          url: '/weather/places?q=austin',
+          headers: { cookie },
+        });
+        expect(res.statusCode).toBe(200);
+      }
+      const searched = await callTool(t, bearer, 'plan_trip_outfit', {
+        newTrip: { name: 'Never made', ...dates(30), place: 'Austin' },
+      });
+      expect(searched.value.error).toMatch(/^Too many attempts/);
+      const [{ value: made3 }] = await t.db
+        .select({ value: count() })
+        .from(trip)
+        .where(eq(trip.name, 'Never made'));
+      expect(made3).toBe(0);
     });
   });
 

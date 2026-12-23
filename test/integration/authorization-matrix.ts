@@ -933,13 +933,14 @@ export function describeMatrix(
         .select({ id: tripItem.id })
         .from(tripItem)
         .where(eq(tripItem.tripId, tripId));
-      const repairId = await addRepair(t.db, t.owner.id, garmentId, {
+      const repair = await addRepair(t.db, t.owner.id, garmentId, {
         day: today,
         kind: 'repair',
         note: `Mended ${tag}`,
         cost: '12.00',
       });
-      if (repairId === undefined) throw new Error('No repair logged');
+      if (repair === undefined) throw new Error('No repair logged');
+      const repairId = repair.id;
 
       const orderItemName = `Ordered ${tag}`;
       const listed = await recordOrderEmail(
