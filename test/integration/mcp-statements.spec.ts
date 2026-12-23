@@ -318,6 +318,8 @@ describe('MCP statements per tool (#172)', () => {
    * call (an answer repeated is refused: "Already answered").
    */
   const answerPool: number[] = [];
+  /** A new brand per profile proposal (#1492): one waiting is refused. */
+  let brands = 0;
   /** A closet garment per propose_housekeeping call (#1384). */
   const proposalPool: number[] = [];
   async function seedRequests() {
@@ -426,6 +428,20 @@ describe('MCP statements per tool (#172)', () => {
       () => ({ destination: 'closet', category: 'tops', name: 'Statements' }),
       4,
     ],
+    // A suggestion (#1385): the room read first, the garment's transaction
+    // marking it, the garment read back, and the profile's constraints.
+    [
+      'create_garment',
+      () => ({
+        destination: 'suggestion',
+        category: 'tops',
+        name: 'Statements',
+        groupId: ids.need,
+        sessionId: ids.session,
+        sourceUrl: product(),
+      }),
+      13,
+    ],
     ['list_capsules', () => ({}), 2],
     ['get_capsule', () => ({ id: ids.capsule }), 3],
     [
@@ -500,6 +516,17 @@ describe('MCP statements per tool (#172)', () => {
     // The trip and outfit locked, then the insert judged after the lock
     // (#335: an edit adding a piece to buy must be seen), in a transaction.
     ['plan_trip_outfit', () => ({ tripId: ids.trip, outfitId: ids.outfit }), 5],
+    // A new trip (once: its owner transaction, the outfit read first), the
+    // outfit and one statement per extra (2 here).
+    [
+      'plan_trip_outfit',
+      () => ({
+        newTrip: { name: 'Pinned', startsOn: today, endsOn: day(2) },
+        extras: ['Charger', 'Umbrella'],
+        outfitId: ids.outfit,
+      }),
+      12,
+    ],
     ['wardrobe_stats', () => ({}), 3],
     ['get_weather', () => ({ from: today, to: day(3) }), 2],
     ['list_shared_wardrobes', () => ({}), 2],
@@ -534,6 +561,19 @@ describe('MCP statements per tool (#172)', () => {
         action: 'archive',
         reason: 'Statements',
         garmentIds: [proposalPool.shift()!],
+      }),
+      7,
+    ],
+    // #1492: a profile proposal's checks (the profile and brand sizes now
+    // among them) in the same one statement; its lines for its items.
+    [
+      'propose_housekeeping',
+      () => ({
+        action: 'profile',
+        reason: 'Statements',
+        changes: {
+          brandSizes: [{ brand: `Statements brand ${++brands}`, size: '32' }],
+        },
       }),
       7,
     ],
@@ -574,7 +614,8 @@ describe('MCP statements per tool (#172)', () => {
     // The room and the links read before the fetch (one), the link
     // import's own (add_garment_from_link's, its garment's transaction
     // holding markSuggestedProduct's savepoint, lock, links read again and
-    // mark), the garment read back.
+    // mark), the garment read back, and the profile's constraints with it
+    // (#1385: one read a call, however many options).
     [
       'suggest_garment',
       () => ({
@@ -583,7 +624,7 @@ describe('MCP statements per tool (#172)', () => {
         sessionId: ids.session,
         note: 'Statements',
       }),
-      18,
+      19,
     ],
     // create_outfit's: the garments, begin, owner lock, the outfit, its
     // slots, commit.

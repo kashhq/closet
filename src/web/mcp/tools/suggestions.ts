@@ -43,6 +43,12 @@ import {
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { fetchedLinkInput, isoDate, occasionInput, rowId } from './common';
 import { dayOut, ideaOut } from './gallery';
+import {
+  CONFLICTS_DESCRIPTION,
+  conflictsByGarment,
+  conflictsOut,
+} from './style';
+import { readPiecesConflicts } from '../../style/constraints';
 import { detailsChanges, GarmentDetailsInput } from './garment-details';
 import {
   addGarmentFromLink,
@@ -563,8 +569,22 @@ async function suggestOptions(
     answers.push('answer' in tried ? tried.answer : tried);
   }
   logUnsaved(ctx, answers);
+  // The profile read once for every option in place (#1385).
+  const conflicts = conflictsByGarment(
+    await readPiecesConflicts(
+      ctx.db,
+      ctx.userId,
+      answers.flatMap((answer) =>
+        'garmentId' in answer ? [answer.garmentId] : [],
+      ),
+    ),
+  );
   return {
-    options: answers,
+    options: answers.map((answer) =>
+      'garmentId' in answer
+        ? { ...answer, conflicts: conflicts(answer.garmentId) }
+        : answer,
+    ),
     ...(limited && { retryAfterSeconds: limited.retryAfterSeconds }),
   };
 }
@@ -606,6 +626,9 @@ async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
     ownerId: ctx.userId,
     role: 'OWN',
   }))!;
+  const conflicts = conflictsByGarment(
+    await readPiecesConflicts(ctx.db, ctx.userId, [saved.id]),
+  );
   return {
     id: suggested.id,
     groupId: option.groupId,
@@ -620,6 +643,7 @@ async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
     size: suggested.size,
     notices: saved.notices,
     confidence: saved.confidence,
+    conflicts: conflicts(saved.id),
     ...out,
   };
 }
@@ -706,7 +730,7 @@ async function dryRunOutfit(
   const now = new Date();
   const today = todayIn(ctx.timeZone, now);
   const day = input.date ?? today;
-  const { refusal, alreadyProposed, judged } = await dryRunProposal(
+  const { refusal, alreadyProposed, judged, conflicts } = await dryRunProposal(
     { ...deps(ctx), weather: ctx.weather },
     actorOf(ctx),
     { ...input, today, day },
@@ -724,6 +748,10 @@ async function dryRunOutfit(
     occasion: input.occasion,
     ...dayOut(input.occasion, judged.weather),
     outfit: { ...ideaOut(judged.idea), coloursGo: judged.coloursGo },
+    conflicts: conflicts.map((piece) => ({
+      garmentId: piece.garmentId,
+      conflicts: conflictsOut(piece.conflicts),
+    })),
   };
 }
 
@@ -918,7 +946,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest products for a need',
-    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need, with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. The need is groupId (create_option_group) or needName: your open need of that name, else a new one (budget and needNote describe it), so a one-off ask needs no create_option_group. The session is sessionId, or sessionTitle (the open session of that title, else a new one, sessionBrief its brief), or neither while exactly one session you started is open (the answer's defaultedSession names it): a first product with needName and sessionTitle needs no start_session either; the answer names both ids. A needName that names your open need adds to it as it stands: the answer's needReused gives its budget and note, and a budget or needNote you gave is not taken (update_need changes them). Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute: a call that finds the minute spent waits for the next one and goes ahead when it begins within 30 seconds and no other call of yours is waiting; otherwise it answers rate_limited with retryAfterSeconds. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, need and session), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` when the next minute was spent too (by other calls alongside), the rest left untried, with \`retryAfterSeconds\`. Then wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice.`,
+    description: `WRITES: fetches a product page, as add_garment_from_link does, and adds it to the owner's wishlist as one of your options for a need, with your note and rank, shown on its card. Always on the wishlist: buying is the owner's. The need is groupId (create_option_group) or needName: your open need of that name, else a new one (budget and needNote describe it), so a one-off ask needs no create_option_group. The session is sessionId, or sessionTitle (the open session of that title, else a new one, sessionBrief its brief), or neither while exactly one session you started is open (the answer's defaultedSession names it): a first product with needName and sessionTitle needs no start_session either; the answer names both ids. A needName that names your open need adds to it as it stands: the answer's needReused gives its budget and note, and a budget or needNote you gave is not taken (update_need changes them). Refused before the fetch: a need not open (decided) or holding ${MAX_OPTIONS_PER_GROUP} open options, a product you suggested before (the same link, tracking parameters aside), above all one the owner set aside, and a sessionId that is not open or is not the need's session (an option is always its need's). Every detail update_garment takes may be given over the page's (null clears what the page gave): give the listed price and its currency (a sale's regular price too), the size to buy (get_sizes has the owner's size per brand), materials, warmth, formality, retailer, style code, the maker's colour name, size fit, rating and review count in their fields, never in the note. \`sourceUrl\` keeps another product link than \`url\` (the one judged for "suggested before"; required when \`url\` links an image, which is refused after the fetch with nothing saved) and \`photoUrl\` another photo than the page's first (prefer a product-only shot: a flat-lay or ghost mannequin). Rate limited with the link imports, ${MCP_LINK_IMPORT_LIMIT.max} a minute: a call that finds the minute spent waits for the next one and goes ahead when it begins within 30 seconds and no other call of yours is waiting; otherwise it answers rate_limited with retryAfterSeconds. A shop that refuses automated fetches answers \`blocked-by-site\` (it will again): suggest the product with create_garment, destination \`suggestion\`, from its link and the details you read, or from another retailer. Several products at once: \`options\`, up to ${OPTIONS_PER_CALL}, each with one product's fields (its own url, need and session), and nothing beside it. They are added one by one and answered as \`options\` by \`index\`: \`created\` or \`existing\` with its \`garmentId\`, \`refused\` with its \`error\` (the others still go ahead), or \`rate_limited\` when the next minute was spent too (by other calls alongside), the rest left untried, with \`retryAfterSeconds\`. Then wait that long and send the same \`options\` again: an option already open in its need (by its link) answers \`existing\` without a fetch, so nothing is added twice. The garment saved (each option in place, \`created\` or \`existing\`) answers \`conflicts\`: ${CONFLICTS_DESCRIPTION}`,
     input: SuggestOptionFields.partial()
       .extend({
         options: z
@@ -972,7 +1000,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing; omit it while exactly one session is open. dryRun: true writes nothing and refuses nothing: it answers whether the call would propose (wouldPropose), the refusal the real call would give (refusal, with its status), or the outfit it already is in this session (alreadyProposed), and scores the outfit as suggest_outfits scores an idea for date and occasion (today, all-day when omitted): its fit to the forecast and the occasion's formality, problems, fits, brokenRules (your outfit rules and clashes it breaks, in the app's words) and the garments it brings back into rotation, plus coloursGo (within the two accent colours and one patterned piece ideas keep). A dry run needs no room in the session, only an open one of yours; date and occasion are for a dry run only.`,
+    description: `WRITES: proposes an outfit to the owner, shown first on their Outfits tab with your note: closet garments and your open options (or the owner's own wishlist items), in the order worn (outer layer, top, bottom, shoes, accessories reads best). An outfit of only closet garments is welcome too. The owner loves it, saves it, or declines it with a reason; it is never planned or worn until every piece is bought. The same garments as an outfit you proposed already in this session answer it (alreadyProposed, nothing written), and in another session are refused naming that session, where it stays; as an outfit of the owner's own, or one they declined, are refused; one set aside with its whole session is proposed again, in this session. An option set aside cannot be in one. A sessionId that is not open (or an empty session past the open-session cap) is refused, writing nothing; omit it while exactly one session you started is open. dryRun: true writes nothing and refuses nothing: it answers whether the call would propose (wouldPropose), the refusal the real call would give (refusal, with its status), or the outfit it already is in this session (alreadyProposed), and scores the outfit as suggest_outfits scores an idea for date and occasion (today, all-day when omitted): its fit to the forecast and the occasion's formality, problems, fits, brokenRules (your outfit rules and clashes it breaks, in the app's words) and the garments it brings back into rotation, plus coloursGo (within the two accent colours and one patterned piece ideas keep), and conflicts: each piece still to buy (an option or wishlist item; closet garments are never judged) whose constraints warn, by garmentId, with its conflicts (${CONFLICTS_DESCRIPTION}). A dry run needs no room in the session, only an open one of yours; date and occasion are for a dry run only.`,
     input: z
       .object({
         garmentIds: z

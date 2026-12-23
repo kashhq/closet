@@ -1,5 +1,5 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import {
   afterAll,
   afterEach,
@@ -287,7 +287,15 @@ describe('a round of the agent’s', () => {
       new Date(read.until).toISOString(),
     );
     await finish({ feedbackUntil: '2999-01-01T00:00:00Z' });
-    expect((await cursor())!.getTime()).toBeLessThanOrEqual(Date.now());
+    // Judged against the database's own clock, in the database (the clamp
+    // is its now()): the container's clock may run ahead of Date.now().
+    const [notAhead] = await t.db
+      .select({
+        ok: sql<boolean>`${personalAccessToken.feedbackReadAt} <= now()`,
+      })
+      .from(personalAccessToken)
+      .where(eq(personalAccessToken.id, tokenId));
+    expect(notAhead.ok).toBe(true);
     expect((await cursor())!.getTime()).toBeGreaterThan(Date.parse(read.until));
   });
 

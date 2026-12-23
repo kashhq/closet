@@ -17,6 +17,7 @@ import { wearIdeaOn } from './today-actions';
 import { MAX_TODAY_PAGE, todayFor, todayIdeas } from './today';
 import { IdeasRowView, TodayPage } from './today-page';
 import {
+  type ProposalDecided,
   TODAY_IDEAS_PATH,
   TODAY_PATH,
   todayAfterWear,
@@ -51,6 +52,7 @@ const TodayQuery = Type.Object({
   wore: Flag,
   // A housekeeping proposal's decision (#1384, todayAfterProposal).
   archived: Flag,
+  profile: Flag,
   dismissed: Flag,
 });
 
@@ -63,13 +65,16 @@ function parseEntryId(
   return id === undefined ? undefined : Number(id);
 }
 
-/** The toast a housekeeping proposal's decision landed with, if any (the archive's count first). */
+/** The toast a housekeeping proposal's decision landed with, if any (a confirm's count first). */
 function parseProposal(query: {
   archived?: string | string[];
+  profile?: string | string[];
   dismissed?: string | string[];
-}): { archived: number } | 'dismissed' | undefined {
+}): ProposalDecided | undefined {
   const archived = parseEntryId(query.archived);
   if (archived !== undefined) return { archived };
+  const profile = parseEntryId(query.profile);
+  if (profile !== undefined) return { profile };
   return query.dismissed === undefined ? undefined : 'dismissed';
 }
 

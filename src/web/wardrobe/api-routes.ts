@@ -1,3 +1,4 @@
+import { SIZE_MAX } from '../../wardrobe/brands';
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import { todayIn } from '../../calendar-date';
@@ -85,7 +86,6 @@ import {
   formAudience,
   NAME_MAX,
   readCondition,
-  SIZE_MAX,
   storedFormValues,
 } from './garment-input';
 import {

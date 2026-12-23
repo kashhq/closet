@@ -1,6 +1,6 @@
+import { BRAND_MAX } from '../../../wardrobe/brands';
 import * as z from 'zod';
 import { inUnit, MEASUREMENTS } from '../../../wardrobe/measurements';
-import { BRAND_MAX } from '../../wardrobe/garment-input';
 import {
   type BodyMeasurements,
   type BrandSize,

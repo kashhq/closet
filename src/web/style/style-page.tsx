@@ -1,24 +1,42 @@
+import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import { GARMENT_COLORS } from '../../wardrobe/properties';
-import { BUDGET_BANDS, STYLES } from '../../wardrobe/style';
+import {
+  AVOIDABLE_MATERIALS,
+  BUDGET_BANDS,
+  BUDGETED_CATEGORIES,
+  STYLE_NOTES_MAX,
+  STYLES,
+  WARMTH_TENDENCIES,
+} from '../../wardrobe/style';
+import { FIELD_GRID } from '../layout/columns';
+import { categoryLabel } from '../wardrobe/garment';
+import { PRICE_INPUT_MAX } from '../wardrobe/garment-input';
+import { valueLabel } from '../wardrobe/labels';
 import type { RhythmEntry } from '../../wardrobe/week';
 import { PostForm } from '../form';
 import { STYLE_SECTION_ID } from '../auth/urls';
 import { occasionLabel } from '../date-labels';
-import { ChipGroup } from '../form-field';
+import { ChipGroup, FormField, inputAttributes } from '../form-field';
 import { type StringKey, t } from '../i18n';
 import { SettingsPage } from '../layout/settings-page';
 import { SavedToast, StripFlags } from '../layout/parts';
 import type { ViewContext } from '../view-context';
 import { WEEK_SETTINGS_PATH } from '../week-plan/urls';
-import { budgetLabel, styleLabel } from './labels';
+import { budgetLabel, styleLabel, warmthTendencyLabel } from './labels';
 import { OutfitRulesSection, type OutfitRulesModel } from './outfit-rules';
 import { STYLE_PROFILE_PATH, STYLE_SAVED_FLAG, type StyleSaved } from './urls';
 import { WEATHER_SETTINGS_PATH } from '../weather/urls';
-import { STYLE_NOTES_MAX, type StyleProfileBody } from './validation';
+import {
+  type CeilingErrors,
+  ceilingField,
+  type StyleProfileBody,
+} from './validation';
 
 export interface StyleProfileModel {
-  /** The form's values: the stored profile's (styleProfilePost). */
+  /** The form's values: the stored profile's (styleProfilePost), or a refused post's as typed. */
   values: StyleProfileBody;
+  /** A refused post's messages, per budget ceiling it could not read. */
+  ceilingErrors?: CeilingErrors;
   saved?: StyleSaved;
   /**
    * The week's rhythm, derived from the week template (#16, weeklyRhythm):
@@ -108,6 +126,7 @@ export function StyleProfilePage(props: {
             />
           ))}
         </ChipGroup>
+        <CategoryBudgets values={values} errors={model.ceilingErrors} />
         <ChipGroup label={t('style.PALETTE')}>
           {GARMENT_COLORS.map((color) => (
             <input
@@ -117,6 +136,42 @@ export function StyleProfilePage(props: {
               class="btn btn-sm rounded-full"
               aria-label={color}
               checked={values.palette?.includes(color)}
+            />
+          ))}
+        </ChipGroup>
+        <input type="hidden" name="constraints" value="1" />
+        <ChipGroup
+          label={t('style.AVOIDED_MATERIALS')}
+          hint={t('style.AVOIDED_MATERIALS_HINT')}
+        >
+          {AVOIDABLE_MATERIALS.map((material) => (
+            <input
+              type="checkbox"
+              name="avoidedMaterials"
+              value={material}
+              class="btn btn-sm rounded-full"
+              aria-label={valueLabel('materials', material)}
+              checked={values.avoidedMaterials?.includes(material)}
+            />
+          ))}
+        </ChipGroup>
+        <ChipGroup label={t('style.WARMTH')} hint={t('style.WARMTH_HINT')}>
+          <input
+            type="radio"
+            name="warmthTendency"
+            value=""
+            class="btn btn-sm btn-ghost rounded-full"
+            aria-label={t('NOT_SET')}
+            checked={!values.warmthTendency}
+          />
+          {WARMTH_TENDENCIES.map((tendency) => (
+            <input
+              type="radio"
+              name="warmthTendency"
+              value={tendency}
+              class="btn btn-sm rounded-full"
+              aria-label={warmthTendencyLabel(tendency)}
+              checked={values.warmthTendency === tendency}
             />
           ))}
         </ChipGroup>
@@ -142,6 +197,57 @@ export function StyleProfilePage(props: {
       </PostForm>
       <OutfitRulesSection model={model.rules} />
     </SettingsPage>
+  );
+}
+
+/**
+ * A ceiling per category (#1385), under the band it overrides: blank keeps
+ * the band. A ceiling it could not read comes back as typed, with its
+ * message (readStyleProfileForm).
+ */
+function CategoryBudgets(props: {
+  values: StyleProfileBody;
+  errors?: CeilingErrors;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={t('style.CATEGORY_BUDGETS')}
+      class="flex flex-col"
+      id="style-category-budgets"
+    >
+      <span class="label">
+        <span class="label-text">{t('style.CATEGORY_BUDGETS')}</span>
+      </span>
+      <p class="text-xs text-muted mb-1">
+        {t('style.CATEGORY_BUDGETS_HINT', { currency: HOUSEHOLD_CURRENCY })}
+      </p>
+      <div class={FIELD_GRID}>
+        {BUDGETED_CATEGORIES.map((category) => {
+          const name = ceilingField(category);
+          const id = `style-${name}`;
+          const messages = props.errors?.[category];
+          return (
+            <FormField
+              id={id}
+              label={categoryLabel(category)}
+              messages={messages}
+              class="min-w-0"
+            >
+              <input
+                {...inputAttributes(id, 'w-full', messages)}
+                type="text"
+                inputmode="decimal"
+                name={name}
+                value={props.values[name] ?? ''}
+                maxlength={PRICE_INPUT_MAX}
+                placeholder={t('PRICE_PLACEHOLDER')}
+              />
+            </FormField>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

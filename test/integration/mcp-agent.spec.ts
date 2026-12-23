@@ -550,6 +550,179 @@ describe('MCP: the agent’s tools', () => {
     });
   });
 
+  // #1385: the profile's constraints warn on what the agent puts before
+  // the owner, and never refuse it. A user of its own: the link imports'
+  // budget is per user, and the owner's minute is spent by the rest.
+  describe('the style profile constraints', () => {
+    interface Conflict {
+      kind: string;
+      sentence: string;
+    }
+    let cookie: string;
+    let as: string;
+    let at: number;
+    const needOf = async (name: string) =>
+      (
+        await tool<{ id: number }>(t, as, 'create_option_group', {
+          sessionId: at,
+          name,
+        })
+      ).id;
+    /** An option without a fetch: create_garment's suggestion. */
+    const option = (groupId: number, fields: Record<string, unknown>) =>
+      tool<{ garment: { id: number }; conflicts: Conflict[] }>(
+        t,
+        as,
+        'create_garment',
+        {
+          destination: 'suggestion',
+          groupId,
+          sessionId: at,
+          sourceUrl: `https://shop.example/${String(fields.name)}`,
+          ...fields,
+        },
+      );
+
+    beforeAll(async () => {
+      cookie = await t.register('constrained@example.com');
+      as = await createAccessToken(t, { cookie });
+      at = await startSession(t, as);
+      const saved = await t.inject({
+        method: 'POST',
+        url: '/auth/profile/style',
+        payload: {
+          budget: 'mid',
+          constraints: '1',
+          avoidedMaterials: ['polyester'],
+          'ceiling-outerwear': '200',
+        },
+        headers: { cookie },
+      });
+      expect(saved.statusCode, saved.body).toBe(303);
+    });
+
+    it('suggest_garment answers them for one product and for each option, saving every one', async () => {
+      const groupId = await needOf('A light shell');
+      const shell = await tool<{ id: number; conflicts: Conflict[] }>(
+        t,
+        as,
+        'suggest_garment',
+        {
+          url: await product('Shell'),
+          groupId,
+          sessionId: at,
+          category: 'outerwear',
+          materials: ['polyester', 'nylon'],
+          listedPrice: 250,
+        },
+      );
+      expect(shell.conflicts).toEqual([
+        {
+          kind: 'material',
+          materials: ['polyester'],
+          sentence: 'Lists Polyester, which you avoid',
+        },
+        {
+          kind: 'budget',
+          from: 'category',
+          category: 'outerwear',
+          ceiling: '200.00',
+          listedPrice: '250.00',
+          currency: 'USD',
+          sentence: 'Over your budget for Outerwear: up to 200.00 USD a piece',
+        },
+      ]);
+      expect((await garmentRow(t, shell.id))?.status).toBe('wishlist');
+
+      const many = await tool<{
+        options: { index: number; status: string; conflicts?: Conflict[] }[];
+      }>(t, as, 'suggest_garment', {
+        options: [
+          {
+            url: await product('Cotton shell'),
+            groupId,
+            sessionId: at,
+            category: 'outerwear',
+            materials: ['cotton'],
+            listedPrice: 150,
+          },
+          {
+            url: await product('Dear tee'),
+            groupId,
+            sessionId: at,
+            category: 'tops',
+            listedPrice: 151,
+          },
+        ],
+      });
+      expect(many.options).toEqual([
+        expect.objectContaining({ status: 'created', conflicts: [] }),
+        // tops have no ceiling of their own: mid's 150 judges them.
+        expect.objectContaining({
+          status: 'created',
+          conflicts: [
+            expect.objectContaining({
+              kind: 'budget',
+              from: 'band',
+              band: 'mid',
+            }),
+          ],
+        }),
+      ]);
+    });
+
+    it('create_garment’s suggestion answers them; a price in another currency is never judged', async () => {
+      const created = await option(await needOf('A fleece'), {
+        name: 'Fleece',
+        category: 'outerwear',
+        materials: ['fleece', 'polyester'],
+        listedPrice: 900,
+        currency: 'EUR',
+      });
+      expect(created.conflicts).toEqual([
+        expect.objectContaining({ kind: 'material', materials: ['polyester'] }),
+      ]);
+    });
+
+    it('suggest_outfit’s dry run judges only the pieces still to buy', async () => {
+      const closet = (name: string, category: string) =>
+        createGarment(t, { name, category, cookie });
+      // A closet garment of an avoided material is the owner's already.
+      const top = await closet('Poly tee', 'tops');
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ materials: ['polyester'] })
+          .where(eq(garment.id, top)),
+      );
+      const coat = await option(await needOf('A pricey coat'), {
+        name: 'Coat',
+        category: 'outerwear',
+        listedPrice: 450,
+      });
+      const judged = await tool<{
+        conflicts: { garmentId: number; conflicts: Conflict[] }[];
+      }>(t, as, 'suggest_outfit', {
+        sessionId: at,
+        garmentIds: [
+          coat.garment.id,
+          top,
+          await closet('Jeans', 'bottoms'),
+          await closet('Boots', 'footwear'),
+        ],
+        dryRun: true,
+      });
+      expect(judged.conflicts).toEqual([
+        {
+          garmentId: coat.garment.id,
+          conflicts: [
+            expect.objectContaining({ kind: 'budget', from: 'category' }),
+          ],
+        },
+      ]);
+    });
+  });
+
   describe('list_suggestions', () => {
     it('answers the inbox: open needs with their options and unlocks, still looking, set aside, and the outfits', async () => {
       const looking = await need('A raincoat');

@@ -13,17 +13,38 @@ import {
   REPROPOSE_BLOCK_DAYS,
 } from '../../wardrobe/housekeeping';
 import { storedText } from '../../wardrobe/agent-requests';
+import { brandKey } from '../../wardrobe/brands';
+import {
+  type LineDecision,
+  lineChanges,
+  lineKey,
+  type LineOf,
+  lineSubject,
+  type LiveProfile,
+  type ProfileLine,
+  profileChange,
+  type ProfileLineField,
+  PROFILE_PROPOSAL_MAX,
+} from '../../wardrobe/profile-lines';
+import { STYLE_NOTES_MAX } from '../../wardrobe/style';
 import type { IsoDate } from '../../calendar-date';
 import { HOUSEHOLD_CURRENCY } from '../../wardrobe/money';
 import { mergeRefusal, type PhotoChoice } from '../../wardrobe/merge';
 import type { Queryable } from '../../db/client';
 import { ownerTransaction } from '../auth/queries';
+import type { Logger } from '../../logger';
 import { checkedText, type TextRule } from '../checked-text';
 import { HttpError } from '../errors';
 import { t, type StringKey } from '../i18n';
-import { type ActionDeps, logOp } from '../op-log';
+import { type ActionDeps, logOp, type ProposalSource } from '../op-log';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
+import { addBrandSize, BRAND_TAKEN, updateBrandSize } from '../sizes/queries';
+import { logBrandSizeAdded, logBrandSizeChanged } from '../sizes/size-actions';
+import { readBrandSizeForm } from '../sizes/validation';
+import { saveStyleProfile } from '../style/queries';
+import { logProfileSaved } from '../style/style-actions';
+import type { StyleProfileSave } from '../style/validation';
 import {
   archiveGarmentsIn,
   type ArchivedGarments,
@@ -31,7 +52,7 @@ import {
   mergeGarments,
   mergeRefusedWords,
 } from '../wardrobe/garment-actions';
-import { TEXT_MAX } from '../wardrobe/garment-input';
+import { readPrice, TEXT_MAX } from '../wardrobe/garment-input';
 import type { MergeGate } from '../wardrobe/merge';
 import type { WardrobeDeps } from '../wardrobe/writes';
 import {
@@ -44,6 +65,8 @@ import {
 import { readPurchase } from '../wishlist/purchase-input';
 import {
   insertProposal,
+  type LineKey,
+  liveProfileOf,
   lockProposal,
   type NamedGarment,
   type NewItem,
@@ -51,17 +74,24 @@ import {
   proposalOf,
   proposalPage,
   proposalPair,
+  type ProposalLineRow,
   type ProposalRow,
+  proposalWithLive,
+  type ProfileChecks,
+  profileLineOf,
+  proposeProfileChecks,
   type ProposedPurchase,
   proposeChecks,
   type ProposeChecks,
   writeBoughtDecided,
   writeConfirm,
   writeDismiss,
+  writeLinesDecided,
   writeMergesDecided,
   writePairMerged,
   writePairRefused,
 } from './queries';
+import { lineLabel } from './line-labels';
 
 /**
  * Every surface's way to a housekeeping proposal (#1384; src/web/
@@ -111,8 +141,10 @@ export interface PurchaseConfirm {
 /**
  * A move as a surface asks it. `propose` is the agent's insert (its
  * calling token, `ToolContext.tokenId`): an archive's `garmentIds`, a
- * merge's `merges` or a bought's `purchase`; `confirm` archives the ticked
- * garments of the proposal, `buy` records a bought proposal's purchase as
+ * merge's `merges`, a bought's `purchase` or a profile proposal's `lines`
+ * (#1492); `confirm` archives the ticked garments of the proposal, or
+ * writes a profile proposal's ticked `lines` (their positions), `buy`
+ * records a bought proposal's purchase as
  * the owner confirms it (`garmentId`: the item a page addressed, which
  * must be the proposal's), `dismiss` sets it aside with the owner's
  * optional word. A merge's pairs are confirmed one by one:
@@ -127,8 +159,14 @@ export type ProposalTransition =
       garmentIds: readonly number[];
       merges: readonly ProposedPair[];
       purchase: ProposedBuy | undefined;
+      lines: readonly ProfileLine[];
     }
-  | { kind: 'confirm'; id: number; garmentIds: readonly number[] }
+  | {
+      kind: 'confirm';
+      id: number;
+      garmentIds: readonly number[];
+      lines: readonly number[];
+    }
   | {
       kind: 'buy';
       id: number;
@@ -148,6 +186,14 @@ export interface ProposalOutcomeView {
   archived?: number;
   /** A bought proposal's confirm that changed it: the garment now in the closet. */
   bought?: number;
+  /** A profile proposal's confirm that changed it: how many lines it wrote (the toast's count). */
+  applied?: number;
+  /**
+   * A profile proposal as proposed: the lines left out because they change
+   * nothing now (the owner's profile says so already), named back to the
+   * agent; never stored.
+   */
+  alreadySet?: ProfileLine[];
 }
 
 /** Each refusal of a move, said once for every surface (the page's error, the API's 409). */
@@ -170,6 +216,26 @@ const DISMISS_RULE: TextRule = {
   tooLong: () =>
     t('refusal.housekeeping.reasonTooLong', { max: DISMISS_REASON_MAX }),
 };
+
+/**
+ * A confirm with none of the proposal's garments or lines ticked (400),
+ * judged after the proposal's own state (a repeat, a decided proposal, a
+ * merge or bought, which take no ticks), so its page can draw the
+ * proposal again with the message (routes.tsx); the API's plain 400.
+ */
+export class NoneTicked extends HttpError {
+  constructor(action: 'archive' | 'profile') {
+    super(
+      400,
+      t(
+        action === 'profile'
+          ? 'refusal.housekeeping.noneTickedLines'
+          : 'refusal.housekeeping.noneTicked',
+      ),
+    );
+    this.name = 'NoneTicked';
+  }
+}
 
 function proposalNotFound(actor: Actor, id: number): NotFound {
   return new NotFound('housekeepingProposal', {
@@ -210,6 +276,9 @@ async function newProposal(
   actor: Actor,
   transition: Extract<ProposalTransition, { kind: 'propose' }>,
 ): Promise<ProposalOutcomeView> {
+  if (transition.action === 'profile') {
+    return newProfileProposal({ db, logger }, actor, transition);
+  }
   const reason = checkedText(transition.reason, REASON_RULE);
   const items = proposedItems(transition);
   // Every garment named, a merge's kept ones too: each must be the
@@ -271,7 +340,198 @@ function proposedItems(
       }));
     case 'bought':
       return [checkedPurchase(transition.purchase)];
+    case 'profile':
+      throw new Error('a profile proposal has lines, not items');
   }
+}
+
+/**
+ * A profile proposal (#1492): its lines read as the pages' own readers read
+ * them (400s), then judged under the owner lock against the profile and
+ * brand sizes now (proposeProfileChecks, one statement): a line that
+ * changes nothing is left out and named back (`alreadySet`), and only a
+ * proposal of nothing else is refused; then a key waiting in a pending
+ * proposal, one the owner said no to lately, and the cap (409s).
+ */
+async function newProfileProposal(
+  { db, logger }: ActionDeps<Queryable>,
+  actor: Actor,
+  transition: Extract<ProposalTransition, { kind: 'propose' }>,
+): Promise<ProposalOutcomeView> {
+  const reason = checkedText(transition.reason, REASON_RULE);
+  const lines = checkedLines(transition.lines);
+  const proposed = await ownerTransaction(
+    db,
+    actor.userId,
+    'proposeHousekeeping',
+    async (tx) => {
+      const judged = profileProposeRefusal(
+        lines,
+        await proposeProfileChecks(tx, actor.userId, lines.map(keyOf)),
+      );
+      if (judged instanceof HttpError) return judged;
+      const id = await insertProposal(tx, {
+        ownerId: actor.userId,
+        tokenId: transition.tokenId,
+        action: 'profile',
+        reason,
+        items: [],
+        lines: judged.kept,
+      });
+      return { id, ...judged };
+    },
+  );
+  if (proposed instanceof HttpError) throw proposed;
+  logOp(logger, actor, 'housekeeping.proposal.proposed', {
+    proposalId: proposed.id,
+    action: 'profile',
+    lines: proposed.kept.length,
+    alreadySet: proposed.dropped.length,
+    tokenId: transition.tokenId,
+  });
+  return {
+    id: proposed.id,
+    status: 'pending',
+    changed: true,
+    alreadySet: proposed.dropped,
+  };
+}
+
+function keyOf(line: ProfileLine): LineKey {
+  return { field: line.field, subject: lineSubject(line) };
+}
+
+/** 1..PROFILE_PROPOSAL_MAX lines, each read as its page's reader reads it, no key twice (400s). */
+function checkedLines(lines: readonly ProfileLine[]): ProfileLine[] {
+  if (lines.length === 0 || lines.length > PROFILE_PROPOSAL_MAX) {
+    throw new HttpError(
+      400,
+      t('refusal.housekeeping.lineCount', { max: PROFILE_PROPOSAL_MAX }),
+    );
+  }
+  const read = lines.map(checkedLine);
+  const keys = read.map(lineKey);
+  if (new Set(keys).size !== keys.length) {
+    throw new HttpError(400, t('refusal.housekeeping.lineRepeated'));
+  }
+  return read;
+}
+
+/**
+ * Each field's line as the profile's and the sizes' own readers take it:
+ * notes trimmed (blank is none), a ceiling read like the Style page's (a
+ * price, above 0), a brand size like the Sizes editor's
+ * (readBrandSizeForm: the brand's spelling, the size normalized, a size or
+ * a note). The sets and bands are the tool's enums already. Keyed as
+ * profile-lines.ts's LINE_FIELDS: a new field is a type error until it is
+ * read.
+ */
+const LINE_READERS: {
+  [F in ProfileLineField]: (line: LineOf<F>) => LineOf<F>;
+} = {
+  styles: asGiven,
+  palette: asGiven,
+  avoidedMaterials: asGiven,
+  budget: asGiven,
+  warmthTendency: asGiven,
+  notes: (line) => {
+    const notes = line.value === null ? '' : storedText(line.value);
+    if (notes.length > STYLE_NOTES_MAX) {
+      throw new HttpError(
+        400,
+        t('refusal.housekeeping.notesTooLong', { max: STYLE_NOTES_MAX }),
+      );
+    }
+    return { field: 'notes', value: notes || null };
+  },
+  categoryBudget: (line) => {
+    if (line.ceiling === null) return line;
+    const read = readPrice(line.ceiling);
+    if ('error' in read) throw new HttpError(400, read.error);
+    if (read.price === null || Number(read.price) === 0) {
+      throw new HttpError(400, t('validation.CEILING_NOT_POSITIVE'));
+    }
+    return { ...line, ceiling: read.price };
+  },
+  brandSize: (line) => {
+    const read = readBrandSizeForm({
+      brand: line.brand,
+      size: line.size ?? undefined,
+      note: line.note ?? undefined,
+    });
+    if (!read.ok) {
+      const [message] = Object.values(read.errors).flat();
+      throw new HttpError(400, message, {
+        logDetail: `brand size line: ${Object.keys(read.errors).join(', ')}`,
+      });
+    }
+    return { field: 'brandSize', ...read.fields };
+  },
+};
+
+function asGiven<Line>(line: Line): Line {
+  return line;
+}
+
+/** The field's reader, typed by the field (profile-lines.ts's rulesOf). */
+function readerOf<F extends ProfileLineField>(
+  field: F,
+): (line: LineOf<F>) => LineOf<F> {
+  return LINE_READERS[field];
+}
+
+function checkedLine(line: ProfileLine): ProfileLine {
+  return readerOf(line.field)(line);
+}
+
+/**
+ * A profile proposal's lines judged under the owner lock: those that
+ * would change something kept (the rest dropped), or why it is refused.
+ */
+function profileProposeRefusal(
+  lines: readonly ProfileLine[],
+  checks: ProfileChecks,
+): HttpError | { kept: ProfileLine[]; dropped: ProfileLine[] } {
+  const kept = lines.filter((line) => lineChanges(line, checks.live));
+  const dropped = lines.filter((line) => !kept.includes(line));
+  if (kept.length === 0) {
+    return new HttpError(409, t('refusal.housekeeping.nothingToChange'), {
+      logDetail: `all ${lines.length} profile lines are so already`,
+    });
+  }
+  const named = (keys: readonly LineKey[]) => {
+    const held = new Set(
+      keys.map((key) => `${key.field}:${key.subject ?? ''}`),
+    );
+    return kept.find((line) => held.has(lineKey(line)));
+  };
+  const waiting = named(checks.inPending);
+  if (waiting) {
+    return new HttpError(
+      409,
+      t('refusal.housekeeping.linePending', { line: lineLabel(waiting) }),
+      { logDetail: `a ${waiting.field} line is in a pending proposal` },
+    );
+  }
+  const declined = named(checks.refused);
+  if (declined) {
+    return new HttpError(
+      409,
+      t('refusal.housekeeping.lineDeclined', {
+        line: lineLabel(declined),
+        days: REPROPOSE_BLOCK_DAYS,
+      }),
+      { logDetail: `a ${declined.field} line was declined lately` },
+    );
+  }
+  if (checks.pending >= PENDING_PROPOSALS_MAX) {
+    return new HttpError(
+      409,
+      t('refusal.housekeeping.tooMany', { max: PENDING_PROPOSALS_MAX }),
+      { logDetail: `${checks.pending} proposals pending` },
+    );
+  }
+  return { kept, dropped };
 }
 
 /**
@@ -476,61 +736,93 @@ type Judged<Done> =
   | { kind: 'unchanged'; status: ProposalReading }
   | ({ kind: 'moved' } & Done);
 
+/** What a profile proposal's confirm wrote, for its lines after the commit. */
+interface ProfileWritten {
+  /** The profile as saved, when a ticked line changed it. */
+  saved: StyleProfileSave | undefined;
+  brands: { id: number; added: boolean }[];
+  decisions: ReadonlyMap<number, LineDecision>;
+}
+
+type Confirmed =
+  | { action: 'archive'; result: ArchivedGarments; unticked: number }
+  | { action: 'profile'; written: ProfileWritten };
+
 /**
  * The owner's confirm: the proposal locked and judged, then the ticked
  * garments still named by it archived as the owner (archiveGarmentsIn, the
  * one status writer, inside this transaction), each item's decision and
  * the outcome written with the move. A ticked id the proposal no longer
- * names (its garment deleted since the page was drawn) is passed over.
+ * names (its garment deleted since the page was drawn) is passed over. A
+ * profile proposal's ticked lines are written instead (confirmLines).
+ * Nothing ticked is NoneTicked (Dismiss says no to all), judged after the
+ * proposal's state and action: a repeat is unchanged and a merge or bought
+ * its 409, whatever was posted.
  */
 async function confirmProposal(
   { db, logger }: ActionDeps<Queryable>,
   actor: Actor,
-  { id, garmentIds }: Extract<ProposalTransition, { kind: 'confirm' }>,
+  { id, garmentIds, lines }: Extract<ProposalTransition, { kind: 'confirm' }>,
 ): Promise<ProposalOutcomeView> {
-  if (garmentIds.length === 0) {
-    throw new HttpError(400, t('refusal.housekeeping.noneTicked'));
-  }
-  const ticked = new Set(garmentIds);
-  const judged: Judged<{
-    result: ArchivedGarments;
-    tokenId: number | null;
-    unticked: number;
-  }> = await ownerTransaction(
-    db,
-    actor.userId,
-    'confirmHousekeeping',
-    async (tx) => {
-      const state = await lockProposal(tx, actor.userId, id);
-      if (!state) return { kind: 'missing' };
-      const move = proposalMove(state, 'confirm');
-      if (move.kind !== 'move') return move;
-      // A merge is confirmed pair by pair (mergeProposedPair), each on its
-      // own review page; a bought with its purchase (confirmPurchase).
-      if (state.action !== 'archive') {
-        throw new HttpError(
-          409,
-          t(
-            state.action === 'merge'
-              ? 'refusal.housekeeping.mergeByPair'
-              : 'refusal.housekeeping.boughtByPurchase',
-          ),
+  const judged: Judged<Confirmed & { tokenId: number | null }> =
+    await ownerTransaction(
+      db,
+      actor.userId,
+      'confirmHousekeeping',
+      async (tx) => {
+        const state = await lockProposal(tx, actor.userId, id);
+        if (!state) return { kind: 'missing' };
+        const move = proposalMove(state, 'confirm');
+        if (move.kind !== 'move') return move;
+        if (state.action === 'profile') {
+          const written = await confirmLines(tx, actor, id, state.lines, lines);
+          return {
+            kind: 'moved',
+            action: 'profile',
+            written,
+            tokenId: state.tokenId,
+          };
+        }
+        // A merge is confirmed pair by pair (mergeProposedPair), each on its
+        // own review page; a bought with its purchase (confirmPurchase).
+        if (state.action !== 'archive') {
+          throw new HttpError(
+            409,
+            t(
+              state.action === 'merge'
+                ? 'refusal.housekeeping.mergeByPair'
+                : 'refusal.housekeeping.boughtByPurchase',
+            ),
+          );
+        }
+        if (garmentIds.length === 0) throw new NoneTicked('archive');
+        const ticked = new Set(garmentIds);
+        const chosen = state.garmentIds.filter((garmentId) =>
+          ticked.has(garmentId),
         );
-      }
-      const chosen = state.garmentIds.filter((garmentId) =>
-        ticked.has(garmentId),
-      );
-      const result = await archiveGarmentsIn(tx, actor.userId, chosen);
-      const unticked = state.garmentIds.length - chosen.length;
-      await writeConfirm(tx, id, result, {
-        archived: result.archived.length,
-        unticked,
-        notInCloset: result.notInCloset.length,
-      });
-      return { kind: 'moved', result, tokenId: state.tokenId, unticked };
-    },
-  );
+        const result = await archiveGarmentsIn(tx, actor.userId, chosen);
+        const unticked = state.garmentIds.length - chosen.length;
+        await writeConfirm(tx, id, result, {
+          archived: result.archived.length,
+          unticked,
+          notInCloset: result.notInCloset.length,
+        });
+        return {
+          kind: 'moved',
+          action: 'archive',
+          result,
+          tokenId: state.tokenId,
+          unticked,
+        };
+      },
+    );
   if (judged.kind !== 'moved') return settled(actor, id, 'confirm', judged);
+  if (judged.action === 'profile') {
+    return linesConfirmed(logger, actor, id, judged.written, {
+      proposalId: id,
+      proposedByToken: judged.tokenId,
+    });
+  }
   logGarmentsArchived(logger, actor, actor.userId, judged.result, {
     kind: 'proposal',
     proposalId: id,
@@ -543,6 +835,117 @@ async function confirmProposal(
     changed: true,
     archived: judged.result.archived.length,
   };
+}
+
+/**
+ * A profile proposal's confirm (#1492), under the owner lock and the
+ * proposal's: the profile and brand sizes read now, each line decided
+ * (unticked; ticked but so already; else done), the done ones written by
+ * the pages' own writers as the owner (saveStyleProfile once, with the
+ * live profile and only the fields the lines change, profileChange's three
+ * states; addBrandSize or updateBrandSize per brand, by its brandKey: a
+ * brand deleted meanwhile is added again), then every line's decision and
+ * the move. Positions the proposal does not hold are passed over; none of
+ * its lines ticked is a 400.
+ */
+async function confirmLines(
+  tx: Queryable,
+  actor: Actor,
+  id: number,
+  rows: readonly ProposalLineRow[],
+  ticked: readonly number[],
+): Promise<ProfileWritten> {
+  const chosen = new Set(ticked);
+  if (!rows.some((row) => chosen.has(row.position))) {
+    throw new NoneTicked('profile');
+  }
+  const live = await liveProfileOf(tx, actor.userId);
+  const decisions = new Map<number, LineDecision>();
+  const done: ProfileLine[] = [];
+  for (const row of rows) {
+    const line = profileLineOf(row);
+    const decision = lineDecision(line, chosen.has(row.position), live);
+    decisions.set(row.position, decision);
+    if (decision === 'done') done.push(line);
+  }
+  const change = profileChange(live.profile, done);
+  const saved =
+    Object.keys(change).length > 0 ? { ...live.profile, ...change } : undefined;
+  if (saved) await saveStyleProfile(tx, actor.userId, saved);
+  const brands: ProfileWritten['brands'] = [];
+  for (const line of done) {
+    if (line.field === 'brandSize') {
+      brands.push(await writeBrandLine(tx, actor, line, live));
+    }
+  }
+  await writeLinesDecided(tx, id, decisions);
+  return { saved, brands, decisions };
+}
+
+function lineDecision(
+  line: ProfileLine,
+  ticked: boolean,
+  live: LiveProfile,
+): LineDecision {
+  if (!ticked) return 'unticked';
+  return lineChanges(line, live) ? 'done' : 'already_set';
+}
+
+/**
+ * A ticked brand line written as the Sizes editor writes it: its brand's
+ * row updated, or added when the owner has none. Under the owner lock, a
+ * brandKey's row is the one `live` read: no other writer can take the
+ * brand meanwhile.
+ */
+async function writeBrandLine(
+  tx: Queryable,
+  actor: Actor,
+  line: LineOf<'brandSize'>,
+  live: LiveProfile,
+): Promise<ProfileWritten['brands'][number]> {
+  const fields = { brand: line.brand, size: line.size, note: line.note };
+  const row = live.brands.get(brandKey(line.brand));
+  if (row) {
+    if ((await updateBrandSize(tx, actor, row.id, fields)) === BRAND_TAKEN) {
+      throw new Error(`brand size ${row.id} taken under the owner lock`);
+    }
+    return { id: row.id, added: false };
+  }
+  const added = await addBrandSize(tx, actor.userId, fields);
+  if (added === BRAND_TAKEN) {
+    throw new Error('a brand size taken under the owner lock');
+  }
+  return { id: added, added: true };
+}
+
+/**
+ * A profile confirm's lines after its commit: each writer's own (the
+ * profile's `style.profile.saved`, each brand's `brand.size.added` or
+ * `.changed`) naming the proposal, and the proposal's `.confirmed` with its
+ * lines' counts, which says the confirm even when it wrote nothing.
+ */
+function linesConfirmed(
+  logger: Logger,
+  actor: Actor,
+  id: number,
+  written: ProfileWritten,
+  source: ProposalSource,
+): ProposalOutcomeView {
+  if (written.saved) logProfileSaved(logger, actor, written.saved, source);
+  for (const brand of written.brands) {
+    if (brand.added) logBrandSizeAdded(logger, actor, brand.id, source);
+    else logBrandSizeChanged(logger, actor, brand.id, source);
+  }
+  const decided = [...written.decisions.values()];
+  const count = (decision: LineDecision) =>
+    decided.filter((each) => each === decision).length;
+  logOp(logger, actor, 'housekeeping.proposal.confirmed', {
+    ...source,
+    done: count('done'),
+    unticked: count('unticked'),
+    alreadySet: count('already_set'),
+  });
+  return { id, status: 'confirmed', changed: true, applied: count('done') };
 }
 
 async function dismissProposal(
@@ -929,6 +1332,17 @@ export async function requireProposal(
   const row = await proposalOf(db, actor.userId, id);
   if (!row) throw proposalNotFound(actor, id);
   return row;
+}
+
+/** requireProposal with the owner's profile and brand sizes now (the proposal's page), in one statement. */
+export async function requireProposalPage(
+  { db }: Pick<ActionDeps<Queryable>, 'db'>,
+  actor: Actor,
+  id: number,
+): Promise<NonNullable<Awaited<ReturnType<typeof proposalWithLive>>>> {
+  const found = await proposalWithLive(db, actor.userId, id);
+  if (!found) throw proposalNotFound(actor, id);
+  return found;
 }
 
 /** A page of the actor's proposals, newest first: `more` says there is a next. */

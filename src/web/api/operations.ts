@@ -613,8 +613,9 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     api: 'changeCapsuleMembers',
     attribution: { stamps: ['capsule'] },
   },
+  // A newTrip is POST /trips, its extras the extras' POST (#1493).
   plan_trip_outfit: {
-    api: 'addTripOutfit',
+    api: ['addTripOutfit', 'createTrip', 'addTripItem'],
     attribution: { stamps: ['tripOutfit', 'outfit'] },
   },
   // A styling session (#1359): the owner's side is the session actions (PR B1).

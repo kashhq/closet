@@ -1,10 +1,6 @@
 import { HttpError } from '../../errors';
-import { joinCopy, t } from '../../i18n';
-import type { FieldErrors } from '../../auth/validation';
-import {
-  type GarmentField,
-  SOURCE_URL_MAX,
-} from '../../wardrobe/garment-input';
+import { t } from '../../i18n';
+import { SOURCE_URL_MAX } from '../../wardrobe/garment-input';
 import {
   type LinkOverrides,
   type LinkSaved,
@@ -13,7 +9,7 @@ import {
 } from '../../wardrobe/link-import/save';
 import type { WardrobeAccess } from '../../sharing/access';
 import { originOf, type ToolContext } from '../tool';
-import { fetchedLinkInput } from './common';
+import { fetchedLinkInput, refusedForm } from './common';
 
 /**
  * add_garment_from_link's and suggest_garment's overrides of the link
@@ -63,20 +59,6 @@ export async function spendLinkImport(ctx: ToolContext): Promise<void> {
   throw new HttpError(429, t('refusal.rateLimit.linkImport'), {
     retryAfterSeconds: turn.retryAfterSeconds,
   });
-}
-
-/**
- * A garment form readGarmentForm refused, as a tool's 400: each field with
- * the messages the form would show under it. Also update_garment's.
- */
-export function refusedForm(errors: FieldErrors<GarmentField>): HttpError {
-  const messages = Object.entries(errors).map(([field, fieldErrors]) =>
-    t('refusal.form.fieldErrors', {
-      field,
-      errors: joinCopy(fieldErrors ?? [], ' '),
-    }),
-  );
-  return new HttpError(400, joinCopy(messages, '; '));
 }
 
 /**

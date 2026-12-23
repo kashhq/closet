@@ -146,9 +146,10 @@ export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       schema: {
         operationId: 'confirmHousekeepingProposal',
         tags: TAGS,
-        summary: 'Archives the garments you kept ticked',
+        summary:
+          'Archives the garments, or writes the profile changes, you kept ticked',
         description:
-          'The garments named are archived (those of the proposal left out are kept), and the proposal is `confirmed`. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409.',
+          'An archive takes `garmentIds`: the garments named are archived (those of the proposal left out are kept). A profile proposal takes `lines`: each line named is written to your style profile or brand sizes as the Style and Sizes pages write them (those left out are kept as they are; one so already is `already_set`), and none named is a 400. Either way the proposal is `confirmed`. Set-state: one confirmed already answers `changed: false`; a dismissed or expired one is a 409.',
         params: ProposalParams,
         body: ConfirmProposal,
         response: apiResponses({ 200: HousekeepingProposalOutcome }),
@@ -158,7 +159,8 @@ export const housekeepingApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       transitionProposal({ db, logger }, actorOf(request), {
         kind: 'confirm',
         id: request.params.id,
-        garmentIds: request.body.garmentIds,
+        garmentIds: 'garmentIds' in request.body ? request.body.garmentIds : [],
+        lines: 'lines' in request.body ? request.body.lines : [],
       }),
   );
 

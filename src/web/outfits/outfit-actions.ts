@@ -21,6 +21,12 @@ import {
   type OutfitAsk,
 } from '../gallery/ideas';
 import type { WeatherService } from '../weather/service';
+import {
+  type PieceConflicts,
+  piecesConflicts,
+  wishlistPiecesSql,
+} from '../style/constraints';
+import { styleProfileSql } from '../style/queries';
 import { newOutfitSlots, OutfitGarmentsGone } from './gone-garments';
 import { type OutfitContext, outfitContext } from './page-context';
 import {
@@ -423,6 +429,8 @@ export interface ProposalDryRun {
   /** The outfit it already is in this session: the real call answers it, writing nothing. */
   alreadyProposed: { id: number; reaction: LookReaction } | null;
   judged: JudgedOutfit;
+  /** The pieces still to buy that the profile's constraints warn of (#1385); closet garments are never judged. */
+  conflicts: PieceConflicts[];
 }
 
 /**
@@ -434,8 +442,9 @@ export interface ProposalDryRun {
  * judgeOutfit), in the same statement. Writes nothing and takes no lock;
  * the session needs no room (a preview fills nothing), only to be the
  * owner's and open. A garment that is not the actor's is left out of the
- * score, as the refusal says. One debug line; no op line, as nothing
- * changed.
+ * score, as the refusal says. The pieces on the wishlist are checked
+ * against the profile's constraints (piecesConflicts, #1385), read in the
+ * same statement. One debug line; no op line, as nothing changed.
  */
 export async function dryRunProposal(
   deps: { db: Db; logger: Logger; weather: WeatherService | undefined },
@@ -448,6 +457,8 @@ export async function dryRunProposal(
   const row = await selectScalars(db, {
     ...proposalPreviewColumns(db, ownerId, input.garmentIds, input.sessionId),
     ...judgedOutfitColumns(deps, ownerId, input, now),
+    profile: styleProfileSql(ownerId),
+    toBuy: wishlistPiecesSql(ownerId, input.garmentIds),
   });
   const preview = previewProposal(input.garmentIds, row);
   const judged = await judgedOutfitFrom(deps, ownerId, input, row, now);
@@ -466,5 +477,6 @@ export async function dryRunProposal(
     refusal: preview.ok ? null : proposalRefusal(preview),
     alreadyProposed,
     judged,
+    conflicts: piecesConflicts(row.profile, row.toBuy),
   };
 }

@@ -42,7 +42,6 @@ import {
   outfitRulesSql,
   readOutfitRules,
 } from '../style/queries';
-import { listingJsonPairs } from '../wardrobe/private-fields';
 import { inCloset, onWishlist, ownedGarment } from '../wardrobe/status';
 import { availableGarment, wearsSinceWashSql } from '../wears/queries';
 
@@ -497,29 +496,6 @@ function wishlistGarmentSql(
       eq(garment.id, itemId),
       onWishlist(),
     )}
-  )`;
-}
-
-/** A listed price and its currency: the price as text (numeric in JSON would be a number). */
-export interface ListedPrice {
-  listedPrice: string | null;
-  currency: string | null;
-}
-
-/**
- * The owner's wishlist item `itemId`'s listed price, or null when it is
- * not one of their wishlist items: goes_with_closet's budget check (#1475),
- * a column beside goesWithInputsSql.
- */
-export function wishlistPriceSql(
-  ownerId: number,
-  itemId: number,
-): SQL<ListedPrice | null> {
-  // The owner's own read: listingJsonPairs keeps the private fields' one spelling.
-  return sql<ListedPrice | null>`(
-    select json_build_object(${listingJsonPairs('OWN')} 'id', ${garment.id})
-    from ${garment}
-    where ${and(eq(garment.ownerId, ownerId), eq(garment.id, itemId), onWishlist())}
   )`;
 }
 

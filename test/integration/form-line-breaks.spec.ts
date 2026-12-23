@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { garmentRepair, styleProfile } from '../../src/db/schema';
-import { STYLE_NOTES_MAX } from '../../src/web/style/validation';
+import { STYLE_NOTES_MAX } from '../../src/wardrobe/style';
 import { CARE_NOTE_MAX } from '../../src/web/wardrobe/garment-input';
 import { createGarment } from './garments';
 import { createTestApp, OWNER_EMAIL, type TestApp, userIdOf } from './harness';

@@ -1,3 +1,4 @@
+import { BRAND_MAX, SIZE_MAX, BRAND_NOTE_MAX } from '../../wardrobe/brands';
 import { cardClass } from '../card';
 import {
   LENGTH_UNITS,
@@ -12,7 +13,6 @@ import { SettingsPage } from '../layout/settings-page';
 import { FormField, inputAttributes } from '../form-field';
 import { SavedToast, StripFlags } from '../layout/parts';
 import type { ViewContext } from '../view-context';
-import { BRAND_MAX, SIZE_MAX } from '../wardrobe/garment-input';
 import type { BrandSize } from './queries';
 import {
   BRAND_SIZE_HINT_PATH,
@@ -25,7 +25,6 @@ import {
   type SizesSaved,
 } from './urls';
 import {
-  BRAND_NOTE_MAX,
   type BrandSizeBody,
   type BrandSizeField,
   LENGTH_INPUT_MAX,

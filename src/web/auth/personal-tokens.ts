@@ -6,6 +6,7 @@ import { markSecretChecked } from '../../metrics/request-timing';
 import {
   personalAccessToken,
   type SharePermission,
+  stylingSession,
   user,
 } from '../../db/schema';
 import { type ActionDeps, logOp } from '../op-log';
@@ -294,6 +295,8 @@ export type MintResult =
       evictedId?: number;
       /** An OAuth mint's: the same client's grants it revoked. */
       replacedIds: number[];
+      /** The replaced grants' open sessions it took over (carryOpenSessions). */
+      carriedSessions: number;
     }
   | { created: false; reason: 'too-many'; tokens: TokenListing[] }
   | { created: false; reason: 'password-changed' };
@@ -430,6 +433,13 @@ export async function mintToken(
       }),
     })
     .returning(listingColumns);
+  // The reconnect's open sessions go on with it too (carryOpenSessions).
+  const carriedSessions = await carryOpenSessions(
+    tx,
+    userId,
+    replacedIds,
+    row.id,
+  );
   return {
     created: true,
     id: row.id,
@@ -437,7 +447,40 @@ export async function mintToken(
     tokens: [row, ...tokens],
     evictedId,
     replacedIds,
+    carriedSessions,
   };
+}
+
+/**
+ * An OAuth reconnect's open sessions (#1425, #1490), mintToken's: the
+ * replaced grants' open styling sessions move to the token replacing them,
+ * in the mint's transaction, so "the sessions this token started" (an
+ * agent write's default, readOpenSessions in src/web/wishlist/sessions.ts)
+ * still finds the round in flight. Only open ones: a closed session keeps
+ * the token that worked it. token_id is otherwise read only for the
+ * agent's label, which a same-client reconnect leaves as it was. The mint
+ * holds the owner's `user` row FOR UPDATE, which the owner lock waits
+ * behind, so no session write interleaves. Answers the count moved.
+ */
+async function carryOpenSessions(
+  tx: Queryable,
+  ownerId: number,
+  fromTokenIds: readonly number[],
+  toTokenId: number,
+): Promise<number> {
+  if (fromTokenIds.length === 0) return 0;
+  const carried = await tx
+    .update(stylingSession)
+    .set({ tokenId: toTokenId })
+    .where(
+      and(
+        eq(stylingSession.ownerId, ownerId),
+        eq(stylingSession.state, 'open'),
+        inArray(stylingSession.tokenId, [...fromTokenIds]),
+      ),
+    )
+    .returning({ id: stylingSession.id });
+  return carried.length;
 }
 
 /**

@@ -9,7 +9,7 @@ import { CapsuleBody, readCapsuleForm } from '../web/capsules/validation';
 import {
   readStyleProfileForm,
   StyleProfileBody,
-  type StyleProfileFields,
+  type StyleProfileSave,
 } from '../web/style/validation';
 import {
   readWeekTemplateForm,
@@ -267,7 +267,7 @@ export interface Persona {
   outfits: SeedOutfit[];
   capsules: SeedCapsule[];
   /** The Style profile table (#34); null without it. */
-  styleProfile: StyleProfileFields | null;
+  styleProfile: StyleProfileSave | null;
   /** The Measurements and Brand sizes tables (#24); null without either. */
   sizes: SeedSizes | null;
   /**
@@ -1301,7 +1301,7 @@ const STYLE_SETTINGS: Record<
 function readStyleProfile(
   source: string,
   settings: BibleTable | undefined,
-): StyleProfileFields | null {
+): StyleProfileSave | null {
   if (!settings) return null;
   const where = `${source} style profile`;
   let body: StyleProfileBody;
@@ -1310,7 +1310,11 @@ function readStyleProfile(
   } catch (error) {
     throw new BibleError(where, `not a style profile post: ${String(error)}`);
   }
-  return readStyleProfileForm(body);
+  const read = readStyleProfileForm(body);
+  if (!read.ok) {
+    throw new BibleError(where, 'a budget ceiling the form refuses');
+  }
+  return read.fields;
 }
 
 // The week table as the template form posts it (#16): a day's Calendar
