@@ -471,6 +471,7 @@ async function editStyled(
     name: save.name ?? ideaName(garments),
     slots: slotsOf(garments),
     plan,
+    madeBy: BY_PERSON,
   });
   return safeReturnTo(save.returnTo, `/outfits/${outfitId}`);
 }

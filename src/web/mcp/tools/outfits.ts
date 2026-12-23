@@ -10,6 +10,7 @@ import {
   PREVIEW_MAX_PIECES,
 } from '../../files/outfit-preview';
 import {
+  editOutfit,
   requireOutfit,
   requireOutfitPreview,
   saveOutfit,
@@ -19,6 +20,7 @@ import {
   OUTFIT_GARMENTS_MAX,
   OUTFIT_NAME_MAX,
   OUTFIT_NOTES_MAX,
+  outfitText,
   type OutfitGarment,
   type ToolOutfit,
 } from '../../outfits/queries';
@@ -30,6 +32,8 @@ import {
   type OutfitGarmentRecord,
   type OutfitListRecord,
 } from '../../outfits/outfit-resource';
+import { HttpError } from '../../errors';
+import { t } from '../../i18n';
 import { actorOf, defineTool, ImageAnswer, originOf } from '../tool';
 import { isoDate, occasionInput, rowId } from './common';
 
@@ -169,15 +173,21 @@ export const outfitTools = [
 
   defineTool({
     name: 'create_outfit',
-    title: 'Create an outfit',
+    title: 'Create or rename an outfit',
     description:
-      'WRITES: saves a new outfit of your own garments, in the order given (outer layer, top, bottom, shoes, accessories reads best), optionally planned on a day as schedule_outfit would. Garments must be in your own wardrobe (clone a shared one first in the app): nothing is saved if any is not. Wishlist items may be in it: the outfit is then incomplete, and cannot be planned (a scheduleDate is refused, nothing saved) until they are bought. If you already have an outfit of exactly these garments it is the answer (alreadySaved: true, its own name and notes kept, nothing created), planned when a date is given, so a retry creates nothing.',
+      'WRITES: saves a new outfit of your own garments, in the order given (outer layer, top, bottom, shoes, accessories reads best), optionally planned on a day as schedule_outfit would. Garments must be in your own wardrobe (clone a shared one first in the app): nothing is saved if any is not. Wishlist items may be in it: the outfit is then incomplete, and cannot be planned (a scheduleDate is refused, nothing saved) until they are bought. If you already have an outfit of exactly these garments it is the answer (alreadySaved: true, its own name and notes kept, nothing created), planned when a date is given, so a retry creates nothing. With outfitId (one of your own) it instead renames the outfit and/or sets its notes (an empty string clears them), with no garmentIds, scheduleDate or occasion; the garments stay.',
     input: z.object({
       garmentIds: z
         .array(rowId())
         .min(1)
         .max(OUTFIT_GARMENTS_MAX)
-        .describe('Your garments, in the order the outfit lists them.'),
+        .optional()
+        .describe(
+          'Your garments, in the order the outfit lists them. Required to create; not with outfitId.',
+        ),
+      outfitId: rowId()
+        .optional()
+        .describe('Edit this outfit of yours (name and/or notes) instead.'),
       name: z.string().trim().max(OUTFIT_NAME_MAX).optional(),
       notes: z.string().max(OUTFIT_NOTES_MAX).optional(),
       scheduleDate: isoDate()
@@ -188,7 +198,36 @@ export const outfitTools = [
     writes: true,
     // createOutfit reuses an outfit of the same garments: a retry creates nothing.
     idempotent: true,
-    async run({ garmentIds, name, notes, scheduleDate, occasion }, ctx) {
+    async run(
+      { garmentIds, outfitId, name, notes, scheduleDate, occasion },
+      ctx,
+    ) {
+      if (outfitId !== undefined) {
+        if (
+          garmentIds !== undefined ||
+          scheduleDate !== undefined ||
+          occasion !== undefined
+        ) {
+          throw new HttpError(400, t('refusal.outfit.editIsTextOnly'));
+        }
+        if (name === undefined && notes === undefined) {
+          throw new HttpError(400, t('refusal.outfit.nothingToEdit'));
+        }
+        await editOutfit(
+          { db: ctx.db, logger: ctx.webLogger },
+          actorOf(ctx),
+          outfitId,
+          {
+            name: outfitText(name),
+            notes: outfitText(notes),
+            madeBy: originOf(ctx),
+          },
+        );
+        return { id: outfitId, edited: true };
+      }
+      if (garmentIds === undefined) {
+        throw new HttpError(400, t('refusal.outfit.garmentsOrOutfit'));
+      }
       // A new outfit holds wishlist items too (#335: incomplete);
       // createOutfit checks again as it writes, and refuses planning one.
       const slots = await newOutfitSlots(

@@ -459,6 +459,11 @@ describe('MCP statements per tool (#172)', () => {
       7, // 10 with four garments: a read per garment
     ],
     [
+      'create_outfit',
+      () => ({ outfitId: ids.outfit, name: 'Renamed', notes: '' }),
+      5, // the token, begin, owner lock, the locked edit, commit
+    ],
+    [
       'schedule_outfit',
       () => ({ outfitId: ids.outfit, date: day(5), occasion: 'evening' }),
       6, // 7: the day's entries read again for the occasion kept

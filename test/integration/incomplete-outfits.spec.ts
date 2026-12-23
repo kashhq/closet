@@ -553,6 +553,7 @@ describe('incomplete outfits', () => {
           { category: 'tops', garmentId: shoes },
           { category: 'accessories', garmentId: scarf },
         ],
+        madeBy: BY_PERSON,
       });
 
     it('an edit first: the plan and the pack after it see the piece and refuse', async () => {
@@ -573,6 +574,7 @@ describe('incomplete outfits', () => {
               { category: 'bottoms', garmentId: jeans },
               { category: 'accessories', garmentId: scarf },
             ],
+            madeBy: BY_PERSON,
           }),
         () =>
           post(`/trips/${tripId}/outfits`, {

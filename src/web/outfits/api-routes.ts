@@ -234,6 +234,7 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         name: outfitText(name),
         notes: outfitText(notes),
         slots: slots && slotsOf(slots),
+        madeBy: BY_PERSON,
       });
       return { entriesClaimed: saved.entriesClaimed ?? 0 };
     },

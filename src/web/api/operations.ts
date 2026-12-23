@@ -581,7 +581,7 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     attribution: { stamps: ['garment'] },
   },
   create_outfit: {
-    api: 'createOutfit',
+    api: ['createOutfit', 'updateOutfit'],
     attribution: { stamps: ['outfit', 'calendarEntry'] },
   },
   schedule_outfit: {

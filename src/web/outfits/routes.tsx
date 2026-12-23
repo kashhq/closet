@@ -468,7 +468,10 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const actor = actorOf(request);
       const { id } = request.params;
       const input = outfitInput(request.body);
-      await editOutfit({ db, logger }, actor, id, input);
+      await editOutfit({ db, logger }, actor, id, {
+        ...input,
+        madeBy: BY_PERSON,
+      });
       return reply.redirect(afterSave(request.body, id), 302);
     },
   );
