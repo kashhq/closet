@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { garmentRepair, garmentWear, wardrobeShare } from '../../src/db/schema';
 import {
@@ -9,7 +10,7 @@ import {
   userIdOf,
   asFixture,
 } from './harness';
-import { createAccessToken, tool } from './mcp';
+import { callTool, createAccessToken, tool } from './mcp';
 
 /**
  * Repair costs in cost per wear (#151): what a garment cost is its price ×
@@ -301,6 +302,83 @@ describe('repair costs in cost per wear', () => {
         cost: null,
         costPerWear: null,
       });
+    });
+
+    // #1501: the repair log's writer, logRepair, as the page and the API.
+    it('update_garment logs a repair into the log and the cost per wear, and refuses what the form does', async () => {
+      const token = await createAccessToken(t);
+      const belt = await newGarment({
+        name: 'Belt',
+        category: 'accessories',
+        price: '50',
+      });
+      await wear(belt, ['2026-09-01', '2026-09-02'], t.owner.id);
+      type Answer = {
+        garment: {
+          name: string;
+          care: { cost: string | null; costPerWear: string | null };
+          repairs: { day: string; kind: string; note: string; cost: string }[];
+        };
+        repairId: number;
+      };
+      let alone: Answer;
+      const recorded = await recordQueries(async () => {
+        alone = await tool<Answer>(t, token, 'update_garment', {
+          id: belt,
+          repair: { kind: 'repair', note: 'New buckle', cost: 10 },
+        });
+      });
+      // The token and its last-use mark, the garment judged (garmentToMend),
+      // addRepair (begin, the owner lock, the garment again, the insert,
+      // commit) and the answer's context.
+      expect(recorded.statements).toBe(9);
+      expect(alone!.repairId).toEqual(expect.any(Number));
+      expect(alone!.garment.care).toMatchObject({
+        cost: '60.00',
+        costPerWear: '30.00',
+      });
+      expect(alone!.garment.repairs).toEqual([
+        expect.objectContaining({
+          day: '2026-09-27',
+          kind: 'repair',
+          note: 'New buckle',
+          cost: '10.00',
+        }),
+      ]);
+      // With an edit: both saved, the entry on its own day.
+      const both = await tool<Answer>(t, token, 'update_garment', {
+        id: belt,
+        name: 'Brown belt',
+        repair: { kind: 'alteration', note: 'Shortened', on: '2026-09-20' },
+      });
+      expect(both.garment.name).toBe('Brown belt');
+      expect(both.garment.repairs.map((entry) => entry.kind)).toEqual([
+        'repair',
+        'alteration',
+      ]);
+      expect(both.garment.care.cost).toBe('60.00');
+      // Refused before anything is written: a day after today, a share.
+      const future = await callTool(t, token, 'update_garment', {
+        id: belt,
+        name: 'Never saved',
+        repair: { kind: 'repair', note: 'Later', on: '2026-09-28' },
+      });
+      expect(future.isError).toBe(true);
+      expect(future.value.error).toMatch(/^day: /);
+      const viewer = await createAccessToken(t, { cookie: viewerCookie });
+      const shared = await callTool(t, viewer, 'update_garment', {
+        id: belt,
+        ownerId: t.owner.id,
+        repair: { kind: 'repair', note: 'Theirs' },
+      });
+      expect(shared.value.error).toBe('Forbidden');
+      expect(
+        await t.db.$count(garmentRepair, eq(garmentRepair.garmentId, belt)),
+      ).toBe(2);
+      const read = await tool<{ name: string }>(t, token, 'get_garment', {
+        id: belt,
+      });
+      expect(read.name).toBe('Brown belt');
     });
   });
 

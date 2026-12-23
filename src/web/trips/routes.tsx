@@ -13,6 +13,7 @@ import {
   enforceLimit,
   WEATHER_SEARCH_LIMIT,
   type WeatherLimits,
+  withinLimit,
 } from '../security/rate-limit';
 import { type Actor, actorOf } from '../sharing/access';
 import { viewContext } from '../view-context';
@@ -198,10 +199,11 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
         fields: form.fields,
         place: newTripPlace(place, {
           weatherEnabled: Boolean(weather),
-          budget: weatherLimits.destination,
-          request,
-          logger,
-          who: `user ${actor.userId}`,
+          charge: () =>
+            withinLimit(weatherLimits.destination, request, {
+              logger,
+              who: `user ${actor.userId}`,
+            }),
         }),
         today: today(),
       });

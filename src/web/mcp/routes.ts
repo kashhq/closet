@@ -11,7 +11,13 @@ import { HttpError } from '../errors';
 import { mcpChallenge } from '../oauth/discovery';
 import { MCP_PATH } from '../page-cache';
 import type { WebOptions } from '../plugin';
-import { MCP_LIMIT, MCP_LINK_IMPORT_LIMIT } from '../security/rate-limit';
+import {
+  enforceLimit,
+  MCP_LIMIT,
+  MCP_LINK_IMPORT_LIMIT,
+  type WeatherLimits,
+  withinLimit,
+} from '../security/rate-limit';
 import { requestOrigin } from '../security/origin';
 import { INSTRUCTIONS, READ_ONLY_INSTRUCTIONS } from './instructions';
 import {
@@ -59,7 +65,7 @@ export const MAX_TOOL_INPUT_ELEMENTS = 10_000;
  * string never writes it to a log.
  */
 export const mcpRoutes: FastifyPluginCallback<
-  WebOptions & BearerRefusalLimit
+  WebOptions & BearerRefusalLimit & WeatherLimits
 > = (app, options, done) => {
   const {
     db,
@@ -74,6 +80,7 @@ export const mcpRoutes: FastifyPluginCallback<
     metrics,
     bearerRefusalLimit,
     refusalSummaries,
+    weatherLimits,
     linkImportWait = (ms: number, signal: AbortSignal) =>
       sleep(ms, undefined, { signal }),
   } = options;
@@ -213,6 +220,18 @@ export const mcpRoutes: FastifyPluginCallback<
         scope: auth.scope,
         allowLinkImport: () =>
           waitedLinkImportTurn(request, disconnected.signal),
+        weatherBudget: (budget) => {
+          // The page's and the API's checker: their user's one budget.
+          const count = [
+            weatherLimits[budget],
+            request,
+            { logger, who: `user ${auth.user.id}` },
+          ] as const;
+          return {
+            enforce: () => enforceLimit(...count),
+            within: () => withinLimit(...count),
+          };
+        },
         feedbackServed: feedbackServedBy(auth.tokenId),
       };
       const { granted, withheld } = scopedTools(tools, auth.scope);

@@ -1,8 +1,6 @@
-import type { FastifyRequest } from 'fastify';
 import type { Db, Queryable } from '../../db/client';
 import { selectScalars } from '../../db/select-scalars';
 import type { IsoDate } from '../../calendar-date';
-import type { Logger } from '../../logger';
 import { DEFAULT_OCCASION, type Occasion } from '../../wardrobe/occasions';
 import { tripPhase, wearableToday } from '../../wardrobe/packing';
 import type { PickedLocation } from '../../weather/location';
@@ -22,7 +20,6 @@ import {
 } from '../outfits/queries';
 import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
-import { type RateLimitChecker, withinLimit } from '../security/rate-limit';
 import type { Actor } from '../sharing/access';
 import type { PickedPlace } from '../weather/place-input';
 import { type TripModel, tripModel, tripPageModel } from './model';
@@ -178,33 +175,21 @@ export const PLACE_UNLOCATED = ['budget', 'no-weather'] as const;
 export type PlaceUnlocated = (typeof PLACE_UNLOCATED)[number];
 
 /**
- * The page's and the API's create's place (#861): without WEATHER_ENABLED,
- * whose search is the only source of one (the form shows no picker), its
- * label alone, its coordinates neither stored nor charged.
+ * The page's, the API's and plan_trip_outfit's create's place (#861):
+ * without WEATHER_ENABLED, whose search is the only source of one (the
+ * form shows no picker), its label alone, its coordinates neither stored
+ * nor charged. `charge` counts against the caller's door's share of the
+ * one destination budget (weatherLimits.destination, withinLimit).
  */
 export function newTripPlace(
   place: PickedPlace | null,
   {
     weatherEnabled,
-    budget,
-    request,
-    logger,
-    who,
-  }: {
-    weatherEnabled: boolean;
-    budget: RateLimitChecker;
-    request: FastifyRequest;
-    logger: Logger;
-    who: string;
-  },
+    charge,
+  }: { weatherEnabled: boolean; charge: () => Promise<boolean> },
 ): PlaceAsk | null {
   if (!place) return null;
-  return {
-    place,
-    charge: weatherEnabled
-      ? () => withinLimit(budget, request, { logger, who })
-      : null,
-  };
+  return { place, charge: weatherEnabled ? charge : null };
 }
 
 /**

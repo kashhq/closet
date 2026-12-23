@@ -2313,6 +2313,47 @@ describe('the weekly auto-plan', () => {
       );
       expect(calendar.entries.every((e) => e.plannedBy === 'auto')).toBe(true);
     });
+
+    // #1501: the calendar's Undo, through the same undoWeekPlanFor.
+    it('undoes a plan as the calendar does: an entry worn since stays, and another’s plan is not found', async () => {
+      const token = await createAccessToken(t);
+      const { weekPlanId } = await tool<{ weekPlanId: number }>(
+        t,
+        token,
+        'plan_week',
+      );
+      const [todays] = await weekEntries();
+      await post(`/calendar/${todays.id}/worn`, { worn: '1' });
+      const stranger = await t.register('stranger-undo-mcp@example.com');
+      const theirs = await callTool(
+        t,
+        await createAccessToken(t, { cookie: stranger }),
+        'plan_week',
+        { undo: weekPlanId },
+      );
+      expect(theirs.value.error).toBe('Plan not found');
+      expect(await weekEntries()).toHaveLength(8);
+      t.logs.clear();
+      let undone: { entriesRemoved: number; outfitsRemoved: number };
+      const recorded = await recordQueries(async () => {
+        undone = await tool(t, token, 'plan_week', { undo: weekPlanId });
+      });
+      // The undo's 7 (week-plan's 8 less the session) and the token's read.
+      expect(recorded.statements).toBe(8);
+      expect(undone!).toEqual({
+        weekPlanId,
+        entriesRemoved: 7,
+        outfitsRemoved: 7,
+      });
+      expect((await weekEntries()).map((e) => e.id)).toEqual([todays.id]);
+      expect(t.logs.ops('week.plan.undone')).toEqual([
+        expect.objectContaining({ weekPlanId, entries: 7, surface: 'mcp' }),
+      ]);
+      // A retry removes nothing more: the plan still holds the worn entry.
+      expect(
+        await tool(t, token, 'plan_week', { undo: weekPlanId }),
+      ).toMatchObject({ entriesRemoved: 0, outfitsRemoved: 0 });
+    });
   });
 
   it('offers "Plan my week" on Today', async () => {

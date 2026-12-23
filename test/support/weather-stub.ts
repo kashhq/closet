@@ -97,6 +97,25 @@ const PLACES: Readonly<Record<string, readonly StubPlace[]>> = {
       timezone: 'America/New_York',
     },
   ],
+  // Two by one name, told apart by a qualifier (#1501's "Portland, Maine").
+  portland: [
+    {
+      name: 'Portland',
+      latitude: 45.52345,
+      longitude: -122.67621,
+      admin1: 'Oregon',
+      country: 'United States',
+      timezone: 'America/Los_Angeles',
+    },
+    {
+      name: 'Portland',
+      latitude: 43.66147,
+      longitude: -70.25533,
+      admin1: 'Maine',
+      country: 'United States',
+      timezone: 'America/New_York',
+    },
+  ],
   // Across the date line from the household (#678's specs).
   tokyo: [
     {
