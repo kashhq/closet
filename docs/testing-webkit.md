@@ -22,18 +22,25 @@ Each failing spec is one of two things:
   of the sign-out post was (`src/web/shell/session-caches.md`). That one
   is WebKit's own code, not the Linux build's, so it was a real iPhone's
   bug too; when a failure might be the Linux build only, reproduce it in a
-  page and worker of a few lines before skipping it.
+  page and worker of a few lines before skipping it. #978 found two more,
+  both reproduced on a Mac's WebKit in a page of a few lines with the app's
+  `bundle.css`: a sheet's first `showModal()` focused nothing (daisyUI's
+  closed `.modal` is `display: grid` under `visibility: hidden`;
+  `openSheet` focuses it itself, `public/js/confirm-sheet.js`), and a
+  trip's outfit row squeezed its hangers (an `aspect-square` span in a
+  fit-content scroller; the row's pieces are `size-10`, `collage.tsx`).
 - **Something Playwright's WebKit cannot do.** The spec skips in WebKit with
   one of the reasons in `test/support/webkit-limits.ts`, each seen failing
   with the app working: offline navigations (setOffline fails them before
   the service worker answers), a service worker's own requests and console
   (only Chromium routes and reports them), push (no PushManager in the
-  Linux build), and swiping in mobile WebKit (no wheel, no touch swipe; the
+  Linux build), an XHR's timeout while a route holds its request (#978),
+  and swiping in mobile WebKit (no wheel, no touch swipe; the
   `webkit` project runs those specs at 390 px with touch). A skip that hides
   an app bug does not belong there: the failure stays, and the tracking
   issue says so.
 
-Four quirks the specs absorb rather than skip:
+Quirks the specs absorb rather than skip:
 
 - **WebKit refuses a fetch while its page is leaving** and logs "Fetch API
   cannot load <url> due to access control checks.", which Playwright's
@@ -61,6 +68,27 @@ Four quirks the specs absorb rather than skip:
   one about the worker skips with the limit above (9 runs in 30 on a Mac's
   WebKit, 2026-10-26, #436).
 
+- **Safari's Tab reaches text fields only** (its default on macOS and iOS;
+  Option-Tab is every control). A Mac's Playwright WebKit does the same;
+  the Linux build (the nightly's) tabs to every control with or without
+  Option. A spec walking the focus order presses `pressTab(page)`
+  (`test/support/keyboard.ts`), never a bare `'Tab'` (#978).
+- **A tapped control takes no focus on a Mac or an iPhone** (a button, a
+  radio chip): focus goes to `<body>`; the Linux build focuses it, as
+  Chromium does. A spec asserting focus kept after a choice makes the
+  choice with the keyboard (`checkDockedFilters`). Code that
+  reads `document.activeElement` after a tap is right on Linux and wrong on
+  the owner's phone, so it is proven in a Mac's WebKit (#978).
+- **A touch screen has no strip steps.** The step buttons are a mouse's
+  (`fine:`), so Mobile Safari hides them; a spec that reads them checks the
+  pointer first (`test/session-review.spec.ts`, #978).
+- **The dismissed install dialog stays laid out**, transparent and
+  `pointer-events: none`, inside `<pwa-install>`'s open shadow root, which
+  locators pierce: `expectTouchTargets` counts only what a tap can reach,
+  as the page audit does. `INSTALL_DISMISSED` covers `APP_ORIGIN` only, so
+  a spec on an origin of its own (`next-build.ts`) sets
+  `INSTALL_DISMISSED_KEY` there itself (`test/sw-update.spec.ts`).
+
 Other differences met on the way: Playwright's WebKit reports a multipart
 body without its files' bytes (`test/photo-downscale.spec.ts (retired 2026-10-13)` reads them off
 the input) and cannot read the clipboard back (`client-behaviors.spec.ts` (retired 2026-10-13)
@@ -70,7 +98,10 @@ checks the link the tap writes); a held answer is released before
 navigation cuts off is an XHR `error` in WebKit, which htmx logs as
 `htmx:sendError` (a console error), where Chromium's is a silent abort, so
 `test/auth.spec.ts` awaits the registration fieldset's inline check before
-it submits (seen on a Mac's WebKit, 7 runs in 8, 2026-10-26).
+it submits (seen on a Mac's WebKit, 7 runs in 8, 2026-10-26), and a spec
+that collects console errors leaves a page with its own loads (the
+calendar's weather) through `gotoWhenIdle` (`test/support/page-errors.ts`,
+#978).
 
 ## Running it on the production host
 

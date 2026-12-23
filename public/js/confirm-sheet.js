@@ -4,8 +4,9 @@
  *
  * Every sheet opens through `openSheet(dialog, trigger)`: a control with
  * `data-sheet-open="<id>"` (sheetOpener) opens that sheet on a click, with
- * itself as the trigger. Escape, the first focus and the inert page are
- * `showModal()`'s; this adds what the browser does not: Tab and Shift+Tab
+ * itself as the trigger. Escape and the inert page are `showModal()`'s;
+ * this adds what the browser does not: the first focus on the sheet's first
+ * Tab stop (focusFirst), Tab and Shift+Tab
  * cycle inside the sheet (a modal dialog lets Tab out of its last control
  * into the browser's own toolbar); focus goes back to the trigger on close
  * (Safari never focuses a tapped button, so the browser's own return had
@@ -72,6 +73,20 @@ function tabStops(dialog) {
   );
 }
 
+/**
+ * Focus on opening: the `autofocus` control (the confirmation's Cancel),
+ * else the sheet's first Tab stop, so a radio group is entered at its
+ * chosen chip (#978). Not left to showModal(): WebKit's (Safari, every
+ * browser on an iPhone) focused nothing on a sheet's first opening, with
+ * daisyUI's closed `.modal` (`display: grid` under `visibility: hidden`),
+ * so Cancel was not first and Tab began behind the sheet; and Chromium's
+ * takes the first focusable, a group's unchosen clear chip.
+ */
+function focusFirst(dialog) {
+  const first = dialog.querySelector('[autofocus]') ?? tabStops(dialog)[0];
+  if (first && document.activeElement !== first) first.focus();
+}
+
 /** Tab past the sheet's last stop goes to its first, Shift+Tab the other way. */
 function keepTabInside(event) {
   if (event.key !== 'Tab') return;
@@ -118,6 +133,7 @@ export function openSheet(dialog, trigger) {
     { once: true },
   );
   dialog.showModal();
+  focusFirst(dialog);
 }
 
 document.addEventListener('click', (event) => {

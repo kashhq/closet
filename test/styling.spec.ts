@@ -5,7 +5,10 @@ import { SAME_ORIGIN, signIn } from './support/e2e-session';
 import { blockingScrollListeners } from './support/scroll-listeners';
 import { pageErrors } from './support/page-errors';
 import { MIN_TARGET_PX } from './support/touch-targets';
-import { MOBILE_WEBKIT_CANNOT_SWIPE } from './support/webkit-limits';
+import {
+  MOBILE_WEBKIT_CANNOT_SWIPE,
+  WEBKIT_CANNOT_WATCH_WORKER,
+} from './support/webkit-limits';
 
 /**
  * Styling (#42) in a phone-sized browser: the strips are the browser's own
@@ -544,126 +547,133 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
       ).toBeInViewport();
       await expect(saveChanges).toBeInViewport({ ratio: 1 });
     });
-    await page.setViewportSize({ width: 390, height: 844 });
-    const accessories = row(page, 'accessory');
-    const strip = accessories.locator('.styling-strip');
-    const sock = (i: number) =>
-      strip.locator(`[data-snap-value="${socks[i]}"]`);
-    const newer = /\/styling\/garments\?.*\bafter=/;
-    /** Opens on the oldest sock ("Style this", locked), unlocked to scroll, then swipes fast back to the window's first: the sentinel before it comes into view. */
-    const swipeBackFromOldest = async () => {
-      await page.goto(`/styling?with=${socks[0]}`);
-      await expect(chosen(accessories)).toHaveValue(String(socks[0]));
-      await expect(sock(11)).toHaveCount(0);
-      await accessories.locator('label.swap').click();
-      // No re-snap: Chromium's puts a pushed snap target back after layout
-      // and would hide a late anchor; WebKit's does not. Only snap-strip.js
-      // keeps the chosen sock in place here.
-      await strip.evaluate((el) => {
-        el.style.scrollSnapType = 'none';
+    await test.step('the newer page lands on a still strip, and an empty one only removes the sentinel', async (step) => {
+      // The newer page is held and emptied on the context: the service
+      // worker's fetch is what reaches the network.
+      step.skip(browserName === 'webkit', WEBKIT_CANNOT_WATCH_WORKER);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const accessories = row(page, 'accessory');
+      const strip = accessories.locator('.styling-strip');
+      const sock = (i: number) =>
+        strip.locator(`[data-snap-value="${socks[i]}"]`);
+      const newer = /\/styling\/garments\?.*\bafter=/;
+      /** Opens on the oldest sock ("Style this", locked), unlocked to scroll, then swipes fast back to the window's first: the sentinel before it comes into view. */
+      const swipeBackFromOldest = async () => {
+        await page.goto(`/styling?with=${socks[0]}`);
+        await expect(chosen(accessories)).toHaveValue(String(socks[0]));
+        await expect(sock(11)).toHaveCount(0);
+        await accessories.locator('label.swap').click();
+        // No re-snap: Chromium's puts a pushed snap target back after layout
+        // and would hide a late anchor; WebKit's does not. Only snap-strip.js
+        // keeps the chosen sock in place here.
+        await strip.evaluate((el) => {
+          el.style.scrollSnapType = 'none';
+        });
+        // To the start, the inset (scroll-padding), where the row's choice sits (#1400).
+        await sock(10).evaluate((el) =>
+          el.scrollIntoView({ inline: 'start', block: 'nearest' }),
+        );
+        await expect(chosen(accessories)).toHaveValue(String(socks[10]));
+      };
+
+      // The newer page is held until the strip has stopped on its choice, so
+      // it lands on a still strip, as it does after a swipe's response. On
+      // the context: the service worker's fetch is what reaches the network.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let requested!: () => void;
+      const asked = new Promise<void>((resolve) => (requested = resolve));
+      await page.context().route(newer, async (route) => {
+        requested();
+        await held;
+        await route.continue();
       });
-      // To the start, the inset (scroll-padding), where the row's choice sits (#1400).
-      await sock(10).evaluate((el) =>
-        el.scrollIntoView({ inline: 'start', block: 'nearest' }),
-      );
+      await swipeBackFromOldest();
+      await asked;
+      // One step on, so the page pushes the choice far enough that sock 10,
+      // which the observer watches, would slide onto the choice line.
+      await settled(strip);
+      await sock(10).focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(chosen(accessories)).toHaveValue(String(socks[9]));
+      await settled(strip);
+      // Every choose from here, and what sits on the choice line once the
+      // page has landed and the strip is rescanned: a fresh observer's first
+      // look comes after the strip's own has seen the same layout.
+      await strip.evaluate((el) => {
+        const chooses: string[] = [];
+        el.addEventListener('snap-strip:choose', (event) => {
+          const { item } = (event as CustomEvent<{ item: HTMLElement }>).detail;
+          chooses.push(item.dataset.snapValue!);
+        });
+        (el as HTMLElement & { landed?: Promise<string[]> }).landed =
+          new Promise((resolve) => {
+            el.addEventListener(
+              'snap-strip:watch',
+              () => {
+                const look = new IntersectionObserver(
+                  (entries) => {
+                    look.disconnect();
+                    const middle = entries.find((entry) => entry.isIntersecting)
+                      ?.target as HTMLElement | undefined;
+                    resolve([
+                      ...chooses,
+                      `centred ${middle?.dataset.snapValue}`,
+                    ]);
+                  },
+                  // A start strip's line (snap-strip.js, #1400).
+                  { root: el, rootMargin: '0px -95% 0px -5%', threshold: 0 },
+                );
+                for (const item of el.querySelectorAll('[data-snap-item]')) {
+                  look.observe(item);
+                }
+              },
+              { once: true },
+            );
+          });
+      });
+      release();
+      // The newest sock lands before the choice, which no choose touched and
+      // which stays at the start (snap-strip.js's anchor, put back at the swap).
+      expect(
+        await strip.evaluate(
+          (el) => (el as HTMLElement & { landed?: Promise<string[]> }).landed,
+        ),
+      ).toEqual([`centred ${socks[9]}`]);
+      await expect(sock(11)).toHaveCount(1);
+      await expect(accessories.locator('[data-strip-more]')).toHaveCount(0);
+      await expect(chosen(accessories)).toHaveValue(String(socks[9]));
+      // And the loaded sock is a step away like any other.
+      await page.keyboard.press('ArrowLeft');
       await expect(chosen(accessories)).toHaveValue(String(socks[10]));
-    };
+      await settled(strip);
+      await page.keyboard.press('ArrowLeft');
+      await expect(chosen(accessories)).toHaveValue(String(socks[11]));
+      await page.context().unroute(newer);
 
-    // The newer page is held until the strip has stopped on its choice, so
-    // it lands on a still strip, as it does after a swipe's response. On
-    // the context: the service worker's fetch is what reaches the network.
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let requested!: () => void;
-    const asked = new Promise<void>((resolve) => (requested = resolve));
-    await page.context().route(newer, async (route) => {
-      requested();
-      await held;
-      await route.continue();
+      // An empty answer (the newer garments gone meanwhile) only removes the
+      // sentinel. The chosen sock stays put, and no anchor outlives the
+      // request: a rescan moves nothing and the next swipe still chooses.
+      await page
+        .context()
+        .route(newer, (route) =>
+          route.fulfill({ status: 200, contentType: 'text/html', body: '' }),
+        );
+      await swipeBackFromOldest();
+      await expect(accessories.locator('[data-strip-more]')).toHaveCount(0);
+      await expect(sock(11)).toHaveCount(0);
+      expect(
+        await strip.evaluate((el) => {
+          const before = el.scrollLeft;
+          el.dispatchEvent(new CustomEvent('htmx:load', { bubbles: true }));
+          return el.scrollLeft - before;
+        }),
+      ).toBe(0);
+      await sock(10).focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(chosen(accessories)).toHaveValue(String(socks[9]));
+      await page.context().unroute(newer);
     });
-    await swipeBackFromOldest();
-    await asked;
-    // One step on, so the page pushes the choice far enough that sock 10,
-    // which the observer watches, would slide onto the choice line.
-    await settled(strip);
-    await sock(10).focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(chosen(accessories)).toHaveValue(String(socks[9]));
-    await settled(strip);
-    // Every choose from here, and what sits on the choice line once the
-    // page has landed and the strip is rescanned: a fresh observer's first
-    // look comes after the strip's own has seen the same layout.
-    await strip.evaluate((el) => {
-      const chooses: string[] = [];
-      el.addEventListener('snap-strip:choose', (event) => {
-        const { item } = (event as CustomEvent<{ item: HTMLElement }>).detail;
-        chooses.push(item.dataset.snapValue!);
-      });
-      (el as HTMLElement & { landed?: Promise<string[]> }).landed = new Promise(
-        (resolve) => {
-          el.addEventListener(
-            'snap-strip:watch',
-            () => {
-              const look = new IntersectionObserver(
-                (entries) => {
-                  look.disconnect();
-                  const middle = entries.find((entry) => entry.isIntersecting)
-                    ?.target as HTMLElement | undefined;
-                  resolve([...chooses, `centred ${middle?.dataset.snapValue}`]);
-                },
-                // A start strip's line (snap-strip.js, #1400).
-                { root: el, rootMargin: '0px -95% 0px -5%', threshold: 0 },
-              );
-              for (const item of el.querySelectorAll('[data-snap-item]')) {
-                look.observe(item);
-              }
-            },
-            { once: true },
-          );
-        },
-      );
-    });
-    release();
-    // The newest sock lands before the choice, which no choose touched and
-    // which stays at the start (snap-strip.js's anchor, put back at the swap).
-    expect(
-      await strip.evaluate(
-        (el) => (el as HTMLElement & { landed?: Promise<string[]> }).landed,
-      ),
-    ).toEqual([`centred ${socks[9]}`]);
-    await expect(sock(11)).toHaveCount(1);
-    await expect(accessories.locator('[data-strip-more]')).toHaveCount(0);
-    await expect(chosen(accessories)).toHaveValue(String(socks[9]));
-    // And the loaded sock is a step away like any other.
-    await page.keyboard.press('ArrowLeft');
-    await expect(chosen(accessories)).toHaveValue(String(socks[10]));
-    await settled(strip);
-    await page.keyboard.press('ArrowLeft');
-    await expect(chosen(accessories)).toHaveValue(String(socks[11]));
-    await page.context().unroute(newer);
-
-    // An empty answer (the newer garments gone meanwhile) only removes the
-    // sentinel. The chosen sock stays put, and no anchor outlives the
-    // request: a rescan moves nothing and the next swipe still chooses.
-    await page
-      .context()
-      .route(newer, (route) =>
-        route.fulfill({ status: 200, contentType: 'text/html', body: '' }),
-      );
-    await swipeBackFromOldest();
-    await expect(accessories.locator('[data-strip-more]')).toHaveCount(0);
-    await expect(sock(11)).toHaveCount(0);
-    expect(
-      await strip.evaluate((el) => {
-        const before = el.scrollLeft;
-        el.dispatchEvent(new CustomEvent('htmx:load', { bubbles: true }));
-        return el.scrollLeft - before;
-      }),
-    ).toBe(0);
-    await sock(10).focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(chosen(accessories)).toHaveValue(String(socks[9]));
-    await page.context().unroute(newer);
   });
 
   await test.step('from lg Today and Ideas lay their cards out as a grid, and Ideas pages as its last row scrolls in (#1065)', async () => {
@@ -798,7 +808,11 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     // with no scroll to end (#1117). The page's row overflows at every lg
     // width (its column is capped), so two tiles are sized to fit the strip
     // at 1440 and not at 1024: narrower, Next comes on; wide again, the row
-    // stops overflowing and both steps are disabled.
+    // stops overflowing and both steps are disabled. Snapping off: with the
+    // row fitting, both tiles' snap positions are 0, and the re-snap after
+    // the resize may pick the second, scrolling to the row's end (WebKit
+    // did, 1 run in 2: the steps followed that scroll, as they should, #978).
+    // Pages never fit so (their column is capped), and #1117 is the box.
     await strip.evaluate((el) => {
       const tiles = [...el.querySelectorAll<HTMLElement>('[data-snap-item]')];
       const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
@@ -807,6 +821,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
         if (index < 2) tile.style.width = `${width}px`;
         else tile.style.display = 'none';
       });
+      el.style.scrollSnapType = 'none';
       el.scrollTo({ left: 0, behavior: 'instant' });
     });
     await page.setViewportSize({ width: 1024, height: 900 });

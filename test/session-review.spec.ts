@@ -365,20 +365,29 @@ test.describe('answering the agent’s questions', () => {
 async function besideTheReview(page: Page): Promise<void> {
   await page.locator('main [data-standing="to-decide"] a').first().click();
   // A card strip's step sits over the option's photo, clear of its text.
+  // The steps are a mouse's (main.css's `fine` variant): a finger swipes the
+  // strip, so a touch screen (Mobile Safari, an iPhone, #978) has none.
   const next = page
     .locator('.snap-strip-frame', { has: page.locator('[data-option]') })
     .locator('[data-snap-step="1"]');
-  await expect(next).toBeVisible();
-  // Both boxes in one task: the page may still scroll between two reads.
-  const [step, photo] = await next.evaluate((button) => {
-    const card = button.parentElement!.querySelector('[data-option]')!;
-    return [button, card.firstElementChild!].map((el) => {
-      const box = el.getBoundingClientRect();
-      return { top: box.top, bottom: box.bottom };
+  const finePointer = await page.evaluate(
+    () => matchMedia('(hover: hover) and (pointer: fine)').matches,
+  );
+  if (finePointer) {
+    await expect(next).toBeVisible();
+    // Both boxes in one task: the page may still scroll between two reads.
+    const [step, photo] = await next.evaluate((button) => {
+      const card = button.parentElement!.querySelector('[data-option]')!;
+      return [button, card.firstElementChild!].map((el) => {
+        const box = el.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom };
+      });
     });
-  });
-  expect(step.top).toBeGreaterThanOrEqual(photo.top);
-  expect(step.bottom).toBeLessThanOrEqual(photo.bottom);
+    expect(step.top).toBeGreaterThanOrEqual(photo.top);
+    expect(step.bottom).toBeLessThanOrEqual(photo.bottom);
+  } else {
+    await expect(next).toBeHidden();
+  }
   const option = await page
     .locator('[data-option]')
     .first()

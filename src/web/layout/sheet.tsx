@@ -102,9 +102,10 @@ export interface SheetProps {
  * Every app sheet's `<dialog>` and box (#1062): a page brings the content,
  * never a modal class. Opened by a control carrying `sheetOpener(id)`;
  * public/js/confirm-sheet.js owns the behaviour every sheet shares
- * (`openSheet`: Tab cycles inside, a menu's trigger is its anchor, and the
- * trigger takes focus back on close). Escape, the first focus (an `autofocus` control, else the first
- * one) and the inert page behind are `showModal()`'s; the page's scroll is
+ * (`openSheet`: the first focus, an `autofocus` control else the first Tab
+ * stop; Tab cycles inside, a menu's trigger is its anchor, and the trigger
+ * takes focus back on close). Escape and the inert page behind are
+ * `showModal()`'s; the page's scroll is
  * locked by daisyUI's `modal[open]` rule. The box is `group/sheet`, for
  * content that reacts to something in it (the add sheet's "Uploading…").
  * The photo viewer is not a sheet: a full-screen dialog of its own.

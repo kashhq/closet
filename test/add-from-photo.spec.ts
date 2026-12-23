@@ -4,6 +4,8 @@ import sharp from 'sharp';
 import { test } from './support/cutout-hold';
 import { addPhotographedGarment, createGarment } from './support/e2e-data';
 import { SAME_ORIGIN, signIn } from './support/e2e-session';
+import { pressTab } from './support/keyboard';
+import { MOBILE_WEBKIT_CANNOT_SWIPE } from './support/webkit-limits';
 
 /**
  * Adding a garment from a photo (#97) at phone width: a fresh account's
@@ -63,7 +65,7 @@ async function checkAddMenuReach(page: Page) {
  * garment's are about its height, and sticky holds nothing in a frame no
  * taller than itself). Run last: it adds a garment to the closet.
  */
-async function checkSplitAtDesktop(page: Page) {
+async function checkSplitAtDesktop(page: Page, wheel: boolean) {
   const words = 'Soft brushed twill, a little roomy in the shoulder. '.repeat(
     30,
   );
@@ -96,7 +98,7 @@ async function checkSplitAtDesktop(page: Page) {
   const bar = (await page.locator('header.app-bar').boundingBox())!;
   expect(after.y).toBeGreaterThanOrEqual(bar.y + bar.height);
   expect(after.y + after.height).toBeLessThanOrEqual(560);
-  await checkTallSubjectScrolls(page, id);
+  await checkTallSubjectScrolls(page, id, wheel);
   await checkSubjectFocusRing(page);
   await checkFormAtDesktop(page, id);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -184,7 +186,11 @@ async function checkSubjectFocusRing(page: Page) {
  * notes stays reachable. An outfit of the coat with notes at the cap, at 1440
  * x 700.
  */
-async function checkTallSubjectScrolls(page: Page, garmentId: number) {
+async function checkTallSubjectScrolls(
+  page: Page,
+  garmentId: number,
+  wheel: boolean,
+) {
   const made = await page.request.post('/outfits', {
     form: {
       name: 'Long notes outfit',
@@ -217,14 +223,17 @@ async function checkTallSubjectScrolls(page: Page, garmentId: number) {
 
   // Scroll chaining stays on: once the subject is at its end, a wheel over it
   // moves the page (#1132), so half the window is not a dead zone.
-  await subject.evaluate((el) => el.scrollTo(0, el.scrollHeight));
-  const pageBefore = await page.evaluate(() => window.scrollY);
-  const over = (await subject.boundingBox())!;
-  await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
-  await page.mouse.wheel(0, 300);
-  await expect
-    .poll(() => page.evaluate(() => window.scrollY))
-    .toBeGreaterThan(pageBefore);
+  await test.step('a wheel over the scrolled-out subject moves the page', async (step) => {
+    step.skip(!wheel, MOBILE_WEBKIT_CANNOT_SWIPE);
+    await subject.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const pageBefore = await page.evaluate(() => window.scrollY);
+    const over = (await subject.boundingBox())!;
+    await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
+    await page.mouse.wheel(0, 300);
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(pageBefore);
+  });
 }
 
 const photo = () =>
@@ -237,6 +246,8 @@ const photo = () =>
 test('the camera row takes a photo, the form opens with it, and saving lands on the garment with its cutout under way', async ({
   page,
   cutouts,
+  browserName,
+  isMobile,
 }) => {
   const email = await signIn(page, 'add-photo');
   await cutouts.hold(email);
@@ -313,7 +324,8 @@ test('the camera row takes a photo, the form opens with it, and saving lands on 
 
   await checkFilterSheet(page);
   await checkSelectMode(page);
-  await checkSplitAtDesktop(page);
+  // Mobile WebKit has no mouse wheel (MOBILE_WEBKIT_CANNOT_SWIPE).
+  await checkSplitAtDesktop(page, !(browserName === 'webkit' && isMobile));
 });
 
 /**
@@ -473,18 +485,18 @@ async function checkFilterSheet(page: Page) {
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toContainText('Blue shirt');
 
-  // Keyboard only: Tab enters the sheet's first chip, then walks to each
-  // group's chosen chip, and the arrow keys move to the group's clear chip.
+  // Keyboard only: the sheet opens on its first stop, the first group's
+  // chosen chip (openSheet's focusFirst, #978), Tab walks to each group's
+  // chosen chip, and the arrow keys move to the group's clear chip.
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
-  await page.keyboard.press('Tab');
   await expect(
     sheet.getByRole('radio', { name: 'Tops', exact: true }),
   ).toBeFocused();
-  await page.keyboard.press('Tab');
+  await pressTab(page);
   await expect(
     sheet.getByRole('radio', { name: 'Blue', exact: true }),
   ).toBeFocused();
-  await page.keyboard.press('Tab');
+  await pressTab(page);
   await expect(shirtType).toBeFocused();
   // The group offers what the closet holds: Clear, T-shirt, Shirt.
   for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowLeft');
@@ -501,7 +513,7 @@ async function checkFilterSheet(page: Page) {
   await opener.click();
   await expect(sheet).toBeVisible();
   for (let i = 0; i < 30; i++) {
-    await page.keyboard.press('Tab');
+    await pressTab(page);
     expect(
       await page.evaluate(
         () => document.activeElement?.closest('#filter-modal') !== null,
@@ -566,9 +578,13 @@ async function checkDockedFilters(page: Page) {
   const gridBox = (await page.locator('#wardrobe-grid').boundingBox())!;
   expect(facetsBox.x + facetsBox.width).toBeLessThanOrEqual(gridBox.x);
 
-  // Docked, a tap applies (#1400): no Apply between.
+  // Docked, a choice applies (#1400): no Apply between, focus kept on the
+  // chip. Chosen with the keyboard: a click on a Mac or an iPhone focuses no
+  // control, so there would be no focus to keep (docs/testing-webkit.md);
+  // Tops below is the tap.
   const red = facets.getByRole('radio', { name: 'Red', exact: true });
-  await red.click();
+  await red.focus();
+  await page.keyboard.press('Space');
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toContainText('Red shirt');
   await expect(page).toHaveURL(/[?&]color=red\b/);

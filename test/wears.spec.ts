@@ -4,7 +4,9 @@ import { REPLAY_TIMEOUT_MS } from '../src/offline-writes';
 import { t as text } from '../src/web/i18n';
 import { SAME_ORIGIN, signIn } from './support/e2e-session';
 import { householdToday } from './support/household-today';
+import { pressTab } from './support/keyboard';
 import { pageErrors } from './support/page-errors';
+import { WEBKIT_HELD_REQUEST_NEVER_TIMES_OUT } from './support/webkit-limits';
 
 /**
  * Wears and washes in a browser at phone width (#7): the calendar's worn
@@ -17,7 +19,10 @@ import { pageErrors } from './support/page-errors';
  * test/integration/wears.spec.ts; the offline write rule is the pwa spec's.
  */
 
-test.use({ viewport: { width: 390, height: 844 } });
+// The worker blocked: the failed-tap answers are faked with context.route,
+// which a controlled page's requests pass by in WebKit (#436, #978;
+// docs/testing-webkit.md); every write here is the page's, not the worker's.
+test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 
 /** The 64 px app bar, the tabs, the scope row and a chip row (measured ~230 px); the six-row layout put the grid near 300. */
 const CHROME_BEFORE_GRID_PX = 250;
@@ -51,6 +56,7 @@ async function press(page: Page, control: Locator) {
 
 test('mark an outfit worn, wash it, log a wear alone, and do the laundry', async ({
   page,
+  browserName,
 }) => {
   const errors = pageErrors(page);
   await signIn(page, 'wears');
@@ -158,11 +164,16 @@ test('mark an outfit worn, wash it, log a wear alone, and do the laundry', async
     page.getByRole('checkbox', { name: 'White tees' }),
   ).toBeChecked();
   // On the phone the bar follows the rows in the DOM, as on screen, so Tab
-  // reaches the hamper's first row before Mark washed.
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  // reaches the hamper's first row before Mark washed. The walk starts on the
+  // section tab: from <body> after the boosted swap, Mobile Safari's Tab
+  // found nothing (its starting point, the tapped link, was swapped out, #978).
+  await page
+    .getByRole('navigation', { name: 'Wardrobe sections' })
+    .getByRole('link', { name: 'Laundry' })
+    .focus();
   const stops: string[] = [];
   while (!stops.includes('bar') && stops.length < 40) {
-    await page.keyboard.press('Tab');
+    await pressTab(page);
     stops.push(
       await page.evaluate(() => {
         const focused = document.activeElement;
@@ -235,22 +246,27 @@ test('mark an outfit worn, wash it, log a wear alone, and do the laundry', async
   await expect(page.getByLabel('Where, or who has it')).toBeVisible();
   await page.context().unroute(away);
 
-  // A request with no answer gives up at htmx's timeout, the outbox's 15 s
-  // (cut here to keep the scenario short), with a toast: held until the
-  // toast shows, then let through.
-  const htmxTimeout = () =>
-    page.evaluate(() => (window as unknown as HtmxWindow).htmx.config.timeout);
-  expect(await htmxTimeout()).toBe(REPLAY_TIMEOUT_MS);
-  await page.evaluate(() => {
-    (window as unknown as HtmxWindow).htmx.config.timeout = 500;
+  await test.step('a request with no answer gives up with a toast', async (step) => {
+    step.skip(browserName === 'webkit', WEBKIT_HELD_REQUEST_NEVER_TIMES_OUT);
+    // A request with no answer gives up at htmx's timeout, the outbox's 15 s
+    // (cut here to keep the scenario short), with a toast: held until the
+    // toast shows, then let through.
+    const htmxTimeout = () =>
+      page.evaluate(
+        () => (window as unknown as HtmxWindow).htmx.config.timeout,
+      );
+    expect(await htmxTimeout()).toBe(REPLAY_TIMEOUT_MS);
+    await page.evaluate(() => {
+      (window as unknown as HtmxWindow).htmx.config.timeout = 500;
+    });
+    const held: Route[] = [];
+    await page.context().route(away, (route) => void held.push(route));
+    await page.getByRole('radio', { name: 'Lent' }).check();
+    await expect(toast).toContainText(text('REQUEST_TIMED_OUT'));
+    await page.context().unroute(away);
+    // The page gave up on it, so the browser may have dropped it already.
+    for (const route of held) await route.continue().catch(() => undefined);
   });
-  const held: Route[] = [];
-  await page.context().route(away, (route) => void held.push(route));
-  await page.getByRole('radio', { name: 'Lent' }).check();
-  await expect(toast).toContainText(text('REQUEST_TIMED_OUT'));
-  await page.context().unroute(away);
-  // The page gave up on it, so the browser may have dropped it already.
-  for (const route of held) await route.continue().catch(() => undefined);
 
   // A tile whose garment was deleted on another device opens the
   // not-found page: the boosted tap's error page, swapped in.

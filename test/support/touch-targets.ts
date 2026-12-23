@@ -43,8 +43,16 @@ export async function expectNoZoomingFields(page: Page): Promise<void> {
 export async function expectTouchTargets(page: Page): Promise<void> {
   await page.evaluate(`window.closetTapMisses = ${String(tapMisses)}`);
   const small = await page.locator(CONTROLS).evaluateAll((controls, min) => {
-    const shown = controls.filter((el) =>
-      el.checkVisibility({ visibilityProperty: true }),
+    // What a tap can reach, as the page audit's `shown` judges it
+    // (scripts/audit/a11y.ts): a transparent or pointer-events: none control
+    // takes no tap. Safari's dismissed install dialog (<pwa-install>, whose
+    // open shadow root the locator pierces) is both, still laid out (#978).
+    const shown = controls.filter(
+      (el) =>
+        el.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        }) && getComputedStyle(el).pointerEvents !== 'none',
     );
     const misses = (
       window as unknown as { closetTapMisses: typeof tapMisses }

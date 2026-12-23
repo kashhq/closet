@@ -9,7 +9,7 @@ import { expectCollagePiecesInsidePlinths } from './support/collage-fit';
 import { E2E_PASSWORD, SAME_ORIGIN, signIn } from './support/e2e-session';
 import { householdToday } from './support/household-today';
 import { addDays } from '../src/calendar-date';
-import { pageErrors } from './support/page-errors';
+import { gotoWhenIdle, pageErrors } from './support/page-errors';
 import { OUTFIT_PAGE_SIZE as PAGE_SIZE } from '../src/web/outfits/page-size';
 
 /**
@@ -34,7 +34,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
   });
   expect(res.ok()).toBe(true);
   const outfitUrl = res.url();
-  await page.goto(outfitUrl);
+  await gotoWhenIdle(page, outfitUrl);
 
   await page.getByRole('button', { name: 'Plan', exact: true }).click();
   const sheet = page.locator('#outfit-plan-sheet');
@@ -65,7 +65,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
   // #683: at phone width the tap lands on the day the plan starts, which is
   // in view, and the banner's rows are links to their days.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/calendar');
+  await gotoWhenIdle(page, '/calendar');
   await page.getByRole('button', { name: 'Plan my week' }).click();
   await expect(page).toHaveURL(/\/calendar\?.*#day-\d{4}-\d\d-\d\d$/);
   const firstDay = new URL(page.url()).hash;
@@ -73,7 +73,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
   await expect(
     page.locator('[data-planned-entries] a[href^="#day-"]').first(),
   ).toBeAttached();
-  await page.goto('/outfits');
+  await gotoWhenIdle(page, '/outfits');
   const tiles = page.locator('#saved-outfits li');
   await expect(tiles).toHaveCount(1);
   await expect(tiles.first()).toContainText('Sheet outfit');
@@ -98,15 +98,15 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
     '2030-10-11',
   );
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/calendar/month?month=2030-10');
+  await gotoWhenIdle(page, '/calendar/month?month=2030-10');
   await expect(page.locator('[data-collage="month"] img')).toHaveCount(1);
   await expectCollagePiecesInsidePlinths(page);
-  await page.goto('/calendar?week=2030-10-10');
+  await gotoWhenIdle(page, '/calendar?week=2030-10-10');
   await expect(page.locator('[data-collage="cell"] img')).toHaveCount(1);
   await expectCollagePiecesInsidePlinths(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expectCollagePiecesInsidePlinths(page);
-  await page.goto('/calendar/month?month=2030-10');
+  await gotoWhenIdle(page, '/calendar/month?month=2030-10');
   await expectCollagePiecesInsidePlinths(page);
 
   // #1070: from lg a month cell's date, chip, dot and "+N" are a column
@@ -169,7 +169,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
     });
   });
   const chipPlace = async (day: string) => {
-    await page.goto(`/calendar/month?month=${day.slice(0, 7)}`);
+    await gotoWhenIdle(page, `/calendar/month?month=${day.slice(0, 7)}`);
     const cell = page.locator(`[data-month-day="${day}"]`);
     const chip = cell.locator(`[data-weather-day="${day}"]`);
     await expect(chip).toBeVisible();
@@ -242,7 +242,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
   });
   expect(scheduled.ok()).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/calendar?week=2030-10-10');
+  await gotoWhenIdle(page, '/calendar?week=2030-10-10');
   const badge = page.locator('[data-occasion] [data-agent]');
   await expect(badge).toHaveCount(1);
   await expect(badge).toBeVisible();
@@ -281,7 +281,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
     headers: SAME_ORIGIN,
   });
   expect(past.ok()).toBe(true);
-  await page.goto('/calendar?week=2020-10-07');
+  await gotoWhenIdle(page, '/calendar?week=2020-10-07');
   const staleRow = page.locator('[data-occasion]');
   const staleId = await staleRow
     .locator('[data-remove-entry]')
@@ -305,7 +305,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
     expect.stringContaining(`/calendar/${staleId}/delete`),
   ]);
 
-  await page.goto(outfitUrl);
+  await gotoWhenIdle(page, outfitUrl);
   const menu = page.locator('summary', { hasText: '⋯' });
   const confirmSheet = page.locator('#confirm-sheet');
   await menu.click();
@@ -341,7 +341,7 @@ test('the outfit page plans the outfit from its sheet and lands on that week; Pl
     }),
   );
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/outfits');
+  await gotoWhenIdle(page, '/outfits');
   const savedTiles = page.locator('#saved-outfits a[data-outfit-id]');
   await expect(savedTiles).toHaveCount(PAGE_SIZE);
   await page.locator('[data-saved-more]').scrollIntoViewIfNeeded();

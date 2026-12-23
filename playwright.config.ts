@@ -3,7 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
-import { APP_ORIGIN, E2E_SENTRY_DSN } from './test/support/e2e-session';
+import {
+  APP_ORIGIN,
+  E2E_SENTRY_DSN,
+  INSTALL_DISMISSED_KEY,
+} from './test/support/e2e-session';
 
 // The committed .env's public defaults (APP_NAME) for the specs, under
 // whatever the environment sets, as the server reads them (src/config.ts).
@@ -55,7 +59,7 @@ const INSTALL_DISMISSED = {
   origins: [
     {
       origin: APP_ORIGIN,
-      localStorage: [{ name: 'pwa-hide-install', value: 'true' }],
+      localStorage: [{ name: INSTALL_DISMISSED_KEY, value: 'true' }],
     },
   ],
 };

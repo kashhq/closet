@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 /**
  * WebKit logs "Fetch API cannot load <url> due to access control checks."
@@ -34,4 +34,22 @@ export function pageErrors(
     });
   }
   return errors;
+}
+
+/**
+ * `page.goto` once the page's own htmx loads have answered: none in flight
+ * (`htmx-request` is on each request's indicator) and no slot still waiting
+ * to replace itself (`hx-trigger="load"` with `outerHTML`: the calendar's
+ * weather line, whose request starts only once a swap that brought it has
+ * settled). A request a navigation cuts off is an XHR error in WebKit,
+ * which htmx logs as `htmx:sendError`, a console error pageErrors keeps,
+ * where Chromium's is a silent abort (#978; docs/testing-webkit.md). A spec
+ * collecting console errors that navigates away from such a page goes
+ * through this.
+ */
+export async function gotoWhenIdle(page: Page, url: string): Promise<void> {
+  await expect(
+    page.locator('.htmx-request, [hx-trigger="load"][hx-swap="outerHTML"]'),
+  ).toHaveCount(0);
+  await page.goto(url);
 }
