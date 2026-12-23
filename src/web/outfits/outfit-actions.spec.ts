@@ -15,6 +15,7 @@ import {
   requireOutfit,
   requireOutfitPage,
 } from './outfit-actions';
+import { BY_PERSON } from '../write-origin';
 import { outfitContext } from './page-context';
 import {
   deleteOutfit,
@@ -85,7 +86,7 @@ const others: [string, Actor][] = [
   ['a VIEW grantee', sharedAs('VIEW')],
   ['a MANAGE grantee', sharedAs('MANAGE')],
 ];
-const input = { slots: [] };
+const input = { slots: [], madeBy: BY_PERSON };
 const proposal = { tokenId: 7, note: null, sessionId: 8 };
 
 /** Each path, called as `actor`, with its query answering the miss another user's id gets. */

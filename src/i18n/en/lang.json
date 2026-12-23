@@ -401,6 +401,9 @@
       "unreadable": "The request could not be read"
     },
     "outfit": {
+      "garmentsOrOutfit": "Give garmentIds to create an outfit, or outfitId to edit one",
+      "editIsTextOnly": "An outfitId call edits only name and notes: leave out garmentIds, scheduleDate and occasion",
+      "nothingToEdit": "Nothing to edit: give a name or notes with outfitId",
       "noReason": "no reason",
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
       "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
