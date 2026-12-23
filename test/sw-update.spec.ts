@@ -1,9 +1,10 @@
 import { type BrowserContext, type Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
-import { signIn } from './support/e2e-session';
+import { INSTALL_DISMISSED_KEY, signIn } from './support/e2e-session';
 import { type NextBuild, startNextBuild } from './support/next-build';
 import { pageErrors } from './support/page-errors';
 import { cachedPaths, networkSwitch } from './support/service-worker';
+import { WEBKIT_CANNOT_NAVIGATE_OFFLINE } from './support/webkit-limits';
 
 /**
  * The installed app's update flow (src/web/shell/AGENTS.md, Updates): a new
@@ -33,8 +34,14 @@ test.describe('service worker update', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   let next: NextBuild;
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, context }) => {
     next = await startNextBuild();
+    // The proxy's origin is not APP_ORIGIN, where the Safari projects start
+    // with the install dialog dismissed: in desktop Safari it covered the
+    // dock this test taps (#978).
+    await context.addInitScript((key) => {
+      localStorage.setItem(key, 'true');
+    }, INSTALL_DISMISSED_KEY);
     await signIn(page, 'sw-update');
   });
   test.afterEach(async () => {
@@ -44,6 +51,7 @@ test.describe('service worker update', () => {
   test("offers a new build, reloads onto it only online, and keeps the older build's pages until refreshed", async ({
     page,
     context,
+    browserName,
   }) => {
     const errors = pageErrors(page, { console: true });
     const setNetwork = await networkSwitch(context);
@@ -124,130 +132,142 @@ test.describe('service worker update', () => {
     expect(await hasWaitingWorker(page)).toBe(false);
     await expect(updateToast(page)).toBeHidden();
 
-    // The reload's WARM_PAGES started the refresh, whose every fetch is held
-    // back: what A stored is still A's. Due, in the cache's order: every
-    // copy stamped before B activated (the reloaded /outfits is B's now).
-    const activatedAt = await activationTime(page);
-    await expect
-      .poll(async () =>
-        (await storedPages(page)).some(
-          (copy) =>
-            copy.id === `${next.origin}/outfits` && copy.cachedAt > activatedAt,
+    await test.step("the older build's pages stay until refreshed", async (step) => {
+      // A's copies are read by opening a page offline, and the refresh is
+      // the worker's own fetches (recordRefetches, WEBKIT_CANNOT_WATCH_WORKER
+      // too): the Safari projects stop at the reload onto B.
+      step.skip(browserName === 'webkit', WEBKIT_CANNOT_NAVIGATE_OFFLINE);
+      // The reload's WARM_PAGES started the refresh, whose every fetch is held
+      // back: what A stored is still A's. Due, in the cache's order: every
+      // copy stamped before B activated (the reloaded /outfits is B's now).
+      const activatedAt = await activationTime(page);
+      await expect
+        .poll(async () =>
+          (await storedPages(page)).some(
+            (copy) =>
+              copy.id === `${next.origin}/outfits` &&
+              copy.cachedAt > activatedAt,
+          ),
+        )
+        .toBe(true);
+      const due = (await storedPages(page)).filter(
+        (copy) => copy.cachedAt <= activatedAt,
+      );
+      const dueIds = due.map((copy) => copy.id);
+      expect(dueIds).toContain(`${next.origin}/wardrobe`);
+      expect(dueIds.length).toBeGreaterThanOrEqual(3);
+      for (const id of dueIds) {
+        expect(builtByA.map((copy) => copy.id)).toContain(id);
+      }
+
+      // Cut off after the activation, the app opens A's copy of a tab root
+      // (NetworkFirst's fallback, never stale-first) with its age, and A's
+      // page runs: its modules resolve, so no page error.
+      await setNetwork('offline');
+      const wardrobeByA = due.find(
+        (copy) => copy.id === `${next.origin}/wardrobe`,
+      );
+      const offline = await context.newPage();
+      const offlineErrors = pageErrors(offline);
+      await offline.goto(`${next.origin}/wardrobe`);
+      await expect(offline.locator('.dock')).toBeVisible();
+      await expect(offline.locator('#freshness')).toHaveAttribute(
+        'data-fetched-at',
+        String(wardrobeByA?.cachedAt),
+      );
+      // Two minutes on, the app brought back to the foreground: the label.
+      // The clock goes in only now: Playwright's fake clock also fakes
+      // `performance`, whose Navigation Timing freshness.js reads the stamp
+      // from on load.
+      await offline.clock.install();
+      await offline.clock.fastForward('02:00');
+      await offline.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+      );
+      await expect(offline.locator('#freshness')).toHaveText(
+        /^Updated \d+ minutes ago$/,
+      );
+      expect(offlineErrors).toEqual([]);
+      await offline.close();
+
+      // A's copy of /wardrobe gets a body mark the server never renders, its
+      // headers (tag, stamp) kept: a refresh that stored the server's body
+      // again, rather than confirming the copy, loses it.
+      const wardrobeKey = `${next.origin}/wardrobe`;
+      await markStoredBody(page, dueIds, wardrobeKey);
+
+      // Back online, one key cut: the refresh walks the cache in order and
+      // stops there; nothing after it is asked. Then it resumes at the cut
+      // key on the next WARM_PAGES, never asking again for what it renewed.
+      await setNetwork('online');
+      refetches.cut = dueIds[1];
+      refetches.hold = false;
+      await askToWarm(page);
+      await expect
+        .poll(() => refetches.since(dueIds, 'cut'))
+        .toContain(dueIds[1]);
+      expect(refetches.since(dueIds, 'answered')).toEqual([dueIds[0]]);
+
+      refetches.cut = undefined;
+      await askToWarm(page);
+      await expect
+        .poll(async () =>
+          (await storedPages(page)).filter(
+            (copy) => copy.cachedAt <= activatedAt,
+          ),
+        )
+        .toEqual([]);
+      expect(refetches.since(dueIds, 'answered')).toEqual(dueIds);
+      // The new build serves the same pages (only its worker changed), so each
+      // page was asked with its copy's tag and confirmed by a 304 (#708): its
+      // copy stored again with a new stamp, one, never a second Server-Timing
+      // entry. A fragment carries no tag and is fetched whole.
+      const asked = refetches.list.filter(
+        (r) => !r.held && r.outcome === 'answered' && dueIds.includes(r.id),
+      );
+      for (const { id, conditional } of asked) {
+        expect(conditional, id).toBe(!id.endsWith('|hx'));
+      }
+      for (const copy of await storedPages(page)) {
+        expect(copy.stamps, copy.id).toBe(1);
+      }
+      // The server answered each of those 304, and the marked copy was kept
+      // whole and re-stamped: its body is A's, its stamp after B activated.
+      const answered = new Map(
+        next.warmAnswers.map((a) => [
+          keyId(`${next.origin}${a.url}`, a.fragment),
+          a.status,
+        ]),
+      );
+      for (const { id } of asked.filter((r) => r.conditional)) {
+        expect(answered.get(id), id).toBe(304);
+      }
+      expect(asked.map((r) => r.id)).toContain(wardrobeKey);
+      const kept = await storedBody(page, wardrobeKey);
+      expect(kept.marked).toBe(true);
+      expect(kept.cachedAt).toBeGreaterThan(activatedAt);
+
+      // Offline again, the tab root opens at once from B's own copy.
+      await setNetwork('offline');
+      const renewed = await context.newPage();
+      await renewed.goto(`${next.origin}/wardrobe`);
+      await expect(renewed.locator('.dock')).toBeVisible();
+      expect(
+        Number(
+          await renewed.locator('#freshness').getAttribute('data-fetched-at'),
         ),
-      )
-      .toBe(true);
-    const due = (await storedPages(page)).filter(
-      (copy) => copy.cachedAt <= activatedAt,
-    );
-    const dueIds = due.map((copy) => copy.id);
-    expect(dueIds).toContain(`${next.origin}/wardrobe`);
-    expect(dueIds.length).toBeGreaterThanOrEqual(3);
-    for (const id of dueIds) {
-      expect(builtByA.map((copy) => copy.id)).toContain(id);
-    }
+      ).toBeGreaterThan(activatedAt);
+      await renewed.close();
+    });
 
-    // Cut off after the activation, the app opens A's copy of a tab root
-    // (NetworkFirst's fallback, never stale-first) with its age, and A's
-    // page runs: its modules resolve, so no page error.
-    await setNetwork('offline');
-    const wardrobeByA = due.find(
-      (copy) => copy.id === `${next.origin}/wardrobe`,
-    );
-    const offline = await context.newPage();
-    const offlineErrors = pageErrors(offline);
-    await offline.goto(`${next.origin}/wardrobe`);
-    await expect(offline.locator('.dock')).toBeVisible();
-    await expect(offline.locator('#freshness')).toHaveAttribute(
-      'data-fetched-at',
-      String(wardrobeByA?.cachedAt),
-    );
-    // Two minutes on, the app brought back to the foreground: the label.
-    // The clock goes in only now: Playwright's fake clock also fakes
-    // `performance`, whose Navigation Timing freshness.js reads the stamp
-    // from on load.
-    await offline.clock.install();
-    await offline.clock.fastForward('02:00');
-    await offline.evaluate(() =>
-      document.dispatchEvent(new Event('visibilitychange')),
-    );
-    await expect(offline.locator('#freshness')).toHaveText(
-      /^Updated \d+ minutes ago$/,
-    );
-    expect(offlineErrors).toEqual([]);
-    await offline.close();
-
-    // A's copy of /wardrobe gets a body mark the server never renders, its
-    // headers (tag, stamp) kept: a refresh that stored the server's body
-    // again, rather than confirming the copy, loses it.
-    const wardrobeKey = `${next.origin}/wardrobe`;
-    await markStoredBody(page, dueIds, wardrobeKey);
-
-    // Back online, one key cut: the refresh walks the cache in order and
-    // stops there; nothing after it is asked. Then it resumes at the cut
-    // key on the next WARM_PAGES, never asking again for what it renewed.
-    await setNetwork('online');
-    refetches.cut = dueIds[1];
-    refetches.hold = false;
-    await askToWarm(page);
-    await expect
-      .poll(() => refetches.since(dueIds, 'cut'))
-      .toContain(dueIds[1]);
-    expect(refetches.since(dueIds, 'answered')).toEqual([dueIds[0]]);
-
-    refetches.cut = undefined;
-    await askToWarm(page);
-    await expect
-      .poll(async () =>
-        (await storedPages(page)).filter(
-          (copy) => copy.cachedAt <= activatedAt,
-        ),
-      )
-      .toEqual([]);
-    expect(refetches.since(dueIds, 'answered')).toEqual(dueIds);
-    // The new build serves the same pages (only its worker changed), so each
-    // page was asked with its copy's tag and confirmed by a 304 (#708): its
-    // copy stored again with a new stamp, one, never a second Server-Timing
-    // entry. A fragment carries no tag and is fetched whole.
-    const asked = refetches.list.filter(
-      (r) => !r.held && r.outcome === 'answered' && dueIds.includes(r.id),
-    );
-    for (const { id, conditional } of asked) {
-      expect(conditional, id).toBe(!id.endsWith('|hx'));
-    }
-    for (const copy of await storedPages(page)) {
-      expect(copy.stamps, copy.id).toBe(1);
-    }
-    // The server answered each of those 304, and the marked copy was kept
-    // whole and re-stamped: its body is A's, its stamp after B activated.
-    const answered = new Map(
-      next.warmAnswers.map((a) => [
-        keyId(`${next.origin}${a.url}`, a.fragment),
-        a.status,
-      ]),
-    );
-    for (const { id } of asked.filter((r) => r.conditional)) {
-      expect(answered.get(id), id).toBe(304);
-    }
-    expect(asked.map((r) => r.id)).toContain(wardrobeKey);
-    const kept = await storedBody(page, wardrobeKey);
-    expect(kept.marked).toBe(true);
-    expect(kept.cachedAt).toBeGreaterThan(activatedAt);
-
-    // Offline again, the tab root opens at once from B's own copy.
-    await setNetwork('offline');
-    const renewed = await context.newPage();
-    await renewed.goto(`${next.origin}/wardrobe`);
-    await expect(renewed.locator('.dock')).toBeVisible();
+    // The cut network's own failed loads are the test's doing: Chromium's
+    // line, and WebKit's for a load setOffline failed (the heartbeat's).
     expect(
-      Number(
-        await renewed.locator('#freshness').getAttribute('data-fetched-at'),
+      errors.filter(
+        (line) =>
+          !line.includes('net::ERR_INTERNET_DISCONNECTED') &&
+          !line.includes('WebKit encountered an internal error'),
       ),
-    ).toBeGreaterThan(activatedAt);
-    await renewed.close();
-
-    // The cut network's own failed loads are the test's doing.
-    expect(
-      errors.filter((line) => !line.includes('net::ERR_INTERNET_DISCONNECTED')),
     ).toEqual([]);
   });
 });

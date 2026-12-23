@@ -10,6 +10,14 @@ export const E2E_PASSWORD = 'Password123!';
 export const APP_ORIGIN = `http://localhost:${process.env.PORT ?? '3000'}`;
 
 /**
+ * @khmyznikov/pwa-install's own "dismissed" flag, read from localStorage:
+ * set, a Safari tab never shows the install dialog that takes every tap.
+ * playwright.config.ts sets it on APP_ORIGIN for the Safari projects; a spec
+ * on an origin of its own (next-build.ts) sets it there.
+ */
+export const INSTALL_DISMISSED_KEY = 'pwa-hide-install';
+
+/**
  * The port playwright.config.ts points the server's SENTRY_DSN at, as
  * production points it at Bugsink: nothing listens, so events fail to send
  * and are dropped. Derived from PORT so worktrees running side by side never

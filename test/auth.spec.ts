@@ -35,7 +35,8 @@ test('register through the form, sign out from Profile, sign back in', async ({
     'the login page names the app',
   ).toContainText(APP_NAME);
 
-  // On a desktop the page is one 28rem column (#1342): the card, its input
+  // The page is one 28rem column (#1342), on a phone the screen less its
+  // 1rem margins (the Safari and mobile projects, #978): the card, its input
   // and its button share their edges, and the mark is centred over them.
   const edges = await page.evaluate(() => {
     const box = (selector: string) => {
@@ -51,7 +52,8 @@ test('register through the form, sign out from Profile, sign back in', async ({
       mark: box('main img[src^="/assets/icon"]'),
     };
   });
-  expect(edges.card.right - edges.card.left).toBe(448);
+  const screen = page.viewportSize()!.width;
+  expect(edges.card.right - edges.card.left).toBe(Math.min(448, screen - 32));
   expect(edges.input).toEqual(edges.button);
   expect(edges.input.left).toBe(edges.card.left + 16);
   expect(edges.input.right).toBe(edges.card.right - 16);

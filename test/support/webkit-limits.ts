@@ -36,3 +36,12 @@ export const CDP_IS_CHROMIUM_ONLY =
  */
 export const MOBILE_WEBKIT_CANNOT_SWIPE =
   "Playwright's mobile WebKit has no wheel or touch swipe; the webkit project covers it at 390 px";
+
+/**
+ * A request `route` holds never times out in WebKit: the XHR's own
+ * `timeout` (htmx's `config.timeout`) does not fire while Playwright keeps
+ * it, on a Mac or Linux, where Chromium's does; against a server that never
+ * answers, WebKit's fires as Chromium's (#978, two probes of a few lines).
+ */
+export const WEBKIT_HELD_REQUEST_NEVER_TIMES_OUT =
+  "Playwright's WebKit fires no XHR timeout while a route holds the request";

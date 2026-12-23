@@ -266,6 +266,11 @@ function CollageRow(props: {
   // Callers wrap it in aria-hidden (its imgs carry alt text, which would
   // pad the button's or link's name); tabindex -1 keeps the scrolling strip
   // from becoming a tab stop inside that hidden subtree (axe aria-hidden-focus).
+  // The pieces are `size-10`, not a height and the aspect ratio alone:
+  // WebKit sizes this fit-content strip from a hanger's (a span's) width
+  // without its ratio, so on an iPhone a one-hanger row was 16 px wide and
+  // three hangers were squeezed into 40 (#978). A photo keeps `w-auto` from
+  // its face, so its width still comes from the image.
   return (
     <span
       class="bg-base-200 rounded-field p-1 flex gap-1 w-fit max-w-full overflow-x-auto *:shrink-0"
@@ -275,7 +280,7 @@ function CollageRow(props: {
       {inOutfitOrderByCategory(props.garments).map((garment) => (
         <CollagePiece
           garment={garment}
-          class="h-10"
+          class="size-10"
           eager={props.eager}
           viewerSet={undefined}
           decorative={false}
