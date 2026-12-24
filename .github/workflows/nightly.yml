@@ -131,11 +131,16 @@ jobs:
       # The image's own `npm run cutout:fetch-model`: downloads the model on a
       # cache miss, and on a hit re-hashes the restored file against the pin
       # (a mismatch is replaced), so nothing below loads unverified bytes.
+      # The image runs as uid 1000 and the runner is another uid, so the
+      # mounted directory (and a restored model in it) is chowned to 1000
+      # first, as docs/operations.md#permissions tells a deployer; the
+      # runner still reads it for the cache save below.
       - name: Fetch or verify the model
         env:
           IMAGE_ID: ${{ steps.build.outputs.imageid }}
         run: |
           mkdir -p models
+          sudo chown -R 1000:1000 models
           docker run --rm -v "$PWD/models:/app/models" \
             -e DATABASE_HOST -e DATABASE_USER -e DATABASE_PASS -e DATABASE_NAME -e ACCESS_TOKEN_SECRET \
             "$IMAGE_ID" npm run cutout:fetch-model

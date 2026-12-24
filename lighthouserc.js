@@ -39,6 +39,11 @@ const assert = {
     'color-contrast': 'error',
     // robots.txt shuts every crawler out on purpose: a private app.
     'is-crawlable': 'off',
+    // The audited page is the sign-in page, `no-store` on purpose so no
+    // cache keeps an invite token in its returnTo (#661, src/web/auth/
+    // routes.tsx), and no-store bars the back-forward cache. Every signed-in
+    // page is `no-cache` and keeps it (src/web/render.ts).
+    'bf-cache': 'warn',
   },
 };
 
