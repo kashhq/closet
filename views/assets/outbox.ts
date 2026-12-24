@@ -94,6 +94,7 @@ import {
   takesInstant,
   actionBusyAttributes,
   createTurns,
+  type EnqueueResult,
   type Exclusively,
   discardStuck,
   discardAtSignOut,
@@ -546,7 +547,9 @@ function showIntent(region: HTMLElement, record: OutboxRecord): void {
     checkbox.checked = [record.fields.packed ?? []].flat().length > 0;
     region.dataset[INTENT_MARK] = 'ticked';
   } else if (asksFor(region, record)) {
-    flip(region);
+    // The mark is consumed only by the draw that acts on it: an older
+    // record drawn first (a stale read) must leave it for this tap's own.
+    flip(region, justTapped.delete(region));
     // Twice flipped is the server's markup again: nothing to put back.
     if (region.dataset[INTENT_MARK] === 'flipped') {
       delete region.dataset[INTENT_MARK];
@@ -615,11 +618,26 @@ const tapsOwn = (kind: QueueableKind, name: string): boolean =>
   name === 'returnTo' ||
   (kind === 'request' && (name === 'clientId' || name === 'body'));
 
-/** Swaps the region's shown state with the one in its template. */
-function flip(region: HTMLElement): void {
+/**
+ * Regions whose control was just used in this tab. Safari gives a tapped
+ * button no focus, so the control's own focus cannot say the person acted
+ * here; the tap does. A region drawn from the store alone (a reopened page,
+ * another tab's write) is never in it, and keeps whatever focus the page
+ * has. One lifetime: set at the tap (queue), cleared by the draw that acts
+ * on it (showIntent) or, failing that, once the put has resolved and a
+ * draw read after it has run (queue), so a mark never outlives its tap.
+ */
+const justTapped = new WeakSet<HTMLElement>();
+
+/**
+ * Swaps the region's shown state with the one in its template. Focus moves
+ * to the new state when the region held it or `acted` (its control was
+ * just used); otherwise it stays where the page has it.
+ */
+function flip(region: HTMLElement, acted = false): void {
   const template = region.querySelector<HTMLTemplateElement>(ALTERNATE);
   if (!template) return;
-  const focused = region.contains(document.activeElement);
+  const focused = acted || region.contains(document.activeElement);
   const shown = Array.from(region.children).filter(
     (child) => child !== template && !child.matches('[data-outbox-chip]'),
   );
@@ -627,9 +645,14 @@ function flip(region: HTMLElement): void {
   template.content.replaceChildren(...shown);
   template.before(...next);
   window.htmx?.process(region);
-  if (!focused) return;
-  // The other state's control, or a state with none (a question's
-  // "Answered", #1420) itself, so focus never drops to the body.
+  if (focused) focusShown(region);
+}
+
+/**
+ * Focus on the region's shown control, or on a state with none (a
+ * question's "Answered", #1420) itself, so focus never drops to the body.
+ */
+function focusShown(region: HTMLElement): void {
   (
     region.querySelector<HTMLElement>(':scope > form button') ??
     region.querySelector<HTMLElement>(':scope > [tabindex="-1"]')
@@ -751,11 +774,11 @@ function guardFull(waiting: number): void {
 function drafts(form: HTMLFormElement, trigger: EventTarget | null): Draft[] {
   const own = form.closest<HTMLElement>(REGION);
   if (own) return [draftOf(own, formFields(form))].filter(isDraft);
-  const tapped =
+  const tappedRow =
     trigger instanceof Element ? trigger.closest<HTMLElement>(REGION) : null;
   const rows =
-    tapped && form.contains(tapped)
-      ? [tapped]
+    tappedRow && form.contains(tappedRow)
+      ? [tappedRow]
       : Array.from(form.querySelectorAll<HTMLElement>(REGION));
   return rows
     .map((row) => {
@@ -892,6 +915,9 @@ function closeAsk(writes: readonly Draft[]): void {
     const form = write.region.querySelector<HTMLFormElement>('form');
     form?.reset();
     form?.closest('dialog')?.close();
+    // Closing hands focus back to what had it when the sheet opened, which
+    // on Safari is the body: the opener never took focus from its tap.
+    write.region.querySelector<HTMLElement>(':scope > button')?.focus();
   }
 }
 
@@ -930,8 +956,18 @@ async function queue(
     return;
   }
   const queued = writes.map((w) => toRecord(w, account, now.getTime(), today));
+  // Before the put: its announce draws the regions, possibly before it resolves.
+  for (const write of writes) justTapped.add(write.region);
   const keys = queued.map((record) => record.key).join(', ');
-  const result = await enqueue(store, account, queued);
+  let result: EnqueueResult;
+  try {
+    result = await enqueue(store, account, queued);
+    // A draw that read the store before the put committed may still be
+    // rendering; this one reads after it, so the mark has had its draw.
+    if (result.outcome === 'queued') await refresh();
+  } finally {
+    for (const write of writes) justTapped.delete(write.region);
+  }
   if (result.outcome === 'full') {
     console.info(`[outbox] ${keys} refused: ${OUTBOX_MAX_PENDING} waiting`);
     refuse(fullText(), trigger);
@@ -1550,10 +1586,8 @@ function showWornState(region: HTMLElement, timeZone: string): void {
     else flip(region);
   }
   if (!focused || region.contains(document.activeElement)) return;
-  const control = region.hidden
-    ? shownBadge
-    : region.querySelector<HTMLElement>(':scope > form button');
-  control?.focus();
+  if (region.hidden) shownBadge?.focus();
+  else focusShown(region);
 }
 
 // ---- Wiring -------------------------------------------------------------------
