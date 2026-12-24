@@ -2438,3 +2438,9 @@ Consequence: a fine pointer's layout is unchanged except that a wrapped session 
 **Why:** the first nightly past devkit (run 51375099255) failed three jobs, none of them the app: the model mount was the runner's uid, the page audit still expected the `/.well-known/*` catch-all's old `{}` 200, and desktop WebKit on the runner ran add-from-photo's walk past 30 s; Lighthouse, never reached, failed `bf-cache` on the sign-in page.
 **Decision:** the workflow chowns `models/` to 1000:1000 as `docs/operations.md#permissions` tells a deployer; step #174 expects the JSON 404 (PD-0011); the walk gets 60 s; `bf-cache` warns, since the sign-in page is `no-store` on purpose (#661).
 **Consequence:** a nightly failure that contradicts a recorded decision is fixed in the check; the image, the routes and the sign-in headers are unchanged.
+
+## 2026-12-24 — WebKit projects get a 60 s test timeout (#1401)
+
+Why: the nightly's Linux WebKit runs long walks 1.3 to 2x slower than Chromium (offline-writes 23 to 31 s, add-from-photo 25 to 34 s, styling 29 s); per-spec `setTimeout`s kept being added one failure at a time.
+Decision: `playwright.config.ts` sets `timeout: 60_000` on `webkit` and `Mobile Safari`; Chromium keeps 30 s. add-from-photo's own 60 s (WebKit-only) is removed.
+Consequence: a slow WebKit walk needs no per-spec timeout; session-review's explicit ones stay (they set 60 to 120 s for their own longer walks).

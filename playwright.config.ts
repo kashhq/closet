@@ -73,6 +73,8 @@ const INSTALL_DISMISSED = {
 // CI sets CI; a run without it is a developer's.
 const IN_CI = Boolean(process.env.CI);
 
+const WEBKIT_TIMEOUT_MS = 60_000;
+
 const BROWSERS: readonly [name: string, device: string, safari?: true][] = [
   ['chromium', 'Desktop Chrome'],
   ['firefox', 'Desktop Firefox'],
@@ -85,6 +87,13 @@ const projects: Project[] = BROWSERS.map(([name, device, safari]) => ({
   use: safari
     ? { ...devices[device], storageState: INSTALL_DISMISSED }
     : devices[device],
+  // The nightly's Linux WebKit runs a long walk 1.3 to 2x slower than
+  // Chromium (offline-writes 23 to 31 s, add-from-photo 25 to 34 s, the
+  // styling walk up to 29 s, against the 30 s default; runs 51375099255,
+  // 51518816323, 51529614772). Twice the default leaves the slowest
+  // observed walk room without hiding a real stall; the Chromium
+  // projects keep 30 s, so the PR tier still catches a slowdown.
+  ...(safari ? { timeout: WEBKIT_TIMEOUT_MS } : {}),
 }));
 
 export default defineConfig({
