@@ -150,3 +150,67 @@ describe('outbox page-day wiring without a service worker', () => {
     await closePage(page);
   });
 });
+
+/**
+ * A signed-in page offline with one Washed control (a native post), its
+ * other state in the region's template; as the outbox reads them.
+ */
+const WASH_PAGE = `<!doctype html><html lang="en" data-connectivity="offline"><head><title>t</title></head><body>
+  <div id="app-status" data-account="1" data-time-zone="UTC"></div>
+  <input id="other" aria-label="Other">
+  <div id="region" data-outbox-key="wash:1" data-outbox-path="/wardrobe/1/washed" data-outbox-label="Washed">
+    <form id="first" method="post" action="/wardrobe/1/washed" data-offline-queue="wash">
+      <input type="hidden" name="state" value="dirty">
+      <button id="wash" type="submit">Washed</button>
+    </form>
+    <template data-outbox-state>
+      <form method="post" action="/wardrobe/1/washed" data-offline-queue="wash">
+        <input type="hidden" name="state" value="clean">
+        <button id="undo" type="submit">Undo</button>
+      </form>
+    </template>
+  </div>
+</body></html>`;
+
+async function washPage() {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.route(`${ORIGIN}/**`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: WASH_PAGE }),
+  );
+  await page.goto(`${ORIGIN}/a`);
+  await page.addScriptTag({ content: bundle });
+  return page;
+}
+
+const activeId = (page: Page) =>
+  page.evaluate(() => document.activeElement?.id ?? '');
+
+/** Submits the wash form with its button as the submitter, focusing nothing (Safari). */
+const tapWithoutFocus = (page: Page) =>
+  page.evaluate(() => {
+    const form = document.getElementById('first') as HTMLFormElement;
+    form.requestSubmit(document.getElementById('wash') as HTMLButtonElement);
+  });
+
+describe('outbox focus after a queued tap (#1506)', () => {
+  it('moves focus to the flipped control when the tapped button took none (Safari)', async () => {
+    const page = await washPage();
+    expect(await activeId(page)).toBe('');
+    await tapWithoutFocus(page);
+    await expect.poll(() => activeId(page)).toBe('undo');
+    await closePage(page);
+  });
+
+  it('leaves focus alone when a reopened page draws a queued record nobody tapped', async () => {
+    const page = await washPage();
+    await tapWithoutFocus(page);
+    await expect.poll(() => activeId(page)).toBe('undo');
+    await page.reload();
+    await page.addScriptTag({ content: bundle });
+    await page.focus('#other');
+    await page.locator('#undo').waitFor({ state: 'attached' });
+    await expect.poll(() => activeId(page)).toBe('other');
+    await closePage(page);
+  });
+});

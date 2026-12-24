@@ -539,6 +539,7 @@ const shownKey = (region: HTMLElement): string | undefined =>
  * Idempotent: once flipped, the shown form no longer asks for it.
  */
 function showIntent(region: HTMLElement, record: OutboxRecord): void {
+  const acted = tapped.delete(region);
   const checkbox = region.querySelector<HTMLInputElement>(
     'input[type="checkbox"]',
   );
@@ -546,7 +547,7 @@ function showIntent(region: HTMLElement, record: OutboxRecord): void {
     checkbox.checked = [record.fields.packed ?? []].flat().length > 0;
     region.dataset[INTENT_MARK] = 'ticked';
   } else if (asksFor(region, record)) {
-    flip(region);
+    flip(region, acted);
     // Twice flipped is the server's markup again: nothing to put back.
     if (region.dataset[INTENT_MARK] === 'flipped') {
       delete region.dataset[INTENT_MARK];
@@ -615,11 +616,24 @@ const tapsOwn = (kind: QueueableKind, name: string): boolean =>
   name === 'returnTo' ||
   (kind === 'request' && (name === 'clientId' || name === 'body'));
 
-/** Swaps the region's shown state with the one in its template. */
-function flip(region: HTMLElement): void {
+/**
+ * Regions whose control was just used in this tab, until the queued record
+ * is drawn (showIntent). Safari gives a tapped button no focus, so the
+ * control's own focus cannot say the person acted here; the tap does. A
+ * region drawn from the store alone (a reopened page, another tab's write)
+ * is never in it, and keeps whatever focus the page has.
+ */
+const tapped = new WeakSet<HTMLElement>();
+
+/**
+ * Swaps the region's shown state with the one in its template. Focus moves
+ * to the new state when the region held it or `acted` (its control was
+ * just used); otherwise it stays where the page has it.
+ */
+function flip(region: HTMLElement, acted = false): void {
   const template = region.querySelector<HTMLTemplateElement>(ALTERNATE);
   if (!template) return;
-  const focused = region.contains(document.activeElement);
+  const focused = acted || region.contains(document.activeElement);
   const shown = Array.from(region.children).filter(
     (child) => child !== template && !child.matches('[data-outbox-chip]'),
   );
@@ -930,8 +944,13 @@ async function queue(
     return;
   }
   const queued = writes.map((w) => toRecord(w, account, now.getTime(), today));
+  // Before the put: its announce draws the regions, possibly before it resolves.
+  for (const write of writes) tapped.add(write.region);
   const keys = queued.map((record) => record.key).join(', ');
   const result = await enqueue(store, account, queued);
+  if (result.outcome !== 'queued') {
+    for (const write of writes) tapped.delete(write.region);
+  }
   if (result.outcome === 'full') {
     console.info(`[outbox] ${keys} refused: ${OUTBOX_MAX_PENDING} waiting`);
     refuse(fullText(), trigger);
