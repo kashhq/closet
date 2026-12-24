@@ -2432,3 +2432,9 @@ Consequence: a place is picked only when one result is left after the qualifier 
 Why: nightly run 51375099255 failed the compare on 8 new kinds: Today's agent-block h3 under the h1 (heading-order), the colour picker's 13 px search on 4 forms, three overlapping link areas on the wishlist inbox.
 Decision: the agent block's part headings are h2 (beside the day rows'); `.ms-search-input` is `pointer-coarse:text-base` in `main.css` (its two-class rule outranks the `input:not(...)` guard). The inbox: the need's session link `pointer-coarse:mt-7`, the sessions heading row `pointer-coarse:mb-3`, a session card's title link `block` (it wrapped beside the badge into two fragments a centre tap fell between).
 Consequence: a fine pointer's layout is unchanged except that a wrapped session title's whole box is its link; a phone's ready card is 28 px taller, the sessions heading 12 px. The measure is untouched.
+
+## 2026-12-24 — The nightly's own config follows the app's decisions, not the reverse (#1401, #978)
+
+**Why:** the first nightly past devkit (run 51375099255) failed three jobs, none of them the app: the model mount was the runner's uid, the page audit still expected the `/.well-known/*` catch-all's old `{}` 200, and desktop WebKit on the runner ran add-from-photo's walk past 30 s; Lighthouse, never reached, failed `bf-cache` on the sign-in page.
+**Decision:** the workflow chowns `models/` to 1000:1000 as `docs/operations.md#permissions` tells a deployer; step #174 expects the JSON 404 (PD-0011); the walk gets 60 s; `bf-cache` warns, since the sign-in page is `no-store` on purpose (#661).
+**Consequence:** a nightly failure that contradicts a recorded decision is fixed in the check; the image, the routes and the sign-in headers are unchanged.
