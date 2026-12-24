@@ -27,12 +27,12 @@ export function TodayRequestsSection({
       aria-labelledby="today-requests-title"
       data-today-requests={String(count)}
     >
-      <h3
+      <h2
         id="today-requests-title"
         class="text-xs font-semibold uppercase tracking-wide text-muted"
       >
         {t('requests.TODAY_TITLE')}
-      </h3>
+      </h2>
       <ul class="flex flex-col divide-y divide-base-300">
         {shown.map((request) => (
           <TodayRequestRow request={request} />

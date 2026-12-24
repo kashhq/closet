@@ -260,7 +260,9 @@ function proposalToast(decided: ProposalDecided): Translated {
  * requests and a housekeeping row together). The sessions' rows, else the
  * needs' line (one agent part at most), then the housekeeping row
  * (#1384), then the requests' rows (TodayRequestsSection). Nothing when
- * none of them has a row.
+ * none of them has a row. Its parts' headings are h2, as the day rows'
+ * (RowHeading): the block sits straight under the page's h1, and an h3
+ * there skips a level (the page audit's heading-order).
  */
 function AgentBlock(
   props: Pick<TodayModel, 'sessions' | 'needs' | 'housekeeping' | 'requests'>,
@@ -308,12 +310,12 @@ function SessionRows({ sessions }: { sessions: WaitingSessions }) {
       aria-labelledby="today-sessions-title"
       data-today-sessions={String(sessions.count)}
     >
-      <h3
+      <h2
         id="today-sessions-title"
         class="text-xs font-semibold uppercase tracking-wide text-muted"
       >
         {t('agent.round.CARD_LABEL')}
-      </h3>
+      </h2>
       <ul class="flex flex-col divide-y divide-base-300">
         {sessions.shown.map((row) => (
           <SessionRow row={row} />
