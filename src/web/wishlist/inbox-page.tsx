@@ -325,13 +325,18 @@ export function ReadyToBuy(props: {
   );
 }
 
-/** A need's session, by its title, linking its page: a row's badge on the inbox's global sections. */
+/**
+ * A need's session, by its title, linking its page: a row's badge on the
+ * inbox's global sections. It sits under the need's link, two text-xs lines
+ * whose 44 px areas would overlap on a phone (#1210), so a coarse pointer
+ * puts 30 px between them (mt-7 over the column's gap-0.5).
+ */
 function SessionLink(props: { need: Need; viewOwner: number | undefined }) {
   const { need } = props;
   return (
     <a
       href={sessionUrl(need.sessionId, props.viewOwner)}
-      class="link link-hover break-words self-start"
+      class="link link-hover break-words self-start pointer-coarse:mt-7"
       data-session-link={String(need.sessionId)}
     >
       {need.sessionTitle}
@@ -353,7 +358,9 @@ function Sessions(props: { model: InboxModel; returnTo: string }) {
   if (sessions.length === 0) return null;
   return (
     <section aria-labelledby="inbox-sessions" data-inbox-section="sessions">
-      <div class="flex items-baseline justify-between gap-3">
+      {/* On a phone the row keeps the jump's 44 px area clear of the first
+          card, which paints over it (#1210). */}
+      <div class="flex items-baseline justify-between gap-3 pointer-coarse:mb-3">
         <SectionHeading
           id="inbox-sessions"
           text={t('agent.round.CARD_LABEL')}
@@ -426,8 +433,11 @@ function SessionCard(props: {
       data-session={String(session.id)}
     >
       <div class="flex items-start justify-between gap-3">
+        {/* A block link: a title that wraps beside the badge is one box, not
+            two line fragments with a gap between them that a tap at its
+            centre falls through (#1210). */}
         <h3 id={headingId} class="font-semibold break-words min-w-0">
-          <a href={href} class="link link-hover">
+          <a href={href} class="link link-hover block">
             {session.title}
           </a>
         </h3>

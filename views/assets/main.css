@@ -1175,8 +1175,10 @@ html[data-connectivity='reconnecting'] [data-offline-note] {
   & .ms-search {
     @apply mx-2 my-1.5 flex items-center gap-1.5 rounded-[var(--radius-field)] border border-base-content/20 bg-base-200 px-2 py-1 text-muted;
   }
+  /* 16 px on touch, as every text field (iOS zooms below it): the coarse
+     guard above is `input:not(...)`, which this two-class rule outranks. */
   & .ms-search-input {
-    @apply w-full border-0 bg-transparent p-0 text-[0.8125rem] text-base-content outline-0;
+    @apply w-full border-0 bg-transparent p-0 text-[0.8125rem] text-base-content outline-0 pointer-coarse:text-base;
   }
   & .ms-options {
     @apply py-0.5;
