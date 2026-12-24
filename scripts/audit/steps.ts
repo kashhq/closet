@@ -1301,8 +1301,10 @@ const pages: Step[] = [
     name: 'Asset links',
     kind: 'platform',
     route: 'GET /.well-known/*',
+    // No app links are published: the shell's /.well-known/ catch-all
+    // answers a probe with the oauth surface's JSON 404 (PD-0011), never `{}`.
     request: () => get('/.well-known/assetlinks.json', { as: null }),
-    expect: 200,
+    expect: 404,
   }),
   http({
     ...PLATFORM,
