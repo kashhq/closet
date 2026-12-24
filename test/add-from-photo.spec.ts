@@ -249,11 +249,6 @@ test('the camera row takes a photo, the form opens with it, and saving lands on 
   browserName,
   isMobile,
 }) => {
-  // A long walk (the filter sheet, select mode, the desktop split): 15 to
-  // 18 s on a Mac in Chromium and WebKit, but 27 s in the nightly's Linux
-  // Mobile Safari and past the default 30 s in its desktop WebKit, which
-  // adds the wheel check; no one step stalls (#978, run 51375099255).
-  test.setTimeout(60_000);
   const email = await signIn(page, 'add-photo');
   await cutouts.hold(email);
   await checkAddMenuReach(page);
