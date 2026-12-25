@@ -5,8 +5,8 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 **Count: 220 stories, 215 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
-- **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is a literal piece of that test's own title. A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
-- `make docs-check` (`ci-quick`) holds every row to the tree (`scripts/ci/docs_rules.sh`): the spec exists, a test in it carries the title, the area is in the index, and the count above matches the rows. Renaming or deleting a test that proves a story fails it, naming the row; move the proof to the test that now shows it, or write `none`.
+- **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
+- `make docs-check` (`ci-quick`) holds every row to the tree (`scripts/ci/docs_rules.sh`): the spec exists, a live test call (`it(` or `test(`, never `.skip` or `.fixme`) opens with the title, the area is in the index, and the count above matches the rows. Renaming or deleting a test that proves a story fails it, naming the row; move the proof to the test that now shows it, or write `none`.
 - A new feature adds its stories here in the same change; a story is what a person would name, not one row per test.
 
 ## The owner, on the installed phone app
@@ -51,7 +51,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | A garment's type fills in its usual properties for me | The garment model | `test/integration/garment-tagging.spec.ts` | `fills a type’s presets into what is unset, and saves at once` |
 | I record a garment's care label and see it on its page | Wardrobe | `test/integration/garment-care.spec.ts` | `shows the label and the care notes on the garment page` |
 | I log a repair and its cost counts in the cost per wear | Wardrobe | `test/integration/repair-cost.spec.ts` | `sees the repairs in the garment page’s cost per wear` |
-| I record what I paid and the product link | Wardrobe | `test/integration/garment-product.spec.ts` | `shows the price paid in its currency and a "View product" link that opens a new tab` |
+| I record what I paid and the product link | Wardrobe | `test/integration/garment-product.spec.ts` | `stores the link and the price paid with two decimals, in the household currency` |
 | Adding a garment shows the ones I already own that look the same | Wardrobe | `test/integration/lookalikes.spec.ts` | `lists the closet garments of the same kind and colours, never archived or wishlist ones` |
 | I paste or share a shop link and the form fills itself, photos to choose from | Link import | `test/integration/link-import.spec.ts` | `with JSON-LD prefills the form and offers its photos, writing nothing` |
 | My forwarded order emails list what I bought, to add to the closet | Wardrobe | `test/integration/order-mail.spec.ts` | `lists the pending items, linked from the Wardrobe menu, for the order account owner` |
@@ -84,7 +84,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | An outfit still missing a piece to buy cannot be planned | Outfits | `test/integration/incomplete-outfits.spec.ts` | `a save planned on a day is refused whole, nothing written` |
 | I style an outfit row by row: swipe, lock, shuffle, save | Styling | `test/styling.spec.ts` | `style an outfit: swipe, tap, lock, shuffle and save through the sheet` |
 | Styling tells me which of my outfit rules the locked rows break | Styling | `test/integration/styling.spec.ts` | `names the outfit rule the locked rows break` |
-| Styling can lead each row with my agent's picks | Styling | `test/integration/styling-picks.spec.ts` | `lead each role with its picks, badged` |
+| Styling can lead each row with my agent's picks | Styling | `test/integration/styling-picks.spec.ts` | `lead each role with its picks, badged, a need’s options side by side in rank, then the lone and own ones` |
 | A row scrolls through the whole wardrobe, loading more as I go | Snap strip | `test/integration/styling.spec.ts` | `windows a deep garment with a page either side, and loads the newer garments on demand` |
 | The gallery draws outfit ideas from what is available | Outfit gallery | `test/integration/gallery.spec.ts` | `draws only available closet garments of the drawn roles, and every combination once` |
 | I save an inspiration look from a photo | Inspiration | `test/integration/inspiration.spec.ts` | `saves an upload as a look with a private photo and no cutout, listed newest first` |
@@ -99,13 +99,13 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | Plan my week leaves the days I am away | Weekly auto-plan | `test/integration/week-plan.spec.ts` | `skips the days a trip covers, says so in the banner, and the week shows Away on each (#684)` |
 | I set my place by searching for it | Weather | `test/integration/weather.spec.ts` | `answers places, rounded, and logs neither the query nor the user` |
 | I see today's weather, fetched with a rounded location only | Weather | `test/integration/weather.spec.ts` | `shows today's weather, New York's today, fetched with the rounded location only` |
-| Days past the forecast show the typical weather, labelled | Weather | `test/integration/climate-normals.spec.ts` | `shows the typical weather of days past the forecast, labelled` |
+| Days past the forecast show the typical weather, labelled | Weather | `test/integration/climate-normals.spec.ts` | `shows the typical weather of days past the forecast, labelled, from the archive at the rounded location` |
 | With nothing planned, Today offers three ideas to wear | Today | `test/integration/today-home.spec.ts` | `with nothing planned: an all-day row of three ideas to wear, Today lit in the dock` |
 | Today shows what I planned, one row per occasion | Today | `test/integration/today-home.spec.ts` | `a run and a dinner planned: their rows, and still the all-day ideas first` |
 | I ask my agent for something from Today and see where it stands | Agent requests | `test/integration/agent-requests.spec.ts` | `shows Today and the pages where each request stands` |
 | I withdraw an ask, and an agent answering after is refused | Agent requests | `test/integration/agent-requests.spec.ts` | `asks, reads it back, withdraws once; an agent answering after is refused` |
 | Today tells me when no agent is connected to answer | Agent requests | `test/integration/agent-requests.spec.ts` | `Today says no agent is connected while an older request waits beyond the shown few` |
-| I am notified when my agent answers an ask | Agent requests | `test/integration/request-answered-push.spec.ts` | `tells the devices taking the agent’s rounds, once` |
+| I am notified when my agent answers an ask | Agent requests | `test/integration/request-answered-push.spec.ts` | `tells the devices taking the agent’s rounds, once: the token’s name, the question’s first line, never the answer` |
 | An ask made offline is sent when I am back online | Agent requests | `test/ask-agent.spec.ts` | `an ask queued offline syncs on reconnect and shows on Today` |
 | The agent's needs to decide wait for me on Today | Today | `test/integration/today-home.spec.ts` | `shows the agent’s needs to decide as a card, in the same three statements, until none is left` |
 | Each styling session is one card in the inbox, with its progress and Review | Wishlist | `test/integration/agent-inbox.spec.ts` | `gives a session one card with its progress and Review, and its page lists every need as a row` |
@@ -115,13 +115,13 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I mark a pick bought, or returned to reopen its need | Wishlist | `test/integration/suggestions.spec.ts` | `"Bought it" on a pick resolves its group and sets the others aside` |
 | I set a whole session aside, and Undo opens it again | Wishlist | `test/integration/agent-inbox.spec.ts` | `Set aside lands with a toast whose Undo, an htmx post, opens the session again` |
 | I answer the agent's questions, offline too | Wishlist | `test/session-review.spec.ts` | `a phone answers one question, then another offline that syncs on reconnect` |
-| The agent's latest round waits on Today until I have decided | Wishlist | `test/integration/agent-round.spec.ts` | `shows the session’s latest round while it waits` |
+| The agent's latest round waits on Today until I have decided | Wishlist | `test/integration/agent-round.spec.ts` | `shows the session’s latest round while it waits, in the same three statements, then the needs’ card once it is decided` |
 | The agent's outfits come first in Outfits, and Save makes one mine | Outfits | `test/integration/agent-outfits.spec.ts` | `Save on a complete outfit makes it the owner’s at once` |
 | I confirm the agent's housekeeping proposal: archive what I tick, keep the rest | Housekeeping proposals | `test/integration/housekeeping-proposals.spec.ts` | `confirms on the page: the ticked archived as the owner, the unticked kept, once` |
 | I turn notifications on for this phone | Web Push | `test/integration/push.spec.ts` | `stores the subscription for the signed-in user` |
 | I choose a time for a morning outfit reminder | Web Push | `test/integration/push-reminders.spec.ts` | `starts off, and saves a time with its toggle; both are off by default` |
 | The reminder comes at that time and opens Today | Web Push | `test/integration/push-reminders.spec.ts` | `sends the morning reminder at its minute, to the devices that chose it, opening Today` |
-| I share a garment by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `a new garment has no public link until Share is tapped; Stop ends the link and its image` |
+| I share a garment by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `a new garment has no public link until Share is tapped` |
 | I share an outfit by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `an outfit starts unshared and is shared and stopped by its owner alone` |
 | I end a household member's share, and their access goes | Sharing | `test/integration/share-lifecycle.spec.ts` | `by the grantor: the MANAGE grantee loses read and write access` |
 | I make an agent token after giving my password, and see it once with the command to connect | MCP server | `test/integration/access-tokens.spec.ts` | `shows a new token once, with the command that connects Claude Code` |
@@ -130,7 +130,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I connect an agent app from my phone by approving it | OAuth for /mcp | `test/integration/oauth-consent.spec.ts` | `renders the consent with the redirect host as headline, then 303s a hashed code` |
 | Profile is a list of settings, each its own page | Layout | `test/integration/app-shell.spec.ts` | `is an index: a row per setting, each keeping its old anchor and opening its page (#728)` |
 | The inbox reads at 390 px and at 1440 px | Layout | `test/styling-sessions.spec.ts` | `the inbox’s session cards at 390 and 1440 px` |
-| Today's first planned row stays on the first screen of a phone | Layout | `test/styling-sessions.spec.ts` | `Today’s agent block with three session rows` |
+| Today's first planned row stays on the first screen of a phone | Layout | `test/styling-sessions.spec.ts` | `Today’s agent block with three session rows, a housekeeping line and three requests leaves the day’s first row on the first screen` |
 | I install the app to my home screen from the browser's prompt | PWA and the service worker | none | none |
 | The installed app has its name, icons and theme colour | PWA and the service worker | `test/integration/manifest.spec.ts` | `serves the web manifest from config` |
 | Offline, pages open from the cache, or the offline page | PWA and the service worker | `test/pwa.spec.ts` | `navigations use the preload online and the cache or offline page offline` |
@@ -138,7 +138,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | A queued Wore today counts on the day I tapped it, never twice | PWA and the service worker | `test/integration/queued-writes.spec.ts` | `applies a replayed Wore today on the tap’s day, twice as once, and its undo` |
 | The app keeps next week, my garments and outfits ready for offline | PWA and the service worker | `test/integration/offline-warm.spec.ts` | `lists the next week, every closet garment and outfit, uncacheable and owned` |
 | Today offline says what it cannot do | Today | `test/integration/today-home.spec.ts` | `says offline in the banner alone, with what Today cannot do` |
-| A new version is offered, and applied only online | PWA and the service worker | `test/sw-update.spec.ts` | `offers a new build, reloads onto it only online` |
+| A new version is offered, and applied only online | PWA and the service worker | `test/sw-update.spec.ts` | `offers a new build, reloads onto it only online, and keeps the older build's pages until refreshed` |
 | Today's outfit ideas suit the forecast, and say so | Weather | `test/integration/gallery.spec.ts` | `matches today's ideas to the forecast and says so` |
 | The app follows the phone's light or dark theme | Styles and fonts | none | none |
 
@@ -156,10 +156,10 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 
 | Story | Area | Spec | Test |
 | --- | --- | --- | --- |
-| I open an invite signed out and accept it in one pass | Sharing | `test/share.spec.ts` | `an invite opened signed out is accepted in one pass` |
+| I open an invite signed out and accept it in one pass | Sharing | `test/share.spec.ts` | `an invite opened signed out is accepted in one pass, the shared wardrobe is a boosted swap, and a public link ends at Stop` |
 | With a view share I read the wardrobe and change nothing | Sharing | `test/integration/share.spec.ts` | `a VIEW invite lets the grantee read but not write` |
 | With a manage share I add and edit the owner's garments | Sharing | `test/integration/share.spec.ts` | `a MANAGE invite upgrades the share and lets the grantee create` |
-| I switch between my wardrobe and the ones shared with me | Sharing | `test/integration/share-lifecycle.spec.ts` | `the wardrobe switcher is the title’s menu: each wardrobe a page of its own` |
+| I switch between my wardrobe and the ones shared with me | Sharing | `test/integration/share-lifecycle.spec.ts` | `the wardrobe switcher is the title’s menu: each wardrobe a page of its own, and Manage sharing` |
 | I leave a share | Sharing | `test/integration/share-lifecycle.spec.ts` | `by the grantee: leaving a VIEW share ends read access` |
 | I add a garment from a photo to the owner's wardrobe, and the photo is theirs | Wardrobe | `test/integration/add-from-photo.spec.ts` | `a MANAGE grantee adds from a photo to the owner's wardrobe; the photo is the owner's once saved` |
 | I edit the owner's garment and land back in their wardrobe | Wardrobe | `test/integration/garment-edit.spec.ts` | `a MANAGE grantee edits through ?ownerId and is sent back there` |
@@ -167,7 +167,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | A shared garment page never shows me its price or repairs | Wardrobe | `test/integration/repair-cost.spec.ts` | `sees neither the price on the shared garment page nor a cost with repairs` |
 | I see the owner's wishlist, read-only | Wishlist | `test/integration/wishlist.spec.ts` | `shows a VIEW grantee the owner’s wishlist, read-only` |
 | I see the agent's needs for the owner, without their decisions | Wishlist | `test/integration/agent-inbox.spec.ts` | `shows a grantee the agent’s needs, without unlocks or decisions` |
-| With a manage share I do the laundry: the owner's closet filtered by what needs a wash | Wears and washes | `test/integration/api-garments.spec.ts` | `lets a MANAGE partner filter the owner’s closet by needsWash: they do the laundry (#680)` |
+| With a manage share I do the laundry: Wore today, Washed and the owner's laundry list | Wears and washes | `test/integration/wears.spec.ts` | `gives a MANAGE partner the wash state, Wore today, Washed and the laundry, never the record or away` |
 | I cannot export the owner's wardrobe | Wardrobe | `test/integration/wardrobe-export.spec.ts` | `exports only the requester's own wardrobe: a MANAGE grantee is refused the owner's` |
 | A wardrobe not shared with me does not exist for me | Sharing | `test/integration/auth.spec.ts` | `a wardrobe you have no share for does not exist for you` |
 | Deleting my account keeps the photos I added to the owner's wardrobe | Sharing | `test/integration/user-delete.spec.ts` | `a MANAGE grantee's deletion keeps the photo they uploaded into the owner's wardrobe` |
@@ -178,32 +178,32 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | --- | --- | --- | --- |
 | I list the tools; each write says it writes, and none deletes | MCP server | `test/integration/mcp.spec.ts` | `lists every tool; each write says it writes and none is destructive` |
 | With a read-only token I am told so and offered only the reading tools | MCP server | `test/integration/mcp.spec.ts` | `is told so first, and lists exactly the tools marked writes: false` |
-| I find the owner's requests, oldest first | Agent requests | `test/integration/mcp-requests.spec.ts` | `lists the oldest first with each subject through its resource mapper` |
-| I claim a request and answer it; a rival claim is refused | Agent requests | `test/integration/mcp-requests.spec.ts` | `answers a claim, and refuses the rival, a repeat and an unknown id` |
+| I find the owner's requests, oldest first | Agent requests | `test/integration/mcp-requests.spec.ts` | `lists the oldest first with each subject through its resource mapper, and no one else’s` |
+| I claim a request and answer it; a rival claim is refused | Agent requests | `test/integration/mcp-requests.spec.ts` | `answers a claim, and refuses the rival, a repeat and an unknown id in the machine’s words` |
 | I read what the owner decided since my last round | Wishlist | `test/integration/mcp-agent.spec.ts` | `tells a choice, a purchase with the price paid and its wears, and an outfit loved` |
-| I read the whole styling context in one call | MCP server | `test/integration/mcp-styling-context.spec.ts` | `answers the owner’s whole context, each part as its own tool does` |
+| I read the whole styling context in one call | MCP server | `test/integration/mcp-styling-context.spec.ts` | `answers the owner’s whole context, each part as its own tool does, within the size budget` |
 | I read the whole closet in one answer | MCP server | `test/integration/mcp-wardrobe.spec.ts` | `answers the owner's closet with copies and wears, no wishlist and no archived` |
 | I search garments as the grid filters them | MCP server | `test/integration/mcp.spec.ts` | `search_garments filters like the grid` |
 | I look at a garment's photo | MCP server | `test/integration/mcp-photos.spec.ts` | `answers the garment's thumb, not the original, as an image block` |
-| I read the style profile and the week's rhythm | Style profile | `test/integration/mcp-style.spec.ts` | `reads the style profile: null until saved, then every part` |
+| I read the style profile and the week's rhythm | Style profile | `test/integration/mcp-style.spec.ts` | `reads the style profile: null until saved, then every part, and the week template with its rhythm (#16)` |
 | I read the outfit rules as the owner sees them | Style profile | `test/integration/mcp-style.spec.ts` | `lists the outfit rules as the Style page words them, and the avoided pairs` |
 | I read wear figures as Insights shows them | Insights | `test/integration/insights.spec.ts` | `wardrobe_stats answers the same figures` |
 | I judge which targets the closet already covers | Wishlist | `test/integration/mcp-agent.spec.ts` | `judges targets against the closet: owned, missing, and why` |
-| I start a styling session, or continue the open one of the same title | Wishlist | `test/integration/mcp-sessions.spec.ts` | `opens a session for the token, and answers the open one of the same title` |
+| I start a styling session, or continue the open one of the same title | Wishlist | `test/integration/mcp-sessions.spec.ts` | `opens a session for the token, and answers the open one of the same title, any case, without a second` |
 | I open a need with a budget and a note | Wishlist | `test/integration/mcp-agent.spec.ts` | `opens a need with the agent’s token, its budget and note` |
-| I suggest a product for a need, with its note, rank, price and size | Wishlist | `test/integration/mcp-agent.spec.ts` | `imports the product onto the wishlist as an option of the need` |
+| I suggest a product for a need, with its note, rank, price and size | Wishlist | `test/integration/mcp-agent.spec.ts` | `imports the product onto the wishlist as an option of the need, with its note, rank, price and size` |
 | I cannot propose again a need the owner set aside | Wishlist | `test/integration/mcp-agent.spec.ts` | `refuses the name of a need still open, naming it, and of one set aside, with its reason` |
 | I see how an option goes with the closet | Wishlist | `test/integration/goes-with.spec.ts` | `answers what the page shows` |
 | I suggest outfits mixing the closet and my options | Wishlist | `test/integration/mcp-agent.spec.ts` | `proposes closet garments with an option, once` |
 | I finish a round: the owner gets one card and one notification | Wishlist | `test/integration/agent-round.spec.ts` | `stores the round and notifies the devices that take the agent’s rounds, once, tagged` |
-| A round I leave unfinished is closed once it goes quiet | Wishlist | `test/integration/agent-round-close.spec.ts` | `closes it once quiet` |
-| I withdraw a session, leaving what the owner decided | Wishlist | `test/integration/styling-sessions.spec.ts` | `withdraw_session takes what is undecided at one instant, leaves the owner’s decisions` |
+| A round I leave unfinished is closed once it goes quiet | Wishlist | `test/integration/agent-round-close.spec.ts` | `closes it once quiet: the newest write’s token, no summary, the cursor untouched, one notification` |
+| I withdraw a session, leaving what the owner decided | Wishlist | `test/integration/styling-sessions.spec.ts` | `withdraw_session takes what is undecided at one instant, leaves the owner’s decisions, teaches nothing` |
 | I update a garment's properties as the form would | MCP server | `test/integration/mcp.spec.ts` | `update_garment writes properties through the form’s readers and condition` |
 | I add a product to the wishlist from its link | Link import | `test/integration/mcp.spec.ts` | `add_garment_from_link imports to the wishlist, and list_wishlist shows it` |
 | I save a garment the owner owns from its details, fetching nothing | MCP server | `test/integration/mcp-create-garment.spec.ts` | `saves an owned garment with its details in their fields, never fetching a page` |
-| A link inside the household network is never fetched | Request security | `test/integration/mcp.spec.ts` | `add_garment_from_link refuses an address inside the network` |
+| A link inside the household network is never fetched | Request security | `test/integration/outbound-fetch.spec.ts` | `a private address literal` |
 | I add and remove capsule members | Capsules | `test/integration/mcp.spec.ts` | `set_capsule_membership adds and removes through the one writer` |
-| I create an outfit planned on a day | Outfits | `test/integration/mcp.spec.ts` | `create_outfit saves the garments as slots, planned on a day` |
+| I create an outfit planned on a day | Outfits | `test/integration/mcp.spec.ts` | `get_calendar shows the day; schedule_outfit adds outfits by occasion, each once a day` |
 | I read the calendar and schedule outfits by occasion | Calendar | `test/integration/mcp.spec.ts` | `get_calendar shows the day; schedule_outfit adds outfits by occasion, each once a day` |
 | I mark an outfit worn and follow the laundry | Wears and washes | `test/integration/mcp.spec.ts` | `mark_worn records the entry’s wears; laundry_status and mark_washed follow` |
 | I draw outfit ideas with reasons | Outfit gallery | `test/integration/gallery.spec.ts` | `outfit_ideas gives ideas with reasons, scoped like the page` |

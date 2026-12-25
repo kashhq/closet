@@ -107,11 +107,12 @@ esac
 # docs/stories.md (#1513): one row per user story, `| Story | Area | Spec | Test |`, each tied to
 # the test that proves it, or `none` in both cells. A renamed or deleted test must not drop a
 # story's proof silently, so each row is held to the tree: the spec file exists, one of its
-# lines carries the title inside a test call (`it(` / `test(`, or a quoted title alone on the
-# line after one, as a long title is wrapped), and the area is an area index name. The doc's
+# lines carries the title (the whole of it, or its first clause up to a `;`) as the string of a live test call (`it(` / `test(` / `.only`, or
+# a quoted title alone on the line after a call ending in its open paren, as a long title is
+# wrapped; `.skip` and `.fixme` prove nothing), and the area is an area index name. The doc's
 # count line states the rows that name a proof and those that say none, so a new row updates it;
 # a broken row fails on its own line, never through the count. Titles are matched as fixed
-# strings (grep -F): a title holds no `|` or backtick, which the table cannot carry.
+# strings (awk index, never a regex): a title holds no `|` or backtick, which the table cannot carry.
 closet_stories=docs/stories.md
 if [ ! -f "$closet_stories" ]; then
   docs_fail "$closet_stories is missing (README's Documentation section links it)"
@@ -149,11 +150,26 @@ else
       docs_fail "$closet_row: names $closet_spec but no test title"
       continue
     fi
-    if grep -F -- "$closet_test" "$closet_spec" |
-      grep -qE "^[[:space:]]*((it|test)(\.(only|skip|fixme|fail|concurrent))?\([[:space:]]*)?['\"\`]"; then
+    if CLOSET_TITLE="$closet_test" awk '
+      BEGIN { title = ENVIRON["CLOSET_TITLE"]; q = "[\"\047`]" }
+      # The title, whole or up to the `;` that ends its first clause, opens the string that follows a live test call on this
+      # line, or is the whole string alone on the line after a call that ends in its open paren.
+      function whole(s) { return substr(s, 1, length(title)) == title && substr(s, length(title) + 1, 1) ~ "^(" q "|;)$" }
+      {
+        line = $0
+        if (wrapped) { sub(/^[ \t]+/, "", line); if (line ~ "^" q && whole(substr(line, 2))) found = 1 }
+        wrapped = 0
+        if (line ~ /^[ \t]*(it|test)(\.only)?\([ \t]*/) {
+          sub(/^[ \t]*(it|test)(\.only)?\([ \t]*/, "", line)
+          if (line == "") wrapped = 1
+          else if (line ~ "^" q && whole(substr(line, 2))) found = 1
+        }
+      }
+      END { exit !found }
+    ' "$closet_spec"; then
       closet_proven=$((closet_proven + 1))
     else
-      docs_fail "$closet_row: $closet_spec has no test titled \"$closet_test\""
+      docs_fail "$closet_row: $closet_spec has no live test titled \"$closet_test\" (whole or up to a `;`, in an it/test call; skip and fixme do not count)"
     fi
   done < <(awk '
     function cell(s) { gsub(/^ +| +$/, "", s); gsub(/^`|`$/, "", s); return s }
