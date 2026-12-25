@@ -102,6 +102,13 @@ function previewOf(html: string): { tag: string; slots: (number | null)[] } {
   return { tag, slots: slots.map(([, id]) => id) };
 }
 
+/** The bar's opening tag (`data-styling-bar`), whose `data-chosen` the bar's CSS keys on. */
+function barOf(html: string): string {
+  const tag = /<div[^>]*data-styling-bar[^>]*>/.exec(html);
+  expect(tag, 'the bar').not.toBeNull();
+  return tag![0];
+}
+
 /** The rows' fields as Shuffle and "Add row" send them (a GET query). */
 function rowsQuery(rows: Row[], extra: Record<string, string> = {}): string {
   const query = new URLSearchParams(extra);
@@ -307,6 +314,9 @@ describe('Styling', () => {
           /class="btn btn-primary /,
         );
         expect(html).toContain('Choose a garment to save, or Shuffle.');
+        // The bar's state, which Shuffle's emphasis and the empty hint key
+        // on (#1517: never a :has() over the swapped preview).
+        expect(barOf(html)).not.toContain('data-chosen');
         // Save waits for a garment, saying why (#1400).
         expect(
           /<button[^>]*data-styling-save-open[^>]*>/.exec(html)![0],
@@ -368,10 +378,11 @@ describe('Styling', () => {
         expect(unescapeHtml(styled)).toContain(
           `data-preview-garment="${bottoms[0]}"`,
         );
-        // A garment chosen: Save is live (#1400).
+        // A garment chosen: Save is live (#1400), the bar says so (#1517).
         expect(
           /<button[^>]*data-styling-save-open[^>]*>/.exec(styled)![0],
         ).not.toMatch(/disabled|aria-describedby/);
+        expect(barOf(styled)).toContain('data-chosen=""');
       });
 
       // Nothing steps before public/js/snap-strip.js runs, which enables

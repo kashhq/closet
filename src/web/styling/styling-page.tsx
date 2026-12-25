@@ -248,12 +248,20 @@ export function StylingRows(props: {
  * way (`min-h-0`, scrolling inside) before the fit line and the buttons
  * leave the window. In DOM order after the rows, so Tab reaches Shuffle and
  * Save last on both. `group/bar` (a box-less wrapper inside the aside's
- * flex column) is what Shuffle and Save read the preview's state from.
+ * flex column) carries the outfit's state for Shuffle and the empty hint:
+ * `data-chosen` while a row holds a garment, drawn here from the rows and
+ * kept by styling.js (`syncChosen`) as choices and rows answers move. Never
+ * a `:has()` over the preview: its slots arrive by an out-of-band swap, and
+ * WebKit can miss re-matching it (#1517).
  */
 function StylingAside(props: { ctx: ViewContext; model: StylingModel }) {
   const { model } = props;
   return (
-    <div class="group/bar contents">
+    <div
+      class="group/bar contents"
+      data-styling-bar=""
+      data-chosen={chosenAny(model.rows) ? '' : undefined}
+    >
       {/* A tap opens the strip into the whole outfit (CSS off `open`, the
           PREVIEW_* classes). The open panel scrolls inside the space between
           the app bar (`--app-bar-h`) and the dock, so a tall outfit never
@@ -396,11 +404,10 @@ export function StylingPreview(props: {
       aria-hidden="true"
     >
       <p class={PREVIEW_HEADING}>{t(PREVIEW_KEY)}</p>
-      {/* Shown only while no slot holds a garment (the bare page, #665): CSS
-          off `data-preview-garment`, the one chosen-state attribute the
-          server draws, a rows answer redraws and styling.js keeps, so it
-          follows Shuffle and a swipe. A look without a photo still counts. */}
-      <p class="whitespace-nowrap text-sm text-muted group-has-[[data-preview-garment]:not([data-preview-garment=''])]/bar:hidden">
+      {/* Shown only while no slot holds a garment (the bare page, #665):
+          CSS off the bar's `data-chosen` (StylingAside), so it follows
+          Shuffle and a swipe. A look without a photo still counts. */}
+      <p class="whitespace-nowrap text-sm text-muted group-data-chosen/bar:hidden">
         {t('styling.PREVIEW_EMPTY')}
       </p>
       <div class={PREVIEW_WORN}>
@@ -421,7 +428,7 @@ export function StylingPreview(props: {
   );
 }
 
-/** A row's slot: `data-preview-garment` is the chosen id ('' for none), which styling.js compares and keeps. */
+/** A row's slot: `data-preview-garment` is the chosen id ('' for none), which styling.js compares, keeps and reads the bar's `data-chosen` from. */
 function PreviewSlot(props: { row: StylingRow; index: number; class: string }) {
   const { row } = props;
   const garment = row.garments.find((one) => one.id === row.garmentId);
@@ -685,16 +692,17 @@ function AddRow({ model }: { model: StylingModel }) {
 
 /**
  * Shuffle, which leads while the preview holds no garment, then Save
- * (the sheet), which takes over once it does (the `group/bar` classes), or
+ * (the sheet), which takes over once it does (the bar's `data-chosen`), or
  * over a shared wardrobe the reason there is no Save: one line at the foot
  * of the aside at both sizes (StylingAside), Save taking the rest of it.
  */
 function StylingActions({ model }: { model: StylingModel }) {
+  const chosen = chosenAny(model.rows);
   return (
     <div class="flex w-full items-center gap-2 px-4 py-2 max-w-page-narrow mx-auto">
       <button
         type="button"
-        class="btn btn-primary group-has-[[data-preview-garment]:not([data-preview-garment=''])]/bar:btn-outline"
+        class="btn btn-primary group-data-chosen/bar:btn-outline"
         hx-get={STYLING_SHUFFLE_PATH}
         hx-include="#styling-form"
         hx-target="#styling-rows"
@@ -710,13 +718,13 @@ function StylingActions({ model }: { model: StylingModel }) {
         <>
           {/* Disabled until a row holds a garment (#1400; POST /styling
               refuses an empty outfit anyway): drawn so from the rows, then
-              kept by styling.js (`syncSave`) as choices and rows answers
+              kept by styling.js (`syncChosen`) as choices and rows answers
               move, the reason announced while it is. */}
           <button
             type="button"
             class="btn btn-primary flex-1"
-            disabled={!chosenAny(model.rows)}
-            aria-describedby={chosenAny(model.rows) ? undefined : SAVE_WHY_ID}
+            disabled={!chosen}
+            aria-describedby={chosen ? undefined : SAVE_WHY_ID}
             {...sheetOpener(SAVE_SHEET_ID)}
             data-styling-save-open=""
           >
@@ -734,7 +742,7 @@ function StylingActions({ model }: { model: StylingModel }) {
 /** Save's reason while disabled (styling.js reads the id too). */
 const SAVE_WHY_ID = 'styling-save-why';
 
-/** Whether any row holds a garment: the preview's rule (`PreviewSlot`). */
+/** Whether any row holds a garment: the preview's rule (`PreviewSlot`), the bar's `data-chosen` and Save's `disabled`. */
 function chosenAny(rows: readonly StylingRow[]): boolean {
   return rows.some((row) =>
     row.garments.some((one) => one.id === row.garmentId),
