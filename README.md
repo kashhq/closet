@@ -438,6 +438,7 @@ For other self-hosters: deploy to a VPS via [Coolify](https://coolify.io/) or Po
 - [docs/architecture.md](docs/architecture.md), [docs/web-layer.md](docs/web-layer.md), [docs/conventions.md](docs/conventions.md): the stack, the web layer, and conventions, config and logging in full.
 - [docs/operations.md](docs/operations.md): production, environment and release.
 - [docs/sso.md](docs/sso.md): sign-in through an OIDC identity provider: turning it on, linking accounts, break-glass and troubleshooting.
+- [docs/stories.md](docs/stories.md): what the app promises each person who uses it, each story tied to the test that proves it (or `none`).
 - [docs/decisions.md](docs/decisions.md): dated decisions, newest last. [docs/history.md](docs/history.md) and [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md) hold the older record.
 - [docs/workflow.md](docs/workflow.md): the flow per issue slice.
 - Testing: [integration](docs/testing-integration.md), [cutouts](docs/testing-cutouts.md), [service worker](docs/testing-service-worker.md), [WebKit](docs/testing-webkit.md), and page performance in [docs/perf/](docs/perf/README.md) ([baseline](docs/perf/baseline.md)).

@@ -103,3 +103,85 @@ case "$closet_old_status" in
   1) ;;
   *) docs_fail "the original-name check could not run git grep (exit $closet_old_status)" ;;
 esac
+
+# docs/stories.md (#1513): one row per user story, `| Story | Area | Spec | Test |`, each tied to
+# the test that proves it, or `none` in both cells. A renamed or deleted test must not drop a
+# story's proof silently, so each row is held to the tree: the spec file exists, one of its
+# lines carries the title (the whole of it, or its first clause up to a `;`) as the string of a live test call (`it(` / `test(` / `.only`, or
+# a quoted title alone on the line after a call ending in its open paren, as a long title is
+# wrapped; `.skip` and `.fixme` prove nothing), and the area is an area index name. The doc's
+# count line states the rows that name a proof and those that say none, so a new row updates it;
+# a broken row fails on its own line, never through the count. Titles are matched as fixed
+# strings (awk index, never a regex): a title holds no `|` or backtick, which the table cannot carry.
+closet_stories=docs/stories.md
+if [ ! -f "$closet_stories" ]; then
+  docs_fail "$closet_stories is missing (README's Documentation section links it)"
+else
+  closet_area_names=$(printf '%s\n' "$closet_index" | awk -F'|' '
+    /^\|/ { name = $2; gsub(/^ +| +$/, "", name); if (name != "Area" && name !~ /^-+$/) print name }
+  ')
+  closet_claimed=0
+  closet_proven=0
+  closet_untested=0
+  # One record per table row, fields split by the unit separator (a tab would collapse an empty
+  # cell): line, story, area, spec, test, backticks stripped; a row of another width has no area.
+  while IFS=$'\x1f' read -r closet_line closet_story closet_area closet_spec closet_test; do
+    closet_row="$closet_stories:$closet_line ($closet_story)"
+    if [ -z "$closet_area" ]; then
+      docs_fail "$closet_row: a row needs four cells: Story, Area, Spec, Test"
+      continue
+    fi
+    printf '%s\n' "$closet_area_names" | grep -qxF -- "$closet_area" ||
+      docs_fail "$closet_row: area \"$closet_area\" is not in AGENTS.md's area index"
+    if [ "$closet_spec" = none ] && [ "$closet_test" = none ]; then
+      closet_untested=$((closet_untested + 1))
+      continue
+    fi
+    closet_claimed=$((closet_claimed + 1))
+    case "$closet_spec" in
+      test/*.spec.ts) ;;
+      *) docs_fail "$closet_row: spec \"$closet_spec\" is not a test/**/*.spec.ts path, or none in both cells"; continue ;;
+    esac
+    if [ ! -f "$closet_spec" ]; then
+      docs_fail "$closet_row: $closet_spec does not exist"
+      continue
+    fi
+    if [ -z "$closet_test" ] || [ "$closet_test" = none ]; then
+      docs_fail "$closet_row: names $closet_spec but no test title"
+      continue
+    fi
+    if CLOSET_TITLE="$closet_test" awk '
+      BEGIN { title = ENVIRON["CLOSET_TITLE"]; q = "[\"\047`]" }
+      # The title, whole or up to the `;` that ends its first clause, opens the string that follows a live test call on this
+      # line, or is the whole string alone on the line after a call that ends in its open paren.
+      function whole(s) { return substr(s, 1, length(title)) == title && substr(s, length(title) + 1, 1) ~ "^(" q "|;)$" }
+      {
+        line = $0
+        if (wrapped) { sub(/^[ \t]+/, "", line); if (line ~ "^" q && whole(substr(line, 2))) found = 1 }
+        wrapped = 0
+        if (line ~ /^[ \t]*(it|test)(\.only)?\([ \t]*/) {
+          sub(/^[ \t]*(it|test)(\.only)?\([ \t]*/, "", line)
+          if (line == "") wrapped = 1
+          else if (line ~ "^" q && whole(substr(line, 2))) found = 1
+        }
+      }
+      END { exit !found }
+    ' "$closet_spec"; then
+      closet_proven=$((closet_proven + 1))
+    else
+      docs_fail "$closet_row: $closet_spec has no live test titled \"$closet_test\" (whole or up to a `;`, in an it/test call; skip and fixme do not count)"
+    fi
+  done < <(awk '
+    function cell(s) { gsub(/^ +| +$/, "", s); gsub(/^`|`$/, "", s); return s }
+    /^\| / && $0 !~ /^\| Story \|/ && $0 !~ /^\| -/ {
+      n = split($0, c, "|")
+      if (n != 6) { printf "%d\037%s\n", NR, cell(c[2]); next }
+      printf "%d\037%s\037%s\037%s\037%s\n", NR, cell(c[2]), cell(c[3]), cell(c[4]), cell(c[5])
+    }
+  ' "$closet_stories")
+  closet_count_line="**Count: $((closet_claimed + closet_untested)) stories, $closet_claimed proven, $closet_untested with no test.**"
+  grep -qxF -- "$closet_count_line" "$closet_stories" ||
+    docs_fail "$closet_stories: its count line must read $closet_count_line"
+  report stories "$closet_stories: $closet_proven proven, $closet_untested none"
+  quiet || echo "docs-check: stories: $closet_proven proven, $closet_untested none ($closet_stories)"
+fi

@@ -2444,3 +2444,9 @@ Consequence: a fine pointer's layout is unchanged except that a wrapped session 
 Why: the nightly's Linux WebKit runs long walks 1.3 to 2x slower than Chromium (offline-writes 23 to 31 s, add-from-photo 25 to 34 s, styling 29 s); per-spec `setTimeout`s kept being added one failure at a time.
 Decision: `playwright.config.ts` sets `timeout: 60_000` on `webkit` and `Mobile Safari`; Chromium keeps 30 s. add-from-photo's own 60 s (WebKit-only) is removed.
 Consequence: a slow WebKit walk needs no per-spec timeout; session-review's explicit ones stay (they set 60 to 120 s for their own longer walks).
+
+## 2026-12-24 — User stories live in docs/stories.md, each held to its proving test by docs-check (#1513)
+
+**Why:** no doc said what the app promises each person, and `docs/conventions.md` keeps stories out of area docs; a renamed test silently dropped whatever it proved.
+**Decision:** `docs/stories.md` holds one table per actor (`| Story | Area | Spec | Test |`); Test is a literal piece of a test's own title, or both cells say `none`. `scripts/ci/docs_rules.sh` fails a row whose spec is missing, whose title no `it(`/`test(` carries, whose area is not an index name, and a count line that does not match the rows; it prints proven and none counts.
+**Consequence:** renaming a proving test means editing its row in the same change; a new feature adds its stories there. The `Tests` area has none (no user-visible behaviour).
