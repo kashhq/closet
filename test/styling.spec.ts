@@ -189,6 +189,9 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     'background-color',
     TRANSPARENT,
   );
+  // The bar's state, which Shuffle's emphasis keys on (#1517).
+  const stylingBar = page.locator('[data-styling-bar]');
+  await expect(stylingBar).not.toHaveAttribute('data-chosen');
   // Save waits for a garment (#1400), its reason announced.
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
@@ -204,6 +207,9 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     // The emphasis follows the bar's own state, no swap of the bar: Save
     // leads now, Shuffle steps back, the empty hint is gone.
     const save = page.getByRole('button', { name: 'Save', exact: true });
+    // Set on the preview's out-of-band redraw: the strips' first choice
+    // matches the redrawn slots, so no swipe sets it (#1517).
+    await expect(stylingBar).toHaveAttribute('data-chosen', '');
     await expect(save).toBeEnabled();
     await expect(save).not.toHaveAttribute('aria-describedby');
     await expect(save).not.toHaveCSS('background-color', TRANSPARENT);

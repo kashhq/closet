@@ -22,6 +22,11 @@
  *   item's look (its plinth's children) into its row's slot. It follows a
  *   swipe offline as choosing does. A changed slot asks the fit line
  *   (#468b, GET /styling/fit) again.
+ * - Whether any slot holds a garment is the bar's `data-chosen` and Save's
+ *   `disabled` (syncChosen), set on every choice and on the preview's
+ *   out-of-band redraw. The bar's CSS keys on the attribute, never a
+ *   `:has()` over the slots: WebKit can miss re-matching one after the
+ *   swap (#1517), leaving Shuffle filled beside an enabled Save.
  *
  * Evaluated once per document: the listeners below sit on the document and
  * serve every page's rows.
@@ -87,33 +92,43 @@ function mirror(row, item) {
     `#styling-preview [data-preview-slot="${rows.indexOf(row)}"]`,
   );
   const value = item.dataset.snapValue;
-  // Also when the slot already shows it: a rows answer (Shuffle) redraws
-  // the preview out of band, and Save must follow it.
-  syncSave();
   if (!slot || slot.dataset.previewGarment === value) return;
   slot.dataset.previewGarment = value;
   const plinth = value ? item.querySelector('[data-styling-plinth]') : null;
   slot.replaceChildren(
     ...(plinth ? [...plinth.children].map((look) => look.cloneNode(true)) : []),
   );
-  syncSave();
+  syncChosen();
   askFit();
 }
 
+// A rows answer (Shuffle, "Add row", the picks switch) redraws the preview
+// out of band; the bar and Save follow it in the same task, before the
+// answer paints (htmx fires this on the new element).
+document.addEventListener('htmx:oobAfterSwap', (event) => {
+  if (event.target.id === 'styling-preview') syncChosen();
+});
+
 /**
- * Save is disabled while no row holds a garment (#1400), described by its
- * reason; the server draws the same from the rows (`chosenAny`), and this
- * keeps it as the preview's slots change. Absent over a shared wardrobe.
+ * The bar's `data-chosen` (Shuffle steps back to its outline, the empty
+ * hint hides) and Save's `disabled` (#1400, described by its reason while
+ * it is) follow whether any preview slot holds a garment. The server draws
+ * both from the rows (`chosenAny`); this keeps them as the slots change.
+ * Save is absent over a shared wardrobe; the bar is there with any rows.
  */
-function syncSave() {
+function syncChosen() {
+  const chosen =
+    document.querySelector(
+      "#styling-preview [data-preview-garment]:not([data-preview-garment=''])",
+    ) !== null;
+  document
+    .querySelector('[data-styling-bar]')
+    ?.toggleAttribute('data-chosen', chosen);
   const save = document.querySelector('[data-styling-save-open]');
   if (!save) return;
-  const none = !document.querySelector(
-    "#styling-preview [data-preview-garment]:not([data-preview-garment=''])",
-  );
-  save.disabled = none;
-  if (none) save.setAttribute('aria-describedby', 'styling-save-why');
-  else save.removeAttribute('aria-describedby');
+  save.disabled = !chosen;
+  if (chosen) save.removeAttribute('aria-describedby');
+  else save.setAttribute('aria-describedby', 'styling-save-why');
 }
 
 /**

@@ -8,6 +8,8 @@
 
 - **A text field's focus ring hugs its border** (`outline-offset: 0`, #1400: daisyUI's 4 px reach ran through a label set `gap-1` above it); FormField's label keeps `mb-1.5`. **Garment colours** (insights' swatches) are `--garment-<colour>` tokens at the palette's chroma, never CSS keywords.
 
+- **A style that follows swapped content keys on a data attribute the server draws and the page module syncs, never `:has()`**: WebKit can miss re-matching a `:has()` whose subject arrived by a swap under an element that stayed (#1517, Styling's bar: `data-chosen`). A `:has()` over markup that arrives with its anchor, or over a state change (`:checked`, a toggled attribute), is fine.
+
 - **daisyUI's `daisyui.*` layers rank above `components`** in the bundle, so a rule that overrides a daisyUI component (the inactive section-tab colour, #726) goes in `@layer utilities`, not components and not unlayered.
 
 - **Cards (#727): `Card` in `src/web/card.tsx`, two variants, never a hand-composed `card ...`** (`cardClass(variant, extra)` when the element is a `PostForm`, a `label` or a button). `content` is a hairline `border border-base-300` on `base-100`: what a page shows (Today's rows, Profile's sections, the agent's cards) and anything a cutout sits on, since `base-200` is the plinth. `inset` is a `base-200` fill for an inset form panel (the repair form, a brand-size row, the sign-in frame); never put a cutout straight on it, the garment would lose its plinth. `bodyClass` adds the `card-body` and its padding. **No shadows**: ESLint refuses `shadow-*` in any class string that does not also name `dropdown-content`, an `alert` (a toast) or a sheet's dialog box (daisyUI's modal box class).
