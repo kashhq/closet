@@ -97,23 +97,63 @@ async function tap(page: Page, rowLocator: Locator, garmentId: string) {
 }
 
 /**
- * The fit line's answer for an outfit holding `garmentId` (any answer
- * without one). The line asks by itself as a styling page loads and after
- * every rows answer (Shuffle sends it again out of band), so arm this
- * before the load or the tap, and await it before leaving the page: a
- * navigation that cuts the request off is an XHR error in WebKit, which
- * htmx logs as `htmx:sendError` (a console error pageErrors keeps), where
- * Chromium's is a silent abort (#1512; docs/testing-webkit.md). Not
- * gotoWhenIdle: the line's request starts a frame after the swap or load,
- * so an idle page can still be about to ask.
+ * What the fit line's debounce (`styling:outfit-changed delay:500ms`, in
+ * StylingFit) has not yet fired: htmx's timer is invisible to the DOM, so
+ * the page records when the event last reached the line.
  */
-function fitAnswer(page: Page, garmentId?: number) {
-  return page.waitForResponse(
-    (res) =>
-      res.url().includes('/styling/fit?') &&
-      (garmentId === undefined ||
-        res.url().includes(`garmentId=${garmentId}&`)),
+const FIT_DEBOUNCE_MS = 500;
+const trackedPages = new WeakSet<Page>();
+const TRACK_OUTFIT_CHANGES = () => {
+  const w = window as unknown as { __fitChangedAt?: number };
+  if (w.__fitChangedAt !== undefined) return;
+  w.__fitChangedAt = -Infinity;
+  document.addEventListener(
+    'styling:outfit-changed',
+    () => {
+      w.__fitChangedAt = performance.now();
+    },
+    true,
   );
+};
+
+/**
+ * Resolves once the fit line has answered an outfit holding `garmentId`
+ * (any answer without one) and is at rest: no request in flight and no
+ * debounced one still to start. The line asks by itself as a styling page
+ * loads, after every rows answer (Shuffle sends it again out of band) and
+ * after each preview change, so arm this before the load or the tap and
+ * await it before leaving the page: a navigation that cuts a request off
+ * is an XHR error in WebKit, which htmx logs as `htmx:sendError` (a console
+ * error pageErrors keeps), where Chromium's is a silent abort (#1512;
+ * docs/testing-webkit.md). Not gotoWhenIdle: the line's request starts a
+ * frame after the swap or load, so an idle page can still be about to ask.
+ */
+function fitAnswer(page: Page, garmentId?: number): Promise<void> {
+  if (!trackedPages.has(page)) {
+    trackedPages.add(page);
+    void page.addInitScript(TRACK_OUTFIT_CHANGES);
+  }
+  // The current document, if it predates the init script.
+  const tracking = page.evaluate(TRACK_OUTFIT_CHANGES).catch(() => undefined);
+  const settled = (async () => {
+    await page.waitForResponse(
+      (res) =>
+        res.url().includes('/styling/fit?') &&
+        (garmentId === undefined ||
+          res.url().includes(`garmentId=${garmentId}&`)),
+    );
+    await tracking;
+    await page.waitForFunction((debounce) => {
+      const w = window as unknown as { __fitChangedAt?: number };
+      return (
+        document.querySelector('#styling-fit-line.htmx-request') === null &&
+        performance.now() - (w.__fitChangedAt ?? -Infinity) > debounce + 100
+      );
+    }, FIT_DEBOUNCE_MS);
+  })();
+  // A step failing before the caller awaits must not be an unhandled rejection.
+  settled.catch(() => undefined);
+  return settled;
 }
 
 /**
