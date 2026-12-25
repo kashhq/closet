@@ -104,7 +104,15 @@ navigation cuts off is an XHR `error` in WebKit, which htmx logs as
 it submits (seen on a Mac's WebKit, 7 runs in 8, 2026-10-26), and a spec
 that collects console errors leaves a page with its own loads (the
 calendar's weather) through `gotoWhenIdle` (`test/support/page-errors.ts`,
-#978).
+#978). A load that starts a frame after its page or swap (Styling's fit
+line, `intersect once`, sent again with every Shuffle) is not idle-shaped:
+the page can be idle and about to ask, so `test/styling.spec.ts` arms
+`fitAnswer` before the load or tap and awaits it before it leaves, a
+`page.goto` or the Save sheet's native post (#1512: 3 first attempts in 4
+nightlies; a held request then a navigation is the same two console lines
+on a Mac's WebKit every time, none in Chromium). Overlapping requests on one
+element (`hx-sync="this:replace"`) are `htmx:sendAbort` in both browsers,
+never `sendError`.
 
 ## Running it on the production host
 
