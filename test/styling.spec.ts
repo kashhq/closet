@@ -97,6 +97,66 @@ async function tap(page: Page, rowLocator: Locator, garmentId: string) {
 }
 
 /**
+ * What the fit line's debounce (`styling:outfit-changed delay:500ms`, in
+ * StylingFit) has not yet fired: htmx's timer is invisible to the DOM, so
+ * the page records when the event last reached the line.
+ */
+const FIT_DEBOUNCE_MS = 500;
+const trackedPages = new WeakSet<Page>();
+const TRACK_OUTFIT_CHANGES = () => {
+  const w = window as unknown as { __fitChangedAt?: number };
+  if (w.__fitChangedAt !== undefined) return;
+  w.__fitChangedAt = -Infinity;
+  document.addEventListener(
+    'styling:outfit-changed',
+    () => {
+      w.__fitChangedAt = performance.now();
+    },
+    true,
+  );
+};
+
+/**
+ * Resolves once the fit line has answered an outfit holding `garmentId`
+ * (any answer without one) and is at rest: no request in flight and no
+ * debounced one still to start. The line asks by itself as a styling page
+ * loads, after every rows answer (Shuffle sends it again out of band) and
+ * after each preview change, so arm this before the load or the tap and
+ * await it before leaving the page: a navigation that cuts a request off
+ * is an XHR error in WebKit, which htmx logs as `htmx:sendError` (a console
+ * error pageErrors keeps), where Chromium's is a silent abort (#1512;
+ * docs/testing-webkit.md). Not gotoWhenIdle: the line's request starts a
+ * frame after the swap or load, so an idle page can still be about to ask.
+ */
+function fitAnswer(page: Page, garmentId?: number): Promise<void> {
+  if (!trackedPages.has(page)) {
+    trackedPages.add(page);
+    void page.addInitScript(TRACK_OUTFIT_CHANGES);
+  }
+  // The current document, if it predates the init script.
+  const tracking = page.evaluate(TRACK_OUTFIT_CHANGES).catch(() => undefined);
+  const settled = (async () => {
+    await page.waitForResponse(
+      (res) =>
+        res.url().includes('/styling/fit?') &&
+        (garmentId === undefined ||
+          res.url().includes(`garmentId=${garmentId}&`)),
+    );
+    await tracking;
+    await page.waitForFunction((debounce) => {
+      const w = window as unknown as { __fitChangedAt?: number };
+      return (
+        document.querySelector('#styling-fit-line.htmx-request') === null &&
+        performance.now() - (w.__fitChangedAt ?? -Infinity) > debounce + 100
+      );
+    }, FIT_DEBOUNCE_MS);
+  })();
+  // A step failing before the caller awaits must not be an unhandled rejection.
+  settled.catch(() => undefined);
+  return settled;
+}
+
+/**
  * Arrow keys as the keyboard sends them, to whatever has focus when each
  * arrives, all in one task: no frame, observer callback or `scrollend` runs
  * between them, so every key after the first lands while the strip's
@@ -197,6 +257,8 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toHaveAccessibleDescription(/Save needs a garment/);
   await test.step('one tap on Shuffle fills the rows with an idea', async () => {
+    // Jeans are the only bottom, so the idea holds them.
+    const fitted = fitAnswer(page, g.jeans);
     await page.getByRole('button', { name: /Shuffle/ }).click();
     for (const role of ['top', 'bottom', 'footwear']) {
       await expect(chosen(row(page, role))).not.toHaveValue('');
@@ -214,6 +276,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     await expect(
       page.getByText('Choose a garment to save, or Shuffle.'),
     ).toBeHidden();
+    await fitted;
     await page.goto('/styling');
   });
   // Choose the newest tee for the steps below.
@@ -304,6 +367,8 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
   await expect(lock).toBeChecked();
   await expect(tops.locator('input[name="lock"]')).toHaveValue('1');
   await expect(previous).toBeDisabled();
+  // Nothing on this page has chosen the boots yet: only Shuffle's idea asks with them.
+  const fitted = fitAnswer(page, g.boots);
   await page.getByRole('button', { name: /Shuffle/ }).click();
   await expect(page.locator('#styling-rows input[name="seed"]')).toHaveCount(1);
   await expect(chosen(row(page, 'top'))).toHaveValue(String(g.oldTee));
@@ -318,7 +383,8 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     expect(await blockingScrollListeners(page)).toEqual([]);
   }
 
-  // Save opens the sheet: name it and save.
+  // Save opens the sheet: name it and save, a native post that leaves the page.
+  await fitted;
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const sheet = page.locator('#styling-save');
   await expect(sheet).toBeVisible();
@@ -375,16 +441,14 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
 
     // Choosing moves the strip and asks the fit line again.
     const layers = row(page, 'layer');
-    let asked = page.waitForResponse((res) =>
-      res.url().includes('/styling/fit?'),
-    );
+    let asked = fitAnswer(page);
     // "None" sits before the parka, off the strip's start (#1400): step
     // back to it with the keyboard.
     await layers.locator('[data-snap-item][data-selected]').focus();
     await page.keyboard.press('ArrowLeft');
     await expect(layerSlot).toHaveAttribute('data-preview-garment', '');
     await asked;
-    asked = page.waitForResponse((res) => res.url().includes('/styling/fit?'));
+    asked = fitAnswer(page);
     await tap(page, layers, String(parka));
     await expect(layerSlot).toHaveAttribute(
       'data-preview-garment',
@@ -452,6 +516,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     }
     await test.step('from lg every row has one tile size and one origin (#732), the regular tile (#1073)', async () => {
       await page.setViewportSize({ width: 1280, height: 900 });
+      const fitted = fitAnswer(page, socks[0]);
       await page.goto(`/styling?with=${socks[0]}`);
       await expect(row(page, 'accessory')).toBeVisible();
       // The first item's place in its strip does not move with the scroll
@@ -474,6 +539,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
         new Set([112]),
       );
       expect(new Set(firstTiles.map((tile) => tile.strip)).size).toBe(1);
+      await fitted;
     });
     await test.step('from lg the outfit is the panel beside the rows, in view at their end, and follows a choice (#1073)', async () => {
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -502,10 +568,12 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
       );
       await expect(aside.locator('#styling-preview')).toBeInViewport();
       await expect(save).toBeInViewport();
+      const sockFitted = fitAnswer(page, socks[11]);
       await tap(page, row(page, 'accessory'), String(socks[11]));
       await expect(
         aside.locator(`[data-preview-garment="${socks[11]}"]`),
       ).toBeVisible();
+      await sockFitted;
 
       // An outfit taller than a short window: the preview scrolls inside
       // the aside, whose cap it never pushes past, and Shuffle and Save
@@ -519,6 +587,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
         { id: g.boots, category: 'footwear' },
       ]);
       await page.setViewportSize({ width: 1440, height: 700 });
+      const layeredFitted = fitAnswer(page, g.boots);
       await page.goto(`/styling?outfit=${layered}`);
       const details = aside.locator('[data-preview-toggle]');
       await expect(
@@ -546,6 +615,7 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
         details.locator(`[data-preview-garment="${g.boots}"]`),
       ).toBeInViewport();
       await expect(saveChanges).toBeInViewport({ ratio: 1 });
+      await layeredFitted;
     });
     await test.step('the newer page lands on a still strip, and an empty one only removes the sentinel', async (step) => {
       // The newer page is held and emptied on the context: the service
