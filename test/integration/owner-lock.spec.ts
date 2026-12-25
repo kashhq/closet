@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -533,6 +534,12 @@ describe('the owner lock', () => {
         timeZone: t.timeZone,
         logger: t.logger.child({ logger: 'WeekPlan' }),
       };
+    });
+
+    // The deferral pins Date; the file's later tests read the real clock
+    // (shared-worker-setup.ts restores timers only after the file).
+    afterEach(() => {
+      vi.useRealTimers();
     });
 
     /**
