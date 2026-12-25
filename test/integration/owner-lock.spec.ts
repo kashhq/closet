@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import type { Queryable } from '../../src/db/client';
 import {
   file,
@@ -17,7 +26,12 @@ import {
 } from '../../src/db/schema';
 import type { Occasion } from '../../src/wardrobe/occasions';
 import { lockOwner, lockOwnerQuery } from '../../src/web/auth/queries';
-import { addDays, type IsoDate } from '../../src/calendar-date';
+import {
+  addDays,
+  instantAt,
+  type IsoDate,
+  todayIn,
+} from '../../src/calendar-date';
 import {
   deleteEntry,
   insertEntry,
@@ -522,6 +536,12 @@ describe('the owner lock', () => {
       };
     });
 
+    // The deferral pins Date; the file's later tests read the real clock
+    // (shared-worker-setup.ts restores timers only after the file).
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     /**
      * Tomorrow's auto entry, whose top is then archived: the re-plan's
      * verdict is a swap (the control case proves it).
@@ -593,6 +613,13 @@ describe('the owner lock', () => {
     });
 
     it('defers, the day unclaimed, behind a write that holds the lock past its timeout (#134)', async () => {
+      // The deferred day is the day of the instant the re-plan was given,
+      // not the clock's after its OWNER_LOCK_TIMEOUT_MS wait: pinned to a
+      // day's last minute, the next run comes after midnight (a gate run
+      // straddled it, #1515).
+      const lastMinute = instantAt(t.today(), 23, t.timeZone, 59);
+      const deferredDay = todayIn(t.timeZone, lastMinute);
+      vi.useFakeTimers({ toFake: ['Date'], now: lastMinute });
       const { day, outfitId } = await unwearableAutoEntry();
       let release!: () => void;
       const released = new Promise<void>((resolve) => (release = resolve));
@@ -609,6 +636,7 @@ describe('the owner lock', () => {
       });
       release();
       await holder;
+      vi.setSystemTime(lastMinute.getTime() + 60_000);
 
       expect(replan).toEqual({ kind: 'deferred' });
       expect(await t.db.$count(weekReplan)).toBe(0);
@@ -617,11 +645,12 @@ describe('the owner lock', () => {
           .messages('warn', 'WeekPlan')
           .some((line) =>
             line.startsWith(
-              `Week re-plan for user ${t.owner.id} on ${t.today()} deferred: replanUser for owner ${t.owner.id} waited`,
+              `Week re-plan for user ${t.owner.id} on ${deferredDay} deferred: replanUser for owner ${t.owner.id} waited`,
             ),
           ),
       ).toBe(true);
-      // The next minute's run judges it.
+      // The next minute's run, the next day's, judges it.
+      expect(day).toBe(t.today());
       expect(
         await replanToday(deps, t.owner.id, new Date(), { job: 'replan' }),
       ).toMatchObject({

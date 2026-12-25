@@ -2450,3 +2450,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** no doc said what the app promises each person, and `docs/conventions.md` keeps stories out of area docs; a renamed test silently dropped whatever it proved.
 **Decision:** `docs/stories.md` holds one table per actor (`| Story | Area | Spec | Test |`); Test is a literal piece of a test's own title, or both cells say `none`. `scripts/ci/docs_rules.sh` fails a row whose spec is missing, whose title no `it(`/`test(` carries, whose area is not an index name, and a count line that does not match the rows; it prints proven and none counts.
 **Consequence:** renaming a proving test means editing its row in the same change; a new feature adds its stories there. The `Tests` area has none (no user-visible behaviour).
+
+## 2026-12-25 — The re-plan deferral spec pins its clock to a day's last minute (#1515)
+
+**Why:** a gate run started at 23:58:59 failed owner-lock.spec.ts's deferral case once: it read `t.today()` after the re-plan's 5 s lock wait, which crossed midnight, while the re-plan logged the day of the `new Date()` it was given. The 365d shift was incidental (whole days; no hour or DST moves). `replanOnce` derives its day and claim from that one instant and nothing reads Postgres's clock, so production is unaffected.
+**Decision:** the spec fakes `Date` at 23:59 of the household's day, asserts the deferral names that day, then moves to the next minute and checks the new day's run judges the entry. No `clock_shift.conf` entry.
+**Consequence:** the midnight crossing is exercised every run instead of once a year; the rule is in `test/reference.md` (a spec that waits on a lock reads today once).
