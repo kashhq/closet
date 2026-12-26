@@ -12,10 +12,10 @@ import { PROJECT_ROOT } from './project-root';
 export interface BuildInfo {
   /**
    * /health/ready's `version`, /about, the MCP server's version, the boot log, and
-   * the error tracker's release on the server's events and the pages' (the
-   * layout hands it to public/js/errors.js). Outside an image: the 7-char sha of
-   * the commit a local `npm run build` recorded in public/build.json, else
-   * `dev` (start:dev, the tests).
+   * the error tracker's release on every event, a page's script error included
+   * (which names its static build beside it, `assetVersion` below). Outside an
+   * image: the 7-char sha of the commit a local `npm run build` recorded in
+   * public/build.json, else `dev` (start:dev, the tests).
    */
   release: string;
   /**

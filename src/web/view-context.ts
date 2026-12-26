@@ -35,8 +35,8 @@ export interface ViewContext {
    */
   orderReview: boolean;
   /**
-   * The build's release (src/build-info.ts): shown on /about, and the error
-   * beacon's claimed release (the server's own wins on the event).
+   * The build's release (src/build-info.ts), for /about alone: a page that
+   * names it changes its ETag on every deploy (#1521).
    */
   release: string;
   /** `?v=` on every first-party static URL; see src/build-info.ts. */

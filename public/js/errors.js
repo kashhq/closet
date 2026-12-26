@@ -2,7 +2,8 @@
 // homelab's Bugsink (#117): beaconed to POST /errors/client
 // (src/web/metrics/client-errors.ts), which forwards them. Loaded by the
 // layout only with SENTRY_DSN, on signed-in pages, as the first deferred
-// script (a classic one: document.currentScript carries data-release).
+// script. Names the static build this document loaded (<html
+// data-asset-version>), not the server's release, which no page carries (#1521).
 // A distinct error is sent once per document and a page view sends at most
 // MAX_PER_PAGE; the server rate-limits what is left. Named by the route
 // template from the server's Server-Timing, never a URL.
@@ -11,7 +12,7 @@
   // The server's limits (client-errors.ts).
   const MAX_MESSAGE = 1000;
   const MAX_STACK = 8000;
-  const release = document.currentScript?.dataset.release;
+  const { assetVersion } = document.documentElement.dataset;
   const seen = new Set();
   const routes = {};
   let page = location.pathname;
@@ -58,7 +59,7 @@
     sent += 1;
     navigator.sendBeacon(
       '/errors/client',
-      JSON.stringify({ message, stack, route: routes[page], release }),
+      JSON.stringify({ message, stack, route: routes[page], assetVersion }),
     );
   }
 

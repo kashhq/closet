@@ -133,7 +133,7 @@ export const formPage = (when: boolean) => ({ [FORM_PAGE]: flag(when) });
 /**
  * On <html>: whether the page is signed in (the cookie is httpOnly) and the
  * build it was rendered with, which pwa.ts answers the worker's BUILD_QUERY
- * with before it claims the page.
+ * with before it claims the page and public/js/errors.js names in a report.
  */
 export const SIGNED_IN = 'data-signed-in';
 export const ASSET_VERSION = 'data-asset-version';

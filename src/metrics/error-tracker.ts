@@ -53,9 +53,15 @@ export interface ClientErrorReport {
   /** A route template this app has; absent when the page named none. */
   route?: string;
   /**
-   * The release the page says it was served by (a cached page may be
-   * older). A tag, `page_release`, never the event's release: that is the
-   * server's own, so no signed-in user can file an event under another.
+   * The static build the page says it loaded (BuildInfo.assetVersion; a
+   * cached page's may be older): which client code threw. A tag,
+   * `page_asset_version`, never the event's release: that is the server's
+   * own, so no signed-in user can file an event under another.
+   */
+  assetVersion?: string;
+  /**
+   * The release a page rendered before #1521 names instead of its static
+   * build, while devices still hold such pages: the tag `page_release`.
    */
   release?: string;
 }
@@ -184,7 +190,7 @@ export async function createErrorTracker({
       scopeFor(context).captureException(error);
     },
     captureClientError(
-      { message, stack, route, release: pageRelease },
+      { message, stack, route, assetVersion, release: pageRelease },
       userId,
     ) {
       // The page's stack as it sent it: the Node parser reads Chromium's
@@ -196,6 +202,7 @@ export async function createErrorTracker({
         source: 'client',
         tags: {
           route: route ?? 'unknown',
+          ...(assetVersion && { page_asset_version: assetVersion }),
           ...(pageRelease && { page_release: pageRelease }),
         },
         userId,
