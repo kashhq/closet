@@ -252,7 +252,7 @@ export async function checkSuggestionRoom(
   url: string,
   sessionId: number,
 ): Promise<void> {
-  const open = await openPickOrRoom(db, actor, groupId, url, sessionId);
+  const { open } = await openPickOrRoom(db, actor, groupId, url, sessionId);
   if (open) throw sameProductRefusal(open);
 }
 
@@ -261,7 +261,9 @@ export async function checkSuggestionRoom(
  * the same refusals, but the product already an open option of this very
  * need is answered, not refused, so a round cut short by the rate limit
  * completes without duplicates. Checked before a full need's refusal,
- * which that option may be what fills.
+ * which that option may be what fills. `coming` is how many options the
+ * caller has on their way to the need, not saved yet: when they may fill
+ * it, `depends` says to ask again once they are saved.
  */
 export async function openPickOrRoom(
   db: Db,
@@ -269,7 +271,8 @@ export async function openPickOrRoom(
   groupId: number,
   url: string,
   sessionId: number,
-): Promise<SuggestedProduct | undefined> {
+  coming = 0,
+): Promise<{ open?: SuggestedProduct; depends: boolean }> {
   const room = await suggestionRoom(db, actor.userId, groupId, url, sessionId);
   if (room.session?.reason === 'session')
     throw pickSessionRefusal(room.session);
@@ -277,10 +280,14 @@ export async function openPickOrRoom(
   if (room.session) throw pickSessionRefusal(room.session);
   if (room.group === 'closed') throw new HttpError(409, decided());
   const open = openPickOf(room.same, groupId);
-  if (open) return open;
+  if (open) return { open, depends: false };
   if (room.group === 'full') throw new HttpError(409, full());
+  // Before the product's refusal, which a full need's comes before.
+  if (room.openOptions + coming >= MAX_OPTIONS_PER_GROUP) {
+    return { depends: true };
+  }
   if (room.same) throw sameProductRefusal(room.same);
-  return undefined;
+  return { depends: false };
 }
 
 /**

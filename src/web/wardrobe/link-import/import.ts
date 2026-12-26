@@ -35,7 +35,8 @@ import { type ExtractedProduct, extractProduct } from './extract';
  * to 15 MB (BYTE_LIMITS.image: two in flight, and the first readable one
  * kept to store) and two decodes, however many candidates the page names.
  * LINK_IMPORT_LIMIT bounds one user's rate, not how many users import at
- * the same moment.
+ * the same moment. suggest_garment's `options` run fetchLink for several
+ * links at once (OPTIONS_FETCHED_AT_ONCE) and keepLinkPhoto one at a time.
  *
  * - An image: stored as the pending photo.
  * - A web page: extractProduct, then its image candidates fetched for the
@@ -200,6 +201,25 @@ export type LinkImport =
       choices: PhotoChoice[];
     };
 
+/** The image fetchLink fetched to be the pending photo, not stored yet. */
+interface FetchedPhoto {
+  resource: FetchedResource;
+  /** Which link a refusal of its bytes is of (keepLinkPhoto). */
+  of: RefusedLink;
+}
+
+/** What fetchLink read of a link, in memory only: keepLinkPhoto makes it a LinkImport. */
+export type FetchedLink =
+  | { kind: 'image'; photo: FetchedPhoto }
+  | {
+      kind: 'page';
+      product: ExtractedProduct;
+      photo: FetchedPhoto | undefined;
+      choices: PhotoChoice[];
+      /** What was read, for keepLinkPhoto's log line. */
+      summary: string;
+    };
+
 /**
  * What `url` gives the garment form, the pending photo stored for `userId`
  * (the user fetching; the save gives the `file` row to the wardrobe's
@@ -214,14 +234,27 @@ export async function importLink(
   userId: number,
   photoUrl?: string,
 ): Promise<LinkImport> {
+  return keepLinkPhoto(deps, await fetchLink(deps, url, photoUrl), userId);
+}
+
+/**
+ * importLink's fetches, storing nothing: no pending photo until
+ * keepLinkPhoto, so a caller may hold several fetched links without
+ * evicting the user's pending photos, or drop one with nothing to discard.
+ */
+export async function fetchLink(
+  deps: ChoiceDeps,
+  url: string,
+  photoUrl?: string,
+): Promise<FetchedLink> {
   const resource = await fetchOrRefuse(deps, url, ['html', 'image']);
   if (resource.kind === 'image') {
     return {
       kind: 'image',
       photo:
         photoUrl === undefined
-          ? await storePhoto(deps, resource, userId)
-          : await fetchLinkPhoto(deps, photoUrl, userId),
+          ? { resource, of: 'link' }
+          : await linkedPhoto(deps, photoUrl),
     };
   }
   const product = extractProduct(
@@ -229,25 +262,11 @@ export async function importLink(
     resource.url,
     URL.parse(url) ?? resource.url,
   );
-  const kept =
-    photoUrl === undefined
-      ? await pagePhotos(deps, resource, product, userId)
-      : await linkedPhoto(deps, resource, product, photoUrl, userId);
-  return { kind: 'page', product, ...kept };
-}
-
-type PagePhotos = Pick<
-  Extract<LinkImport, { kind: 'page' }>,
-  'photo' | 'choices'
->;
-
-/** The page's own photos: the choices, the first readable one kept as pending. */
-async function pagePhotos(
-  deps: LinkImportDeps,
-  page: FetchedResource,
-  product: ExtractedProduct,
-  userId: number,
-): Promise<PagePhotos> {
+  const extracted = `Link import from ${resource.url.hostname}: ${product.source ?? 'nothing'} extracted (${product.confidence})`;
+  if (photoUrl !== undefined) {
+    const photo = await linkedPhoto(deps, photoUrl);
+    return { kind: 'page', product, photo, choices: [], summary: extracted };
+  }
   // A title-only read (an app shell, or a redirect to the shop's home page)
   // has no photo of the garment: its og:image is the shop's logo.
   const { choices, first } = await previewChoices(
@@ -256,26 +275,45 @@ async function pagePhotos(
       ? []
       : product.images.slice(0, MAX_PHOTO_CHOICES),
   );
-  const photo = first ? await storePhoto(deps, first, userId) : undefined;
-  deps.logger.info(
-    `Link import from ${page.url.hostname}: ${product.source ?? 'nothing'} extracted (${product.confidence})${page.truncated ? ' from the page cut at the cap' : ''}, ${choices.length} of ${product.images.length} photos read${photo ? `, ${photo} pending` : ''}`,
-  );
-  return { photo, choices: choices.length > 1 ? choices : [] };
+  return {
+    kind: 'page',
+    product,
+    photo: first && { resource: first, of: 'link' },
+    choices: choices.length > 1 ? choices : [],
+    summary: `${extracted}${resource.truncated ? ' from the page cut at the cap' : ''}, ${choices.length} of ${product.images.length} photos read`,
+  };
 }
 
-/** The photo link's image kept as pending instead of the page's; no choices. */
+/** The photo link's image, to keep instead of the page's own. */
 async function linkedPhoto(
-  deps: LinkImportDeps,
-  page: FetchedResource,
-  product: ExtractedProduct,
+  deps: Pick<LinkImportDeps, 'fetcher'>,
   photoUrl: string,
+): Promise<FetchedPhoto> {
+  return {
+    resource: await fetchOrRefuse(deps, photoUrl, ['image'], 'photo'),
+    of: 'photo',
+  };
+}
+
+/**
+ * importLink's other half: the fetched photo stored as `userId`'s pending
+ * photo. An image Photos cannot read is a LinkImportError, nothing kept.
+ */
+export async function keepLinkPhoto(
+  deps: Omit<LinkImportDeps, 'fetcher'>,
+  fetched: FetchedLink,
   userId: number,
-): Promise<PagePhotos> {
-  const photo = await fetchLinkPhoto(deps, photoUrl, userId);
-  deps.logger.info(
-    `Link import from ${page.url.hostname}: ${product.source ?? 'nothing'} extracted (${product.confidence}), the photo link's ${photo} pending`,
-  );
-  return { photo, choices: [] };
+): Promise<LinkImport> {
+  if (fetched.kind === 'image') {
+    const photo = await storePhoto(deps, fetched.photo, userId);
+    return { kind: 'image', photo };
+  }
+  const { kind, product, choices, summary } = fetched;
+  const photo =
+    fetched.photo && (await storePhoto(deps, fetched.photo, userId));
+  const pending = fetched.photo?.of === 'photo' ? "the photo link's " : '';
+  deps.logger.info(`${summary}${photo ? `, ${pending}${photo} pending` : ''}`);
+  return { kind, product, photo, choices };
 }
 
 /**
@@ -309,16 +347,11 @@ export async function fetchLinkPhoto(
   url: string,
   userId: number,
 ): Promise<string> {
-  return storePhoto(
-    deps,
-    await fetchOrRefuse(deps, url, ['image'], 'photo'),
-    userId,
-    'photo',
-  );
+  return storePhoto(deps, await linkedPhoto(deps, url), userId);
 }
 
 async function fetchOrRefuse(
-  { fetcher }: LinkImportDeps,
+  { fetcher }: Pick<LinkImportDeps, 'fetcher'>,
   url: string,
   accept: readonly ('html' | 'image')[],
   of: RefusedLink = 'link',
@@ -339,10 +372,9 @@ async function fetchOrRefuse(
  * the per-user cap).
  */
 async function storePhoto(
-  deps: LinkImportDeps,
-  resource: FetchedResource,
+  deps: Omit<LinkImportDeps, 'fetcher'>,
+  { resource, of }: FetchedPhoto,
   userId: number,
-  of: RefusedLink = 'link',
 ): Promise<string> {
   let fileName: string;
   try {

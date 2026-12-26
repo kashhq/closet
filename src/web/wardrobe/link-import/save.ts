@@ -19,7 +19,9 @@ import {
   type WithGarment,
 } from '../writes';
 import {
-  importLink,
+  type FetchedLink,
+  fetchLink,
+  keepLinkPhoto,
   type LinkImport,
   type LinkImportDeps,
   LinkImportError,
@@ -45,7 +47,7 @@ export interface LinkOverrides {
    * the product page, #1440).
    */
   changes: GarmentChanges;
-  /** An image to keep as the photo instead of the page's first (importLink). */
+  /** An image to keep as the photo instead of the page's first (fetchLink). */
   photoUrl?: string;
 }
 
@@ -81,9 +83,11 @@ export type LinkSave =
 /**
  * The link import (#6) and the garment form's save in one step, with
  * nobody to review the form: MCP's add_garment_from_link and suggest_garment,
- * and the API's POST /garments/link-imports (#192c). importLink fetches
- * through the outbound fetcher and stores the first readable photo as
- * `userId`'s pending photo; importedForm prefills the form as the page
+ * and the API's POST /garments/link-imports (#192c). Two halves, which
+ * suggest_garment's `options` call apart to overlap the fetches (#1524):
+ * fetchGarmentLink fetches through the outbound fetcher and stores nothing;
+ * saveFetchedLink stores the first readable photo as `userId`'s pending
+ * photo; importedForm prefills the form as the page
  * does; the overrides replace fields (a new category or type brings its
  * presets, as the form's chips do); then the form's own post goes through
  * readGarmentForm and the save that claims the photo
@@ -101,28 +105,57 @@ export type LinkSave =
 export async function saveGarmentFromLink(
   deps: WardrobeDeps & Pick<LinkImportDeps, 'fetcher'>,
   userId: number,
+  access: Pick<WardrobeAccess, 'ownerId' | 'isOwner'>,
+  overrides: LinkOverrides,
+  surface: LinkSaveSurface,
+  madeBy: WriteOrigin,
+  options: LinkSaveOptions = {},
+): Promise<LinkSave> {
+  const fetched = await fetchGarmentLink(deps, userId, overrides, surface);
+  return saveFetchedLink(
+    deps,
+    userId,
+    access,
+    fetched,
+    overrides,
+    surface,
+    madeBy,
+    options,
+  );
+}
+
+/** saveGarmentFromLink's fetch: nothing is stored, so a result never saved leaves nothing behind. */
+export function fetchGarmentLink(
+  deps: WardrobeDeps & Pick<LinkImportDeps, 'fetcher'>,
+  userId: number,
+  overrides: Pick<LinkOverrides, 'url' | 'photoUrl'>,
+  surface: LinkSaveSurface,
+): Promise<FetchedLink> {
+  return orLinkRefusal(
+    deps,
+    userId,
+    surface,
+    fetchLink(deps, overrides.url, overrides.photoUrl),
+  );
+}
+
+/** saveGarmentFromLink after its fetch; `overrides` are the ones it was fetched with. */
+export async function saveFetchedLink(
+  deps: WardrobeDeps,
+  userId: number,
   { ownerId, isOwner }: Pick<WardrobeAccess, 'ownerId' | 'isOwner'>,
+  fetched: FetchedLink,
   overrides: LinkOverrides,
   surface: LinkSaveSurface,
   madeBy: WriteOrigin,
   { withGarment, requireProductLink }: LinkSaveOptions = {},
 ): Promise<LinkSave> {
-  const { logger } = deps;
-  let imported: LinkImport;
-  try {
-    imported = await importLink(
-      deps,
-      overrides.url,
-      userId,
-      overrides.photoUrl,
-    );
-  } catch (error) {
-    if (!(error instanceof LinkImportError)) throw error;
-    logger.warn(
-      `Link import by user ${userId} (${surface}) refused (${error.reason}, the ${error.of})`,
-    );
-    throw linkImportRefusal(error);
-  }
+  const imported = await orLinkRefusal(
+    deps,
+    userId,
+    surface,
+    keepLinkPhoto(deps, fetched, userId),
+  );
   // Every outcome but a save leaves the fetched photo unclaimed: a refused
   // form, a thrown refusal (a type outside the category, checkedType), a
   // rolled-back `withGarment`. Each discards it, so a failed call never
@@ -130,7 +163,7 @@ export async function saveGarmentFromLink(
   const photo = imported.photo;
   let saved: LinkSave | undefined;
   try {
-    saved = await saveFetched(deps, userId, ownerId, isOwner, imported, {
+    saved = await saveForm(deps, userId, ownerId, isOwner, imported, {
       overrides,
       surface,
       madeBy,
@@ -145,11 +178,29 @@ export async function saveGarmentFromLink(
   }
 }
 
+/** `read`, a link import's refusal logged and thrown as the caller is answered it. */
+async function orLinkRefusal<T>(
+  { logger }: Pick<WardrobeDeps, 'logger'>,
+  userId: number,
+  surface: LinkSaveSurface,
+  read: Promise<T>,
+): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    if (!(error instanceof LinkImportError)) throw error;
+    logger.warn(
+      `Link import by user ${userId} (${surface}) refused (${error.reason}, the ${error.of})`,
+    );
+    throw linkImportRefusal(error);
+  }
+}
+
 /**
- * saveGarmentFromLink after the fetch: the prefilled form read with the
- * overrides and saved. Its caller discards the photo unless this saves.
+ * The prefilled form read with the overrides and saved. Its caller
+ * discards the photo unless this saves.
  */
-async function saveFetched(
+async function saveForm(
   deps: WardrobeDeps,
   userId: number,
   ownerId: number,

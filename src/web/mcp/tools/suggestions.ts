@@ -10,6 +10,7 @@ import {
   NEED_NAME_MAX,
   NEED_NOTE_MAX,
   PICK_NOTE_MAX,
+  productUrlKey,
 } from '../../../wardrobe/suggestions';
 import { describeError } from '../../errors';
 import { type IsoDate, todayIn } from '../../../calendar-date';
@@ -20,6 +21,8 @@ import { type AgentOutfit, agentOutfitsSql } from '../../outfits/proposals';
 import { OUTFIT_GARMENTS_MAX, OUTFIT_NAME_MAX } from '../../outfits/queries';
 import { MCP_LINK_IMPORT_LIMIT } from '../../security/rate-limit';
 import type { Actor } from '../../sharing/access';
+import type { FetchedLink } from '../../wardrobe/link-import/import';
+import type { LinkOverrides } from '../../wardrobe/link-import/save';
 import { findGarment } from '../../wardrobe/queries';
 import {
   checkSuggestionRoom,
@@ -52,11 +55,14 @@ import {
 import { readPiecesConflicts } from '../../style/constraints';
 import { detailsChanges, GarmentDetailsInput } from './garment-details';
 import {
-  addGarmentFromLink,
   CallAbandoned,
+  fetchGarmentFromLink,
   LinkOverrideInput,
+  saveFetchedGarment,
+  type SavedFromLink,
   spendLinkImport,
 } from './link-import';
+import { OrderedSaves } from './ordered-saves';
 import {
   defaultedSessionOut,
   sessionBriefInput,
@@ -427,18 +433,25 @@ async function placeOption(
 /** The product a pick keeps and is judged by ("suggested before"): a sourceUrl over `url`. */
 const productOf = (option: SuggestOption) => option.sourceUrl ?? option.url;
 
+/** An option's link import: its fetches, begun by the caller, and its save. */
+interface OptionImport {
+  begin: () => Promise<FetchedLink>;
+  save: (fetched: Promise<FetchedLink>) => Promise<SavedFromLink>;
+}
+
 /**
  * One option's link import (suggest_garment's one product, and each of its
- * `options`): the fetch spent from the budget, then the garment on the
- * wishlist marked as the pick in its own transaction, then its op line.
- * The caller has judged the need's room first, so a refused option spends
- * neither the budget nor a fetch.
+ * `options`) in its two halves: the fetch, which stores nothing, then the
+ * garment on the wishlist marked as the pick in its own transaction, then
+ * its op line. The caller has judged the need's room, then spent the
+ * budget (spendLinkImport), so a refused option spends neither the budget
+ * nor a fetch.
  */
-async function addSuggestedOption(
+function optionImport(
   ctx: ToolContext,
   actor: Actor,
   option: SuggestOption,
-) {
+): OptionImport {
   const {
     url,
     groupId,
@@ -449,40 +462,46 @@ async function addSuggestedOption(
     photoUrl,
     ...details
   } = option;
-  await spendLinkImport(ctx);
   const provenance = {
     tokenId: ctx.tokenId,
     groupId,
     note: note ?? null,
     rank: rank ?? null,
   };
-  const saved = await addGarmentFromLink(
-    ctx,
-    { ownerId: ctx.userId, isOwner: true },
-    {
-      url,
-      destination: 'wishlist',
-      changes: { ...detailsChanges(details), sourceUrl },
-      photoUrl,
+  const overrides: LinkOverrides = {
+    url,
+    destination: 'wishlist',
+    changes: { ...detailsChanges(details), sourceUrl },
+    photoUrl,
+  };
+  return {
+    begin: () => fetchGarmentFromLink(ctx, overrides),
+    save: async (fetched) => {
+      const saved = await saveFetchedGarment(
+        ctx,
+        { ownerId: ctx.userId, isOwner: true },
+        await fetched,
+        overrides,
+        {
+          requireProductLink: true,
+          // In the garment's transaction, judged again under the owner
+          // lock: a need decided or filled during the fetch, or the same
+          // link marked by a call alongside, rolls the garment back.
+          withGarment: (tx, garmentId) =>
+            markSuggestedPick(
+              tx,
+              actor,
+              garmentId,
+              provenance,
+              productOf(option),
+              sessionId,
+            ),
+        },
+      );
+      logSuggestedPick({ logger: ctx.webLogger }, actor, saved.id, provenance);
+      return saved;
     },
-    {
-      requireProductLink: true,
-      // In the garment's transaction, judged again under the owner
-      // lock: a need decided or filled during the fetch, or the same
-      // link marked by a call alongside, rolls the garment back.
-      withGarment: (tx, garmentId) =>
-        markSuggestedPick(
-          tx,
-          actor,
-          garmentId,
-          provenance,
-          productOf(option),
-          sessionId,
-        ),
-    },
-  );
-  logSuggestedPick({ logger: ctx.webLogger }, actor, saved.id, provenance);
-  return saved;
+  };
 }
 
 type OptionAnswer = PlacementOut &
@@ -491,87 +510,189 @@ type OptionAnswer = PlacementOut &
     | { index: number; status: 'refused' | 'rate_limited'; error: string }
   );
 
-/** The option the budget ran out on: its answer, and the seconds until the window ends. */
-interface RateLimited {
-  answer: OptionAnswer;
-  error: string;
-  retryAfterSeconds: number;
+/**
+ * How many of a call's `options` are fetched, or fetched and waiting for
+ * their save, at once (#1524): each may hold a photo of up to 15 MB until
+ * it is saved.
+ */
+export const OPTIONS_FETCHED_AT_ONCE = 5;
+
+/** What an option not saved yet will take, for the ones after it to be judged by (openPickAfter). */
+type OptionAhead = Pick<SuggestOption, 'groupId'> & {
+  productKey: string | undefined;
+};
+
+/** An option tried: its answer (an imported one's comes with its save), and the budget's end when it ran out on it. */
+interface TriedOption {
+  answer: Promise<OptionAnswer>;
+  limited?: { error: string; retryAfterSeconds: number };
 }
 
 /**
- * One of suggest_garment's `options` tried: placed (placeOption), then
- * `existing` before any spend (openPickOrRoom), else the one-product path. A 4xx refusal is this
- * option's answer, a 429 the budget's end; a 5xx or an unexpected error is
- * thrown, ending the call.
+ * An option's 4xx refusal as its answer. A 5xx or an unexpected error is
+ * thrown, ending the call, and so is a client gone: nothing more is placed.
+ */
+function refusedOption(
+  error: unknown,
+  index: number,
+  out: PlacementOut,
+): OptionAnswer {
+  const { status, message, unexpected } = describeError(error);
+  if (unexpected || status >= 500 || error instanceof CallAbandoned) {
+    throw error;
+  }
+  return {
+    index,
+    status: status === 429 ? 'rate_limited' : 'refused',
+    error: message,
+    ...out,
+  };
+}
+
+/**
+ * The need's open pick of this product (openPickOrRoom), judged as if every
+ * option before it were saved. The database does not show the ones still
+ * in `line`, so where one could change the answer (the same product, or
+ * the need's last place) they are saved first: whether they take it is
+ * known only then, since a fetch may be refused.
+ */
+async function openPickAfter(
+  ctx: ToolContext,
+  actor: Actor,
+  option: SuggestOption,
+  line: OrderedSaves<OptionAhead>,
+): Promise<number | undefined> {
+  const judge = (coming: number) =>
+    openPickOrRoom(
+      ctx.db,
+      actor,
+      option.groupId,
+      productOf(option),
+      option.sessionId,
+      coming,
+    );
+  const productKey = productUrlKey(productOf(option));
+  if (
+    productKey !== undefined &&
+    line.ahead.some((ahead) => ahead.productKey === productKey)
+  ) {
+    await line.drained();
+  }
+  // Counted before the read: one saved meanwhile is counted twice, which
+  // only waits when it need not, never the other way round.
+  const coming = line.ahead.filter(
+    (ahead) => ahead.groupId === option.groupId,
+  ).length;
+  const judged = await judge(coming);
+  if (!judged.depends) return judged.open?.id;
+  await line.drained();
+  return (await judge(0)).open?.id;
+}
+
+/**
+ * One of suggest_garment's `options` tried in its turn: placed (placeOption),
+ * then `existing` before any spend (openPickAfter), then the budget spent
+ * and its import begun, its answer coming with its save.
  */
 async function tryOption(
   ctx: ToolContext,
   actor: Actor,
   index: number,
   input: SuggestInput,
-): Promise<OptionAnswer | RateLimited> {
+  line: OrderedSaves<OptionAhead>,
+): Promise<TriedOption> {
   // What a placement told is answered even when the option then fails.
   let out: PlacementOut = {};
   try {
     const placed = await placeOption(ctx, actor, input);
     const { option } = placed;
     out = placed.out;
-    const open = await openPickOrRoom(
-      ctx.db,
-      actor,
-      option.groupId,
-      productOf(option),
-      option.sessionId,
+    const openId = await openPickAfter(ctx, actor, option, line);
+    if (openId !== undefined) {
+      const answer: OptionAnswer = {
+        index,
+        status: 'existing',
+        garmentId: openId,
+        ...out,
+      };
+      return { answer: Promise.resolve(answer) };
+    }
+    await spendLinkImport(ctx);
+    const { begin, save } = optionImport(ctx, actor, option);
+    const answer = line.add<FetchedLink, OptionAnswer>(
+      {
+        groupId: option.groupId,
+        productKey: productUrlKey(productOf(option)),
+      },
+      begin,
+      async (fetched) => {
+        try {
+          const { id } = await save(fetched);
+          return { index, status: 'created', garmentId: id, ...out };
+        } catch (error) {
+          return refusedOption(error, index, out);
+        }
+      },
     );
-    if (open) return { index, status: 'existing', garmentId: open.id, ...out };
-    const saved = await addSuggestedOption(ctx, actor, option);
-    return { index, status: 'created', garmentId: saved.id, ...out };
+    return { answer };
   } catch (error) {
-    const { status, message, retryAfterSeconds, unexpected } =
-      describeError(error);
-    // The client gone, nothing more is placed: the rest are not tried.
-    if (unexpected || status >= 500 || error instanceof CallAbandoned) {
-      throw error;
-    }
-    if (status !== 429) {
-      return { index, status: 'refused', error: message, ...out };
-    }
+    const answer = refusedOption(error, index, out);
+    const refused = { answer: Promise.resolve(answer) };
+    if (answer.status !== 'rate_limited') return refused;
+    const { message, retryAfterSeconds } = describeError(error);
     return {
-      answer: { index, status: 'rate_limited', error: message, ...out },
-      error: message,
-      retryAfterSeconds:
-        retryAfterSeconds ?? MCP_LINK_IMPORT_LIMIT.timeWindow / 1000,
+      ...refused,
+      limited: {
+        error: message,
+        retryAfterSeconds:
+          retryAfterSeconds ?? MCP_LINK_IMPORT_LIMIT.timeWindow / 1000,
+      },
     };
   }
 }
 
 /**
- * suggest_garment's `options` (#1442): each the one-product path, one after
- * another, each in its own transaction, answered by its index. Idempotent:
+ * suggest_garment's `options` (#1442): each the one-product path in its own
+ * transaction, answered by its index as if they ran one after another.
+ * They are placed, spent for and saved in that order; only their fetches
+ * overlap, OPTIONS_FETCHED_AT_ONCE at a time (#1524). Idempotent:
  * an option already open in its need answers `existing` before any fetch,
  * so a retry after a partial round completes it without duplicates. A
  * refusal is that option's alone; once the link-import budget is spent the
  * rest are `rate_limited` untried, with the seconds until its window ends.
  * A 5xx or an unexpected error ends the call as the one-product form's
- * would: what committed before it stays, and the retry finds it.
+ * would: what committed before it stays, and the retry finds it; the
+ * fetches begun after it are let finish and dropped, nothing of them stored.
+ * Those options had been placed and spent for: their new needs stay, empty,
+ * for the retry to find by name, and their imports are not given back.
  */
 async function suggestOptions(
   ctx: ToolContext,
   options: readonly SuggestInput[],
 ) {
   const actor = actorOf(ctx);
-  const answers: OptionAnswer[] = [];
-  let limited: RateLimited | undefined;
-  for (const [index, option] of options.entries()) {
-    if (limited) {
-      // Untried: only the refusal, not the placement the spent one told.
-      answers.push({ index, status: 'rate_limited', error: limited.error });
-      continue;
+  const line = new OrderedSaves<OptionAhead>(OPTIONS_FETCHED_AT_ONCE);
+  const coming: Promise<OptionAnswer>[] = [];
+  let limited: TriedOption['limited'];
+  try {
+    for (const [index, option] of options.entries()) {
+      if (limited) {
+        // Untried: only the refusal, not the placement the spent one told.
+        const { error } = limited;
+        coming.push(Promise.resolve({ index, status: 'rate_limited', error }));
+        continue;
+      }
+      await line.room();
+      const tried = await tryOption(ctx, actor, index, option, line);
+      limited = tried.limited;
+      coming.push(tried.answer);
     }
-    const tried = await tryOption(ctx, actor, index, option);
-    if ('answer' in tried) limited = tried;
-    answers.push('answer' in tried ? tried.answer : tried);
+  } finally {
+    // No work outlives the call. When a save failed too, its error is
+    // thrown over the loop's: it is the earlier option's.
+    await line.drained();
   }
+  const answers = await Promise.all(coming);
   logUnsaved(ctx, answers);
   // The profile read once for every option in place (#1385).
   const conflicts = conflictsByGarment(
@@ -625,7 +746,9 @@ async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
     productOf(option),
     option.sessionId,
   );
-  const saved = await addSuggestedOption(ctx, actor, option);
+  await spendLinkImport(ctx);
+  const { begin, save } = optionImport(ctx, actor, option);
+  const saved = await save(begin());
   const suggested = (await findGarment(ctx.db, saved.id, {
     ownerId: ctx.userId,
     role: 'OWN',

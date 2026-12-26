@@ -810,6 +810,8 @@ function sameProduct(
 export interface SuggestionRoom {
   /** missing: not the owner's; closed: resolved or set aside; full: MAX_OPTIONS_PER_GROUP open options. */
   group: 'missing' | 'closed' | 'full' | 'room';
+  /** The open options the group holds. */
+  openOptions: number;
   /** The product the link would repeat, if any. */
   same: SuggestedProduct | undefined;
   /** The session the agent named refused (judgePickSession), if it is. */
@@ -850,6 +852,7 @@ export async function suggestionRoom(
   });
   return {
     group: groupRoom(read.status, read.openOptions),
+    openOptions: read.openOptions,
     same: sameProduct(read.products, url),
     session: judgePickSession(sessionId, read),
   };
