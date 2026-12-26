@@ -19,8 +19,8 @@ main), and devkit's merge scripts went on 2026-12-15.
   publisher runs those jobs, and a date-dependent spec turned main red on 2026-11-13 (#581).
 - **Slots: two.** Three or more full suites at once put this 10-core Mac at load 27 (2026-11-13),
   about twice the tiers' usual times (ci-db 110 s, ci-e2e 180 s).
-- **Review:** the worker tries to break its own change before it opens the PR; a risky one also
-  gets one fresh reviewer agent first (`docs/workflow.md` step 3). Plans for
+- **Review:** the worker tests its own change's likely failures before it opens the PR; a risky
+  one also gets one short review by a fresh agent (`docs/workflow.md` step 3). Plans for
   auth, security and migrations get a Sonnet plan check
   before code; it caught a deadlock, a token race and a CSRF hole on 2026-11-13.
 - **Merge:** `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>` on the
