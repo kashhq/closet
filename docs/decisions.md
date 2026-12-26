@@ -2468,3 +2468,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** with `SENTRY_DSN` set, `data-release` on the error script changed every signed-in page's ETag on every deploy, so the daily warm downloaded the whole wardrobe again after a server-only one (scale persona: 802 pages, 7.4 MB). The ETag spec booted one release without a DSN and could not see it.
 **Decision:** `errors.js` sends `assetVersion` (`<html data-asset-version>`), tagged `page_asset_version`: it says which client code threw. The event's release stays the server's. A page cached before this still sends `release`, tagged `page_release`. `page-etag.spec.ts` boots two releases of one static set (`AppOptions.staticId`) with a DSN and expects the same tags.
 **Consequence:** a script error names the static build, not the commit; several server-only releases can share one. Nothing release-specific goes in a page body but /about's. A changed static file still changes every tag (#1522).
+
+## 2026-12-26 — The author finds the bugs; only risky PRs get a reviewer
+
+**Why:** owner, 2026-12-26: a default review round on every PR repeated work the author is best placed to do.
+**Decision:** the author tries to break the change before opening the PR and lists case, result and evidence in its body. Low-risk PRs merge on that plus green local checks; risky or unsure ones get one fresh reviewer agent before the PR opens. No repeat rounds. AGENTS.md Workflow holds the short form, `docs/workflow.md` step 3 the full one.
+**Consequence:** replaces the one-review-round rule of 2026-12-15. No new check or script; a bug that gets past it is fixed forward with a test.
