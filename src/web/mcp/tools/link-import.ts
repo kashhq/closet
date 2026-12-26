@@ -5,8 +5,10 @@ import {
   type LinkOverrides,
   type LinkSaved,
   type LinkSaveOptions,
-  saveGarmentFromLink,
+  fetchGarmentLink,
+  saveFetchedLink,
 } from '../../wardrobe/link-import/save';
+import type { FetchedLink } from '../../wardrobe/link-import/import';
 import type { WardrobeAccess } from '../../sharing/access';
 import { originOf, type ToolContext } from '../tool';
 import { fetchedLinkInput, refusedForm } from './common';
@@ -61,31 +63,60 @@ export async function spendLinkImport(ctx: ToolContext): Promise<void> {
   });
 }
 
+/** What the link import's two halves take of the tool's services. */
+const importDeps = (ctx: ToolContext) => ({
+  db: ctx.db,
+  photos: ctx.photos,
+  logger: ctx.webLogger,
+  cutouts: ctx.cutouts,
+  fetcher: ctx.fetcher,
+});
+
 /**
  * add_garment_from_link and suggest_garment's save: the link import and
- * the garment form's save in one step (saveGarmentFromLink, which the
- * API's link import shares), a refused form as the tool's 400. Lands where
- * the caller says (add_garment_from_link defaults to the wishlist, #18);
- * suggest_garment (#337) writes the suggestion's provenance in the
- * garment's transaction (`withGarment`: markSuggestion, whose refusal rolls
- * the garment back).
+ * the garment form's save in one step (the halves of saveGarmentFromLink,
+ * which the API's link import calls), a refused form as the tool's 400.
+ * Lands where the caller says (add_garment_from_link defaults to the
+ * wishlist, #18).
  */
 export async function addGarmentFromLink(
   ctx: ToolContext,
   access: Pick<WardrobeAccess, 'ownerId' | 'isOwner'>,
   overrides: LinkOverrides,
   options: LinkSaveOptions = {},
-): Promise<Pick<LinkSaved, 'id' | 'notices' | 'confidence'>> {
-  const saved = await saveGarmentFromLink(
-    {
-      db: ctx.db,
-      photos: ctx.photos,
-      logger: ctx.webLogger,
-      cutouts: ctx.cutouts,
-      fetcher: ctx.fetcher,
-    },
+): Promise<SavedFromLink> {
+  const fetched = await fetchGarmentFromLink(ctx, overrides);
+  return saveFetchedGarment(ctx, access, fetched, overrides, options);
+}
+
+export type SavedFromLink = Pick<LinkSaved, 'id' | 'notices' | 'confidence'>;
+
+/** addGarmentFromLink's fetch, spent for by the caller (spendLinkImport); nothing is stored. */
+export function fetchGarmentFromLink(
+  ctx: ToolContext,
+  overrides: LinkOverrides,
+): Promise<FetchedLink> {
+  return fetchGarmentLink(importDeps(ctx), ctx.userId, overrides, 'MCP');
+}
+
+/**
+ * addGarmentFromLink's save of what fetchGarmentFromLink fetched.
+ * suggest_garment (#337) writes the suggestion's provenance in the
+ * garment's transaction (`withGarment`: markSuggestion, whose refusal rolls
+ * the garment back).
+ */
+export async function saveFetchedGarment(
+  ctx: ToolContext,
+  access: Pick<WardrobeAccess, 'ownerId' | 'isOwner'>,
+  fetched: FetchedLink,
+  overrides: LinkOverrides,
+  options: LinkSaveOptions = {},
+): Promise<SavedFromLink> {
+  const saved = await saveFetchedLink(
+    importDeps(ctx),
     ctx.userId,
     access,
+    fetched,
     overrides,
     'MCP',
     originOf(ctx),

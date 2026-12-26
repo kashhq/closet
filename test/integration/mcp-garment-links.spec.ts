@@ -523,11 +523,11 @@ describe('MCP garment links: sourceUrl and photoUrl', () => {
       );
       expect(retried.retryAfterSeconds).toBeUndefined();
       // Only the two new products were fetched (each page and its photo).
-      expect(sites.hits.slice(fetched)).toEqual([
+      expect(sites.hits.slice(fetched).sort()).toEqual([
+        '/img/tee.jpg',
+        '/img/tee.jpg',
         '/products/scarf-4',
-        '/img/tee.jpg',
         '/products/scarf-5',
-        '/img/tee.jpg',
       ]);
     });
 

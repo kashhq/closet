@@ -189,6 +189,7 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
   it("reads the room of the actor's own need, and refuses another's as unknown", async () => {
     vi.mocked(suggestionRoom).mockResolvedValue({
       group: 'missing',
+      openOptions: 0,
       same: undefined,
       session: null,
     });
@@ -211,9 +212,18 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
   });
 
   it.each([
-    [{ group: 'closed', same: undefined, session: null }, /decided/],
-    [{ group: 'full', same: undefined, session: null }, /open options already/],
-    [{ group: 'room', same, session: null }, /never propose it again/],
+    [
+      { group: 'closed', openOptions: 0, same: undefined, session: null },
+      /decided/,
+    ],
+    [
+      { group: 'full', openOptions: 5, same: undefined, session: null },
+      /open options already/,
+    ],
+    [
+      { group: 'room', openOptions: 0, same, session: null },
+      /never propose it again/,
+    ],
   ] as const)('refuses %o before the fetch', async (room, message) => {
     vi.mocked(suggestionRoom).mockResolvedValue(room);
     await expect(
@@ -225,18 +235,20 @@ describe("the agent’s writes are the caller's own wardrobe", () => {
     const open = { ...same, dismissed: false, dismissedReason: null };
     vi.mocked(suggestionRoom).mockResolvedValue({
       group: 'full',
+      openOptions: 5,
       same: open,
       session: null,
     });
     await expect(
       openPickOrRoom(noStatements, owner, NEED, open.sourceUrl, SESSION),
-    ).resolves.toBe(open);
+    ).resolves.toEqual({ open, depends: false });
     await expect(
       checkSuggestionRoom(noStatements, owner, NEED, open.sourceUrl, SESSION),
     ).rejects.toMatchObject({ statusCode: 409, message: /suggested/ });
     // Another need's option is the same product suggested before.
     vi.mocked(suggestionRoom).mockResolvedValue({
       group: 'room',
+      openOptions: 0,
       same: { ...open, groupId: NEED + 1 },
       session: null,
     });
