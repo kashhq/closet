@@ -951,8 +951,8 @@ function warmthViolation(
 /**
  * "Unlocks N" for many wishlist items over one closet read
  * (goesWithManyInputsSql): each item's outfitCount, by garment id. The
- * The agent inbox's option thumbs (src/web/wishlist/inbox.ts). One search each,
- * about 3 ms over the demo closet (#333: 120 options in ~360 ms).
+ * agent inbox's option thumbs (src/web/wishlist/inbox.ts). One synchronous
+ * search each, which stops just past OUTFIT_COUNT_CAP (#1523).
  */
 export function unlocksOf({
   items,

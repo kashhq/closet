@@ -1,4 +1,5 @@
 import {
+  type Enough,
   generateIdeas,
   type Idea,
   type IdeaGarment,
@@ -35,11 +36,11 @@ import { type GarmentColor, type GarmentRole, isDrawnType } from './properties';
  */
 
 /**
- * The most outfits the count names; past it the answer is "50+". One search
- * finds every distinct outfit it meets in MAX_DRAWS draws: exact for a
- * closet where the item makes fewer (the search space is then small enough
- * to be walked many times over), a sample past it, where the number would
- * say more about the draws than about the item.
+ * The most outfits the count names; past it the answer is "50+", and a
+ * search that only counts stops drawing there (#1523). Up to it the count
+ * is exact: a closet where the item makes so few is a search space small
+ * enough for MAX_DRAWS draws to walk many times over. Past it a number
+ * would say more about the draws than about the item.
  */
 export const OUTFIT_COUNT_CAP = 50;
 
@@ -108,14 +109,18 @@ function unrotated<G extends IdeaGarment>(closet: readonly G[]): G[] {
   return closet.map((garment) => ({ ...garment, idleDays: null }));
 }
 
+/** One more than the count names: enough to know it is "50+". */
+const PAST_THE_CAP = OUTFIT_COUNT_CAP + 1;
+
 /**
- * Every distinct outfit one search finds with the item locked: those
+ * The distinct outfits one search finds with the item locked: those
  * dressed at its formality first (in draw order), then the rest, closest
- * first. Asking for a page as large as the draws means the generator never
- * stops early, so the list is everything the search met.
+ * first. The page is as large as the draws, so without `enough` the list is
+ * everything the search met: what counting partners over the outfits needs.
  */
 function outfitsWith<G extends IdeaGarment>(
   request: GoesWithRequest<G>,
+  enough?: Enough,
 ): Idea<G>[] {
   return generateIdeas({
     seed: request.seed,
@@ -126,6 +131,7 @@ function outfitsWith<G extends IdeaGarment>(
     rules: request.rules,
     offset: 0,
     limit: MAX_DRAWS,
+    enough,
   }).ideas;
 }
 
@@ -140,7 +146,7 @@ function countOf(found: number): OutfitCount {
 export function outfitCount<G extends IdeaGarment>(
   request: GoesWithRequest<G>,
 ): OutfitCount {
-  return countOf(outfitsWith(request).length);
+  return countOf(outfitsWith(request, { found: PAST_THE_CAP, best: 0 }).length);
 }
 
 function bestOf<G extends IdeaGarment>(ideas: Idea<G>[]): BestOutfits<G> {
@@ -148,14 +154,16 @@ function bestOf<G extends IdeaGarment>(ideas: Idea<G>[]): BestOutfits<G> {
 }
 
 /**
- * The count and the best few from the same search, without goesWith's
+ * The count and the best few goesWith gives for the item, without goesWith's
  * roles (whose layer checks are each a search of their own): the options
  * of an agent need side by side (src/web/wishlist/group-page.tsx).
  */
 export function bestOutfits<G extends IdeaGarment>(
   request: GoesWithRequest<G>,
 ): BestOutfits<G> {
-  return bestOf(outfitsWith(request));
+  return bestOf(
+    outfitsWith(request, { found: PAST_THE_CAP, best: BEST_OUTFITS }),
+  );
 }
 
 export function goesWith<G extends IdeaGarment>(

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { seededRandom } from '../random';
 import type { IdeaGarment } from './generator';
 import {
   BEST_OUTFITS,
+  bestOutfits,
   goesWith,
   type GoesWithRequest,
   nearDuplicates,
@@ -282,6 +284,120 @@ describe('goesWith', () => {
       goesWith(request(item, closet)),
     );
   });
+});
+
+/**
+ * outfitCount and bestOutfits stop early; goesWith walks every draw
+ * (generator-draws.spec.ts holds both to that), so its answer is the full
+ * walk's. Compared for every garment as the item, in closets without layers
+ * (goesWith would check each one).
+ */
+describe('the early stop answers as the full walk does (#1523)', () => {
+  const COLORS: GarmentColor[] = ['black', 'white', 'grey', 'blue', 'red'];
+  const FORMALITIES: Formality[] = [1, 2, 2, 3, 3];
+
+  function fullWalk(asked: GoesWithRequest<IdeaGarment>) {
+    const { outfits, capped, best } = goesWith(asked);
+    return { outfits, capped, best };
+  }
+
+  /** Mixed colours, patterns and formality: some outfits fit, some miss, some clash. */
+  function seededCloset(size: number) {
+    const random = seededRandom('early-stop', size);
+    const pick = <T>(values: readonly T[]): T =>
+      values[Math.floor(random.next() * values.length)];
+    const roles: GarmentRole[] = ['top', 'bottom', 'footwear', 'one-piece'];
+    const closet = Array.from({ length: size }, (_, n) =>
+      garment(roles[n % roles.length], {
+        colors: [pick(COLORS)],
+        pattern: random.chance(0.8) ? 'solid' : 'stripes',
+        formality: pick(FORMALITIES),
+      }),
+    );
+    const avoided = (pairs: number) =>
+      Array.from({ length: pairs }, (): [number, number] => [
+        pick(closet).id,
+        pick(closet).id,
+      ]).filter(([a, b]) => a !== b);
+    return { closet, avoided };
+  }
+
+  it.each([
+    { bottoms: 0, shoes: 0, outfits: 0, capped: false },
+    { bottoms: 7, shoes: 7, outfits: 49, capped: false },
+    { bottoms: 10, shoes: 5, outfits: 50, capped: false },
+    { bottoms: 17, shoes: 3, outfits: 50, capped: true },
+  ])(
+    'at the cap: $bottoms bottoms by $shoes shoes',
+    ({ bottoms, shoes, outfits, capped }) => {
+      const asked = request(garment('top'), [
+        ...many('bottom', bottoms),
+        ...many('footwear', shoes),
+      ]);
+      const full = fullWalk(asked);
+      expect(full).toMatchObject({ outfits, capped });
+      expect(outfitCount(asked)).toEqual({ outfits, capped });
+      expect(bestOutfits(asked)).toEqual(full);
+    },
+  );
+
+  // An always-rule is kept by a repair, which can make one outfit of
+  // several draws.
+  const RULES: OutfitRule[] = [
+    {
+      kind: 'never',
+      a: { by: 'color', color: 'red' },
+      b: { by: 'color', color: 'blue' },
+    },
+    {
+      kind: 'always',
+      a: { by: 'color', color: 'grey' },
+      b: { by: 'color', color: 'white' },
+    },
+  ];
+
+  it.each([
+    { size: 14, pairs: 2, rules: RULES, capped: false },
+    { size: 14, pairs: 20, rules: [], capped: false },
+    { size: 40, pairs: 2, rules: [], capped: true },
+    { size: 40, pairs: 200, rules: [], capped: true },
+    { size: 120, pairs: 2, rules: RULES, capped: true },
+    { size: 120, pairs: 200, rules: [], capped: true },
+  ])(
+    '$size garments, $pairs avoided pairs, rules $rules.length',
+    ({ size, pairs, rules, capped }) => {
+      const { closet, avoided } = seededCloset(size);
+      const avoid = avoided(pairs);
+      // Every garment, or every 7th: each role among them (they repeat every 4).
+      const stride = size > 40 ? 7 : 1;
+      const items = closet.filter((_, n) => n % stride === 0);
+      const seen = new Set<string>();
+      for (const own of items) {
+        // As it is, then dressier than the whole closet: no outfit fits, so
+        // the best few are ties at a floor above 0.
+        for (const formality of [own.formality, 4] as const) {
+          const item = { ...own, formality };
+          const asked = {
+            ...request(item, closet, avoid),
+            rules,
+            seed: item.id,
+          };
+          const { outfits, capped: past, best } = fullWalk(asked);
+          expect(outfitCount(asked)).toEqual({ outfits, capped: past });
+          expect(bestOutfits(asked)).toEqual({ outfits, capped: past, best });
+          seen.add(past ? 'capped' : 'uncapped');
+          if (best.length > 0) seen.add(best[0].score > 0 ? 'misses' : 'fits');
+        }
+      }
+      // Each case met what it is here for.
+      expect([...seen].sort()).toEqual([
+        ...(capped ? ['capped'] : []),
+        'fits',
+        'misses',
+        'uncapped',
+      ]);
+    },
+  );
 });
 
 describe('nearDuplicates', () => {

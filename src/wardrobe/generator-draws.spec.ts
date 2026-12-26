@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as random from '../random';
 import { generateIdeas, type IdeaGarment, MAX_DRAWS } from './generator';
-import { goesWith } from './goes-with';
+import {
+  BEST_OUTFITS,
+  bestOutfits,
+  goesWith,
+  OUTFIT_COUNT_CAP,
+  outfitCount,
+} from './goes-with';
 import type { OutfitRule } from './outfit-rules';
 import {
   builtInCategoriesOf,
@@ -207,5 +213,60 @@ describe('when the generator stops drawing (#168)', () => {
     // item's own search walks every draw (it counts outfits); each layer
     // check stops within a few, where it used to walk every draw too.
     expect(draws).toBeLessThan(MAX_DRAWS * 3 + 100);
+  });
+
+  // With the top locked: the template, a bottom, a shoe.
+  const DRAWS_WITH_TOP = 3;
+
+  it('counts to one past the cap and no further, where goesWith walks every draw (#1523)', () => {
+    const item = garment('top', ['white'], 2);
+    const request = { item, closet: closet(), avoid: [], rules: [], seed: 1 };
+    // 150 outfits (15 bottoms, 10 shoes), all at the item's formality: 51
+    // distinct ones take a few repeats more than 51 draws.
+    const bound = OUTFIT_COUNT_CAP * 2 * DRAWS_WITH_TOP;
+    expect(outfitCount(request).capped).toBe(true);
+    expect(draws).toBeGreaterThan(OUTFIT_COUNT_CAP * DRAWS_WITH_TOP);
+    expect(draws).toBeLessThan(bound);
+    draws = 0;
+    expect(bestOutfits(request).best).toHaveLength(BEST_OUTFITS);
+    expect(draws).toBeLessThan(bound);
+  });
+
+  it('draws past the cap until the best few are settled (#1523)', () => {
+    // One shoe of 40 at the item's formality: 51 outfits are found before
+    // three of them hold it.
+    const item = garment('top', ['white'], 3);
+    const shoes = Array.from({ length: 39 }, () =>
+      garment('footwear', ['black'], 1),
+    );
+    const rare = garment('footwear', ['black'], 3);
+    const bottoms = Array.from({ length: 20 }, () =>
+      garment('bottom', ['blue'], 3),
+    );
+    const request = {
+      item,
+      closet: [...bottoms, ...shoes, rare],
+      avoid: [],
+      rules: [],
+      seed: 1,
+    };
+    outfitCount(request);
+    const counted = draws;
+    draws = 0;
+    const { best } = bestOutfits(request);
+    expect(best).toHaveLength(BEST_OUTFITS);
+    for (const idea of best) {
+      expect(idea.garments.map((g) => g.id)).toContain(rare.id);
+    }
+    expect(draws).toBeGreaterThan(counted);
+    expect(draws).toBeLessThan(MAX_DRAWS * DRAWS_WITH_TOP);
+  });
+
+  it('keeps goesWith on the full walk: it counts partners over every outfit (#1523)', () => {
+    // More bases than MAX_DRAWS draws can meet, and no layer to check.
+    const item = garment('top', ['white'], 2);
+    const large = [...closet(), ...closet(), ...closet(), ...closet()];
+    goesWith({ item, closet: large, avoid: [], rules: [], seed: 1 });
+    expect(draws).toBe(MAX_DRAWS * DRAWS_WITH_TOP);
   });
 });
