@@ -4,17 +4,17 @@ The root AGENTS.md Workflow section names each step and its non-negotiables; thi
 
 1. **A branch** `<issue>-<slug>` (e.g. `12b-bulk-edit`), in its own git worktree under `.claude/worktrees/<branch>`.
 2. **The fast loop locally**: the spec being worked on, and the pre-commit `npm run check` (~80 s).
-3. **Push and open a PR** that links the issue (`Part of #12` / `Closes #12`): `gh pr create --repo kashhq/closet`.
-4. **No pre-merge gate** (devkit 2026-11-02): main is proven at deploy, when the publisher host runs every job of `scripts/ci/gate_plan.sh` on it (`devkit/bin/check_tree.sh`, at most once per 3 h window, a `main-red` issue on red). Run the `ci-*` targets your change touches before you push. Actions runs only the nightly checks and manual runs.
-5. **One review round**: comment `@codex review`, or run an in-session reviewer agent over the PR diff. Answer each finding once: fix what's valid in one push or reply with the reason it isn't. Docs-only PRs owe no round.
-6. **The merge**: `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>` (devkit 2026-12-15: no merge script, no review-round cap). One PR is one commit on `main`. Merging publishes the image, then deploys.
-7. **Fix forward**: parallel branches that each pass alone but clash together (duplicate migration numbers) show on main, at check_tree, and are fixed forward there.
+3. **Try to break it, before the PR opens** (owner decision 2026-12-26: the author finds the bugs). Reread the whole diff as if someone else wrote it, list the ways it could be wrong, and test each with a test or a real run, never by argument: slow, failed, repeated and out-of-order requests; a crash or restart halfway; existing data that conflicts with the change; every other caller and reader of what changed; a real browser for anything visual. Fix what turns up. A **risky** change also gets one fresh reviewer agent now, given the issue and the diff but not the author's conclusions; each finding needs a concrete failing case, and the author fixes the real ones. Risky means sign-in, sessions or access; privacy; money; data loss or durability; migrations; app startup; anything hard to undo; or unsure.
+4. **Push and open a PR** that links the issue (`Part of #12` / `Closes #12`): `gh pr create --repo kashhq/closet`. Its body has a short "How I tried to break this" list: case, result, evidence.
+5. **No pre-merge gate** (devkit 2026-11-02): main is proven at deploy, when the publisher host runs every job of `scripts/ci/gate_plan.sh` on it (`devkit/bin/check_tree.sh`, at most once per 3 h window, a `main-red` issue on red). Run the `ci-*` targets your change touches before you push. Actions runs only the nightly checks and manual runs.
+6. **The merge**, on that evidence and green local checks, with no further review unless a fix changed the design: `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>` (devkit 2026-12-15: no merge script, no review-round cap). One PR is one commit on `main`. Merging publishes the image, then deploys.
+7. **Fix forward**, with a test for any bug that got past the steps above: parallel branches that each pass alone but clash together (duplicate migration numbers) show on main, at check_tree, and are fixed forward there.
 
 The owner may stop any PR (comment or close).
 
 ## Commands and workflow as the root AGENTS.md stated them before #723
 
-Moved here verbatim from the root `AGENTS.md` by #723 (the root now keeps a one-line form of each rule); the root wins where they differ.
+Moved here from the root `AGENTS.md` by #723 (review and merge wording updated 2026-12-26; the root now keeps a one-line form of each rule); the root wins where they differ.
 
 ### Commands
 
@@ -54,8 +54,6 @@ make ci-deps ci-quick         # npm ci; guards (docs-check among them), secrets,
 make ci-unit | ci-db | ci-e2e # each reports OVERBUDGET / FLOOR warnings (Workflow)
 make perf-compare             # the page audit over the demo and scale personas vs docs/perf/ baselines (docs/perf/README.md)
 make ci-metrics               # the metrics report (never fails); make metrics-tighten keeps a cleanup round's gains
-make review PR=<n>            # one local review round (when Codex is out of budget)
-make merge PR=<n>             # squash-merge once the review rounds allow it
 ```
 
 Builds, test suites, and `npm ci` go through a `build:build-runner` subagent, never inline.
@@ -71,7 +69,7 @@ Builds, test suites, and `npm ci` go through a `build:build-runner` subagent, ne
 - **Tests are budgeted and lean** (owner directive 2026-10-13; `test/AGENTS.md`): `make ci-unit` ≤ 60 s, `ci-db` ≤ 110 s (integration workers share their module graph: no `vi.mock` there), `ci-e2e` ≤ 180 s, each with a collected-count floor; the tier guard reports OVERBUDGET / FLOOR warnings, it does not fail. A test earns its place: it fails for a plausible regression in our code, proves what no kept test proves, is hermetic, and runs at the cheapest tier that can prove it. Behavior assertions go in `test/integration/` (the real app in-process); Playwright is held by the `ci-e2e` time budget, not a scenario count: a scenario earns its place by what only a browser shows.
 - **Metrics are an on-demand report for cleanup rounds, not a per-PR gate** (`make ci-metrics` prints WORSE/BETTER and exits 0; complexity, dead code, import cycles, duplication, coverage lines and branches): a cleanup round reads it and runs `make metrics-tighten` to keep its gains. No label, no tighten commit per PR (devkit decisions 2026-11-13). Coverage is read from `make ci-db`'s report; vitest has no thresholds (`docs/decisions.md` 2026-10-16).
 - **Before a feature is called done** it is verified in a browser as an installed PWA at phone width (type checks and tests verify code, not the app): Playwright at 390 px, locally in the one worktree not racing another for `:3000`, or from CI's uploaded artifacts.
-- **Changes land through pull requests** (owner decision 2026-09-26), per issue slice (in full: `docs/workflow.md`): a branch `<issue>-<slug>` (own worktree when agents run in parallel); the fast loop locally; a PR linking its issue; a review round (`@codex review`, or `make review PR=<n>` at Codex's limit; docs-only PRs owe none), its P0/P1 findings answered once; `make merge PR=<n>` squash-merges. No pre-merge gate (devkit 2026-11-02): at most `DEVKIT_REVIEW_ROUNDS` (3) rounds; below the cap P0/P1 block, at it only P0, the rest filed as issues. Parallel branches that clash show on main and are fixed forward. Merging publishes, then deploys; the owner may stop any PR.
+- **Changes land through pull requests** (owner decision 2026-09-26), per issue slice (in full: `docs/workflow.md`): a branch `<issue>-<slug>` (own worktree when agents run in parallel); the fast loop locally; a PR linking its issue, reviewed and merged as in the steps above. Parallel branches that clash show on main and are fixed forward. Merging publishes, then deploys; the owner may stop any PR.
 - **Migrations and parallel branches:** two branches that each generate `NNNN` collide in `drizzle/meta/_journal.json`. The later branch rebases on `main`, deletes its migration and snapshot, and regenerates (`npx drizzle-kit generate`); the drift test (ci-db) proves the result. Never hand-merge a journal.
 - pre-commit runs guards, staged secrets and lint; pre-push typecheck and unit; never bypass either with `--no-verify`. If a hook fails, fix and create a new commit, never amend.
 - Commit messages: concise, why over what.

@@ -19,12 +19,12 @@ main), and devkit's merge scripts went on 2026-12-15.
   publisher runs those jobs, and a date-dependent spec turned main red on 2026-11-13 (#581).
 - **Slots: two.** Three or more full suites at once put this 10-core Mac at load 27 (2026-11-13),
   about twice the tiers' usual times (ci-db 110 s, ci-e2e 180 s).
-- **Review:** one round: `@codex review` on the PR, or an in-session reviewer agent when Codex
-  is at its limit. Answer its findings once, fixes in one push. Docs-only PRs owe none. Plans for
+- **Review:** the worker tries to break its own change before it opens the PR; a risky one also
+  gets one fresh reviewer agent first (`docs/workflow.md` step 3). Plans for
   auth, security and migrations get a Sonnet plan check
   before code; it caught a deadlock, a token race and a CSRF hole on 2026-11-13.
 - **Merge:** `gh pr merge <n> --squash --delete-branch --match-head-commit <sha>` on the
-  reviewed head. Remove the worktree only after GitHub reports MERGED (a refused merge once had its
+  head you last read. Remove the worktree only after GitHub reports MERGED (a refused merge once had its
   branch deleted by a chained cleanup). The owner granted standing merge authority on 2026-11-12. No auto-merge,
   merge driver or sweeper: main has no required checks.
 - **Deploy:** automatic. The publisher host runs check_tree on main within its 3 h window,
@@ -41,8 +41,7 @@ main), and devkit's merge scripts went on 2026-12-15.
 - **One tier per worktree:** two `ci-db`/`ci-e2e` runs in one worktree destroy each other's
   Postgres (the container name is the worktree path's hash), which reads as ECONNREFUSED or random
   500s. Never run a verify runner beside a worker in its worktree (devkit friction, #490).
-- **Re-review after a fix:** one round is the rule; for auth, money, sync or rate-limit fixes
-  have a reviewer agent read the new head before merging.
+- **No second review** after a fix, unless the fix changed the design.
 - **An unexplained 500 is never "load":** capture the server error before calling a failure flaky
   (#620 was first misread as a container collision).
 
