@@ -212,6 +212,20 @@ export interface IdeaRequest<G extends IdeaGarment = IdeaGarment> {
   saved?: readonly SavedOutfit[];
   offset: number;
   limit: number;
+  /**
+   * Stop drawing once this much is found, though the page is not full: for
+   * a caller that counts up to a bound (outfitCount). `more` then speaks
+   * only of what was found.
+   */
+  enough?: Enough;
+}
+
+/** Both must hold. The page's first `best` ideas are then the full walk's. */
+export interface Enough {
+  /** Ideas found, fitting and near misses together. */
+  found: number;
+  /** Of them, ideas scoring the floor (scoreFloor): settled, as none later ranks before them. */
+  best: number;
 }
 
 /** 'breaks-rule': the locked garments break an outfit rule (Idea.brokenRules says which). */
@@ -367,6 +381,7 @@ function drawPage<G extends IdeaGarment>(
   },
 ): IdeaPage<G> {
   const want = request.offset + request.limit + 1;
+  const { enough } = request;
   const fitting: Idea<G>[] = [];
   const nearMisses: Idea<G>[] = [];
   let atFloor = 0;
@@ -375,10 +390,17 @@ function drawPage<G extends IdeaGarment>(
   // (ideas that fit keep draw order; near misses sort stably). With a floor
   // of 0 those are the ideas that fit. Past `bases` distinct viable draws
   // every further draw is a repeat or holds a garment no idea can, skipped.
-  // Either way the page is the one MAX_DRAWS would give, sooner.
+  // Either way the page is the one MAX_DRAWS would give, sooner. `enough`
+  // cuts the page short, never its first `best`: the same reason holds for
+  // the first `best` ideas at the floor as for `want` of them.
+  const settled = () =>
+    atFloor >= want ||
+    (enough !== undefined &&
+      atFloor >= enough.best &&
+      fitting.length + nearMisses.length >= enough.found);
   for (
     let n = 0;
-    n < MAX_DRAWS && atFloor < want && outfits.distinct() < bases;
+    n < MAX_DRAWS && !settled() && outfits.distinct() < bases;
     n += 1
   ) {
     const outfit = outfits.next();
