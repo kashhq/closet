@@ -107,16 +107,15 @@ export interface LayoutProps extends PageMeta {
 /**
  * With SENTRY_DSN, on signed-in pages (POST /errors/client is
  * session-only): public/js/errors.js, which beacons uncaught errors and
- * unhandled rejections with this build's release. Without a DSN the page
- * is byte for byte what it was. The first deferred script, so its
- * listeners are in place before htmx and every module run; a classic one,
- * so it can read its own data-release.
+ * unhandled rejections with the static build on <html>. Never the release:
+ * a page that names it changes its ETag on every deploy, and the offline
+ * warm downloads it again (#1521). Without a DSN there is no script. The
+ * first deferred one, so its listeners are in place before htmx and every
+ * module run.
  */
 function ErrorScript({ ctx, v }: { ctx: ViewContext; v: string }) {
   if (!ctx.errorTrackingEnabled || !ctx.user) return null;
-  return (
-    <script defer src={`/js/errors.js${v}`} data-release={ctx.release}></script>
-  );
+  return <script defer src={`/js/errors.js${v}`}></script>;
 }
 
 /**
@@ -149,7 +148,8 @@ export function Layout({
     // data-signed-in: pwa.js starts Web Push (push.js) only on signed-in
     // pages; the session cookie is httpOnly, so scripts cannot tell.
     // data-asset-version: the build this page was rendered with, which the
-    // worker checks before claiming it (pwa.js, claimIfUncontrolled).
+    // worker checks before claiming it (pwa.js, claimIfUncontrolled) and
+    // errors.js reports with a script error.
     <html lang="en" {...pageIdentity(ctx.user !== undefined, ctx.appVersion)}>
       <head>
         <meta charset="UTF-8" />

@@ -9,9 +9,11 @@ import {
   it,
   vi,
 } from 'vitest';
+import { createApp } from '../../src/app';
 import { garment } from '../../src/db/schema';
 import { ASSET_VERSION_HEADER } from '../../src/static-build';
 import { createInvite } from '../../src/web/sharing/queries';
+import { startSentryStub } from '../support/sentry-stub';
 import { createGarment } from './garments';
 import {
   asFixture,
@@ -190,6 +192,46 @@ describe('page ETags', () => {
     const second = await get(url);
     expect(second.body).toBe(first.body);
     expect(second.headers.etag).toBe(first.headers.etag);
+  });
+
+  // The warm refreshes every page a day old: one that named the release would
+  // be downloaded again after every deploy, a server-only one too (#1521).
+  // With the error script on the page, as production has it.
+  it('keeps a page’s tag across a release that left the static files alone', async () => {
+    const stub = await startSentryStub();
+    const id = await createGarment(t, { name: 'Deploy-stable tee' });
+    const urls = [`/wardrobe/${id}`, '/wardrobe', '/laundry'];
+    const read = async (release: string) => {
+      const { app } = await createApp(
+        { ...t.config, SENTRY_DSN: stub.dsn, APP_VERSION: release },
+        t.logger,
+        { staticId: 'samestatic1' },
+      );
+      try {
+        const health = await app.inject({ url: '/health/ready' });
+        expect(health.json()).toMatchObject({ version: release });
+        const tags: Record<string, unknown> = {};
+        for (const url of urls) {
+          const page = await app.inject({
+            url,
+            headers: { cookie: t.owner.cookie },
+          });
+          expect(page.statusCode).toBe(200);
+          expect(page.body).toContain('/js/errors.js?v=samestatic1');
+          tags[url] = page.headers.etag;
+        }
+        return tags;
+      } finally {
+        await app.close();
+      }
+    };
+    try {
+      const before = await read('aaaaaaa');
+      expect(before[urls[0]]).toMatch(/^W\//);
+      expect(await read('bbbbbbb')).toEqual(before);
+    } finally {
+      await stub.close();
+    }
   });
 
   describe('across accounts', () => {

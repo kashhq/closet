@@ -204,6 +204,13 @@ export interface AppOptions {
    */
   linkImportWait?: (ms: number, signal: AbortSignal) => Promise<void>;
   /**
+   * The static set's id (BuildInfo.assetVersion) in place of build.json's:
+   * page-etag.spec.ts boots two releases of one static set with it, which
+   * the integration tier otherwise keys by the release. Production never
+   * passes it.
+   */
+  staticId?: string;
+  /**
    * The identity provider's stand-in (test/support/oidc-provider.ts): the
    * SSO specs and the e2e server pass it, so no test reaches a real
    * provider; production never does.
@@ -244,10 +251,11 @@ function identityProvider(
   );
 }
 
-function buildInfoFor(config: Config): BuildInfo {
-  return loadBuildInfo(config.APP_VERSION, {
+function buildInfoFor(config: Config, staticId?: string): BuildInfo {
+  const build = loadBuildInfo(config.APP_VERSION, {
     trustStaticId: config.NODE_ENV === 'production',
   });
+  return staticId === undefined ? build : { ...build, assetVersion: staticId };
 }
 
 /**
@@ -313,7 +321,7 @@ export async function createApp(
       'SITE_URL is a localhost URL and ALLOWED_HOSTS is empty: every request not addressed to localhost is refused with 421. Set SITE_URL to the address the household opens, or list each other name in ALLOWED_HOSTS',
     );
   }
-  const build = buildInfoFor(config);
+  const build = buildInfoFor(config, options.staticId);
   boot.info(`Release ${build.release}, static cache key ${build.assetVersion}`);
   const missingIcons = iconProblems(config.ICON_NAME);
   if (missingIcons.length > 0) throw new ConfigError(missingIcons);

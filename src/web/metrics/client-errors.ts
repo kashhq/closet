@@ -13,7 +13,7 @@ import { readBeaconBodies } from './beacon';
  * like every POST, per-user rate-limited (CLIENT_ERROR_LIMIT), capped at
  * CLIENT_ERROR_MAX_BYTES before the body is read, and validated: a route
  * must be a template the app has (anything else is sent as `unknown`, so no
- * URL or id becomes a tag), a release a git sha.
+ * URL or id becomes a tag), and a build only by its name's shape.
  */
 
 /** A report's largest body: a full message and stack, JSON-escaped, fit. */
@@ -22,15 +22,20 @@ const CLIENT_ERROR_MAX_BYTES = 16 * 1024;
 const MAX_MESSAGE = 1000;
 const MAX_STACK = 8000;
 
+/**
+ * What src/build-info.ts names a build (a static id, a 7-char sha,
+ * `gate-<n>`, `dev`): a tag on the event, so only its shape is checked.
+ */
+const BuildName = Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' });
+
 const ClientErrorBody = Type.Object({
   message: Type.String({ minLength: 1, maxLength: MAX_MESSAGE }),
   stack: Type.Optional(Type.String({ maxLength: MAX_STACK })),
   route: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
-  // A release as src/build-info.ts names one (a 7-char sha, `gate-<n>`, `dev`):
-  // a tag on the event, so only its shape is checked.
-  release: Type.Optional(
-    Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' }),
-  ),
+  /** The page's static build (<html data-asset-version>). */
+  assetVersion: Type.Optional(BuildName),
+  // What a page rendered before #1521 sends instead, from a device's cache.
+  release: Type.Optional(BuildName),
 });
 
 export const clientErrorRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
@@ -48,11 +53,17 @@ export const clientErrorRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       schema: { body: ClientErrorBody },
     },
     async (request, reply) => {
-      const { message, stack, route, release } = request.body;
+      const { message, stack, route, assetVersion, release } = request.body;
       const known = route !== undefined && metrics.hasRoute(route);
       const userId = sessionUserId(request);
       errors.captureClientError(
-        { message, stack, route: known ? route : undefined, release },
+        {
+          message,
+          stack,
+          route: known ? route : undefined,
+          assetVersion,
+          release,
+        },
         userId,
       );
       // Never the message: it is the page's text, not ours.

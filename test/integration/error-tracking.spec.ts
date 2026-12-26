@@ -181,13 +181,13 @@ describe('error tracking with a DSN (a stub Bugsink)', () => {
     });
   });
 
-  it("forwards a page's error with its route template, release and stack", async () => {
+  it("forwards a page's error with its route template, static build and stack", async () => {
     const res = await beacon(
       JSON.stringify({
         message: `TypeError: Cannot read properties of undefined (reading 'id') access_token=${jwt}`,
         stack: CHROMIUM_STACK,
         route: '/wardrobe/:id',
-        release: '0123456',
+        assetVersion: '0abc123def4',
       }),
     );
     expect(res.statusCode).toBe(204);
@@ -196,13 +196,10 @@ describe('error tracking with a DSN (a stub Bugsink)', () => {
     expect(event.tags).toMatchObject({
       source: 'client',
       route: '/wardrobe/:id',
-      // What the page claims: visible, but never the event's release.
-      page_release: '0123456',
+      page_asset_version: '0abc123def4',
     });
-    // The server's own: a signed-in user cannot file events under a release
-    // of their choosing.
+    expect(event.tags).not.toHaveProperty('page_release');
     expect(event.release).toBe(RELEASE);
-    expect(event.release).not.toBe('0123456');
     expect(event.user).toEqual({ id: String(t.owner.id) });
     const [exception] = event.exception?.values ?? [];
     expect(exception.type).toBe('ClientError');
@@ -213,6 +210,21 @@ describe('error tracking with a DSN (a stub Bugsink)', () => {
     ).toContain('pick');
     expect(event.contexts?.client).toEqual({ stack: CHROMIUM_STACK });
     expect(sent()).not.toContain(jwt);
+  });
+
+  // A device's cached page from before #1521 names its release, not its build.
+  it('still takes the release an older cached page names, as a tag only', async () => {
+    const res = await beacon(
+      // Its own message: the SDK drops an event that repeats the last one.
+      JSON.stringify({ message: 'Error: old page', release: '0123456' }),
+    );
+    expect(res.statusCode).toBe(204);
+    const [event] = await exactlyEvents(1);
+    expect(event.tags).toMatchObject({ page_release: '0123456' });
+    expect(event.tags).not.toHaveProperty('page_asset_version');
+    // The server's own: a signed-in user cannot file events under a release
+    // of their choosing.
+    expect(event.release).toBe(RELEASE);
   });
 
   it('names a route the app does not have `unknown`', async () => {
@@ -258,6 +270,7 @@ describe('error tracking with a DSN (a stub Bugsink)', () => {
       JSON.stringify({ message: '' }),
       JSON.stringify({ message: 'x'.repeat(1001) }),
       JSON.stringify({ message: 'Error: boom', release: '<not a release>' }),
+      JSON.stringify({ message: 'Error: boom', assetVersion: '<not a build>' }),
     ]) {
       expect((await beacon(payload)).statusCode).toBe(400);
     }
