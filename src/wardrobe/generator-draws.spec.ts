@@ -215,6 +215,39 @@ describe('when the generator stops drawing (#168)', () => {
     expect(draws).toBeLessThan(MAX_DRAWS * 3 + 100);
   });
 
+  it('ends a layer check at its first outfit at the best score, not a second', () => {
+    // One bottom and one shoe of the item's formality: one outfit of 48 is
+    // at the floor, so a search for two of them walks every base.
+    const item = garment('top', ['white'], 3);
+    const others = [
+      ...Array.from({ length: 5 }, () => garment('bottom', ['black'], 1)),
+      ...Array.from({ length: 7 }, () => garment('footwear', ['black'], 1)),
+    ];
+    const pair = [
+      garment('bottom', ['black'], 3),
+      garment('footwear', ['black'], 3),
+    ];
+    const without = [...others, ...pair];
+    const layers = Array.from({ length: 10 }, () =>
+      garment('layer', ['grey'], 3),
+    );
+    const search = (closet: IdeaGarment[]) => {
+      draws = 0;
+      const found = goesWith({ item, closet, avoid: [], rules: [], seed: 1 });
+      return { found, draws };
+    };
+    const bare = search(without);
+    const layered = search([...without, ...layers]);
+    const role = layered.found.roles.find((r) => r.role === 'layer')!;
+    expect(role.goes).toBe(layers.length);
+    expect(role.best.every((p) => p.atFormality)).toBe(true);
+    // The item's own search walks every base; ten checks cost less than ten
+    // such walks by far.
+    expect(layered.draws - bare.draws).toBeLessThan(
+      (bare.draws * layers.length) / 2,
+    );
+  });
+
   // With the top locked: the template, a bottom, a shoe.
   const DRAWS_WITH_TOP = 3;
 

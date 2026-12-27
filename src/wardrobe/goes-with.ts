@@ -228,15 +228,19 @@ function partnersIn<G extends IdeaGarment>(
  * Which of the closet's layers go with the item: each asked of the
  * generator with both locked (an outfit of the two exists that passes every
  * hard rule), because without a forecast it draws none. At its formality
- * first, then the oldest id. A layer that goes finds its outfit in a few
- * draws; one that does not spends the search's MAX_DRAWS.
+ * first, then the oldest id. Only the first idea is read, so a search ends
+ * with the first at the best score there is (`enough`); a layer whose best
+ * score nothing reaches spends the search's MAX_DRAWS. The pool leaves the
+ * layers out: without a forecast none is drawn, and every search would sort
+ * and check them all again.
  */
 function layerChecks<G extends IdeaGarment>(
   request: GoesWithRequest<G>,
 ): Partner<G>[] {
-  const pool = unrotated(request.closet);
-  const partners = pool.flatMap((layer): Partner<G>[] => {
-    if (layer.role !== 'layer') return [];
+  const closet = unrotated(request.closet);
+  const layers = closet.filter((garment) => garment.role === 'layer');
+  const pool = closet.filter((garment) => garment.role !== 'layer');
+  const partners = layers.flatMap((layer): Partner<G>[] => {
     const [first] = generateIdeas({
       seed: request.seed,
       pool,
@@ -246,6 +250,7 @@ function layerChecks<G extends IdeaGarment>(
       rules: request.rules,
       offset: 0,
       limit: 1,
+      enough: { found: 1, best: 1 },
     }).ideas;
     // Locked together, a layer that breaks a never-rule with the item only
     // flags the idea (brokenRules): it does not go with it.
