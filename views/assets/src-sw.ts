@@ -48,6 +48,7 @@ import {
   walkRecord,
   PAGES_CACHE,
 } from '../../src/web/page-cache';
+import { copyBuildHeaders, rebuiltPage } from '../../src/web/page-build';
 import {
   isWarmedDetailPage,
   parseWarmList,
@@ -70,7 +71,7 @@ import {
   ASSET_VERSION_HEADER,
   assetBuildOf,
   dropOtherPrecaches,
-  INSTALLED_KEY,
+  fillPrecache,
   isContentHashed,
   meetsItsBuild,
   precacheName,
@@ -307,30 +308,33 @@ const precache = new PrecacheController({ cacheName: PRECACHE });
 precache.addToCacheList(PRECACHE_MANIFEST);
 
 /**
- * Workbox's install (every entry fetched past the HTTP cache, a failed one
- * failing the install), then a check that the cache holds every entry: a
- * cleanup of another worker's activation can delete this cache mid-install,
- * and a put after it lands in an emptied one. Only then INSTALLED_KEY, which
- * an older page of this build needs to be served (servedCopies). A throw
- * fails the install; the browser keeps the active worker and tries again.
+ * fillPrecache (static-build.ts), its fetches Workbox's install: every entry
+ * not copied from another build's precache (#1522) fetched past the HTTP
+ * cache, a failed one failing the install. Only a whole cache gets
+ * INSTALLED_KEY, which an older page of this build needs to be served
+ * (servedCopies). A throw fails the install; the browser keeps the active
+ * worker and tries again.
  */
 async function installPrecache(event: ExtendableEvent): Promise<void> {
   const startedAt = Date.now();
-  const { updatedURLs } = await precache.install(event);
-  const cache = await self.caches.open(PRECACHE);
-  const missing: string[] = [];
-  for (const [url, key] of precache.getURLsToCacheKeys()) {
-    if (!(await cache.match(key))) missing.push(url);
-  }
+  const keys = [...precache.getURLsToCacheKeys().values()];
+  let fetched = 0;
+  const { copied, missing } = await fillPrecache(
+    self.caches,
+    PRECACHE,
+    keys,
+    async () => {
+      fetched = (await precache.install(event)).updatedURLs.length;
+    },
+  );
   if (missing.length > 0) {
     console.warn(
       `[sw] build ${STATIC_BUILD}: precache lost ${missing.length} file(s) during the install, e.g. ${missing[0]}`,
     );
     throw new Error(`precache ${PRECACHE} incomplete`);
   }
-  await cache.put(INSTALLED_KEY, new Response(String(Date.now())));
   console.info(
-    `[sw] build ${STATIC_BUILD}: ${updatedURLs.length} of ${precache.getURLsToCacheKeys().size} static file(s) fetched in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
+    `[sw] build ${STATIC_BUILD}: ${fetched} of ${keys.length} static file(s) fetched, ${copied} copied from another build's, in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
   );
 }
 
@@ -832,8 +836,11 @@ const offlinePage = new NetworkFirst({
  * account), so an unchanged page costs its headers. A copy whose updated
  * headers forbid storage is deleted instead. The answer is then that copy,
  * a 200, so every caller reads a page as before; `confirmedCopies` says it
- * was one. A 304 it may not keep is asked again unconditionally
- * (conditionalVerdict, #991).
+ * was one. A copy whose page changed only in the static build it names
+ * (copyBuildHeaders, #1522) is confirmed too, with a 304 carrying the new
+ * ETag: the build is written into its body, which is stored only if it
+ * hashes to that ETag (rebuiltPage). A 304 it may not keep is asked again
+ * unconditionally (conditionalVerdict, #991).
  * Set explicitly, If-None-Match also keeps the browser's HTTP cache out of
  * it (Fetch: the request's cache mode becomes no-store), so the 304 is ours.
  */
@@ -848,6 +855,11 @@ class PageRefresh extends Strategy {
     if (!copy || !tag) return handler.fetchAndCachePut(request);
     const headers = new Headers(request.headers);
     headers.set('If-None-Match', tag);
+    for (const [name, value] of Object.entries(
+      copyBuildHeaders(copy.headers),
+    )) {
+      headers.set(name, value);
+    }
     const answer = await handler.fetch(new Request(request, { headers }));
     if (answer.status !== 304) {
       await handler.cachePut(request, answer.clone());
@@ -856,11 +868,15 @@ class PageRefresh extends Strategy {
     const path = new URL(request.url).pathname;
     await lastDrop;
     const owner = await readRecord(OWNER_KEY);
-    if (conditionalVerdict(answer, copy, owner) === 'unconditional') {
-      console.warn(`[sw] ${path}: a 304 for another copy, asking again`);
+    const body =
+      conditionalVerdict(answer, copy, owner) === 'confirmed'
+        ? copy.body
+        : await rebuiltPage(answer, copy, owner);
+    if (!body) {
+      console.warn(`[sw] ${path}: a 304 its copy does not match, asking again`);
       return handler.fetchAndCachePut(request);
     }
-    const confirmed = new Response(copy.body, {
+    const confirmed = new Response(body, {
       status: copy.status,
       statusText: copy.statusText,
       headers: confirmedHeaders(copy.headers, answer.headers),
@@ -1108,7 +1124,10 @@ const cutoutStandIn: WorkboxPlugin = {
 // routed here, so a watermark preview fetched by a share scraper never
 // fills the quota; a warm's thumbs go through images.handleAll. Outfit selfies (/selfies/**,
 // their owner's alone) match no route: the worker never stores one.
-const imageExpiry = new ExpirationPlugin({ maxEntries: IMAGE_ENTRIES, purgeOnQuotaError: true });
+const imageExpiry = new ExpirationPlugin({
+  maxEntries: IMAGE_ENTRIES,
+  purgeOnQuotaError: true,
+});
 const images = new CacheFirst({
   cacheName: IMAGES_CACHE,
   // Over the quota the browser may empty this cache first: every image in

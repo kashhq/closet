@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 220 stories, 215 proven, 5 with no test.**
+**Count: 221 stories, 216 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -139,6 +139,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | The app keeps next week, my garments and outfits ready for offline | PWA and the service worker | `test/integration/offline-warm.spec.ts` | `lists the next week, every closet garment and outfit, uncacheable and owned` |
 | Today offline says what it cannot do | Today | `test/integration/today-home.spec.ts` | `says offline in the banner alone, with what Today cannot do` |
 | A new version is offered, and applied only online | PWA and the service worker | `test/sw-update.spec.ts` | `offers a new build, reloads onto it only online, and keeps the older build's pages until refreshed` |
+| After an update that changed only a style, my saved pages are renewed without downloading them again | PWA and the service worker | `test/sw-update.spec.ts` | `a build that changed one style renews every page and file without downloading it` |
 | Today's outfit ideas suit the forecast, and say so | Weather | `test/integration/gallery.spec.ts` | `matches today's ideas to the forecast and says so` |
 | The app follows the phone's light or dark theme | Styles and fonts | none | none |
 

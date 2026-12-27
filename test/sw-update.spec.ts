@@ -270,7 +270,121 @@ test.describe('service worker update', () => {
       ),
     ).toEqual([]);
   });
+
+  // #1522: a deploy that changed one CSS rule used to download every cached
+  // page and static file again. The layout really changing is the other
+  // case: its page is sent whole (test/integration/page-etag.spec.ts).
+  test('a build that changed one style renews every page and file without downloading it', async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    test.skip(browserName === 'webkit', WEBKIT_CANNOT_NAVIGATE_OFFLINE);
+    const setNetwork = await networkSwitch(context);
+    await openControlled(page, () => page.goto(`${next.origin}/wardrobe`));
+    const paths = ['/outfits', '/calendar', '/laundry', '/'];
+    for (const path of paths) {
+      await page.goto(`${next.origin}${path}`);
+      await expect.poll(() => cachedPaths(page)).toContain(path);
+    }
+    await page.waitForLoadState('networkidle');
+    // One copy is damaged: the build written into it cannot give the
+    // server's page, so it must be fetched whole, never kept.
+    const damaged = `${next.origin}/calendar`;
+    await markStoredBody(page, [damaged], damaged);
+    const pagesByA = (await storedPages(page))
+      .map((copy) => copy.id)
+      .filter((id) => !id.endsWith('|hx'));
+
+    const { build, staticId } = await next.deployStyles();
+    next.requests.length = 0;
+    await checkForUpdate(page);
+    await expect(updateToast(page)).toBeVisible();
+    // The install: the changed file fetched, every other copied.
+    const files = next.requests.filter((path) =>
+      /\.(js|mjs|css|woff2|ico|png|webp|json|txt)$/.test(path),
+    );
+    expect(files.filter((path) => path !== '/sw.js')).toEqual(['/bundle.css']);
+
+    next.warmAnswers.length = 0;
+    const reloaded = page.waitForEvent('load');
+    await updateToast(page).getByRole('button', { name: 'Reload' }).click();
+    await reloaded;
+    expect(await controllingBuild(page)).toBe(build);
+    const activatedAt = await activationTime(page);
+    await expect
+      .poll(async () =>
+        (await storedPages(page)).filter(
+          (copy) => copy.cachedAt <= activatedAt,
+        ),
+      )
+      .toEqual([]);
+
+    const named = await buildsNamed(page);
+    for (const id of pagesByA) expect(named[id], id).toEqual([staticId]);
+    expect((await storedBody(page, damaged)).marked).toBe(false);
+    const answers = (id: string) =>
+      next.warmAnswers.filter(
+        (a) => !a.fragment && `${next.origin}${a.url}` === id,
+      );
+    expect(answers(damaged).map((a) => a.status)).toEqual([304, 200]);
+    // The page Reload loaded was answered as a navigation, not a refetch.
+    const refetched = pagesByA.filter(
+      (id) => id !== damaged && answers(id).length > 0,
+    );
+    expect(refetched.length).toBeGreaterThanOrEqual(3);
+    for (const id of refetched) {
+      expect(answers(id), id).toMatchObject([{ status: 304, bodyBytes: 0 }]);
+    }
+
+    // The rewritten copy is a working page of the new build: offline, its
+    // importmap passes the stored CSP and its modules resolve.
+    await setNetwork('offline');
+    const offline = await context.newPage();
+    const errors = pageErrors(offline);
+    const blocked: string[] = [];
+    offline.on('console', (message) => {
+      if (message.text().includes('Content Security Policy')) {
+        blocked.push(message.text());
+      }
+    });
+    await offline.goto(`${next.origin}/wardrobe`);
+    await expect(offline.locator('.dock')).toBeVisible();
+    await expect(offline.locator('#freshness')).toHaveAttribute(
+      'data-fetched-at',
+      /^\d+$/,
+    );
+    expect(
+      await offline.evaluate(() =>
+        [...document.styleSheets].some((sheet) =>
+          [...sheet.cssRules].some((rule) =>
+            rule.cssText.includes('sw-update-next-build'),
+          ),
+        ),
+      ),
+    ).toBe(true);
+    expect(errors).toEqual([]);
+    expect(blocked).toEqual([]);
+    await offline.close();
+  });
 });
+
+/** Every static build the stored pages name (`?v=`, <html>), by page. */
+function buildsNamed(page: Page): Promise<Record<string, string[]>> {
+  return page.evaluate(async () => {
+    const cache = await caches.open('pages-v2');
+    const named: Record<string, string[]> = {};
+    for (const key of await cache.keys()) {
+      if (new URL(key.url).origin !== location.origin) continue;
+      const html = (await (await cache.match(key))?.text()) ?? '';
+      const builds = html.matchAll(
+        /(?:\/(?:js|modules|assets)\/[^"?]+|\/bundle\.css|\/favicon\.ico)\?v=([\w.-]+)|data-asset-version="([^"]+)"/g,
+      );
+      named[key.url] = [...new Set([...builds].map((m) => m[1] ?? m[2]))];
+    }
+    return named;
+  });
+}
 
 function updateToast(page: Page) {
   return page.locator('#toast-host .alert', {
