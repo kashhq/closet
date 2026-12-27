@@ -889,7 +889,11 @@ describe('the owner lock', () => {
         db: t.db,
         photos: t.photos,
         logger: silentLogger,
-        cutouts: { wake: () => undefined, enabled: true },
+        cutouts: {
+          wake: () => undefined,
+          preload: () => undefined,
+          enabled: true,
+        },
       });
       const fields = () => {
         const form = readGarmentForm({ category: 'tops' }, { owner: true });
