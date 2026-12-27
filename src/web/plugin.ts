@@ -156,6 +156,7 @@ export interface WebOptions {
    */
   cutouts: {
     wake(): void;
+    preload(): void;
     readonly enabled: boolean;
     readonly state: CutoutQueueState;
   };

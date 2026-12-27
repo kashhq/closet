@@ -31,6 +31,12 @@ export interface CutoutRunner {
    * than failing photos. Cheap once resolved.
    */
   ready(): Promise<void>;
+  /**
+   * A mask will be asked for soon: load what makes the first one slow. Never
+   * downloads, waits or throws; a no-op when loaded, or before ready() has
+   * resolved once.
+   */
+  preload(): void;
   /** `rgb`: inputSize x inputSize RGB, 3 bytes a pixel. One call at a time. */
   mask(rgb: Buffer): Promise<CutoutMask>;
   /** Stops whatever the runner holds (the model process). */
@@ -96,7 +102,8 @@ interface InFlight {
 }
 
 /**
- * Runs the model in a child process (child.ts), started on first use and
+ * Runs the model in a child process (child.ts), started on first use (or
+ * ahead of it: preload) and
  * kept loaded between jobs: one request at a time, a hard timeout per
  * request (the process is killed and the next request starts a fresh one),
  * and unloaded (the process exits) after MODEL_IDLE_MS without work. The
@@ -112,6 +119,9 @@ export class ModelRunner implements CutoutRunner {
   // away under a running process); a failed one is tried again next call.
   private bindingLoads: Promise<void> | undefined;
   private probeChild: ChildProcess | undefined;
+  // The model file ready() proved. preload() starts a process only with it,
+  // so it has nothing to await that a close() could slip in behind.
+  private readyModelPath: string | undefined;
   // Why we stopped a process, so its exit is logged as expected.
   private readonly stopReasons = new WeakMap<ChildProcess, string>();
   private readonly timeoutMs: number;
@@ -131,12 +141,24 @@ export class ModelRunner implements CutoutRunner {
   }
 
   async ready(): Promise<void> {
-    await this.options.model.ready();
+    const modelPath = await this.options.model.ready();
     this.bindingLoads ??= this.probeBinding().catch((error: unknown) => {
       this.bindingLoads = undefined;
       throw error;
     });
     await this.bindingLoads;
+    this.readyModelPath = modelPath;
+  }
+
+  preload(): void {
+    // A running mask arms the idle timer itself when it ends.
+    if (!this.readyModelPath || this.inFlight) return;
+    if (!this.child) {
+      this.options.logger.info('Loading the model ahead of a likely cutout');
+      this.spawn(this.readyModelPath);
+    }
+    // Restarted even when loaded: the photo to come should find it so.
+    this.armIdle();
   }
 
   async mask(rgb: Buffer): Promise<CutoutMask> {

@@ -63,8 +63,11 @@ export interface WardrobeDeps {
   /**
    * Told when a photo was queued (src/cutout/queue.ts); `enabled` is
    * CUTOUT_ENABLED, which decides whether a new photo is queued at all.
+   * `preload`: a garment's photo is kept whose cutout its form's save will
+   * queue. Not called by keepPendingPhoto itself: inspiration keeps its
+   * photos through it too, and those are never cut out.
    */
-  cutouts: { wake(): void; readonly enabled: boolean };
+  cutouts: { wake(): void; preload(): void; readonly enabled: boolean };
 }
 
 /**
@@ -223,10 +226,11 @@ export type StagedPhotos =
  * is refused, keeping nothing, when none could be read or the drafts
  * would pass MAX_DRAFTS_PER_USER (the parser's `files` limit, set by the
  * route to the room left, stops it early; the batch's record checks again
- * under the user's lock).
+ * under the user's lock). Once kept, the cutout model loads (`preload`):
+ * the save that queues a cutout is a filled-in form away.
  */
 export async function stagePhotoUploads(
-  deps: Pick<WardrobeDeps, 'db' | 'photos' | 'logger'>,
+  deps: WardrobeDeps,
   parts: AsyncIterable<MultipartFile>,
   userId: number,
   ownerId: number,
@@ -239,6 +243,7 @@ export async function stagePhotoUploads(
     if (refused[0]) throw refused[0].error;
     const fileName = stored[0];
     await keepPendingPhoto(deps, fileName, userId);
+    deps.cutouts.preload();
     logger.info(
       `Photo ${fileName} uploaded by user ${userId}, pending its garment form`,
     );
@@ -251,6 +256,7 @@ export async function stagePhotoUploads(
     throw new HttpError(400, t('drafts.NONE_READ'));
   }
   const batchId = await keepDraftBatch(deps, stored, userId, ownerId);
+  deps.cutouts.preload();
   const leftOut = refused.map((photo) => photo.name);
   logger.info(
     `Batch ${batchId.slice(0, 8)} of ${stored.length} drafts uploaded by user ${userId} for wardrobe ${ownerId}${

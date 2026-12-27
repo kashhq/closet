@@ -122,6 +122,44 @@ describe('ModelRunner', () => {
     expect(started()).toHaveLength(2);
   });
 
+  it('preload() starts the process the next image uses, once', async () => {
+    const runner = build('echo');
+    await runner.ready();
+    runner.preload();
+    runner.preload();
+    expect(started()).toHaveLength(1);
+    await runner.mask(rgb);
+    expect(started()).toHaveLength(1);
+  });
+
+  it('preload() does nothing before the model is ready: it never downloads', () => {
+    const runner = build('echo');
+    runner.preload();
+    expect(started()).toEqual([]);
+  });
+
+  it('a preloaded model nobody used unloads after the idle time', async () => {
+    const runner = build('echo', { idleMs: 50 });
+    await runner.ready();
+    runner.preload();
+    await until(() =>
+      logs
+        .messages('info')
+        .some((message) => /exited \(idle for/.test(message)),
+    );
+  });
+
+  it('preload() during an image never arms the idle stop under it', async () => {
+    // Answers the probe, never an image: only the timeout may end it.
+    const runner = build('hang', { timeoutMs: 300, idleMs: 20 });
+    await runner.ready();
+    const refused = expect(runner.mask(rgb)).rejects.toBeInstanceOf(
+      CutoutTimeoutError,
+    );
+    runner.preload();
+    await refused;
+  });
+
   // #689: the arm64 image has no onnxruntime binding; ready() must say so
   // before the queue claims a photo, without loading the model.
   it('is ready once a model process answers the binding probe, and probes once', async () => {

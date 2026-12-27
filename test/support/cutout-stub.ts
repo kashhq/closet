@@ -107,6 +107,7 @@ export async function startCutoutStub(
   const runner: CutoutRunner = {
     inputSize: SIZE,
     ready: () => Promise.resolve(),
+    preload: () => undefined,
     async mask() {
       if (holds.size > 0) {
         const job = await runningJob();

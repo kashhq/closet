@@ -181,6 +181,8 @@ export const linkImportRoutes: FastifyPluginCallbackTypebox<
       try {
         const result = await importLink(importDeps, link, userId);
         const form = importedForm(result, link);
+        // Its cutout is queued by this form's save: load the model now.
+        if (form.link.photo) writeDeps.cutouts.preload();
         logger.info(
           `Link import by user ${userId} into wardrobe ${access.ownerId} (${destination.to}): ${result.kind}${form.link.photo ? `, photo ${form.link.photo} pending` : ', no photo'}, ${form.link.choices.length} choices`,
         );
@@ -227,6 +229,7 @@ export const linkImportRoutes: FastifyPluginCallbackTypebox<
       if (url) {
         try {
           photo = await fetchLinkPhoto(importDeps, url, userId);
+          writeDeps.cutouts.preload();
         } catch (error) {
           if (!(error instanceof LinkImportError)) throw error;
           const { message, status } = REFUSALS[error.reason];

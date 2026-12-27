@@ -598,7 +598,11 @@ describe('a batch of drafts', () => {
         db: t.db,
         photos: t.photos,
         logger: silentLogger,
-        cutouts: { wake: () => undefined, enabled: true },
+        cutouts: {
+          wake: () => undefined,
+          preload: () => undefined,
+          enabled: true,
+        },
       },
       a.id,
       manager.id,
