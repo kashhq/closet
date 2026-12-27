@@ -65,7 +65,7 @@ function isPrecacheName(name: string): boolean {
 
 // Off-origin, like the page cache's records: no request ever matches them. Each is written once,
 // into its own build's precache, by the one worker that owns it: never read-modify-written.
-/** The install fetched and checked every manifest entry (installPrecache in the worker). */
+/** The install filled the cache and checked every manifest entry (fillPrecache). */
 export const INSTALLED_KEY = 'https://precache.invalid/installed-at';
 /** The build's worker activated (when): the cleanup's way to find the build it replaced. */
 export const ACTIVATED_KEY = 'https://precache.invalid/activated-at';
@@ -97,6 +97,10 @@ export interface PrecacheStorage {
     options: { cacheName: string; ignoreSearch?: boolean },
   ): Promise<Response | undefined>;
   delete(cacheName: string): Promise<boolean>;
+  open(cacheName: string): Promise<{
+    match(request: string): Promise<Response | undefined>;
+    put(request: string, response: Response): Promise<void>;
+  }>;
 }
 
 /**
@@ -245,25 +249,32 @@ async function precacheStates(
   );
 }
 
-/** The precache keys of files with a revision: one key is one set of bytes, in any build. */
-function hasRevision(key: string): boolean {
-  return new URL(key).searchParams.has('__WB_REVISION__');
+/** A precache key's revision, or null: the SHA-256 (hex) of the file's bytes (scripts/generate-sw.ts). */
+function revisionOf(key: string): string | null {
+  return new URL(key).searchParams.get('__WB_REVISION__');
+}
+
+async function hasBytesOf(revision: string, copy: Response): Promise<boolean> {
+  const hash = await crypto.subtle.digest('SHA-256', await copy.arrayBuffer());
+  const hex = [...new Uint8Array(hash)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+  return hex === revision;
 }
 
 /**
- * The install's head start (installPrecache in the worker, #1522): every
- * file whose very key, its path and revision, another installed build's
- * precache holds is copied into `own`, the latest to have activated asked
- * first. What is not copied (changed, new, without a revision, or its
- * precache deleted meanwhile) is left for the install to fetch, so the
- * install's own check still decides whether the set is whole. Returns how
- * many were copied.
+ * The install's head start (#1522): every file another installed build's
+ * precache holds under the very key, path and revision, is copied into
+ * `own`, the latest to have activated asked first. Only when its bytes hash
+ * to that revision: an install that a deploy or a rollback overtook can hold
+ * another build's bytes under its own key, which a fetch repairs and a copy
+ * would carry on. What is not copied is left for the install to fetch.
+ * Returns how many were copied.
  */
-export async function copyUnchangedFiles(
-  caches: Pick<PrecacheStorage, 'keys' | 'match'>,
+async function copyUnchangedFiles(
+  caches: Pick<PrecacheStorage, 'keys' | 'match' | 'open'>,
   own: string,
-  keys: Iterable<string>,
-  put: (key: string, copy: Response) => Promise<void>,
+  keys: readonly string[],
 ): Promise<number> {
   const sources: string[] = [];
   for (const name of await otherPrecaches(caches, own)) {
@@ -271,19 +282,48 @@ export async function copyUnchangedFiles(
       sources.push(name);
     }
   }
+  const cache = await caches.open(own);
   let copied = 0;
   for (const key of keys) {
-    if (!hasRevision(key)) continue;
-    if (await caches.match(key, { cacheName: own })) continue;
+    const revision = revisionOf(key);
+    if (!revision || (await cache.match(key))) continue;
     for (const cacheName of sources) {
       const copy = await caches.match(key, { cacheName });
-      if (!copy) continue;
-      await put(key, copy);
+      if (!copy || !(await hasBytesOf(revision, copy.clone()))) continue;
+      await cache.put(key, copy);
       copied += 1;
       break;
     }
   }
   return copied;
+}
+
+/**
+ * Fills `own` with the files of `keys`: the unchanged ones copied from
+ * another build's precache, the others by `fetchRest` (Workbox's install,
+ * which skips what is there). Then a check that the cache holds every one: a
+ * cleanup of another worker's activation can delete it meanwhile, and a put
+ * after that lands in an emptied one. INSTALLED_KEY is written only when
+ * none is `missing`.
+ */
+export async function fillPrecache(
+  caches: Pick<PrecacheStorage, 'keys' | 'match' | 'open'>,
+  own: string,
+  keys: readonly string[],
+  fetchRest: () => Promise<unknown>,
+): Promise<{ copied: number; missing: string[] }> {
+  const copied = await copyUnchangedFiles(caches, own, keys);
+  await fetchRest();
+  // Opened again by name: a handle from before a delete still reads the deleted cache's files.
+  const cache = await caches.open(own);
+  const missing: string[] = [];
+  for (const key of keys) {
+    if (!(await cache.match(key))) missing.push(key);
+  }
+  if (missing.length === 0) {
+    await cache.put(INSTALLED_KEY, new Response(String(Date.now())));
+  }
+  return { copied, missing };
 }
 
 /** Every build precache but `own`, the latest to have activated first. */

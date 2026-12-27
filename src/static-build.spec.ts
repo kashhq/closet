@@ -1,11 +1,12 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ACTIVATED_KEY,
   answerContentHashed,
   answerVersionedAsset,
   assetBuildOf,
-  copyUnchangedFiles,
   dropOtherPrecaches,
+  fillPrecache,
   INSTALLED_KEY,
   isContentHashed,
   isInstalled,
@@ -50,6 +51,23 @@ class FakeCaches implements PrecacheStorage {
 
   delete(cacheName: string): Promise<boolean> {
     return Promise.resolve(this.stores.delete(cacheName));
+  }
+
+  /** A handle keeps the store it was opened on, deleted since or not, as the platform's does. */
+  open(cacheName: string) {
+    const store = this.stores.get(cacheName) ?? new Map<string, string>();
+    this.stores.set(cacheName, store);
+    return Promise.resolve({
+      match: (url: string) => {
+        const body = store.get(url);
+        return Promise.resolve(
+          body === undefined ? undefined : new Response(body),
+        );
+      },
+      put: async (url: string, response: Response) => {
+        store.set(url, await response.text());
+      },
+    });
   }
 }
 
@@ -229,47 +247,75 @@ describe('answerContentHashed', () => {
   });
 });
 
-describe('copyUnchangedFiles', () => {
-  const key = (path: string, revision: string) =>
-    `${ORIGIN}${path}?__WB_REVISION__=${revision}`;
+describe('fillPrecache', () => {
+  const key = (path: string, body: string) =>
+    `${ORIGIN}${path}?__WB_REVISION__=${createHash('sha256').update(body).digest('hex')}`;
   const own = precacheName('B');
+  const older = precacheName('A');
+  const js = key('/js/a.js', 'a1');
+  const css = key('/bundle.css', 'css2');
   let caches: FakeCaches;
-  const install = (keys: string[]) =>
-    copyUnchangedFiles(caches, own, keys, async (url, copy) =>
-      caches.put(own, url, await copy.text()),
-    );
+  let fetched: string[];
+
+  /** Workbox's install: fetches what the cache lacks. */
+  const fetchRest = (keys: string[]) => async () => {
+    const cache = await caches.open(own);
+    for (const url of keys) {
+      if (await cache.match(url)) continue;
+      fetched.push(url);
+      await cache.put(url, new Response('fetched'));
+    }
+  };
+  const fill = (keys: string[]) =>
+    fillPrecache(caches, own, keys, fetchRest(keys));
 
   beforeEach(() => {
+    fetched = [];
     caches = new FakeCaches();
-    caches.put(precacheName('A'), key('/js/a.js', '1'), 'a1');
-    caches.put(precacheName('A'), key('/bundle.css', '1'), 'css1');
-    caches.put(precacheName('A'), `${ORIGIN}/bare.js`, 'bare');
-    caches.put(precacheName('A'), INSTALLED_KEY, '1');
-    caches.put(precacheName('A'), ACTIVATED_KEY, '1');
+    caches.put(older, js, 'a1');
+    caches.put(older, key('/bundle.css', 'css1'), 'css1');
+    caches.put(older, `${ORIGIN}/bare.js`, 'bare');
+    caches.put(older, INSTALLED_KEY, '1');
+    caches.put(older, ACTIVATED_KEY, '1');
   });
 
-  it('copies only the files of the same path and revision', async () => {
-    const copied = await install([
-      key('/js/a.js', '1'),
-      key('/bundle.css', '2'),
-      key('/js/new.js', '1'),
-      `${ORIGIN}/bare.js`,
-    ]);
-    expect(copied).toBe(1);
-    expect([...(caches.stores.get(own) ?? [])]).toEqual([
-      [key('/js/a.js', '1'), 'a1'],
-    ]);
+  it('copies the files of the same path and revision, and fetches the rest', async () => {
+    const bare = `${ORIGIN}/bare.js`;
+    expect(await fill([js, css, bare])).toEqual({ copied: 1, missing: [] });
+    expect(fetched).toEqual([css, bare]);
+    expect(caches.stores.get(own)?.get(js)).toBe('a1');
+    expect(await isInstalled(caches, 'B')).toBe(true);
+  });
+
+  // A deploy or a rollback that landed while the older build installed.
+  it('fetches a file whose older copy is not the bytes its revision names', async () => {
+    caches.put(older, js, 'another build’s bytes');
+    expect(await fill([js])).toEqual({ copied: 0, missing: [] });
+    expect(fetched).toEqual([js]);
+    expect(caches.stores.get(own)?.get(js)).toBe('fetched');
   });
 
   it('takes nothing from a precache whose install never ended', async () => {
-    caches.stores.get(precacheName('A'))?.delete(INSTALLED_KEY);
-    expect(await install([key('/js/a.js', '1')])).toBe(0);
+    caches.stores.get(older)?.delete(INSTALLED_KEY);
+    expect((await fill([js])).copied).toBe(0);
+    expect(fetched).toEqual([js]);
   });
 
   it('leaves what an earlier attempt already stored', async () => {
-    caches.put(own, key('/js/a.js', '1'), 'fetched');
-    expect(await install([key('/js/a.js', '1')])).toBe(0);
-    expect(caches.stores.get(own)?.get(key('/js/a.js', '1'))).toBe('fetched');
+    caches.put(own, js, 'a1');
+    expect((await fill([js])).copied).toBe(0);
+    expect(fetched).toEqual([]);
+  });
+
+  // Another worker's activation dropping it (dropOtherPrecaches): the
+  // install must fail and be tried again, never pass without a precache.
+  it('is not installed when its cache is deleted during the install', async () => {
+    const { missing } = await fillPrecache(caches, own, [js, css], async () => {
+      await fetchRest([js, css])();
+      await caches.delete(own);
+    });
+    expect(missing).toEqual([js, css]);
+    expect(await isInstalled(caches, 'B')).toBe(false);
   });
 });
 

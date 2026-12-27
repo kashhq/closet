@@ -70,9 +70,8 @@ import {
   answerVersionedAsset,
   ASSET_VERSION_HEADER,
   assetBuildOf,
-  copyUnchangedFiles,
   dropOtherPrecaches,
-  INSTALLED_KEY,
+  fillPrecache,
   isContentHashed,
   meetsItsBuild,
   precacheName,
@@ -309,38 +308,33 @@ const precache = new PrecacheController({ cacheName: PRECACHE });
 precache.addToCacheList(PRECACHE_MANIFEST);
 
 /**
- * The files an installed build's precache already holds, by path and
- * revision, copied from it (copyUnchangedFiles, #1522), then Workbox's
- * install (every entry still missing fetched past the HTTP cache, a failed
- * one failing the install), then a check that the cache holds every entry: a
- * cleanup of another worker's activation can delete this cache mid-install,
- * and a put after it lands in an emptied one. Only then INSTALLED_KEY, which
- * an older page of this build needs to be served (servedCopies). A throw
- * fails the install; the browser keeps the active worker and tries again.
+ * fillPrecache (static-build.ts), its fetches Workbox's install: every entry
+ * not copied from another build's precache (#1522) fetched past the HTTP
+ * cache, a failed one failing the install. Only a whole cache gets
+ * INSTALLED_KEY, which an older page of this build needs to be served
+ * (servedCopies). A throw fails the install; the browser keeps the active
+ * worker and tries again.
  */
 async function installPrecache(event: ExtendableEvent): Promise<void> {
   const startedAt = Date.now();
-  const cache = await self.caches.open(PRECACHE);
-  const copied = await copyUnchangedFiles(
+  const keys = [...precache.getURLsToCacheKeys().values()];
+  let fetched = 0;
+  const { copied, missing } = await fillPrecache(
     self.caches,
     PRECACHE,
-    precache.getURLsToCacheKeys().values(),
-    (key, copy) => cache.put(key, copy),
+    keys,
+    async () => {
+      fetched = (await precache.install(event)).updatedURLs.length;
+    },
   );
-  const { updatedURLs } = await precache.install(event);
-  const missing: string[] = [];
-  for (const [url, key] of precache.getURLsToCacheKeys()) {
-    if (!(await cache.match(key))) missing.push(url);
-  }
   if (missing.length > 0) {
     console.warn(
       `[sw] build ${STATIC_BUILD}: precache lost ${missing.length} file(s) during the install, e.g. ${missing[0]}`,
     );
     throw new Error(`precache ${PRECACHE} incomplete`);
   }
-  await cache.put(INSTALLED_KEY, new Response(String(Date.now())));
   console.info(
-    `[sw] build ${STATIC_BUILD}: ${updatedURLs.length} of ${precache.getURLsToCacheKeys().size} static file(s) fetched, ${copied} copied from another build's, in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
+    `[sw] build ${STATIC_BUILD}: ${fetched} of ${keys.length} static file(s) fetched, ${copied} copied from another build's, in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
   );
 }
 

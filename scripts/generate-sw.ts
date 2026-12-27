@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -54,14 +55,26 @@ const MUST_PRECACHE = [
   'js/errors.js',
 ];
 
+/**
+ * The entry with the SHA-256 (hex) of the file's bytes as its revision, in place of workbox-build's
+ * MD5: a worker copying the file from an older build's precache checks the bytes against it
+ * (fillPrecache, src/static-build.ts), and Web Crypto has no MD5.
+ */
+function withSha256<Entry extends ManifestEntry>(entry: Entry): Entry {
+  const bytes = fs.readFileSync(path.join(PUBLIC_DIR, entry.url));
+  const revision = createHash('sha256').update(bytes).digest('hex');
+  return { ...entry, revision };
+}
+
 async function main(): Promise<void> {
   let injected: readonly ManifestEntry[] = [];
   const { count, size, warnings } = await injectManifest({
     ...config,
     manifestTransforms: [
       (entries) => {
-        injected = entries;
-        return { manifest: entries, warnings: [] };
+        const manifest = entries.map(withSha256);
+        injected = manifest;
+        return { manifest, warnings: [] };
       },
     ],
   });
