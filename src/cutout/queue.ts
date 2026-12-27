@@ -153,6 +153,15 @@ export class CutoutQueue {
   }
 
   /**
+   * A photo is stored whose cutout will be asked for once its form is saved
+   * (stagePhotoUploads, the link import's form): load the model while the
+   * person fills the form in. A no-op unless the queue is running with a model.
+   */
+  preload(): void {
+    if (this.current.name === 'running') this.runner?.preload();
+  }
+
+  /**
    * Resolves once the queue has looked, starting after this call, and found
    * nothing it may claim (tests). A look already in flight does not count:
    * it may have started before the spec's last write.

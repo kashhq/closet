@@ -326,6 +326,7 @@ function gatedRunner(): {
     runner: {
       inputSize: size,
       ready: () => gate,
+      preload: () => undefined,
       mask: () =>
         Promise.resolve({
           mask: Buffer.alloc(size * size, 255),

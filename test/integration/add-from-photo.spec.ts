@@ -284,6 +284,23 @@ describe('adding a garment from a photo', () => {
       expect(unescapeHtml(back.body)).toContain(text('add.PHOTO_GONE'));
     });
 
+    it('loads the cutout model while the form is filled in, before anything is queued', async () => {
+      const { cookie } = await signUp('preloader@example.com');
+      const runner = fakeRunner();
+      t.cutouts.start(runner);
+      await t.cutouts.whenIdle();
+
+      await uploadPhoto({ cookie });
+      expect(runner).toMatchObject({ preloads: 1, calls: 0 });
+
+      // A refused upload has no form to wait for.
+      const refused = await upload(await jpegFile(Buffer.from('not a photo')), {
+        cookie,
+      });
+      expect(refused.statusCode).toBe(400);
+      expect(runner.preloads).toBe(1);
+    });
+
     it('keeps the photo when the form itself is refused', async () => {
       const photo = await uploadPhoto();
       const res = await save({

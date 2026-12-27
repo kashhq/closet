@@ -15,6 +15,7 @@ import {
 } from '../../src/web/files/image-variant';
 import { MAX_PENDING_PER_USER } from '../../src/web/files/pending-photos';
 import { type StringKey, t as text } from '../../src/web/i18n';
+import { fakeRunner } from './cutouts';
 import {
   createGarment,
   garmentRow,
@@ -423,6 +424,23 @@ describe('adding a garment from a link', () => {
     expect(res.body).toMatch(/name="sourceUrl"[^>]*value=""/);
     const photo = linkPhotoIn(res.body)!;
     expect(await storedOriginals()).toEqual([...before, photo].sort());
+  });
+
+  it('loads the cutout model for a form that opens with a photo, not for one without', async () => {
+    // A user of its own: the import budget is per user.
+    const { cookie } = await signUp('preloader@example.com');
+    const runner = fakeRunner();
+    t.cutouts.start(runner);
+    try {
+      await t.cutouts.whenIdle();
+      const bare = await importLink(sites.url('/nothing'), { cookie });
+      expect(linkPhotoIn(bare.body)).toBeUndefined();
+      expect(runner.preloads).toBe(0);
+      await importLink(sites.url('/img/back.jpg'), { cookie });
+      expect(runner.preloads).toBe(1);
+    } finally {
+      await t.cutouts.stop();
+    }
   });
 
   describe('the photo choice', () => {

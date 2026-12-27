@@ -33,6 +33,8 @@ export interface FakeRunner extends CutoutRunner {
   /** Images masked (or attempted) so far. */
   calls: number;
   closed: boolean;
+  /** Times the model was asked to load ahead of a photo. */
+  preloads: number;
 }
 
 /**
@@ -46,6 +48,10 @@ export function fakeRunner(
     inputSize: MASK_SIZE,
     calls: 0,
     closed: false,
+    preloads: 0,
+    preload() {
+      runner.preloads += 1;
+    },
     ready: () => Promise.resolve(),
     async mask(rgb: Buffer): Promise<CutoutMask> {
       if (rgb.length !== MASK_SIZE * MASK_SIZE * 3) {
