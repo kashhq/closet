@@ -268,8 +268,9 @@ export function generateIdeas<G extends IdeaGarment>(
   const lockedIds = new Set(locked.map((g) => g.id));
   const lockedRoles = new Set(locked.map((g) => g.role));
   const active = request.active ?? null;
-  const byRole = drawableByRole(request.pool, locked, active, request.needs);
-  const templates = templatesFor(byRole, lockedRoles, active);
+  const drawable = drawableByRole(request.pool, locked, active, request.needs);
+  const templates = templatesFor(drawable, lockedRoles, active);
+  const byRole = openRoles(drawable, templates, lockedRoles);
   const rules = compileRules(rulesOf(request));
   const compatible = compatibleWith(rules, lockedIds);
   // Every idea holds the locked garments, and a garment added never mends a
@@ -488,6 +489,25 @@ function repairer<G extends IdeaGarment>(
     }
     return outfit;
   };
+}
+
+/**
+ * The roles a draw can fill: the templates' and a layer, less the locked
+ * ones. The rest (every top once one is locked) would be vetted, garment by
+ * garment, for a slot no idea has.
+ */
+function openRoles<G extends IdeaGarment>(
+  byRole: Map<GarmentRole, G[]>,
+  templates: readonly Template[],
+  lockedRoles: Set<GarmentRole>,
+): Map<GarmentRole, G[]> {
+  const open = new Set<GarmentRole>([
+    'layer',
+    ...templates.flatMap((template) => template.roles),
+  ]);
+  return new Map(
+    [...byRole].filter(([role]) => open.has(role) && !lockedRoles.has(role)),
+  );
 }
 
 /** byRole without what `fits` refuses: the garments an idea with the locks can hold. */
@@ -848,7 +868,7 @@ function compatibleWith(
   return (garments) =>
     colorsGoTogether(garments) &&
     !garments.some((a, i) =>
-      garments.slice(i + 1).some((b) => pairBreaks(a, b)),
+      garments.some((b, j) => j > i && pairBreaks(a, b)),
     );
 }
 
@@ -879,18 +899,25 @@ function isLoud(garment: Pick<IdeaGarment, 'pattern' | 'colors'>) {
 /**
  * At most MAX_ACCENT_COLORS colours beyond the neutrals (neutralFor: blue
  * bottoms included), however many garments carry each, and at most MAX_LOUD_PATTERNS patterned garment
- * (stripes included: a Breton and a plaid do not go).
+ * (stripes included: a Breton and a plaid do not go). The generator's
+ * hottest check, once or more per garment vetted and per draw: it allocates
+ * one short list and stops at the first limit passed.
  */
 export function colorsGoTogether(
   garments: readonly Pick<IdeaGarment, 'role' | 'pattern' | 'colors'>[],
 ): boolean {
-  const accents = new Set(
-    garments.flatMap((g) =>
-      g.colors.filter((c) => c !== 'pattern' && !neutralFor(g.role, c)),
-    ),
-  );
-  const loud = garments.filter(isLoud).length;
-  return accents.size <= MAX_ACCENT_COLORS && loud <= MAX_LOUD_PATTERNS;
+  const accents: GarmentColor[] = [];
+  let loud = 0;
+  for (const garment of garments) {
+    if (isLoud(garment)) loud += 1;
+    if (loud > MAX_LOUD_PATTERNS) return false;
+    for (const color of garment.colors) {
+      if (color === 'pattern' || neutralFor(garment.role, color)) continue;
+      if (!accents.includes(color)) accents.push(color);
+      if (accents.length > MAX_ACCENT_COLORS) return false;
+    }
+  }
+  return true;
 }
 
 /**
