@@ -12,6 +12,13 @@ import {
 import { createApp } from '../../src/app';
 import { garment } from '../../src/db/schema';
 import { ASSET_VERSION_HEADER } from '../../src/static-build';
+import {
+  COPY_BUILD_HEADER,
+  COPY_CONTENT_HEADER,
+  copyBuildHeaders,
+  PAGE_CONTENT_HEADER,
+  rebuiltPage,
+} from '../../src/web/page-build';
 import { createInvite } from '../../src/web/sharing/queries';
 import { startSentryStub } from '../support/sentry-stub';
 import { createGarment } from './garments';
@@ -232,6 +239,104 @@ describe('page ETags', () => {
     } finally {
       await stub.close();
     }
+  });
+
+  // A deploy that changed one static file (#1522): the worker's refetch of a
+  // copy that differs only in the build it names costs headers, and what the
+  // worker makes of the copy is the very page the server would have sent.
+  describe('across two static builds', () => {
+    let next: Awaited<ReturnType<typeof createApp>>['app'];
+
+    beforeAll(async () => {
+      ({ app: next } = await createApp(t.config, t.logger, {
+        staticId: 'nextstatic1',
+      }));
+    });
+    afterAll(() => next?.close());
+
+    const stored = async (url: string, cookie = t.owner.cookie) =>
+      asResponse(await get(url, { cookie }));
+    const asResponse = (res: Awaited<ReturnType<typeof get>>) => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (value !== undefined) headers.set(name, String(value));
+      }
+      return new Response(res.statusCode === 304 ? null : res.body, {
+        status: res.statusCode,
+        headers,
+      });
+    };
+    const fromNext = async (
+      url: string,
+      headers: Record<string, string> = {},
+      cookie = t.owner.cookie,
+    ) =>
+      asResponse(await next.inject({ url, headers: { cookie, ...headers } }));
+
+    it('confirms the worker’s copy, which rebuilds to the new page', async () => {
+      const id = await createGarment(t, { name: 'Größe $& tee 👕' });
+      for (const url of [`/wardrobe/${id}`, '/wardrobe', '/calendar']) {
+        const copy = await stored(url);
+        const whole = await fromNext(url);
+        expect(whole.headers.get('ETag')).not.toBe(copy.headers.get('ETag'));
+        const answer = await fromNext(url, copyBuildHeaders(copy.headers));
+        expect(answer.status, url).toBe(304);
+        expect(answer.headers.get('ETag')).toBe(whole.headers.get('ETag'));
+        expect(answer.headers.get('Content-Security-Policy')).toBe(
+          whole.headers.get('Content-Security-Policy'),
+        );
+        const body = await rebuiltPage(answer, copy, String(t.owner.id));
+        expect(new TextDecoder().decode(body)).toBe(await whole.text());
+      }
+    });
+
+    it('stays strict for a request without the worker’s headers', async () => {
+      const copy = await stored('/wardrobe');
+      const tag = { 'if-none-match': String(copy.headers.get('ETag')) };
+      const content = String(copy.headers.get(PAGE_CONTENT_HEADER));
+      expect((await fromNext('/wardrobe', tag)).status).toBe(200);
+      const partials: Record<string, string>[] = [
+        { 'if-none-match': `W/"${content}"` },
+        { [COPY_CONTENT_HEADER]: content },
+        { [COPY_CONTENT_HEADER]: content, [COPY_BUILD_HEADER]: '' },
+        { [COPY_BUILD_HEADER]: RELEASE },
+      ];
+      for (const partial of partials) {
+        const answer = await fromNext('/wardrobe', { ...tag, ...partial });
+        expect(answer.status, JSON.stringify(partial)).toBe(200);
+      }
+    });
+
+    it('sends a page whole once its content changed, or when it quotes the build', async () => {
+      const edited = await createGarment(t, { name: 'Before the edit' });
+      const quoting = await createGarment(t, { name: `see ?v=${RELEASE}` });
+      const copies = await Promise.all(
+        [edited, quoting].map((id) => stored(`/wardrobe/${id}`)),
+      );
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ name: 'After the edit' })
+          .where(eq(garment.id, edited)),
+      );
+      for (const [i, id] of [edited, quoting].entries()) {
+        const answer = await fromNext(
+          `/wardrobe/${id}`,
+          copyBuildHeaders(copies[i].headers),
+        );
+        expect(answer.status).toBe(200);
+      }
+    });
+
+    it('never confirms another account’s copy, or one of an ended session', async () => {
+      const email = `build-other-${randomUUID().slice(0, 8)}@example.com`;
+      const cookie = await t.register(email);
+      const mine = copyBuildHeaders((await stored('/calendar')).headers);
+      expect((await fromNext('/calendar', mine, cookie)).status).toBe(200);
+      const ended = await fromNext('/calendar', mine, 'access_token=gone');
+      expect(ended.status).not.toBe(304);
+      expect(ended.status).not.toBe(200);
+    });
   });
 
   describe('across accounts', () => {

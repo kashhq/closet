@@ -245,6 +245,58 @@ async function precacheStates(
   );
 }
 
+/** The precache keys of files with a revision: one key is one set of bytes, in any build. */
+function hasRevision(key: string): boolean {
+  return new URL(key).searchParams.has('__WB_REVISION__');
+}
+
+/**
+ * The install's head start (installPrecache in the worker, #1522): every
+ * file whose very key, its path and revision, another installed build's
+ * precache holds is copied into `own`, the latest to have activated asked
+ * first. What is not copied (changed, new, without a revision, or its
+ * precache deleted meanwhile) is left for the install to fetch, so the
+ * install's own check still decides whether the set is whole. Returns how
+ * many were copied.
+ */
+export async function copyUnchangedFiles(
+  caches: Pick<PrecacheStorage, 'keys' | 'match'>,
+  own: string,
+  keys: Iterable<string>,
+  put: (key: string, copy: Response) => Promise<void>,
+): Promise<number> {
+  const sources: string[] = [];
+  for (const name of await otherPrecaches(caches, own)) {
+    if (await caches.match(INSTALLED_KEY, { cacheName: name })) {
+      sources.push(name);
+    }
+  }
+  let copied = 0;
+  for (const key of keys) {
+    if (!hasRevision(key)) continue;
+    if (await caches.match(key, { cacheName: own })) continue;
+    for (const cacheName of sources) {
+      const copy = await caches.match(key, { cacheName });
+      if (!copy) continue;
+      await put(key, copy);
+      copied += 1;
+      break;
+    }
+  }
+  return copied;
+}
+
+/** Every build precache but `own`, the latest to have activated first. */
+async function otherPrecaches(
+  caches: Pick<PrecacheStorage, 'keys' | 'match'>,
+  own: string,
+): Promise<string[]> {
+  return (await precacheStates(caches))
+    .filter((state) => state.name !== own)
+    .sort((a, b) => (b.activatedAt ?? 0) - (a.activatedAt ?? 0))
+    .map((state) => state.name);
+}
+
 /**
  * Answers a content-hashed file (isContentHashed) from `own`'s precache (this worker's, by
  * cache name), else from the other kept builds', the latest to have activated first (the one
@@ -259,11 +311,7 @@ export async function answerContentHashed(
   network: () => Promise<Response>,
 ): Promise<Response> {
   const request = `${url.origin}${url.pathname}`;
-  const others = (await precacheStates(caches))
-    .filter((state) => state.name !== own)
-    .sort((a, b) => (b.activatedAt ?? 0) - (a.activatedAt ?? 0))
-    .map((state) => state.name);
-  for (const cacheName of [own, ...others]) {
+  for (const cacheName of [own, ...(await otherPrecaches(caches, own))]) {
     const copy = await caches.match(request, { cacheName, ignoreSearch: true });
     if (copy) return copy;
   }

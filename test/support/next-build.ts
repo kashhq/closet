@@ -1,3 +1,4 @@
+import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   createServer,
@@ -6,6 +7,8 @@ import {
   type ServerResponse,
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { type ManifestEntry, staticBuildId } from '../../src/static-build';
 import { APP_ORIGIN } from './e2e-session';
 
 /**
@@ -32,6 +35,15 @@ export interface NextBuild {
    */
   deploy(): string;
   /**
+   * deploy(), for a build that also changed one CSS rule (#1522): the pages
+   * come from a second server of the same dist/ and database, keyed by the
+   * new static set's id, `/bundle.css` has one more rule, and the worker's
+   * manifest names its new revision. Returns the id the pages name too.
+   */
+  deployStyles(): Promise<{ build: string; staticId: string }>;
+  /** Every path asked of the proxy, in order. */
+  requests: string[];
+  /**
    * The server's status for each warm request (`X-Closet-Warm`) through the
    * proxy, in order, keyed by the request's URL and whether it asked for a
    * fragment: what the worker's refetch was answered, a 304 included, which
@@ -45,19 +57,60 @@ interface WarmAnswer {
   url: string;
   fragment: boolean;
   status: number;
+  /** Bytes of body sent, as compressed. */
+  bodyBytes: number;
+}
+
+const NEW_RULE = '\n.sw-update-next-build{color:inherit}\n';
+
+interface NextServer {
+  port: number;
+  staticId: string;
+  /** The server's worker with the new bundle.css's revision in its manifest. */
+  worker: string;
+  close(): void;
+}
+
+/** The second server of deployStyles, on the environment's own configuration. */
+async function startNextServer(worker: string): Promise<NextServer> {
+  const revision = randomUUID().replaceAll('-', '');
+  const changed = worker.replace(
+    /(\{"revision":")[^"]+(","url":"bundle\.css"\})/,
+    `$1${revision}$2`,
+  );
+  const manifest = [
+    ...changed.matchAll(/\{"revision":"[^"]+","url":"[^"]+"\}/g),
+  ].map(([entry]) => JSON.parse(entry) as ManifestEntry);
+  if (changed === worker || manifest.length < 2) {
+    throw new Error('no precache manifest found in /sw.js');
+  }
+  const staticId = staticBuildId(manifest);
+  const child = fork(join(__dirname, 'next-build-server.ts'), [staticId], {
+    execArgv: ['-r', 'ts-node/register/transpile-only'],
+  });
+  const port = await new Promise<number>((resolve, reject) => {
+    child.once('message', (message) => resolve(Number(message)));
+    child.once('exit', (code) =>
+      reject(new Error(`next-build-server exited with ${code}`)),
+    );
+  });
+  return { port, staticId, worker: changed, close: () => child.kill() };
 }
 
 export async function startNextBuild(): Promise<NextBuild> {
   const upstream = new URL(APP_ORIGIN);
   let build: string | undefined;
+  let nextServer: NextServer | undefined;
   const warmAnswers: WarmAnswer[] = [];
+  const requests: string[] = [];
 
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://proxy').pathname;
+    requests.push(path);
     const forward = (headers: IncomingMessage['headers']) =>
       upstreamRequest({
-        host: upstream.hostname,
-        port: upstream.port,
+        host: nextServer ? '127.0.0.1' : upstream.hostname,
+        port: nextServer?.port ?? upstream.port,
         method: req.method,
         path: req.url,
         headers,
@@ -68,6 +121,26 @@ export async function startNextBuild(): Promise<NextBuild> {
     };
 
     const deployed = build;
+    if (nextServer && path === '/sw.js' && deployed !== undefined) {
+      sendNewBuild(res, 200, nextServer.worker, deployed);
+      return;
+    }
+    if (nextServer && path === '/bundle.css') {
+      const headers = { ...req.headers };
+      delete headers['accept-encoding'];
+      const proxied = forward(headers);
+      proxied.on('response', (answer) => {
+        void readBody(answer).then((css) => {
+          res.writeHead(answer.statusCode ?? 502, {
+            'content-type': 'text/css; charset=utf-8',
+          });
+          res.end(css + NEW_RULE);
+        });
+      });
+      proxied.on('error', failed);
+      proxied.end();
+      return;
+    }
     if (deployed !== undefined && path === '/sw.js') {
       // Uncompressed, to append to it.
       const headers = { ...req.headers };
@@ -86,10 +159,15 @@ export async function startNextBuild(): Promise<NextBuild> {
     const proxied = forward(req.headers);
     proxied.on('response', (answer) => {
       if (req.headers['x-closet-warm'] !== undefined) {
-        warmAnswers.push({
+        const warm: WarmAnswer = {
           url: req.url ?? '/',
           fragment: req.headers['hx-request'] === 'true',
           status: answer.statusCode ?? 0,
+          bodyBytes: 0,
+        };
+        warmAnswers.push(warm);
+        answer.on('data', (chunk: Buffer) => {
+          warm.bodyBytes += chunk.length;
         });
       }
       res.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -110,12 +188,20 @@ export async function startNextBuild(): Promise<NextBuild> {
       build = `build-${randomUUID()}`;
       return build;
     },
+    async deployStyles() {
+      const answer = await fetch(`${APP_ORIGIN}/sw.js`);
+      nextServer = await startNextServer(await answer.text());
+      build = `build-${randomUUID()}`;
+      return { build, staticId: nextServer.staticId };
+    },
+    requests,
     warmAnswers,
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
+      nextServer?.close();
     },
   };
 }

@@ -47,6 +47,13 @@ both and the page cached under A opening offline proves its `?v=` meets an
 installed precache; which precache a `?v=` reads and which an activation
 keeps is proved by `src/static-build.spec.ts` (a stand-in CacheStorage).
 
+`deployStyles()` (#1522) is a build whose static set really changed: the
+proxy forks a second server of the same `dist/` and database
+(`next-build-server.ts`) keyed by the new set's id, adds a rule to
+`/bundle.css` and puts its new revision in the worker's manifest, so the
+pages, the precache and the CSP all name build B. A process of its own:
+Playwright's module loader cannot load `dist/`.
+
 Two bugs it found in `views/assets/page/pwa.ts` (fixed with it): the other window's
 Reload posted `SKIP_WAITING` to no waiting worker and did nothing, forever,
 since the toast came back on every navigation; and a document opened before

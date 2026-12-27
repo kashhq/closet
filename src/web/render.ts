@@ -4,6 +4,16 @@ import type { JSX } from 'hono/jsx/jsx-runtime';
 import { ASSET_VERSION_HEADER } from '../static-build';
 import { FRAGMENT_VARY, isFragmentRequest } from '../htmx/fragment-request';
 import { timeRender } from '../metrics/request-timing';
+import {
+  COPY_BUILD_HEADER,
+  COPY_CONTENT_HEADER,
+  differsOnlyInBuild,
+  digestInput,
+  etagOf,
+  PAGE_CONTENT_HEADER,
+  shortDigest,
+  withoutBuild,
+} from './page-build';
 import { PAGE_ACCOUNT_HEADER } from './page-cache';
 
 const HTML = 'text/html; charset=utf-8';
@@ -134,11 +144,14 @@ function send(
 }
 
 /**
- * Tags a page read (a GET or HEAD answered 200) with its ETag; true when it
- * is a GET whose If-None-Match names it. GET only: Fastify's HEAD route writes
- * Content-Length: 0 on a bodiless answer, which a 304 must not carry
- * (RFC 9110 8.6), so a HEAD keeps its 200 and the tag. Nothing asks HEAD of
- * a page conditionally.
+ * Tags a page read (a GET or HEAD answered 200) with its ETag and its
+ * content tag; true when it is a GET whose If-None-Match names the ETag, or
+ * the worker's refetch of a copy that differs only in the static build it
+ * names (#1522, page-build.ts): asked for by headers of its own, never by
+ * If-None-Match, which stays strict for every browser. GET only: Fastify's
+ * HEAD route writes Content-Length: 0 on a bodiless answer, which a 304 must
+ * not carry (RFC 9110 8.6), so a HEAD keeps its 200 and the tag. Nothing
+ * asks HEAD of a page conditionally.
  */
 function unchangedFor(
   reply: FastifyReply,
@@ -148,9 +161,19 @@ function unchangedFor(
 ): boolean {
   const { method, headers } = reply.request;
   if (status !== 200 || (method !== 'GET' && method !== 'HEAD')) return false;
-  const etag = pageTag(account, html);
+  const etag = etagOf(pageDigest(account, html));
   reply.header('ETag', etag);
-  return method === 'GET' && matchesTag(headers['if-none-match'], etag);
+  const build = reply.locals?.appVersion;
+  const content = build && pageDigest(account, withoutBuild(html, build));
+  if (content) reply.header(PAGE_CONTENT_HEADER, content);
+  if (method !== 'GET') return false;
+  if (matchesTag(headers['if-none-match'], etag)) return true;
+  if (!build || !content) return false;
+  const copy = {
+    content: headers[COPY_CONTENT_HEADER.toLowerCase()],
+    build: headers[COPY_BUILD_HEADER.toLowerCase()],
+  };
+  return differsOnlyInBuild(copy, { content, build });
 }
 
 /**
@@ -161,15 +184,15 @@ function unchangedFor(
  * If-None-Match compares weakly anyway. A page keeps its tag only while it
  * renders byte for byte the same: no clock, nonce or request id in a page,
  * and its day-relative text is the client's (src/page-day.ts).
+ * The worker computes the same digest over a copy it rewrote (rebuiltPage,
+ * page-build.ts).
  */
-function pageTag(account: number | undefined, html: string): string {
-  const hash = createHash('sha256')
-    .update(String(account ?? ''))
-    .update('\0')
-    .update(html)
-    .digest('base64url')
-    .slice(0, 27);
-  return `W/"${hash}"`;
+function pageDigest(account: number | undefined, html: string): string {
+  return shortDigest(
+    createHash('sha256')
+      .update(digestInput(String(account ?? ''), html))
+      .digest('base64url'),
+  );
 }
 
 /** If-None-Match's weak comparison: `*`, or any listed tag, W/ or not. */

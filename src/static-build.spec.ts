@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ACTIVATED_KEY,
   answerContentHashed,
   answerVersionedAsset,
   assetBuildOf,
+  copyUnchangedFiles,
   dropOtherPrecaches,
   INSTALLED_KEY,
   isContentHashed,
@@ -225,6 +226,50 @@ describe('answerContentHashed', () => {
       network,
     );
     expect(await copy.text()).toBe('B');
+  });
+});
+
+describe('copyUnchangedFiles', () => {
+  const key = (path: string, revision: string) =>
+    `${ORIGIN}${path}?__WB_REVISION__=${revision}`;
+  const own = precacheName('B');
+  let caches: FakeCaches;
+  const install = (keys: string[]) =>
+    copyUnchangedFiles(caches, own, keys, async (url, copy) =>
+      caches.put(own, url, await copy.text()),
+    );
+
+  beforeEach(() => {
+    caches = new FakeCaches();
+    caches.put(precacheName('A'), key('/js/a.js', '1'), 'a1');
+    caches.put(precacheName('A'), key('/bundle.css', '1'), 'css1');
+    caches.put(precacheName('A'), `${ORIGIN}/bare.js`, 'bare');
+    caches.put(precacheName('A'), INSTALLED_KEY, '1');
+    caches.put(precacheName('A'), ACTIVATED_KEY, '1');
+  });
+
+  it('copies only the files of the same path and revision', async () => {
+    const copied = await install([
+      key('/js/a.js', '1'),
+      key('/bundle.css', '2'),
+      key('/js/new.js', '1'),
+      `${ORIGIN}/bare.js`,
+    ]);
+    expect(copied).toBe(1);
+    expect([...(caches.stores.get(own) ?? [])]).toEqual([
+      [key('/js/a.js', '1'), 'a1'],
+    ]);
+  });
+
+  it('takes nothing from a precache whose install never ended', async () => {
+    caches.stores.get(precacheName('A'))?.delete(INSTALLED_KEY);
+    expect(await install([key('/js/a.js', '1')])).toBe(0);
+  });
+
+  it('leaves what an earlier attempt already stored', async () => {
+    caches.put(own, key('/js/a.js', '1'), 'fetched');
+    expect(await install([key('/js/a.js', '1')])).toBe(0);
+    expect(caches.stores.get(own)?.get(key('/js/a.js', '1'))).toBe('fetched');
   });
 });
 
