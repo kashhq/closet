@@ -57,6 +57,7 @@ function toBuyOut(member: Omit<ToBuyMember, 'photo'>) {
     id: member.id,
     name: member.name,
     category: member.category,
+    ...(member.lookingFor && { lookingFor: true }),
     ...(member.listedPrice !== undefined && {
       listedPrice: member.listedPrice,
       currency: member.currency,

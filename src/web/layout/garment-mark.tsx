@@ -12,6 +12,11 @@ const MARKS: Record<
   { badge: string; dot: string; label: CopyKey }
 > = {
   'to-buy': { badge: 'badge-accent', dot: 'bg-accent', label: 'mark.TO_BUY' },
+  'looking-for': {
+    badge: 'badge-accent badge-outline bg-base-100',
+    dot: 'border border-accent',
+    label: 'mark.LOOKING_FOR',
+  },
   archived: {
     badge: 'badge-neutral',
     dot: 'bg-neutral',

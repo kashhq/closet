@@ -18,7 +18,7 @@ import {
   agentName,
   suggestingAgentName,
 } from '../write-origin';
-import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
+import { GarmentSilhouette, SavedToast, StripFlags } from '../layout/parts';
 import { priceLabel } from '../wardrobe/garment';
 import { ListedPrice } from '../wardrobe/listed-price';
 import { garmentUrl, needUrl, sessionUrl } from '../wardrobe/urls';
@@ -414,10 +414,11 @@ export function NeedLink(props: { name: string; href: string }) {
 
 /**
  * A product's photo on the plinth, contained (a shop's photo, or its
- * cutout): square at any width.
+ * cutout), or without one its role's silhouette: square at any width.
  */
 export function ProductPhoto(props: {
   photo: SignablePhotoRef | null;
+  category: string;
   alt: string;
   eager?: boolean;
 }) {
@@ -434,7 +435,11 @@ export function ProductPhoto(props: {
           decoding="async"
         />
       ) : (
-        <HangerIcon class="size-10 text-faint" strokeWidth="1" />
+        <GarmentSilhouette
+          category={props.category}
+          class="size-10 text-faint"
+          strokeWidth="1"
+        />
       )}
     </span>
   );

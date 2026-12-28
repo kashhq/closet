@@ -52,6 +52,12 @@ export const OutfitGarmentResource = Type.Object(
     role: literals(GARMENT_ROLES),
     /** `wishlist`: a piece to buy (toBuy). */
     status: literals(GARMENT_STATUSES),
+    lookingFor: Type.Optional(
+      Type.Literal(true, {
+        description:
+          'A piece to buy that you are still looking for: a kind of piece, not yet a product',
+      }),
+    ),
     /** Signed, relative, immutable: from the cutout when it shows. */
     thumbUrl: Type.Optional(Type.String()),
     /** On GET /outfits/{id} and calendar entries: where the piece is when not in the closet. */
@@ -156,6 +162,7 @@ export function outfitGarmentRecord(garment: OutfitGarment) {
     category: garment.category,
     role: categoryRole(garment.category),
     status: garment.status,
+    lookingFor: garment.lookingFor ? (true as const) : null,
     thumbUrl: garment.photo && imageUrl(garment.photo, 'thumb'),
     away: garment.away ?? null,
   };

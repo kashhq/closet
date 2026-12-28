@@ -66,7 +66,11 @@ export function ToBuySection(props: { pieces: readonly OutfitGarment[] }) {
                   {piece.name ?? t('outfits.UNNAMED_GARMENT')}
                 </span>
                 <span class="text-xs text-muted">
-                  {t('outfits.NOT_BOUGHT')}
+                  {t(
+                    piece.lookingFor
+                      ? 'mark.LOOKING_FOR'
+                      : 'outfits.NOT_BOUGHT',
+                  )}
                 </span>
               </span>
             </Card>

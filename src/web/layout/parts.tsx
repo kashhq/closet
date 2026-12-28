@@ -112,7 +112,11 @@ export function PhotoLibraryIcon(props: { class: string }) {
 
 /** An 80px garment tile: the thumb variant, or the placeholder. */
 export function GarmentThumb(props: {
-  garment: { name: string | null; photo: SignablePhotoRef | null };
+  garment: {
+    name: string | null;
+    category: string;
+    photo: SignablePhotoRef | null;
+  };
   class: string;
   /** Beside the garment's name in the same link: the alt would repeat it. */
   decorative?: boolean;
@@ -132,20 +136,25 @@ export function GarmentThumb(props: {
     <div
       class={`size-20 bg-base-200 flex items-center justify-center ${props.class}`}
     >
-      <HangerIcon class="size-6 text-faint" strokeWidth="1.5" />
+      <GarmentSilhouette
+        category={garment.category}
+        class="size-6 text-faint"
+        strokeWidth="1.5"
+      />
     </div>
   );
 }
 
 /**
- * A garment's thumb contained in the frame that holds it, or the hanger
- * without a photo: Styling's plinths and preview slots (GarmentLook, one
+ * A garment's thumb contained in the frame that holds it, or its role's
+ * silhouette without a photo: Styling's plinths and preview slots (GarmentLook, one
  * markup styling.js copies between them) and a recreated look's matches
  * (src/web/inspiration/recreate-page.tsx, whose own modules never sign a
  * photo URL: photo-ref-guard.spec.ts).
  */
 export function GarmentPicture(props: {
   photo: SignablePhotoRef | null;
+  category: string;
   loading: 'eager' | 'lazy';
 }) {
   return props.photo ? (
@@ -159,7 +168,11 @@ export function GarmentPicture(props: {
       decoding="async"
     />
   ) : (
-    <HangerIcon class="size-10 text-faint" strokeWidth="1" />
+    <GarmentSilhouette
+      category={props.category}
+      class="size-10 text-faint"
+      strokeWidth="1"
+    />
   );
 }
 

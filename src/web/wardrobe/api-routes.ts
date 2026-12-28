@@ -10,6 +10,7 @@ import {
   MATERIALS,
   WARMTHS,
 } from '../../wardrobe/properties';
+import { statusOfClone } from '../../wardrobe/status';
 import { apiResponses } from '../api/contract';
 import type { ApiOptions } from '../api/plugin';
 import {
@@ -330,6 +331,7 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         null,
         garmentChangesOf(body),
         formAudience({ kind: 'new' }, viewOwner),
+        destination,
       );
       if (!form.ok) throw refusedGarmentBody(form.errors);
       // "Bought a different one": the page's own check of the need before
@@ -583,6 +585,7 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         garmentChangesOf(request.body ?? {}),
         // The clone is the requester's own garment, whoever owns the source.
         formAudience({ kind: 'clone' }, viewOwner),
+        statusOfClone(source.status),
       );
       if (!form.ok) throw refusedGarmentBody(form.errors);
       const id = await cloneGarmentFor(

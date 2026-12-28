@@ -862,6 +862,20 @@ export const garment = pgTable(
     // statement that stores it; deleting the replaced garment clears it. Kept
     // after "Bought it" as the record of what the purchase replaced.
     replacesGarmentId: integer('replaces_garment_id'),
+    // "Looking for" (#1535): since when the owner is still looking for the
+    // right one, on a wishlist item that is a kind of piece and not yet a
+    // product (a wool coat, no link or photo needed). Never on a
+    // suggestion (the check); that it is on the wishlist is the writers'
+    // rule (lookingForWrite, src/web/wardrobe/private-fields.ts; "Bought
+    // it" clears it) and deliberately not a check: an image rolled back past
+    // 0093 knows neither column, and its "Bought it" would fail on one.
+    lookingForAt: timestamp('looking_for_at', { withTimezone: true }),
+    // What the owner would pay for it at most, in the household currency (as
+    // option_group.budget); `private` like the prices.
+    lookingForBudget: numeric('looking_for_budget', {
+      precision: 10,
+      scale: 2,
+    }),
     // The properties (src/wardrobe/properties.ts, which owns every value
     // set these checks list). All optional; a save stores null for one
     // outside the garment's role, and a type only ever belongs to the
@@ -1101,6 +1115,14 @@ export const garment = pgTable(
     check(
       'garment_replaces_garment_id_check',
       sql`${table.replacesGarmentId} <> ${table.id}`,
+    ),
+    check(
+      'garment_looking_for_check',
+      sql`${table.lookingForAt} is null or ${table.suggestedAt} is null`,
+    ),
+    check(
+      'garment_looking_for_budget_check',
+      sql`${table.lookingForBudget} is null or (${table.lookingForBudget} >= 0 and ${table.lookingForAt} is not null)`,
     ),
     // A suggestion's fields belong to a suggestion: none without suggested_at
     // (the token is not one of them since #682: any agent-made garment has it).

@@ -35,9 +35,12 @@ import {
   brandSizesSql,
 } from '../sizes/queries';
 import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
-import { listingJsonPairs } from '../wardrobe/private-fields';
+import {
+  listingJsonPairs,
+  lookingForBudgetJsonPair,
+} from '../wardrobe/private-fields';
 import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
-import { onWishlist, wanted } from '../wardrobe/status';
+import { isLookedFor, onWishlist, wanted } from '../wardrobe/status';
 import { type GarmentRef } from './queries';
 import {
   type InboxSession,
@@ -141,6 +144,10 @@ interface OwnItem {
   photo: SignablePhotoRef | null;
   /** A suggestion outside any need: "From the agent" (until phase 3's singles). */
   suggested: boolean;
+  /** Not found yet (#1535): in the page's "Looking for", not "Your wishlist". */
+  lookingFor: boolean;
+  /** The most the owner would pay for it, in the household currency; absent without `private`. */
+  lookingForBudget?: string | null;
   /** The agent that added it, as the reader may see it (#822); a plain item's badge. */
   agent: AgentLabel | null;
   dismissedAt: string | null;
@@ -335,6 +342,8 @@ function ownItemsSql(
       'brand', ${garment.brand},
       'category', ${garment.category},
       ${listingJsonPairs(role)}
+      'lookingFor', ${isLookedFor()},
+      ${lookingForBudgetJsonPair(role)}
       'sourceUrl', ${garment.sourceUrl},
       'photo', ${photoRefJson},
       'suggested', ${garment.suggestedAt} is not null,

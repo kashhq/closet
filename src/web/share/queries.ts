@@ -120,7 +120,7 @@ export async function findSharedOutfit(db: Db, shareableId: string) {
         with: {
           garment: {
             // The status marks a piece not bought yet (#335): To buy.
-            columns: { id: true, name: true, status: true },
+            columns: { id: true, name: true, category: true, status: true },
             with: { photo: PHOTO_COLUMNS },
           },
         },

@@ -809,6 +809,7 @@ export function suggestionsOut(
         id: piece.id,
         name: piece.name,
         status: piece.status,
+        ...(piece.lookingFor && { lookingFor: true }),
         setAside: piece.setAside,
       })),
     })),

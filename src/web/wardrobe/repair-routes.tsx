@@ -62,7 +62,12 @@ export const repairRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           reply,
           db,
           {
-            mode: { kind: 'edit', garmentId: id, wishlist: false },
+            mode: {
+              kind: 'edit',
+              garmentId: id,
+              wishlist: false,
+              suggestion: false,
+            },
             subject: withShownPhoto(garment, cutouts.enabled),
             suggestionsFrom: userId,
             viewOwner: undefined,

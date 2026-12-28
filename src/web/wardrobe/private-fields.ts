@@ -1,12 +1,14 @@
 import { type SQL, sql } from 'drizzle-orm';
 import { garment } from '../../db/schema';
+import type { EntryStatus } from '../../wardrobe/status';
 import { can, type WardrobeRole } from '../sharing/access';
 
 /**
  * A garment's prices and notes are the `private` capability's (#680, owner
  * decision 2026-11-25): a VIEW grantee never reads them, on a page, the API,
  * the changes feed or MCP. The prices are the listed and regular price, the
- * price paid, their currencies and when the listing was read (#1441). This
+ * price paid, their currencies, when the listing was read (#1441) and the
+ * budget of a piece the owner is looking for (#1535). This
  * is the one file that names their columns (guards.conf `@garment-private`):
  * every reader takes them from here by the reader's role, so a reader
  * without `private` never selects them, and its rows, and every answer made
@@ -22,6 +24,7 @@ const PRIVATE_COLUMNS = {
   pricePaid: garment.pricePaid,
   paidCurrency: garment.paidCurrency,
   priceCheckedAt: garment.priceCheckedAt,
+  lookingForBudget: garment.lookingForBudget,
   notes: garment.notes,
 };
 type PrivateColumns = typeof PRIVATE_COLUMNS;
@@ -40,6 +43,8 @@ export interface PrivateFields {
   paidCurrency?: string | null;
   /** When the listed price was last read; stamped by the writers. */
   priceCheckedAt?: Date | null;
+  /** The most the owner would pay for a piece they look for, in the household currency. */
+  lookingForBudget?: string | null;
   notes?: string | null;
 }
 
@@ -82,6 +87,9 @@ export function privateColumnsWhere(reads: SQL<boolean>): {
     priceCheckedAt: where(garment.priceCheckedAt).mapWith(
       garment.priceCheckedAt,
     ),
+    lookingForBudget: where(garment.lookingForBudget).mapWith(
+      garment.lookingForBudget,
+    ),
     notes: where(garment.notes).mapWith(garment.notes),
   };
 }
@@ -97,6 +105,17 @@ export function privateColumnsWhere(reads: SQL<boolean>): {
 export function listingJsonPairs(role: WardrobeRole): SQL {
   return seesPrivate(role)
     ? sql`'listedPrice', ${garment.listedPrice}::text, 'regularPrice', ${garment.regularPrice}::text, 'currency', ${garment.currency}, 'priceCheckedAt', ${garment.priceCheckedAt},`
+    : sql``;
+}
+
+/**
+ * The budget of a piece the owner is looking for, as a `json_build_object`
+ * pair with a trailing comma (listingJsonPairs' form): the wishlist's own
+ * items and the agent's styling context.
+ */
+export function lookingForBudgetJsonPair(role: WardrobeRole): SQL {
+  return seesPrivate(role)
+    ? sql`'lookingForBudget', ${garment.lookingForBudget}::text,`
     : sql``;
 }
 
@@ -125,6 +144,51 @@ export function priceCheckedAtFor(
   if (listedPrice === null) return null;
   if (write === 'insert') return sql`now()`;
   return sql`case when ${garment.listedPrice} = ${listedPrice}::numeric then ${garment.priceCheckedAt} else now() end`;
+}
+
+/**
+ * "Looking for" (#1535) as a write stores it, the one writer of its two
+ * columns but "Bought it", which clears them (setGarmentsStatus). Only a
+ * wishlist item that is no suggestion is looked for: an insert knows its
+ * status (`write`), an update asks the row as it stands, so a mark that
+ * raced a purchase stores none. The mark keeps the day it was set; taking it
+ * off takes the budget with it, and a budget alone needs the mark (the
+ * column's check).
+ */
+export function lookingForWrite(
+  {
+    lookingFor,
+    lookingForBudget,
+  }: { lookingFor?: boolean; lookingForBudget?: string | null },
+  write: EntryStatus | 'update',
+): {
+  lookingForAt?: SQL<Date | null> | null;
+  lookingForBudget?: SQL<string | null> | string | null;
+} {
+  if (write !== 'update') {
+    return write === 'wishlist' && lookingFor
+      ? {
+          lookingForAt: sql`now()`,
+          lookingForBudget: lookingForBudget ?? null,
+        }
+      : {};
+  }
+  if (lookingFor === false) {
+    return { lookingForAt: null, lookingForBudget: null };
+  }
+  const mayLook = sql`${garment.status} = 'wishlist' and ${garment.suggestedAt} is null`;
+  const looks = lookingFor ? mayLook : sql`${garment.lookingForAt} is not null`;
+  return {
+    ...(lookingFor && {
+      lookingForAt: sql`case when ${mayLook} then coalesce(${garment.lookingForAt}, now()) end`,
+    }),
+    ...(lookingForBudget !== undefined && {
+      lookingForBudget:
+        lookingForBudget === null
+          ? null
+          : sql`case when ${looks} then ${lookingForBudget}::numeric end`,
+    }),
+  };
 }
 
 /** A garment as a reader with `private` read it: every field there, null for none. */

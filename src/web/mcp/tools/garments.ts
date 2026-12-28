@@ -61,7 +61,12 @@ import {
   readPageCursor,
   rowId,
 } from './common';
-import { detailsChanges, GarmentDetailsInput } from './garment-details';
+import {
+  detailsChanges,
+  GarmentDetailsInput,
+  lookingForChanges,
+  LookingForInput,
+} from './garment-details';
 import {
   checkSuggestionRoom,
   logSuggestedPick,
@@ -143,6 +148,8 @@ export const GARMENT_FOR_MCP = {
   notes: 'keep',
   acquiredOn: 'keep',
   replacesGarmentId: 'keep',
+  lookingFor: 'keep',
+  lookingForBudget: 'keep',
   sourceUrl: 'keep',
   regularPrice: 'keep',
   priceCheckedAt: 'keep',
@@ -429,6 +436,9 @@ const PLACED_INPUTS = {
   ownerId: ['closet', 'wishlist'],
   // Only a wishlist item replaces (an option names its need instead).
   replacesGarmentId: ['wishlist'],
+  // Only a wishlist item is still looked for; an option is a real product.
+  lookingFor: ['wishlist'],
+  lookingForBudget: ['wishlist'],
   groupId: ['suggestion'],
   sessionId: ['suggestion'],
   note: ['suggestion'],
@@ -436,7 +446,11 @@ const PLACED_INPUTS = {
 } as const satisfies Record<string, readonly Destination[]>;
 
 type PlacedInputs = {
-  [K in keyof typeof PLACED_INPUTS]?: K extends 'note' ? string : number;
+  [K in keyof typeof PLACED_INPUTS]?: K extends 'note'
+    ? string
+    : K extends 'lookingFor'
+      ? boolean
+      : number;
 };
 
 /**
@@ -695,6 +709,7 @@ export const garmentTools = [
         .describe(
           'What is wrong: kept only while the condition is needs_repair or replace_soon. Absent keeps the stored note; null clears it.',
         ),
+      ...LookingForInput,
       photoUrl: fetchedLinkInput()
         .optional()
         .describe(
@@ -710,7 +725,17 @@ export const garmentTools = [
     idempotent: true,
     openWorld: true,
     async run(
-      { id, ownerId, photoUrl, condition, conditionNote, repair, ...details },
+      {
+        id,
+        ownerId,
+        photoUrl,
+        condition,
+        conditionNote,
+        lookingFor,
+        lookingForBudget,
+        repair,
+        ...details
+      },
       ctx,
     ) {
       const actor = actorOf(ctx);
@@ -721,6 +746,8 @@ export const garmentTools = [
         photoUrl,
         condition,
         conditionNote,
+        lookingFor,
+        lookingForBudget,
         ...details,
       }).some((given) => given !== undefined);
       if (mend && !edits) {
@@ -743,7 +770,12 @@ export const garmentTools = [
         (stored) => {
           const read = readGarmentEdit(
             stored.garment,
-            { ...detailsChanges(details), condition, conditionNote },
+            {
+              ...detailsChanges(details),
+              condition,
+              conditionNote,
+              ...lookingForChanges({ lookingFor, lookingForBudget }),
+            },
             { owner: stored.access.isOwner },
           );
           if (!read.ok) throw refusedForm(read.errors);
@@ -840,7 +872,7 @@ export const garmentTools = [
     name: 'list_wishlist',
     title: 'List the wishlist',
     description:
-      "A wardrobe's wishlist: what its owner is thinking of buying, newest first, each with its brand, category, listed price and currency (never on a VIEW share), product link and the closet garment it would replace. None of it is in the closet (search_garments never lists it).",
+      "A wardrobe's wishlist: what its owner is thinking of buying, newest first, each with its brand, category, listed price and currency (never on a VIEW share), product link, the closet garment it would replace, and lookingFor (with lookingForBudget) when it is a kind of piece the owner has not found yet, not a product. None of it is in the closet (search_garments never lists it).",
     input: z.object({ ownerId: ownerIdInput }),
     writes: false,
     async run({ ownerId }, ctx) {
@@ -854,6 +886,8 @@ export const garmentTools = [
           category: item.category,
           listedPrice: item.listedPrice,
           currency: item.currency,
+          lookingFor: item.lookingFor,
+          lookingForBudget: item.lookingForBudget,
           sourceUrl: item.sourceUrl,
           replaces: item.replaces && {
             id: item.replaces.id,
@@ -935,6 +969,7 @@ export const garmentTools = [
         .describe(
           "A wishlist item's closet garment it would replace: `destination` wishlist only.",
         ),
+      ...LookingForInput,
       photoUrl: fetchedLinkInput()
         .optional()
         .describe(
@@ -973,6 +1008,8 @@ export const garmentTools = [
         ownerId,
         destination,
         replacesGarmentId,
+        lookingFor,
+        lookingForBudget,
         photoUrl,
         groupId,
         sessionId,
@@ -984,6 +1021,9 @@ export const garmentTools = [
         destination,
         ownerId,
         replacesGarmentId,
+        // false anywhere is what it is already.
+        lookingFor: lookingFor || undefined,
+        lookingForBudget: lookingForBudget ?? undefined,
         groupId,
         sessionId,
         note,
@@ -1016,8 +1056,12 @@ export const garmentTools = [
             replacesGarmentId === undefined ? '' : String(replacesGarmentId),
         },
         null,
-        detailsChanges(details),
+        {
+          ...detailsChanges(details),
+          ...lookingForChanges({ lookingFor, lookingForBudget }),
+        },
         { owner: access.isOwner },
+        entry,
       );
       if (!read.ok) throw refusedForm(read.errors);
       const provenance = pick && {

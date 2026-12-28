@@ -183,7 +183,7 @@ function SpendLine({ spend }: { spend: Spend }) {
   );
 }
 
-/** A member to buy as the grid's tile (its "To buy" mark from the status). */
+/** A member to buy as the grid's tile (its "To buy" or "Looking for" mark from the status and lookingFor). */
 function toBuyTile(member: ToBuyMember) {
   return {
     id: member.id,
@@ -193,6 +193,7 @@ function toBuyTile(member: ToBuyMember) {
     photo: member.photo,
     quantity: member.quantity,
     condition: member.condition,
+    lookingFor: member.lookingFor,
   };
 }
 

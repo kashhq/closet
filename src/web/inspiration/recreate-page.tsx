@@ -262,7 +262,11 @@ function MatchTile(props: {
       data-match={garment.id}
     >
       <div class="aspect-square rounded-box bg-base-200 flex items-center justify-center overflow-hidden ring-primary group-data-[selected]/item:ring-2">
-        <GarmentPicture photo={garment.photo} loading="lazy" />
+        <GarmentPicture
+          photo={garment.photo}
+          category={garment.category}
+          loading="lazy"
+        />
       </div>
       <p class="text-sm font-medium line-clamp-1">{name}</p>
       <p class="text-xs text-muted line-clamp-2">

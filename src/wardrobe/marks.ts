@@ -8,6 +8,8 @@ import type { GarmentStatus } from './status';
  * worn now (away, then the wash). `set-aside` is an agent pick the owner
  * turned down and stands in for `to-buy`, so the two never meet; only a
  * wishlist garment is set aside (buying one keeps its `dismissedAt`).
+ * `looking-for` stands in for `to-buy` too: a piece the owner has not found
+ * yet, so there is nothing to buy (#1535).
  *
  * The badge itself (one daisyUI variant and one string per mark) is
  * `<GarmentMark>`, src/web/layout/garment-mark.tsx; this is the rule every
@@ -15,6 +17,7 @@ import type { GarmentStatus } from './status';
  */
 export const GARMENT_MARKS = [
   'to-buy',
+  'looking-for',
   'archived',
   'away:lent',
   'away:repair',
@@ -34,6 +37,8 @@ export interface MarkedGarment {
   away?: AwayReason | null;
   needsWash?: boolean;
   setAside?: boolean;
+  /** A wishlist item not found yet; meaningless on any other status. */
+  lookingFor?: boolean;
 }
 
 export interface MarkOptions {
@@ -68,9 +73,11 @@ function statusMarks(garment: MarkedGarment): {
 } {
   switch (garment.status) {
     case 'wishlist':
-      return garment.setAside
-        ? { first: [], last: ['set-aside'] }
-        : { first: ['to-buy'], last: [] };
+      if (garment.setAside) return { first: [], last: ['set-aside'] };
+      return {
+        first: [garment.lookingFor ? 'looking-for' : 'to-buy'],
+        last: [],
+      };
     case 'archived':
       return { first: ['archived'], last: [] };
     case 'closet':

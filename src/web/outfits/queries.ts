@@ -31,6 +31,7 @@ import {
   piecesStillWithdrawn,
 } from '../../wardrobe/look-reaction';
 import type { GarmentStatus } from '../../wardrobe/status';
+import { isLookedFor } from '../wardrobe/status';
 import {
   type OutfitDismissReason,
   type OutfitSetAsideReason,
@@ -99,6 +100,8 @@ export interface OutfitGarment {
   category: string;
   /** A wishlist one is a piece to buy: the outfit is incomplete (piecesToBuy). */
   status: GarmentStatus;
+  /** One not found yet (#1535), so there is nothing to buy; absent where a read leaves it out. */
+  lookingFor?: boolean;
   photo: SignablePhotoRef | null;
   /** Read only by the outfit page, which warns about it (outfitGarmentsSql's `away`). */
   away?: AwayReason | null;
@@ -376,6 +379,7 @@ export function outfitGarmentsSql({
           'name', ${garment.name},
           'category', ${garment.category},
           'status', ${garment.status},
+          'lookingFor', ${isLookedFor()},
           'photo', ${photoRefJson}${away ? sql`, 'away', ${garment.away}` : sql``}
         )
         order by ${outfitSlot.position}

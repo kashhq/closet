@@ -11,7 +11,7 @@ import { joinCopy, t, type Translated } from '../i18n';
 import { suggestingAgentName } from '../write-origin';
 import { AGENT_GRID, AGENT_PIECES } from '../layout/columns';
 import { GarmentMark, markLabel } from '../layout/garment-mark';
-import { HangerIcon } from '../layout/parts';
+import { GarmentSilhouette } from '../layout/parts';
 import { stylingUrl } from '../styling/urls';
 import { categoryLabel, priceLabel } from '../wardrobe/garment';
 import { sessionUrl } from '../wardrobe/urls';
@@ -309,10 +309,11 @@ function SecondaryActions(props: {
   );
 }
 
-/** "Wool blazer ($280)": a piece to buy as the card's To buy line names it. */
+/** "Wool blazer ($280)", "Wool coat (looking for)": a piece to buy as the card's To buy line names it. */
 function toBuyText(piece: AgentPiece): string {
   const name = pieceName(piece);
   const { listedPrice, currency } = piece;
+  if (piece.lookingFor) return t('outfits.agent.TO_FIND', { name });
   return listedPrice && currency
     ? t('outfits.agent.TO_BUY_PRICED', {
         name,
@@ -466,7 +467,11 @@ function PieceTile(props: {
               />
             </button>
           ) : (
-            <HangerIcon class="size-8 text-muted" strokeWidth="1.5" />
+            <GarmentSilhouette
+              category={piece.category}
+              class="size-8 text-muted"
+              strokeWidth="1.5"
+            />
           )}
         </div>
         {mark && (

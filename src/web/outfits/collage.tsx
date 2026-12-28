@@ -47,7 +47,8 @@ export interface CollagePieceView {
 
 /**
  * How a collage marks an outfit's pieces. Everywhere: `to-buy`, a piece of
- * an incomplete outfit not bought yet (#335). With `warn`, an outfit the
+ * an incomplete outfit not bought yet (#335), or `looking-for`, one not
+ * found yet (#1535). With `warn`, an outfit the
  * owner is about to wear (Today's cards, the calendar's entries not worn
  * yet from today on, the outfit page; #358): also what keeps a piece from
  * being worn, archived and away, and the wash where the read gave it
@@ -74,7 +75,13 @@ function pieceMarks(
   marking: PieceMarking,
 ): GarmentMarkKind[] {
   if (marking.warn) return garmentMarks(garment, marking);
-  return isPieceToBuy(garment) ? ['to-buy'] : [];
+  // Only what keeps the outfit incomplete, in garmentMarks' own words.
+  return isPieceToBuy(garment)
+    ? garmentMarks(
+        { status: garment.status, lookingFor: garment.lookingFor },
+        { ownerView: false },
+      )
+    : [];
 }
 
 /**

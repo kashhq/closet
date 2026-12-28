@@ -70,7 +70,7 @@ const NEVER_TO_VIEW =
   'never to a VIEW share, which gets the garment without it';
 
 /** One of a garment's prices where it is answered (garments, the wishlist, the feed). */
-const privatePrice = (description: string) =>
+export const privatePrice = (description: string) =>
   Type.String({
     pattern: MONEY_PATTERN,
     description: `${description}; ${NEVER_TO_VIEW}`,
@@ -328,6 +328,15 @@ const recordFields = {
   acquiredOn: Type.Optional(IsoDateSchema),
   /** A wishlist item's (or a bought one's) garment it replaces. */
   replacesGarmentId: Type.Optional(Type.Integer()),
+  lookingFor: Type.Boolean({
+    description:
+      'A wishlist item the owner is still looking for: a kind of piece, not yet a product',
+  }),
+  lookingForBudget: Type.Optional(
+    privatePrice(
+      'The most the owner would pay for it, in the household currency; only while `lookingFor`',
+    ),
+  ),
   sourceUrl: Type.Optional(Type.String()),
   regularPrice: listingFields.regularPrice,
   priceCheckedAt: Type.Optional(
@@ -417,6 +426,7 @@ function recordOf(
     pricePaid,
     paidCurrency,
     priceCheckedAt,
+    lookingForBudget,
     notes,
   } = garment;
   return {
@@ -441,6 +451,8 @@ function recordOf(
     notes,
     acquiredOn: garment.acquiredOn,
     replacesGarmentId: garment.replacesGarmentId,
+    lookingFor: garment.lookingFor,
+    lookingForBudget,
     sourceUrl: garment.sourceUrl,
     regularPrice,
     priceCheckedAt:

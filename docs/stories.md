@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 221 stories, 216 proven, 5 with no test.**
+**Count: 224 stories, 219 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -57,6 +57,8 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | My forwarded order emails list what I bought, to add to the closet | Wardrobe | `test/integration/order-mail.spec.ts` | `lists the pending items, linked from the Wardrobe menu, for the order account owner` |
 | I export my wardrobe as CSV or JSON | Wardrobe | `test/integration/wardrobe-export.spec.ts` | `round-trips every garment field through the CSV, formulas defused` |
 | I keep a wishlist with prices, links and what each item replaces, and mark one bought | Wishlist | `test/integration/wishlist.spec.ts` | `lists the items with price, product link and what they replace, and "Bought it"` |
+| I record a piece I still look for, with no link or photo, and set what I would pay | Wishlist | `test/integration/looking-for.spec.ts` | `is saved with its category alone, in its own group of the Wishlist` |
+| I style with a piece I still look for, marked as such in the outfit | Wishlist | `test/integration/looking-for.spec.ts` | `is on its page and in an outfit, with its category’s outline and no "To buy"` |
 | A wishlist item cannot be worn, washed or lent | Wishlist | `test/integration/wishlist.spec.ts` | `cannot be worn, washed or lent (409), nor washed from /laundry` |
 | I see how many outfits a wishlist item makes with my closet | Wishlist | `test/integration/goes-with.spec.ts` | `counts the outfits it makes with the whole closet, and shows the best few` |
 | I set my style profile: styles, budget, palette | Style profile | `test/integration/style-profile.spec.ts` | `starts empty, saves every part, and shows it again` |
@@ -196,6 +198,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I cannot propose again a need the owner set aside | Wishlist | `test/integration/mcp-agent.spec.ts` | `refuses the name of a need still open, naming it, and of one set aside, with its reason` |
 | I see how an option goes with the closet | Wishlist | `test/integration/goes-with.spec.ts` | `answers what the page shows` |
 | I suggest outfits mixing the closet and my options | Wishlist | `test/integration/mcp-agent.spec.ts` | `proposes closet garments with an option, once` |
+| I record a piece the owner still looks for, and style with it | Wishlist | `test/integration/looking-for.spec.ts` | `records one as its own, styles with it, and reads it back in the context` |
 | I finish a round: the owner gets one card and one notification | Wishlist | `test/integration/agent-round.spec.ts` | `stores the round and notifies the devices that take the agent’s rounds, once, tagged` |
 | A round I leave unfinished is closed once it goes quiet | Wishlist | `test/integration/agent-round-close.spec.ts` | `closes it once quiet: the newest write’s token, no summary, the cursor untouched, one notification` |
 | I withdraw a session, leaving what the owner decided | Wishlist | `test/integration/styling-sessions.spec.ts` | `withdraw_session takes what is undecided at one instant, leaves the owner’s decisions, teaches nothing` |

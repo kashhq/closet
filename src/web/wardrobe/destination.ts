@@ -16,6 +16,7 @@ import {
   BLANK_GARMENT_VALUES,
   type GarmentBody,
   type GarmentFormValues,
+  NOT_LOOKING,
   type PropertyFormValues,
   storedPropertyValues,
 } from './garment-input';
@@ -54,7 +55,7 @@ async function resolveNeed(
  */
 export async function postedDestination(
   db: Queryable,
-  body: Pick<GarmentBody, 'to' | 'orderItem' | 'forNeed'>,
+  body: Pick<GarmentBody, 'to' | 'orderItem' | 'forNeed' | 'lookingFor'>,
   access: GrantedAccess,
 ): Promise<{
   destination: Destination & { to: EntryStatus };
@@ -94,7 +95,9 @@ export async function postedDestination(
       },
     };
   }
-  return { destination: { to } };
+  return {
+    destination: { to, ...(body.lookingFor === 'true' && { looking: true }) },
+  };
 }
 
 /**
@@ -154,6 +157,7 @@ export async function resolveDestination(
     destination: {
       to: 'wishlist',
       ...(replaced && { replaces: replaced.id }),
+      ...(query.looking === '1' && { looking: true }),
     },
     replaced: replaced ?? undefined,
     prefill: replaced ?? undefined,
@@ -174,7 +178,8 @@ export function destinationValues(
 ): GarmentFormValues {
   const replaces =
     destination.replaces === undefined ? '' : String(destination.replaces);
-  if (!prefill) return { ...BLANK_GARMENT_VALUES, replaces };
+  const looking = { ...NOT_LOOKING, lookingFor: destination.looking === true };
+  if (!prefill) return { ...BLANK_GARMENT_VALUES, replaces, looking };
   return {
     ...BLANK_GARMENT_VALUES,
     category: prefill.category,
@@ -184,6 +189,7 @@ export function destinationValues(
     properties: withoutCareLabel(storedPropertyValues(prefill)),
     care: BLANK_CARE,
     replaces,
+    looking,
   };
 }
 

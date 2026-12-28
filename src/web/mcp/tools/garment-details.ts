@@ -172,11 +172,41 @@ export const GarmentDetailsInput = {
   ),
 };
 
+/**
+ * "Looking for" (#1535), create_garment's and update_garment's: not among
+ * the details above, which a link import and a suggestion share, both of a
+ * real product.
+ */
+export const LookingForInput = {
+  lookingFor: z
+    .boolean()
+    .optional()
+    .describe(
+      'A wishlist item only, never a suggestion: the owner has not found the right one yet, so it is a placeholder to style with (category alone will do). false once it is a real product; the budget goes with it.',
+    ),
+  lookingForBudget: centsPriceInput()
+    .nullable()
+    .optional()
+    .describe(
+      'The most to pay for it, in the household currency: only while lookingFor.',
+    ),
+};
+
 export type GarmentDetails = z.infer<z.ZodObject<typeof GarmentDetailsInput>>;
 
 /** A price in dollars as the form's text: whole cents (centsPriceInput). */
 const asTyped = (dollars: number | null | undefined) =>
   typeof dollars === 'number' ? dollars.toFixed(2) : dollars;
+
+/** LookingForInput as the garment form's changes. */
+export function lookingForChanges(
+  input: z.infer<z.ZodObject<typeof LookingForInput>>,
+): Pick<GarmentChanges, 'lookingFor' | 'lookingForBudget'> {
+  return {
+    lookingFor: input.lookingFor,
+    lookingForBudget: asTyped(input.lookingForBudget),
+  };
+}
 
 /** The details as the garment form's changes (readGarmentEdit, readNewGarment, a link import's). */
 export function detailsChanges(details: GarmentDetails): GarmentChanges {

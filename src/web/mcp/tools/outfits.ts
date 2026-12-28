@@ -49,6 +49,7 @@ export const OUTFIT_GARMENT_FOR_MCP = {
   category: 'keep',
   role: 'keep',
   status: 'keep',
+  lookingFor: 'keep',
   thumbUrl: 'omit',
   // Read only by the outfit page and the calendar; null elsewhere, which
   // an agent would read as "in the closet".

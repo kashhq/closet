@@ -27,6 +27,7 @@ import {
   offeredToStyle,
   onWishlist,
   ownedGarment,
+  isLookedFor,
 } from '../wardrobe/status';
 import {
   type AgentLabel,
@@ -76,6 +77,8 @@ export interface ToBuyMember {
   photo: PlinthPhoto | null;
   quantity: number;
   condition: Condition;
+  /** Not found yet (#1535): marked so instead of "To buy". */
+  lookingFor: boolean;
   listedPrice?: string | null;
   currency?: string | null;
 }
@@ -200,6 +203,7 @@ function capsuleToBuySql(
       'name', ${garment.name},
       'category', ${garment.category},
       'quantity', ${garment.quantity},
+      'lookingFor', ${isLookedFor()},
       'condition', ${garment.condition},
       ${listingJsonPairs(role)}
       'photo', ${plinthPhotoJson}

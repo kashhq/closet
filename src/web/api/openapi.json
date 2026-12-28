@@ -932,6 +932,23 @@
               }
             ]
           },
+          "lookingFor": {
+            "description": "Still looking for the right one: a wishlist item that is a kind of piece, not yet a product (only `category` is needed). Refused on anything else, a suggestion included; false clears `lookingForBudget` too, as does buying it",
+            "type": "boolean"
+          },
+          "lookingForBudget": {
+            "description": "The most to pay for it, in the household currency; only while `lookingFor`",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "properties": {
             "$ref": "#/components/schemas/GarmentPropertiesInput"
           },
@@ -1671,6 +1688,7 @@
           "colors",
           "quantity",
           "condition",
+          "lookingFor",
           "properties",
           "careLabel",
           "capsules"
@@ -1786,6 +1804,15 @@
           },
           "replacesGarmentId": {
             "type": "integer"
+          },
+          "lookingFor": {
+            "description": "A wishlist item the owner is still looking for: a kind of piece, not yet a product",
+            "type": "boolean"
+          },
+          "lookingForBudget": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "The most the owner would pay for it, in the household currency; only while `lookingFor`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
           },
           "sourceUrl": {
             "type": "string"
@@ -2129,6 +2156,23 @@
             "anyOf": [
               {
                 "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lookingFor": {
+            "description": "Still looking for the right one: a wishlist item that is a kind of piece, not yet a product (only `category` is needed). Refused on anything else, a suggestion included; false clears `lookingForBudget` too, as does buying it",
+            "type": "boolean"
+          },
+          "lookingForBudget": {
+            "description": "The most to pay for it, in the household currency; only while `lookingFor`",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
                 "type": "string"
               },
               {
@@ -2527,6 +2571,23 @@
             "anyOf": [
               {
                 "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lookingFor": {
+            "description": "Still looking for the right one: a wishlist item that is a kind of piece, not yet a product (only `category` is needed). Refused on anything else, a suggestion included; false clears `lookingForBudget` too, as does buying it",
+            "type": "boolean"
+          },
+          "lookingForBudget": {
+            "description": "The most to pay for it, in the household currency; only while `lookingFor`",
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,8}(\\.\\d{1,2})?$",
+                "description": "A decimal amount, e.g. \"49.90\", in its currency",
                 "type": "string"
               },
               {
@@ -3112,6 +3173,13 @@
               "wishlist",
               "closet",
               "archived"
+            ]
+          },
+          "lookingFor": {
+            "description": "A piece to buy that you are still looking for: a kind of piece, not yet a product",
+            "type": "boolean",
+            "enum": [
+              true
             ]
           },
           "thumbUrl": {
@@ -6179,6 +6247,18 @@
           "replaces": {
             "$ref": "#/components/schemas/WishlistGarmentRef"
           },
+          "lookingFor": {
+            "description": "An own item still looked for: a kind of piece, not yet a product",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "lookingForBudget": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "The most the owner would pay for it, in the household currency; never to a VIEW share, which gets the garment without it",
+            "type": "string"
+          },
           "unlocks": {
             "$ref": "#/components/schemas/Unlocks"
           }
@@ -6527,6 +6607,18 @@
           },
           "replaces": {
             "$ref": "#/components/schemas/WishlistGarmentRef"
+          },
+          "lookingFor": {
+            "description": "An own item still looked for: a kind of piece, not yet a product",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "lookingForBudget": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "The most the owner would pay for it, in the household currency; never to a VIEW share, which gets the garment without it",
+            "type": "string"
           },
           "unlocks": {
             "$ref": "#/components/schemas/Unlocks"
@@ -11005,6 +11097,7 @@
           "colors",
           "quantity",
           "condition",
+          "lookingFor",
           "properties",
           "careLabel"
         ],
@@ -11119,6 +11212,15 @@
           },
           "replacesGarmentId": {
             "type": "integer"
+          },
+          "lookingFor": {
+            "description": "A wishlist item the owner is still looking for: a kind of piece, not yet a product",
+            "type": "boolean"
+          },
+          "lookingForBudget": {
+            "pattern": "^\\d+\\.\\d{2}$",
+            "description": "The most the owner would pay for it, in the household currency; only while `lookingFor`; never to a VIEW share, which gets the garment without it",
+            "type": "string"
           },
           "sourceUrl": {
             "type": "string"

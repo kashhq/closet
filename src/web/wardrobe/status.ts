@@ -55,6 +55,15 @@ export function wanted(): SQL {
 }
 
 /**
+ * Something the owner is still looking for (#1535): a wishlist item that is
+ * a kind of piece, not yet a product. The mark, never private; its budget is
+ * (private-fields.ts, whose lookingForWrite writes both).
+ */
+export function isLookedFor(): SQL<boolean> {
+  return sql<boolean>`${garment.lookingForAt} is not null`;
+}
+
+/**
  * Wanted, and not under a need the owner set aside (Not this need right
  * now: its picks are hidden with it, src/web/wishlist/suggestions.md):
  * what Styling's Include picks offers and its rows may carry (#335,
@@ -190,6 +199,9 @@ export function setGarmentsStatus(
             pricePaid: change.pricePaid,
             paidCurrency: change.paidCurrency,
             boughtAt: sql`now()`,
+            // Found (#1535): what was looked for is owned now.
+            lookingForAt: null,
+            lookingForBudget: null,
           }),
         })
         .where(inArray(garment.id, moved));

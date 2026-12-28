@@ -188,6 +188,16 @@ const fields = {
     CARE_NOTE_MAX,
     'What is wrong: kept only while the condition is not good',
   ),
+  lookingFor: Type.Optional(
+    Type.Boolean({
+      description:
+        'Still looking for the right one: a wishlist item that is a kind of piece, not yet a product (only `category` is needed). Refused on anything else, a suggestion included; false clears `lookingForBudget` too, as does buying it',
+    }),
+  ),
+  lookingForBudget: Nullable(MoneyInput, {
+    description:
+      'The most to pay for it, in the household currency; only while `lookingFor`',
+  }),
   properties: Type.Optional(PropertiesInput),
   careLabel: Type.Optional(CareLabelInput),
   care: Type.Optional(CareInput),
@@ -314,6 +324,8 @@ export function garmentChangesOf(
     quantity: body.quantity,
     condition: body.condition,
     conditionNote: body.conditionNote,
+    lookingFor: body.lookingFor,
+    lookingForBudget: body.lookingForBudget,
     washAfterWears: care.washAfterWears,
     careNotes: careLabel.notes,
     type: properties.type,
@@ -374,6 +386,8 @@ const POINTER_OF_FIELD: Record<GarmentField, string> = {
   // Never posted by the API (a garment's photo is its own upload).
   linkPhoto: '',
   quantity: '/quantity',
+  lookingFor: '/lookingFor',
+  lookingForBudget: '/lookingForBudget',
 };
 
 /** The garment form's refusal as the API's 400 (refusedBody). */

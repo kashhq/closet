@@ -273,8 +273,8 @@ function GarmentItem(props: {
 }
 
 /**
- * A garment's picture, its cutout's thumb contained, or the hanger without
- * a photo: what its plinth holds and what the preview's slot shows. One
+ * A garment's picture, its cutout's thumb contained, or its silhouette
+ * without a photo: what its plinth holds and what the preview's slot shows. One
  * markup for both, since styling.js copies a chosen item's plinth children
  * into its slot (`data-styling-plinth`) and the server draws the slot with
  * this on first paint and in every rows answer.
@@ -283,7 +283,13 @@ export function GarmentLook(props: {
   garment: RowGarment;
   loading: 'eager' | 'lazy';
 }) {
-  return <GarmentPicture photo={props.garment.photo} loading={props.loading} />;
+  return (
+    <GarmentPicture
+      photo={props.garment.photo}
+      category={props.garment.category}
+      loading={props.loading}
+    />
+  );
 }
 
 /**

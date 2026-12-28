@@ -60,7 +60,8 @@ export const GarmentPageQuery = Type.Object({
 /**
  * Where a new garment's form and the link import land: `?to=wishlist` from
  * the wishlist, and `&replaces=<id>` from a garment's "Find a replacement"
- * (a garment of the addressed wardrobe, else a 404). Absent is the closet; a
+ * (a garment of the addressed wardrobe, else a 404), or `&looking=1` for
+ * something still looked for (#1535). Absent is the closet; a
  * closet garment may carry `&forNeed=<id>`, an agent need's "Bought a
  * different one" (the requester's own open need, else a 404).
  */
@@ -69,6 +70,7 @@ export const DestinationQuery = Type.Object({
   to: Type.Optional(Type.Union([Type.Literal(''), Destination])),
   replaces: Type.Optional(Type.Union([Type.Literal(''), RowId])),
   forNeed: Type.Optional(Type.Union([Type.Literal(''), RowId])),
+  looking: Type.Optional(Type.Union([Type.Literal(''), Type.Literal('1')])),
 });
 export type DestinationQuery = Static<typeof DestinationQuery>;
 

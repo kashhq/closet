@@ -15,7 +15,11 @@ import type { GoesWithCloset } from '../gallery/ideas';
 import type { ClosetGarment } from '../gallery/queries';
 import { IsoDateSchema } from '../schemas';
 import { CurrencyInput, MoneyInput } from '../wardrobe/garment-api-input';
-import { listingFields, Money } from '../wardrobe/garment-resource';
+import {
+  listingFields,
+  Money,
+  privatePrice,
+} from '../wardrobe/garment-resource';
 import type {
   Inbox,
   AgentPick,
@@ -100,6 +104,17 @@ const WishlistGarment = Type.Object(
     needId: Type.Optional(Type.Integer()),
     /** The closet garment it would replace (your own items). */
     replaces: Type.Optional(GarmentRefResource),
+    lookingFor: Type.Optional(
+      Type.Literal(true, {
+        description:
+          'An own item still looked for: a kind of piece, not yet a product',
+      }),
+    ),
+    lookingForBudget: Type.Optional(
+      privatePrice(
+        'The most the owner would pay for it, in the household currency',
+      ),
+    ),
     /** The owner's own read only. */
     unlocks: Type.Optional(UnlocksResource),
   },
@@ -152,6 +167,8 @@ function toOwnItem(item: OwnItem): WishlistGarment {
       listedPrice: item.listedPrice,
       regularPrice: item.regularPrice,
       currency: item.currency,
+      lookingFor: item.lookingFor ? (true as const) : null,
+      lookingForBudget: item.lookingForBudget,
       sourceUrl: item.sourceUrl,
       thumbUrl: item.photo && imageUrl(item.photo, 'thumb'),
       setAsideReason: item.dismissedReason,

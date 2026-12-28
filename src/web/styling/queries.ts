@@ -25,7 +25,7 @@ import { type MatchGarment, matchGarment } from '../../weather/match';
 import type { GarmentStatus } from '../../wardrobe/status';
 import { inCapsule } from '../capsules/queries';
 import { offeredIntoSql, slotMayNameSql } from '../outfits/gone-garments';
-import { inCloset, offeredToStyle } from '../wardrobe/status';
+import { inCloset, isLookedFor, offeredToStyle } from '../wardrobe/status';
 import {
   type RoleWindow,
   type RowGarment,
@@ -82,18 +82,20 @@ type RowGarmentJson = [
   name: string | null,
   category: string,
   status: GarmentStatus,
+  lookingFor: boolean,
   fileName: string | null,
   version: number | null,
   variantKey: string | null,
 ];
 
-const rowGarmentJson = sql`json_build_array(${garment.id}, ${garment.name}, ${garment.category}, ${garment.status}, ${shownPhotoName}, ${file.version}, ${file.variantKey})`;
+const rowGarmentJson = sql`json_build_array(${garment.id}, ${garment.name}, ${garment.category}, ${garment.status}, ${isLookedFor()}, ${shownPhotoName}, ${file.version}, ${file.variantKey})`;
 
 function readRowGarment([
   id,
   name,
   category,
   status,
+  lookingFor,
   fileName,
   version,
   variantKey,
@@ -102,7 +104,7 @@ function readRowGarment([
     fileName === null || version === null
       ? null
       : readPhotoRef({ fileName, version, variantKey });
-  return { id, name, category, status, photo };
+  return { id, name, category, status, lookingFor, photo };
 }
 
 /** A garment with the role its category plays. */
@@ -165,8 +167,8 @@ export function roleWindowsSql(
   return sql<WindowJson[]>`(
     select coalesce(json_agg(json_build_array(
       windowed.role, windowed.count, windowed.rank, windowed.id, windowed.name,
-      windowed.category, windowed.status, ${shownPhotoName}, ${file.version},
-      ${file.variantKey}
+      windowed.category, windowed.status, windowed.looking_for,
+      ${shownPhotoName}, ${file.version}, ${file.variantKey}
     ) order by windowed.rank), '[]')
     from (
       select flagged.*,
@@ -176,6 +178,7 @@ export function roleWindowsSql(
         from (
           select ${garment.id} as id, ${garment.name} as name,
             ${garment.category} as category, ${garment.status} as status,
+            ${isLookedFor()} as looking_for,
             ${garment.photoId} as photo_id, ${roleOf} as role,
             (row_number() over (partition by ${roleOf} order by ${garment.id} desc))::int as rank,
             (count(*) over (partition by ${roleOf}))::int as count
@@ -228,6 +231,7 @@ export async function roleGarmentsPage(
       name: garment.name,
       category: garment.category,
       status: garment.status,
+      lookingFor: isLookedFor(),
       photo: photoRefJson,
     })
     .from(garment)

@@ -50,6 +50,7 @@ import {
   keywordTokens,
 } from './keyword-search';
 import {
+  lookingForWrite,
   priceCheckedAtFor,
   type PrivateFields,
   privateColumns,
@@ -61,6 +62,7 @@ import {
   type GarmentScope,
   inCloset,
   inScope,
+  isLookedFor,
   onWishlist,
   ownedGarment,
 } from './status';
@@ -83,6 +85,7 @@ import type {
   DetailFields,
   GarmentFields,
   GarmentPropertyFields,
+  LookingForFields,
   ProductFields,
 } from './garment-input';
 import {
@@ -163,6 +166,8 @@ export interface GarmentTile {
   /** The "x3" badge. */
   quantity: number;
   condition: Condition;
+  /** A capsule's piece to buy, not found yet (#1535); the grid shows no wishlist item. */
+  lookingFor?: boolean;
   /**
    * The wash state for whoever does the laundry (`launder`: the owner and a
    * MANAGE partner, #680), with away the owner's alone (`own`); absent on a
@@ -644,6 +649,7 @@ export interface GarmentDetail
       | keyof ProductFields
       | keyof DetailFields
       | keyof CareFields
+      | keyof LookingForFields
       | keyof PrivateFields
     >,
     GarmentPropertyFields,
@@ -651,6 +657,7 @@ export interface GarmentDetail
     ProductFields,
     DetailFields,
     CareFields,
+    Pick<LookingForFields, 'lookingFor'>,
     // Absent for a reader without `private` (#680, privateColumns).
     PrivateFields {
   id: number;
@@ -729,6 +736,7 @@ const detailColumns = {
   suggestedAt: garment.suggestedAt,
   suggestionGroupId: garment.suggestionGroupId,
   dismissedAt: garment.dismissedAt,
+  lookingFor: isLookedFor(),
   madeByAgent: sql<boolean>`${garment.addedByTokenId} is not null`,
   photo: photoWithCutoutJson,
   photoMissingSince: file.originalMissingSince,
@@ -912,15 +920,18 @@ function replacementOf(
 }
 
 /**
- * The fields as stored, the replaced garment through replacementOf and the
- * listing's check time stamped with its listed price (priceCheckedAtFor).
+ * The fields as stored by an insert (`entry`, its status) or an update of
+ * garment `id`: the replaced garment through replacementOf, the listing's
+ * check time stamped with its listed price (priceCheckedAtFor), and
+ * "Looking for" only where it may stand (lookingForWrite).
  */
 function storedFields<Fields extends Partial<GarmentFields>>(
   db: Queryable,
   ownerId: number,
-  { replacesGarmentId, ...fields }: Fields,
-  selfId?: number,
+  { replacesGarmentId, lookingFor, lookingForBudget, ...fields }: Fields,
+  write: { entry: EntryStatus } | { id: number },
 ) {
+  const selfId = 'id' in write ? write.id : undefined;
   const { listedPrice } = fields;
   return {
     ...fields,
@@ -933,6 +944,10 @@ function storedFields<Fields extends Partial<GarmentFields>>(
         selfId === undefined ? 'insert' : 'update',
       ),
     }),
+    ...lookingForWrite(
+      { lookingFor, lookingForBudget },
+      'entry' in write ? write.entry : 'update',
+    ),
   };
 }
 
@@ -972,7 +987,7 @@ function newGarment(
   lock: OwnerLockCte,
 ) {
   return {
-    ...storedFields(tx, ownerId, fields),
+    ...storedFields(tx, ownerId, fields, { entry: status }),
     status,
     // No public link until Share is tapped (#669, setPublicShare): a new
     // garment and a clone start unshared.
@@ -1064,7 +1079,7 @@ export function updateGarmentFields(
     db,
     id,
     ownerId,
-    storedFields(db, ownerId, fields, id),
+    storedFields(db, ownerId, fields, { id }),
   );
 }
 
