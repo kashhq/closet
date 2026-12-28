@@ -7,6 +7,7 @@ import {
   type GarmentStatusEvent,
   garmentStatusTransition,
 } from '../../wardrobe/status';
+import { FOUND } from '../../wardrobe/suggestions';
 import type { IsoDate } from '../../calendar-date';
 
 /**
@@ -56,11 +57,22 @@ export function wanted(): SQL {
 
 /**
  * Something the owner is still looking for (#1535): a wishlist item that is
- * a kind of piece, not yet a product. The mark, never private; its budget is
- * (private-fields.ts, whose lookingForWrite writes both).
+ * a kind of piece, not yet a product. The one reading of the mark, never
+ * private; its budget is (private-fields.ts, whose lookingForWrite writes
+ * both). Asks the status too: "Bought it" on an image rolled back past 0093
+ * leaves the mark on a garment in the closet, where it means nothing.
  */
 export function isLookedFor(): SQL<boolean> {
-  return sql<boolean>`${garment.lookingForAt} is not null`;
+  return sql<boolean>`(${onWishlist()} and ${garment.lookingForAt} is not null)`;
+}
+
+/**
+ * What the owner was looking for and has found (#1535): dismissed when
+ * something was bought for its need. Its outfits hold what was bought, so
+ * it is not to be bought as well (setGarmentsStatus refuses it).
+ */
+export function isFound(): SQL<boolean> {
+  return sql<boolean>`(${garment.dismissedReason} is not distinct from ${FOUND})`;
 }
 
 /**
@@ -145,7 +157,8 @@ export async function setGarmentStatus(
  * owner lock first, in the same statement; then id order, as every
  * multi-row locker takes them), asks the machine (garmentStatusTransition)
  * for each and writes the moves in one update, with what a purchase
- * records. Answers each garment found; an id outside the wardrobe is
+ * records. A piece already found (isFound) is not bought a second time: the
+ * loser of an option and the piece bought at once is refused here. Answers each garment found; an id outside the wardrobe is
  * absent (a 404 like an unknown id to a caller that named one). Select
  * mode's Archive (#677) and setGarmentStatus. A savepoint inside a
  * caller's transaction.
@@ -160,7 +173,7 @@ export function setGarmentsStatus(
     const lock = ownerLockCte(tx, ownerId);
     const rows = await tx
       .with(lock)
-      .select({ id: garment.id, status: garment.status })
+      .select({ id: garment.id, status: garment.status, found: isFound() })
       .from(garment)
       .where(
         and(
@@ -176,7 +189,8 @@ export function setGarmentsStatus(
     let to: GarmentStatus | undefined;
     for (const row of rows) {
       const move = garmentStatusTransition(row.status, change.event);
-      if (move.ok) {
+      // A found piece was bought already, as the garment bought for it.
+      if (move.ok && !(change.event === 'buy' && row.found)) {
         moved.push(row.id);
         to = move.to;
         outcomes.set(row.id, move);
@@ -184,7 +198,7 @@ export function setGarmentsStatus(
         outcomes.set(row.id, {
           ok: false,
           reason: 'not-allowed',
-          status: move.status,
+          status: row.status,
         });
       }
     }

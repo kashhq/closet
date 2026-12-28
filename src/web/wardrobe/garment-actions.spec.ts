@@ -43,7 +43,10 @@ vi.mock('./queries', () => ({
   updateGarmentFields: vi.fn(),
   updateGarmentProperties: vi.fn(),
 }));
-vi.mock('./status', () => ({ setGarmentStatus: vi.fn() }));
+vi.mock('./status', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./status')>()),
+  setGarmentStatus: vi.fn(),
+}));
 vi.mock('./writes', () => ({
   cloneGarment: vi.fn(),
   createGarment: vi.fn(),

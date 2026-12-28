@@ -119,8 +119,15 @@ export async function findSharedOutfit(db: Db, shareableId: string) {
         orderBy: asc(outfitSlot.position),
         with: {
           garment: {
-            // The status marks a piece not bought yet (#335): To buy.
-            columns: { id: true, name: true, category: true, status: true },
+            // The status marks a piece not bought yet (#335): To buy, or
+            // Looking for.
+            columns: {
+              id: true,
+              name: true,
+              category: true,
+              status: true,
+              lookingForAt: true,
+            },
             with: { photo: PHOTO_COLUMNS },
           },
         },
@@ -131,9 +138,18 @@ export async function findSharedOutfit(db: Db, shareableId: string) {
   const { slots, ...fields } = row;
   return {
     ...fields,
-    garments: slots.flatMap(({ garment: shown }) =>
-      shown ? [{ ...shown, photo: readPhotoRef(shown.photo) }] : [],
-    ),
+    garments: slots.flatMap(({ garment: shown }) => {
+      if (!shown) return [];
+      const { lookingForAt, ...piece } = shown;
+      return [
+        {
+          ...piece,
+          // The mark alone (#1535), never the budget beside it.
+          lookingFor: lookingForAt !== null,
+          photo: readPhotoRef(piece.photo),
+        },
+      ];
+    }),
   };
 }
 

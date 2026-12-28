@@ -789,6 +789,137 @@ describe('decideSuggestion', () => {
   });
 });
 
+describe('a need for a piece looked for (#1535)', () => {
+  const PIECE = 40;
+  const forPiece = (
+    state: 'wanted' | 'found' | 'other',
+    group: Partial<GroupState> = {},
+  ): GroupState => ({ ...open, ...group, piece: { id: PIECE, state } });
+  const settled = {
+    status: 'resolved',
+    resolvedGarmentId: 1,
+    decidedAt: AT,
+  } as const;
+  const undo = { kind: 'undo-group', groupId: 7 } as const;
+  const clash = (stands: boolean) => ({
+    nameTaken: true,
+    stands,
+    repeated: new Set<number>(),
+  });
+
+  it('is found by whichever garment is bought for it, which takes its places', () => {
+    for (const garmentId of [1, 9]) {
+      const outcome = decideSuggestion(forPiece('wanted'), picks, {
+        kind: 'bought',
+        garmentId,
+      });
+      expect(outcome).toMatchObject({
+        ok: true,
+        swap: { from: PIECE, to: garmentId },
+      });
+      expect(outcome.ok && outcome.dismiss).toContainEqual({
+        garmentId: PIECE,
+        reason: 'found',
+        note: null,
+      });
+    }
+  });
+
+  it('is moved by nothing else: not a choice, not its own purchase, not once found, bought or unticked', () => {
+    const outcomes = [
+      decideSuggestion(forPiece('wanted'), picks, {
+        kind: 'choose',
+        garmentId: 1,
+      }),
+      decideSuggestion(forPiece('wanted'), picks, {
+        kind: 'bought',
+        garmentId: PIECE,
+      }),
+      decideSuggestion(forPiece('found', settled), picks, {
+        kind: 'bought',
+        garmentId: 2,
+      }),
+      decideSuggestion(forPiece('other'), picks, {
+        kind: 'bought',
+        garmentId: 1,
+      }),
+    ];
+    for (const outcome of outcomes) {
+      expect(outcome.ok).toBe(true);
+      expect(outcome).not.toHaveProperty('swap');
+      expect(JSON.stringify(outcome)).not.toContain('found');
+    }
+  });
+
+  it('a return looks for it again, unless another garment bought for the need still stands', () => {
+    const bought = pick(1, { wanted: false });
+    const back = (group: GroupState, all: PickState[]) =>
+      decideSuggestion(group, all, { kind: 'returned', garmentId: 1 });
+    expect(back(forPiece('found', settled), [bought, pick(2)])).toMatchObject({
+      group: { status: 'open' },
+      restore: [PIECE],
+    });
+    expect(back(forPiece('other', settled), [bought])).toMatchObject({
+      restore: [],
+    });
+    const byAnother = forPiece('found', { ...settled, resolvedGarmentId: 2 });
+    expect(back(byAnother, [bought, pick(2, { wanted: false })])).toMatchObject(
+      { group: undefined, restore: [] },
+    );
+  });
+
+  it('is looked for again only once found and still on the wishlist, its need left alone', () => {
+    const again = { kind: 'look-again', garmentId: PIECE } as const;
+    const found = pick(PIECE, { dismissedAt: AT, dismissedReason: 'found' });
+    expect(
+      decideSuggestion(forPiece('found', settled), [found], again),
+    ).toEqual({ ok: true, group: undefined, dismiss: [], restore: [PIECE] });
+    for (const other of [
+      pick(PIECE),
+      { ...found, wanted: false },
+      { ...found, dismissedReason: 'not_now' as const },
+    ]) {
+      expect(decideSuggestion(undefined, [other], again)).toEqual({
+        ok: false,
+        refusal: 'not-allowed',
+      });
+    }
+    expect(decideSuggestion(undefined, [], again).ok).toBe(false);
+  });
+
+  it('a need undone after what was bought was deleted looks for its piece again, unless another purchase stands', () => {
+    const lost = forPiece('found', { ...settled, resolvedGarmentId: null });
+    const undoNeed = { kind: 'undo-group', groupId: 7 } as const;
+    expect(decideSuggestion(lost, [pick(2)], undoNeed)).toMatchObject({
+      group: { status: 'open' },
+      restore: [PIECE],
+    });
+    expect(
+      decideSuggestion(lost, [pick(2, { wanted: false })], undoNeed),
+    ).toMatchObject({ restore: [] });
+  });
+
+  it('refuses an Undo that would leave two standing needs in one place, whoever decided', () => {
+    const groups: GroupState[] = [
+      {
+        ...open,
+        status: 'dismissed',
+        decidedAt: AT,
+        dismissedReason: 'not_now',
+      },
+      { ...open, ...settled, resolvedGarmentId: null },
+    ];
+    for (const group of groups) {
+      expect(decideSuggestion(group, picks, undo, clash(true))).toEqual({
+        ok: false,
+        refusal: 'name-taken',
+      });
+      // One of the name the owner set aside too does not hold it back.
+      expect(decideSuggestion(group, picks, undo, clash(false)).ok).toBe(true);
+    }
+  });
+});
+
 describe('productUrlKey', () => {
   const key = (url: string) => productUrlKey(url);
 

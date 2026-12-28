@@ -99,6 +99,7 @@ export const ADDRESS: Fixture = {
   setAsidePickId: 133,
   asideNeedId: 134,
   boughtPickId: 135,
+  foundPieceId: 139,
   sessionId: 136,
   idleSessionId: 137,
   asideSessionId: 138,

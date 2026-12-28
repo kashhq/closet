@@ -41,6 +41,7 @@ import type { StoredPhoto } from '../files/image-variant';
 import { photoRefJson } from '../files/queries';
 import { handOverPublicShare } from '../share/queries';
 import { TEXT_MAX } from './garment-input';
+import { movePlaces } from './garment-places';
 import { privateColumns } from './private-fields';
 import { deleteGarment, replacePhotoRow } from './queries';
 import { inCloset, ownedGarment } from './status';
@@ -267,28 +268,13 @@ async function repoint(
   keepId: number,
   dropId: number,
 ): Promise<MovedReferences> {
-  // Judged per outfit, on the slots as they were before this statement: an
-  // outfit holding the duplicate twice keeps both slots (both now the kept
-  // garment); one already holding the kept garment has the duplicate's
-  // slot emptied (its category kept), as deleting the duplicate would.
-  const holder = alias(outfitSlot, 'holder');
-  const slots = await tx
-    .update(outfitSlot)
-    .set({
-      garmentId: sql`case when ${exists(
-        tx
-          .select({ one: sql`1` })
-          .from(holder)
-          .where(
-            and(
-              eq(holder.outfitId, outfitSlot.outfitId),
-              eq(holder.garmentId, keepId),
-            ),
-          ),
-      )} then null else ${keepId}::integer end`,
-    })
-    .where(eq(outfitSlot.garmentId, dropId))
-    .returning({ garmentId: outfitSlot.garmentId });
+  // The kept garment already in the outfit: the duplicate's slot is emptied
+  // (its category kept), as deleting the duplicate would.
+  const places = await movePlaces(
+    tx,
+    { fromId: dropId, toId: keepId },
+    'empty',
+  );
 
   const wears = await repointWears(tx, keepId, dropId);
 
@@ -298,31 +284,8 @@ async function repoint(
     .where(eq(garmentRepair.garmentId, dropId))
     .returning({ id: garmentRepair.id });
 
-  // Memberships keyed (parent, garment): the duplicate's row goes where the
-  // kept garment is already a member, the rest move.
-  const capsuleHolder = alias(capsuleGarment, 'holder');
-  await tx.delete(capsuleGarment).where(
-    and(
-      eq(capsuleGarment.garmentId, dropId),
-      exists(
-        tx
-          .select({ one: sql`1` })
-          .from(capsuleHolder)
-          .where(
-            and(
-              eq(capsuleHolder.capsuleId, capsuleGarment.capsuleId),
-              eq(capsuleHolder.garmentId, keepId),
-            ),
-          ),
-      ),
-    ),
-  );
-  const capsules = await tx
-    .update(capsuleGarment)
-    .set({ garmentId: keepId })
-    .where(eq(capsuleGarment.garmentId, dropId))
-    .returning({ capsuleId: capsuleGarment.capsuleId });
-
+  // Keyed (trip, garment): the duplicate's row goes where the kept garment
+  // is already packed, the rest move (as movePlaces' capsules).
   const packedHolder = alias(tripGarmentPacked, 'holder');
   await tx.delete(tripGarmentPacked).where(
     and(
@@ -394,11 +357,11 @@ async function repoint(
     .returning({ id: garment.id });
 
   return {
-    slots: slots.filter((slot) => slot.garmentId !== null).length,
-    slotsEmptied: slots.filter((slot) => slot.garmentId === null).length,
+    slots: places.outfits.length,
+    slotsEmptied: places.outfitsHoldingBoth.length,
     ...wears,
     repairs: repairs.length,
-    capsules: capsules.length,
+    capsules: places.capsules.length,
     packed: packed.length,
     lookPieces: lookPieces.length,
     avoidedPairs,

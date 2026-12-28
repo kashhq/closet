@@ -13,6 +13,7 @@ import type { BestOutfits, OutfitCount } from '../../wardrobe/goes-with';
 import {
   type DismissReason,
   type OptionGroupStatus,
+  FOUND,
   SESSION_SET_ASIDE,
 } from '../../wardrobe/suggestions';
 import type { SignablePhotoRef } from '../files/image-url';
@@ -38,10 +39,11 @@ import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
 import {
   listingJsonPairs,
   lookingForBudgetJsonPair,
+  needBudgetSql,
 } from '../wardrobe/private-fields';
 import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
-import { isLookedFor, onWishlist, wanted } from '../wardrobe/status';
-import { type GarmentRef } from './queries';
+import { isFound, isLookedFor, onWishlist, wanted } from '../wardrobe/status';
+import { openNeedOfPieceSql, type GarmentRef } from './queries';
 import {
   type InboxSession,
   inboxSessionsSql,
@@ -111,7 +113,10 @@ export interface Need {
   sessionId: number;
   sessionTitle: string;
   name: string;
-  /** Per piece, '300.00'; null when the agent set none. */
+  /**
+   * Per piece, '300.00'; null for none. The agent's, or its piece's, and
+   * never shown without `private` on a need for a piece (needBudgetSql).
+   */
   budget: string | null;
   /** The agent's reasoning for the need. */
   note: string | null;
@@ -128,6 +133,8 @@ export interface Need {
   /** Its picks on the wishlist, wanted or set aside, the agent's rank order. */
   picks: AgentPick[];
   resolver: GarmentRef | null;
+  /** The piece the owner is looking for that it is for (#1535), while that is on the wishlist. */
+  lookingFor: GarmentRef | null;
 }
 
 /** An owner's own wishlist item (or a suggestion outside any need). */
@@ -148,6 +155,8 @@ interface OwnItem {
   lookingFor: boolean;
   /** The most the owner would pay for it, in the household currency; absent without `private`. */
   lookingForBudget?: string | null;
+  /** The open need for it (openNeedOfPieceSql); null for none. */
+  openNeedId: number | null;
   /** The agent that added it, as the reader may see it (#822); a plain item's badge. */
   agent: AgentLabel | null;
   dismissedAt: string | null;
@@ -206,6 +215,8 @@ const resolver = aliased('resolver');
 const resolverGarment = resolver.columns;
 const replaced = aliased('replaced');
 const replacedGarment = replaced.columns;
+const lookedFor = aliased('looked_for');
+const lookedForGarment = lookedFor.columns;
 
 /** A pick as `viewer` reads it with `role`: its listing only with `private`. */
 const pickJson = (
@@ -256,6 +267,19 @@ const resolverSql = sql<GarmentRef | null>`(
   where ${eq(resolverGarment.id, optionGroup.resolvedGarmentId)}
 )`;
 
+/** The piece a need is for, while it is on the wishlist: bought itself, it is the need's resolver. */
+const lookedForSql = sql<GarmentRef | null>`(
+  select json_build_object(
+    'id', ${lookedForGarment.id},
+    'name', ${lookedForGarment.name},
+    'category', ${lookedForGarment.category},
+    'status', ${lookedForGarment.status}
+  )
+  from ${lookedFor.from}
+  where ${eq(lookedForGarment.id, optionGroup.lookingForGarmentId)}
+    and ${lookedForGarment.status} = 'wishlist'
+)`;
+
 /** The owner's needs `which` picks, as JSON, oldest first, as `viewer` reads them with `role`. */
 function needsSql(
   ownerId: number,
@@ -268,7 +292,7 @@ function needsSql(
       'id', ${optionGroup.id},
       'sessionId', ${optionGroup.sessionId},
       'name', ${optionGroup.name},
-      'budget', ${optionGroup.budget}::text,
+      'budget', ${needBudgetSql(role)},
       'note', ${optionGroup.note},
       'status', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
@@ -285,11 +309,30 @@ function needsSql(
       'agent', ${agentLabelSql(optionGroup.suggestedByTokenId, viewer)},
       'withdrawnBy', ${withdrawnBySql(optionGroup, viewer)},
       'picks', ${needPicksSql(viewer, role)},
-      'resolver', ${resolverSql}
+      'resolver', ${resolverSql},
+      'lookingFor', ${lookedForSql}
     ) order by ${optionGroup.id}), '[]')
     from ${optionGroup}
     where ${and(eq(optionGroup.ownerId, ownerId), which)}
   )`;
+}
+
+/**
+ * Every need that is or was for the piece `pieceId` the owner is looking
+ * for (#1535), oldest first: its garment page's (pieceNeedOf).
+ */
+export function pieceNeedsSql(
+  ownerId: number,
+  pieceId: number,
+  viewer: AgentViewer,
+  role: WardrobeRole,
+): SQL<Need[]> {
+  return needsSql(
+    ownerId,
+    eq(optionGroup.lookingForGarmentId, pieceId),
+    viewer,
+    role,
+  );
 }
 
 /**
@@ -344,6 +387,7 @@ function ownItemsSql(
       ${listingJsonPairs(role)}
       'lookingFor', ${isLookedFor()},
       ${lookingForBudgetJsonPair(role)}
+      'openNeedId', ${openNeedOfPieceSql()},
       'sourceUrl', ${garment.sourceUrl},
       'photo', ${photoRefJson},
       'suggested', ${garment.suggestedAt} is not null,
@@ -365,8 +409,8 @@ function ownItemsSql(
       eq(garment.ownerId, ownerId),
       onWishlist(),
       isNull(garment.suggestionGroupId),
-      // A lone suggestion set aside or withdrawn is in its section; an own item never is.
-      sql`(${garment.dismissedAt} is null or ${garment.suggestedAt} is not null)`,
+      // A lone suggestion set aside or withdrawn is in its section, and so is a piece found; another own item never is.
+      sql`(${garment.dismissedAt} is null or ${garment.suggestedAt} is not null or ${isFound()})`,
     )}
   )`;
 }
@@ -453,6 +497,8 @@ export interface Inbox {
   bought: Need[];
   /** What the owner set aside (or the app, for them): the agent's feedback. */
   setAside: SetAsideRow[];
+  /** Pieces the owner was looking for and found (#1535): no word of theirs, so not in `setAside`. */
+  found: OwnItem[];
   /**
    * What the agent withdrew (#1358): needs, and picks of open needs or
    * none; a withdrawn need's picks show under it, never as rows.
@@ -662,6 +708,11 @@ function inboxScope(sessionId: number | undefined): {
   };
 }
 
+/** A piece looked for, set aside because something was bought for it (#1535). */
+function wasFound(item: OwnItem): boolean {
+  return item.dismissedReason === FOUND;
+}
+
 /** The inbox's sections from what was read: each need and item in exactly one. */
 function sectionsOf(
   needs: readonly Need[],
@@ -675,6 +726,7 @@ function sectionsOf(
   | 'stillLooking'
   | 'bought'
   | 'setAside'
+  | 'found'
   | 'withdrawn'
   | 'sessionSetAside'
 > {
@@ -694,7 +746,7 @@ function sectionsOf(
         .map((pick): SetAsideRow => ({ kind: 'pick', pick, need })),
     ),
     ...own
-      .filter((item) => item.dismissedAt !== null)
+      .filter((item) => item.dismissedAt !== null && !wasFound(item))
       .map((pick): SetAsideRow => ({ kind: 'pick', pick, need: undefined })),
   ];
   const withdrawn = (row: SetAsideRow) =>
@@ -713,6 +765,7 @@ function sectionsOf(
         !need.picks.some((pick) => pick.id === need.resolvedGarmentId),
     ),
     setAside: decided.filter((row) => !withdrawn(row)),
+    found: own.filter(wasFound),
     withdrawn: decided.filter(withdrawn),
     sessionSetAside: needs.filter(withSession),
   };

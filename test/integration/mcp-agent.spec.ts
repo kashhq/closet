@@ -1609,7 +1609,7 @@ describe('MCP: the agent’s tools', () => {
         `/wardrobe/wishlist/needs/${groupId}/undo`,
       );
       expect(refused.statusCode).toBe(409);
-      expect(refused.body).toContain('another need with this name');
+      expect(refused.body).toContain('another need like this one');
       expect((await groupRow(groupId)).dismissedReason).toBe('withdrawn');
       expect((await garmentRow(t, open))?.dismissedReason).toBe('withdrawn');
       await tool(t, drafter, 'withdraw_suggestion', { needId: again });

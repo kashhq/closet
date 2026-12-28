@@ -103,7 +103,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   }
 
   // The form. A garment that is no longer on the wishlist (bought on
-  // another phone, a stale link) sends the person to its page. From an
+  // another phone, a stale link), or a piece found already, sends the person to its page. From an
   // agent's bought proposal (`?proposal=`, #1384) it is that proposal's
   // confirm step: the proposal must name this item and still wait (one
   // decided goes back to it, as does an item no longer on the wishlist,
@@ -126,7 +126,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         'manage',
       );
       const { viewOwner } = authorized;
-      if (garment.status !== 'wishlist') {
+      if (garment.status !== 'wishlist' || garment.found) {
         return reply.redirect(
           proposal === undefined
             ? garmentUrl(garment.id, viewOwner)

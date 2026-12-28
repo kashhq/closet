@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenKind } from '../../src/credential-names';
 import committedSpec from '../../src/web/api/openapi.json';
 import {
+  garment,
   optionGroup,
   orderItem,
   outfit as outfitTable,
@@ -148,7 +149,8 @@ export interface Fixture {
   wishlistName: string;
   /**
    * An agent need of the owner's (#333) with two options, one set aside; a
-   * need set aside; and a pick bought (so Returned writes).
+   * need set aside; and a pick bought (so Returned writes), which found the
+   * piece its need was for (#1535, so Look for it again writes).
    */
   needId: number;
   needName: string;
@@ -156,6 +158,7 @@ export interface Fixture {
   setAsidePickId: number;
   asideNeedId: number;
   boughtPickId: number;
+  foundPieceId: number;
   /**
    * Styling sessions (#1359): the need's (open, so Set aside takes it), the
    * need set aside's (nothing waits: Done takes it), and one set aside
@@ -601,14 +604,19 @@ export function describeMatrix(
             ),
           );
       }
-      const need = async (name: string, inSession?: number) => {
+      const need = async (
+        name: string,
+        inSession?: number,
+        lookingForGarmentId?: number,
+      ) => {
         const [row] = await t.db
           .insert(optionGroup)
           .values({
             ownerId,
             name,
-            budget: '100',
+            budget: lookingForGarmentId ? null : '100',
             sessionId: inSession ?? (await openSession(t.db, ownerId)),
+            lookingForGarmentId,
           })
           .returning({ id: optionGroup.id, sessionId: optionGroup.sessionId });
         return row;
@@ -651,10 +659,20 @@ export function describeMatrix(
         reason: 'not_now',
         note: null,
       });
+      const foundPieceId = await createWishlistItem(t, {
+        name: `Piece ${tag}`,
+        cookie,
+      });
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ lookingForAt: sql`now()` })
+          .where(eq(garment.id, foundPieceId)),
+      );
       // In the idle session: settled, so nothing of it waits.
       const boughtPickId = await pick(
         `Bought ${tag}`,
-        (await need(`Bought need ${tag}`, idleSessionId)).id,
+        (await need(`Bought need ${tag}`, idleSessionId, foundPieceId)).id,
       );
       const { sessionId: asideSessionId } = await need(`Set aside ${tag}`);
       const setAside = await transitionSession(t.db, ownerId, asideSessionId, {
@@ -680,6 +698,7 @@ export function describeMatrix(
         setAsidePickId,
         asideNeedId,
         boughtPickId,
+        foundPieceId,
         sessionId,
         idleSessionId,
         asideSessionId,

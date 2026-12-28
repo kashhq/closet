@@ -35,10 +35,23 @@ import { HOUSEHOLD_CURRENCY, toCents } from './money';
  *                 for: open, or its choice unbought) A pick bought once another
  *                                                    purchase settled the group:
  *                                                    only its own dismissal clears
+ *                                                    When the need is for a piece the
+ *                                                    owner is still looking for
+ *                                                    (#1535), that piece is dismissed
+ *                                                    `found` and the garment takes its
+ *                                                    places (`swap`), whichever garment
+ *                                                    of the need was bought
  *   returned      the group's bought garment         it dismissed `returned`; the
  *                                                    group open again, unless
  *                                                    another need holds its name
- *                                                    now (then it stays settled)
+ *                                                    now (then it stays settled). A
+ *                                                    `found` piece is looked for
+ *                                                    again, unless the need stays
+ *                                                    settled by another purchase; no
+ *                                                    outfit is moved back
+ *   look-again    a piece dismissed `found` (#1535)  its dismissal clears: looked for
+ *                                                    again. Its need stays settled and
+ *                                                    no outfit is moved back
  *   withdraw-pick an open pick of an open group, or  the pick dismissed `withdrawn`
  *                 an open lone suggestion (the       by the agent's token
  *                 agent's: superseded, mistaken)
@@ -91,8 +104,10 @@ export type OptionGroupStatus = (typeof OPTION_GROUP_STATUSES)[number];
  * the app's own (chose_another: a sibling was chosen or bought; returned:
  * bought, then returned; withdrawn: the agent took back its own open
  * suggestion, #1358; session_set_aside: the owner set the need's whole
- * styling session aside, #1359, a need's only). A check constraint lists
- * them on option_group, and PICK_DISMISS_REASONS on garment.
+ * styling session aside, #1359, a need's only; found: a piece the owner was
+ * looking for, #1535, whose need was settled by buying something, a
+ * garment's only). Check constraints list NEED_DISMISS_REASONS on
+ * option_group and PICK_DISMISS_REASONS on garment.
  */
 export const DISMISS_REASONS = [
   'too_pricey',
@@ -105,6 +120,7 @@ export const DISMISS_REASONS = [
   'returned',
   'withdrawn',
   'session_set_aside',
+  'found',
 ] as const;
 export type DismissReason = (typeof DISMISS_REASONS)[number];
 
@@ -114,6 +130,17 @@ export type DismissReason = (typeof DISMISS_REASONS)[number];
  * batch", never "never this item".
  */
 export const SESSION_SET_ASIDE = 'session_set_aside';
+
+/**
+ * A piece the owner was looking for (#1535), dismissed because an option of
+ * its need, or a different garment, was bought for it.
+ */
+export const FOUND = 'found';
+
+/** A need's reasons (option_group_dismissed_reason_check): never `found`, a garment's. */
+export const NEED_DISMISS_REASONS = DISMISS_REASONS.filter(
+  (reason): reason is Exclude<DismissReason, typeof FOUND> => reason !== FOUND,
+);
 
 /**
  * A pick's reasons (garment_dismissed_reason_check): a session's Set
@@ -127,16 +154,25 @@ export const PICK_DISMISS_REASONS = DISMISS_REASONS.filter(
 export type PickDismissReason = (typeof PICK_DISMISS_REASONS)[number];
 
 /**
- * The app's reasons that are not the owner's word: a withdrawal (the
- * agent's own act, #1358) and a session's Set aside (the owner's "not
- * this batch", #1359). Neither is "never again" nor feedback, so every
- * reader of the owner's word skips them (ownersWord, decisions.ts): the
- * name guard, the product rule, a proposal's declined refusal and
- * get_suggestion_feedback.
+ * The no-signal reasons an outfit is set aside for (outfit_set_aside_from_
+ * check): a withdrawal and a session's Set aside.
  */
-export const NO_SIGNAL_REASONS = [
+export const OUTFIT_NO_SIGNAL_REASONS = [
   'withdrawn',
   SESSION_SET_ASIDE,
+] as const satisfies readonly DismissReason[];
+
+/**
+ * The app's reasons that are not the owner's word: a withdrawal (the
+ * agent's own act, #1358), a session's Set aside (the owner's "not
+ * this batch", #1359) and a looked-for piece found (#1535: it was bought).
+ * None is "never again" nor feedback, so every reader of the owner's word
+ * skips them (ownersWord): the name guard, the product rule, a proposal's
+ * declined refusal and get_suggestion_feedback.
+ */
+export const NO_SIGNAL_REASONS = [
+  ...OUTFIT_NO_SIGNAL_REASONS,
+  FOUND,
 ] as const satisfies readonly DismissReason[];
 export type NoSignalReason = (typeof NO_SIGNAL_REASONS)[number];
 
@@ -172,7 +208,7 @@ export type OutfitDismissReason = (typeof OUTFIT_DISMISS_REASONS)[number];
  */
 export const OUTFIT_SET_ASIDE_REASONS = [
   ...OUTFIT_DISMISS_REASONS,
-  ...NO_SIGNAL_REASONS,
+  ...OUTFIT_NO_SIGNAL_REASONS,
 ] as const;
 export type OutfitSetAsideReason = (typeof OUTFIT_SET_ASIDE_REASONS)[number];
 
@@ -249,6 +285,19 @@ export interface GroupState {
   decidedAt: Date | null;
   /** Its styling session is open (needUndoIsOwners). */
   sessionOpen: boolean;
+  /** The piece the owner is looking for that the need is for (#1535), if any. */
+  piece?: PieceState | null;
+}
+
+/** The piece a need is for (option_group.looking_for_garment_id) as read. */
+export interface PieceState {
+  id: number;
+  /**
+   * wanted: still looked for (on the wishlist, marked, not set aside);
+   * found: dismissed `found` and still on the wishlist; other: bought,
+   * unticked or set aside since, so nothing of the need's moves it.
+   */
+  state: 'wanted' | 'found' | 'other';
 }
 
 /** A garment of the group (its picks, and the one that resolved it) as read. */
@@ -289,6 +338,8 @@ export type SuggestionDecision =
       groupId?: number;
     }
   | { kind: 'returned'; garmentId: number }
+  /** A found piece was not found after all (#1535): the wrong garment picked, or that one deleted. */
+  | { kind: 'look-again'; garmentId: number }
   /** The agent takes back an open suggestion of its own, by `tokenId`. */
   | { kind: 'withdraw-pick'; garmentId: number; tokenId: number }
   | { kind: 'withdraw-group'; groupId: number; tokenId: number }
@@ -327,8 +378,16 @@ interface Dismissal {
  * the writer for an undo alone (NO_CLASHES otherwise).
  */
 export interface UndoClashes {
-  /** Another need of the group's name stops it coming back (the name guard). */
+  /**
+   * Another need stands in its place: one of its name (the name guard), or
+   * one for the same looked-for piece (#1535: one standing need a piece).
+   */
   nameTaken: boolean;
+  /**
+   * That need still stands (open, or its choice unbought), rather than
+   * being one the owner set aside: what the owner's own Undo gives way to.
+   */
+  stands?: boolean;
   /** Picks whose link another suggestion or set-aside garment has now (the product rule). */
   repeated: ReadonlySet<number>;
 }
@@ -361,8 +420,14 @@ export type DecisionOutcome =
       /** Undefined: the group stays as it is. */
       group: GroupChange | undefined;
       dismiss: Dismissal[];
-      /** Picks open again (their dismissal cleared). */
+      /** Picks open again (their dismissal cleared), or a found piece looked for again. */
       restore: number[];
+      /**
+       * A purchase found the piece the need is for: garment `to` takes
+       * piece `from`'s outfit slots and capsules (movePlaces), in the
+       * decision's own transaction.
+       */
+      swap?: { from: number; to: number };
     }
   | typeof NOT_IN_GROUP
   | typeof NOT_ALLOWED
@@ -407,7 +472,8 @@ function othersAside(picks: readonly PickState[], kept: number): Dismissal[] {
  * What `decision` changes, or why it is refused. `group` is undefined for
  * a suggestion outside any group (only its own dismissal applies);
  * `picks` are the group's garments (its picks and its resolving garment),
- * or the lone suggestion. `clashes` matter to an undo alone.
+ * or the lone suggestion, or for `look-again` the piece itself. `clashes`
+ * matter to an undo alone.
  */
 export function decideSuggestion(
   group: GroupState | undefined,
@@ -421,7 +487,11 @@ export function decideSuggestion(
     case 'dismiss-group':
       return dismissGroup(group, decision);
     case 'bought':
-      return boughtOf(group, picks, decision.garmentId);
+      return foundBy(
+        group,
+        decision.garmentId,
+        boughtOf(group, picks, decision.garmentId),
+      );
     case 'withdraw-group':
       return withdrawGroup(group, picks, decision.tokenId);
     case 'set-aside-group':
@@ -569,6 +639,33 @@ function boughtOf(
   return resolvedBy(picks, garmentId);
 }
 
+/**
+ * A purchase for a need that is for a piece the owner is looking for
+ * (#1535): that piece is found, and the garment bought takes its places.
+ * Whichever garment of the need it is, and also when an earlier purchase
+ * settled the need already: the piece is still looked for (it was ticked
+ * again, or brought back by a return). Buying the piece itself changes
+ * nothing here: it keeps its id and its outfits.
+ */
+function foundBy(
+  group: GroupState | undefined,
+  garmentId: number,
+  outcome: DecisionOutcome,
+): DecisionOutcome {
+  const piece = group?.piece;
+  if (!outcome.ok || piece?.state !== 'wanted' || piece.id === garmentId) {
+    return outcome;
+  }
+  return {
+    ...outcome,
+    dismiss: [
+      ...outcome.dismiss,
+      { garmentId: piece.id, reason: FOUND, note: null },
+    ],
+    swap: { from: piece.id, to: garmentId },
+  };
+}
+
 /** `garmentId` is one of `picks` and dismissed: buying or choosing it restores it. */
 function isSetAside(picks: readonly PickState[], garmentId: number): boolean {
   return picks.some(
@@ -634,6 +731,7 @@ function decideOnPick(
         | 'dismiss-pick'
         | 'undo-pick'
         | 'returned'
+        | 'look-again'
         | 'withdraw-pick';
     }
   >,
@@ -650,7 +748,11 @@ function decideOnPick(
     case 'undo-pick':
       return undoPick(group, picks, pick, clashes);
     case 'returned':
-      return returnedOf(group, pick, clashes);
+      return returnedOf(group, picks, pick, clashes);
+    case 'look-again':
+      return pick.wanted && pick.dismissedReason === FOUND
+        ? { ok: true, group: undefined, dismiss: [], restore: [pick.id] }
+        : NOT_ALLOWED;
     case 'withdraw-pick':
       return withdrawPick(group, pick, decision.tokenId);
   }
@@ -718,21 +820,36 @@ function dismissPick(
  * come round again), so when another need holds it now the return is
  * recorded and the need stays settled: reopening it would leave two open
  * needs of one name (#1367). Never refused for that: the garment went back.
+ * The piece it was bought for is looked for again (#1535), unless another
+ * garment bought for the need still stands for it.
  */
 function returnedOf(
   group: GroupState | undefined,
+  picks: readonly PickState[],
   pick: PickState,
   clashes: UndoClashes,
 ): DecisionOutcome {
   if (pick.wanted || pick.dismissedReason === 'returned') {
     return NOT_ALLOWED;
   }
+  const reopens = settledBy(group, pick) !== undefined && !clashes.nameTaken;
+  const others = picks.filter((other) => other.id !== pick.id);
   return {
     ok: true,
-    group: settledBy(group, pick) && !clashes.nameTaken ? REOPENED : undefined,
+    group: reopens ? REOPENED : undefined,
     dismiss: [{ garmentId: pick.id, reason: 'returned', note: null }],
-    restore: [],
+    restore: reopens || !others.some(isBought) ? foundPieceOf(group) : [],
   };
+}
+
+/** Bought and kept: what can still stand for the piece its need was for. */
+function isBought(pick: PickState): boolean {
+  return !pick.wanted && pick.dismissedReason !== 'returned';
+}
+
+/** The piece the need is for, when something bought for it dismissed it `found`. */
+function foundPieceOf(group: GroupState | undefined): number[] {
+  return group?.piece?.state === 'found' ? [group.piece.id] : [];
 }
 
 /**
@@ -819,9 +936,11 @@ function undoWithdrawnGroup(
 }
 
 /**
- * A need's decision undone. Only a withdrawn need can clash: the name
- * guard and the product rule held the owner's own decisions' names and
- * links, while a withdrawal freed both. Its room cannot: nothing joins a
+ * A need's decision undone. Another need may stand in its place whoever
+ * decided it (UndoClashes.stands): one the owner set aside holds neither
+ * its piece nor, once they look for such a piece, its name (#1535). The
+ * owner's Undo gives way to that alone; a withdrawal also freed the name
+ * and links the guards refuse. Its room cannot clash: nothing joins a
  * dismissed need, and its picks were open together. A need set aside or
  * withdrawn with a session now past is its session's to bring back
  * (needUndoIsOwners); otherwise undoSetAsideGroup's or
@@ -835,6 +954,7 @@ function undoGroup(
   if (!group) return NOT_IN_GROUP;
   if (group.status === 'dismissed') {
     if (!needUndoIsOwners(group)) return NOT_ALLOWED;
+    if (clashes.stands) return NAME_TAKEN;
     switch (group.dismissedReason) {
       case SESSION_SET_ASIDE:
         return undoSetAsideGroup(group, picks, clashes);
@@ -851,11 +971,17 @@ function undoGroup(
   if (group.resolvedGarmentId !== null && !resolver?.wanted) {
     return NOT_ALLOWED;
   }
+  // A choice held its name and piece; a deleted resolver let go of both.
+  if (clashes.stands) return NAME_TAKEN;
   return {
     ok: true,
     group: REOPENED,
     dismiss: [],
-    restore: setAsideWith(group, picks, 'chose_another'),
+    // What was bought for its piece deleted since: that is wanted again too.
+    restore: [
+      ...setAsideWith(group, picks, 'chose_another'),
+      ...(picks.some(isBought) ? [] : foundPieceOf(group)),
+    ],
   };
 }
 

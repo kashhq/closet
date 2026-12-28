@@ -15,11 +15,7 @@ import type { GoesWithCloset } from '../gallery/ideas';
 import type { ClosetGarment } from '../gallery/queries';
 import { IsoDateSchema } from '../schemas';
 import { CurrencyInput, MoneyInput } from '../wardrobe/garment-api-input';
-import {
-  listingFields,
-  Money,
-  privatePrice,
-} from '../wardrobe/garment-resource';
+import { listingFields, privatePrice } from '../wardrobe/garment-resource';
 import type {
   Inbox,
   AgentPick,
@@ -100,8 +96,12 @@ const WishlistGarment = Type.Object(
           'Withdrawn (setAsideReason `withdrawn`): the agent that took it back, by its label ("Agent" once its token is gone)',
       }),
     ),
-    /** Its need, for an option set aside. */
-    needId: Type.Optional(Type.Integer()),
+    needId: Type.Optional(
+      Type.Integer({
+        description:
+          'The need of an option set aside, or the open need for a piece looked for',
+      }),
+    ),
     /** The closet garment it would replace (your own items). */
     replaces: Type.Optional(GarmentRefResource),
     lookingFor: Type.Optional(
@@ -169,6 +169,7 @@ function toOwnItem(item: OwnItem): WishlistGarment {
       currency: item.currency,
       lookingFor: item.lookingFor ? (true as const) : null,
       lookingForBudget: item.lookingForBudget,
+      needId: item.openNeedId,
       sourceUrl: item.sourceUrl,
       thumbUrl: item.photo && imageUrl(item.photo, 'thumb'),
       setAsideReason: item.dismissedReason,
@@ -188,8 +189,11 @@ const NeedResource = Type.Object(
         'The styling session it belongs to (GET /styling-sessions/{id}): the named piece of work the agent brought it in',
     }),
     name: Type.String(),
-    /** Per piece, as the agent set it. */
-    budget: Type.Optional(Money),
+    budget: Type.Optional(
+      privatePrice(
+        'Per piece, in the household currency: the agent’s, else that of the piece the need is for. Absent for a need for a piece without the prices',
+      ),
+    ),
     /** The agent's reasoning. */
     note: Type.Optional(Type.String()),
     status: literals(OPTION_GROUP_STATUSES),
@@ -197,6 +201,8 @@ const NeedResource = Type.Object(
     resolvedGarmentId: Type.Optional(Type.Integer()),
     dismissedReason: Type.Optional(literals(DISMISS_REASONS)),
     ownerNote: Type.Optional(Type.String()),
+    /** The piece the owner is looking for that it is for, while on the wishlist. */
+    lookingFor: Type.Optional(GarmentRefResource),
     /** The agent's name, while its token exists. */
     agent: Type.Optional(Type.String()),
     withdrawnBy: Type.Optional(
@@ -225,6 +231,7 @@ function toNeed(need: Need): NeedResource {
     resolvedGarmentId: need.resolvedGarmentId,
     dismissedReason: need.dismissedReason,
     ownerNote: need.ownerNote,
+    lookingFor: need.lookingFor && toGarmentRef(need.lookingFor),
     agent: agentNameOf(need.agent),
     withdrawnBy: agentNameOf(need.withdrawnBy),
   });
@@ -266,6 +273,10 @@ export const Wishlist = Type.Object(
         description: 'What was set aside, each with its Undo',
       },
     ),
+    found: Type.Array(WishlistGarment, {
+      description:
+        'Pieces you were looking for and found (setAsideReason `found`): something was bought for each. `look-again` takes one up again',
+    }),
     withdrawn: Type.Object(
       {
         needs: Type.Array(NeedResource),
@@ -321,6 +332,7 @@ export function toWishlistResource(inbox: Inbox): Static<typeof Wishlist> {
     items: inbox.own.map(toOwnItem),
     stillLooking: inbox.stillLooking.map(toNeed),
     setAside: toSetAside(inbox.setAside),
+    found: inbox.found.map(toOwnItem),
     withdrawn: toSetAside(inbox.withdrawn),
     sessionSetAside: inbox.sessionSetAside.map(toNeed),
   };
@@ -564,6 +576,14 @@ export const PickDecisionInput = Type.Union(
         title: 'PickUndo',
         description:
           "A pick set aside back among its need's options, while the need is open (a choice is undone on the need)",
+      },
+    ),
+    Type.Object(
+      { event: Type.Literal('look-again') },
+      {
+        title: 'PickLookAgain',
+        description:
+          'A piece you were looking for, set aside as `found` when something was bought for it: looked for again. Its need stays settled and no outfit or capsule is moved back',
       },
     ),
   ],

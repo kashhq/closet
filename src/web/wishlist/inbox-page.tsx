@@ -42,6 +42,7 @@ import {
   type DecisionToastState,
   DecisionToastView,
   FromAgent,
+  LookAgainForm,
   NeedLink,
   PriceAgainstBudget,
   ProductPhoto,
@@ -155,6 +156,7 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
         returnTo={returnTo}
         withSession
       />
+      <Found model={model} returnTo={returnTo} />
       <Collapsed
         rows={inbox.withdrawn}
         section="withdrawn"
@@ -627,6 +629,51 @@ export function Collapsed(props: {
             returnTo={props.returnTo}
             withSession={props.withSession === true}
           />
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/**
+ * The pieces found (#1535), under one count like what was set aside: off
+ * the list of things to buy, but never out of reach, since the garment
+ * bought for one may be the wrong one, or gone. The owner's way back is
+ * Look for it again, which moves no outfit.
+ */
+function Found({ model, returnTo }: { model: InboxModel; returnTo: string }) {
+  const { found } = model.inbox;
+  if (found.length === 0) return null;
+  return (
+    <details
+      class="collapse collapse-arrow bg-base-100 border border-base-300"
+      data-inbox-section="found"
+    >
+      <summary class="collapse-title text-sm font-medium">
+        {found.length === 1
+          ? t('wishlist.FOUND_ONE')
+          : t('wishlist.FOUND_COUNT', { count: found.length })}
+      </summary>
+      <ul class="collapse-content flex flex-col divide-y divide-base-300">
+        {found.map((item) => (
+          <li
+            class="flex items-center gap-3 py-2"
+            data-found-piece={String(item.id)}
+          >
+            <a
+              href={garmentUrl(item.id, model.viewOwner)}
+              class="link link-hover text-sm font-medium break-words min-w-0 flex-1"
+            >
+              {itemName(item)}
+            </a>
+            {model.isOwner && (
+              <LookAgainForm
+                pieceId={item.id}
+                returnTo={returnTo}
+                ariaLabel={`${t('wishlist.LOOK_AGAIN')}: ${itemName(item)}`}
+              />
+            )}
+          </li>
         ))}
       </ul>
     </details>

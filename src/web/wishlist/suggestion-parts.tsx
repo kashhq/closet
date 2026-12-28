@@ -55,6 +55,7 @@ const DECISION_TOASTS = [
   'dismiss-outfit',
   'undo',
   'returned',
+  'look-again',
   'boughtFor',
   'session-set-aside',
   'session-done',
@@ -291,6 +292,22 @@ export function UndoForm(props: {
   );
 }
 
+/** A found piece looked for again (#1535): the owner's, on the Wishlist and the piece's page. */
+export function LookAgainForm(props: {
+  pieceId: number;
+  returnTo: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <UndoForm
+      action={garmentUrl(props.pieceId, undefined, '/look-again')}
+      returnTo={props.returnTo}
+      label={t('wishlist.LOOK_AGAIN')}
+      ariaLabel={props.ariaLabel}
+    />
+  );
+}
+
 /**
  * "$280 · Within budget": the listed price, in its currency (on a sale the
  * regular price struck through beside it, ListedPrice), against the need's
@@ -401,10 +418,17 @@ export function NeedFacts(props: {
  * decision screen (a need's name is a phrase of its own, "A navy blazer",
  * never spliced into a sentence).
  */
-export function NeedLink(props: { name: string; href: string }) {
+export function NeedLink(props: {
+  /** What the link is to; default: the need. */
+  label?: string;
+  name: string;
+  href: string;
+}) {
   return (
     <p class="text-xs" data-need-link="">
-      <span class="text-muted uppercase tracking-wide">{t('agent.NEED')}</span>{' '}
+      <span class="text-muted uppercase tracking-wide">
+        {props.label ?? t('agent.NEED')}
+      </span>{' '}
       <a href={props.href} class="link link-hover break-words">
         {props.name}
       </a>
