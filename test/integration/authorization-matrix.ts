@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenKind } from '../../src/credential-names';
 import committedSpec from '../../src/web/api/openapi.json';
 import {
+  garment,
   optionGroup,
   orderItem,
   outfit as outfitTable,
