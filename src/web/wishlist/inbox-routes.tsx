@@ -411,6 +411,20 @@ export const inboxRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     ),
   );
 
+  // A found piece looked for again (#1535): the wrong garment was picked, or deleted.
+  app.post('/wardrobe/:id/look-again', pickRoute, (request, reply) =>
+    decided(
+      request,
+      reply,
+      { kind: 'look-again', garmentId: request.params.id },
+      {
+        returnTo: request.body?.returnTo,
+        fallback: garmentUrl(request.params.id, undefined),
+        toast: 'look-again',
+      },
+    ),
+  );
+
   // Not this need right now: the need set aside, its picks with it.
   app.post(
     `${WISHLIST_PATH}/needs/:id/dismiss`,

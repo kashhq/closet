@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 228 stories, 223 proven, 5 with no test.**
+**Count: 229 stories, 224 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -61,6 +61,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I style with a piece I still look for, marked as such in the outfit | Wishlist | `test/integration/looking-for.spec.ts` | `is on its page and in an outfit, with its category’s outline and no "To buy"` |
 | I buy one of the options for a piece I look for, and it takes the piece's place in my outfits and capsules | Wishlist | `test/integration/looking-for-options.spec.ts` | `swaps it into every outfit and capsule, in place, in one revision` |
 | I return what I bought, and I am looking for the piece again | Wishlist | `test/integration/looking-for-options.spec.ts` | `returned: the piece is wanted again, the outfit keeps the returned garment` |
+| I look again for a piece marked found when the garment I picked was the wrong one | Wishlist | `test/integration/looking-for-options.spec.ts` | `the wrong garment picked: reached from the Wishlist, it is wanted again and no outfit moves back` |
 | I see a piece's options on its page, and which piece a need is for | Wishlist | `test/integration/looking-for-options.spec.ts` | `the piece shows its options and leads to its need, which names it` |
 | A wishlist item cannot be worn, washed or lent | Wishlist | `test/integration/wishlist.spec.ts` | `cannot be worn, washed or lent (409), nor washed from /laundry` |
 | I see how many outfits a wishlist item makes with my closet | Wishlist | `test/integration/goes-with.spec.ts` | `counts the outfits it makes with the whole closet, and shows the best few` |

@@ -13,6 +13,7 @@ import type { BestOutfits, OutfitCount } from '../../wardrobe/goes-with';
 import {
   type DismissReason,
   type OptionGroupStatus,
+  FOUND,
   SESSION_SET_ASIDE,
 } from '../../wardrobe/suggestions';
 import type { SignablePhotoRef } from '../files/image-url';
@@ -41,7 +42,7 @@ import {
   needBudgetSql,
 } from '../wardrobe/private-fields';
 import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
-import { isLookedFor, onWishlist, wanted } from '../wardrobe/status';
+import { isFound, isLookedFor, onWishlist, wanted } from '../wardrobe/status';
 import { openNeedOfPieceSql, type GarmentRef } from './queries';
 import {
   type InboxSession,
@@ -408,8 +409,8 @@ function ownItemsSql(
       eq(garment.ownerId, ownerId),
       onWishlist(),
       isNull(garment.suggestionGroupId),
-      // A lone suggestion set aside or withdrawn is in its section; an own item never is.
-      sql`(${garment.dismissedAt} is null or ${garment.suggestedAt} is not null)`,
+      // A lone suggestion set aside or withdrawn is in its section, and so is a piece found; another own item never is.
+      sql`(${garment.dismissedAt} is null or ${garment.suggestedAt} is not null or ${isFound()})`,
     )}
   )`;
 }
@@ -496,6 +497,8 @@ export interface Inbox {
   bought: Need[];
   /** What the owner set aside (or the app, for them): the agent's feedback. */
   setAside: SetAsideRow[];
+  /** Pieces the owner was looking for and found (#1535): no word of theirs, so not in `setAside`. */
+  found: OwnItem[];
   /**
    * What the agent withdrew (#1358): needs, and picks of open needs or
    * none; a withdrawn need's picks show under it, never as rows.
@@ -705,6 +708,11 @@ function inboxScope(sessionId: number | undefined): {
   };
 }
 
+/** A piece looked for, set aside because something was bought for it (#1535). */
+function wasFound(item: OwnItem): boolean {
+  return item.dismissedReason === FOUND;
+}
+
 /** The inbox's sections from what was read: each need and item in exactly one. */
 function sectionsOf(
   needs: readonly Need[],
@@ -718,6 +726,7 @@ function sectionsOf(
   | 'stillLooking'
   | 'bought'
   | 'setAside'
+  | 'found'
   | 'withdrawn'
   | 'sessionSetAside'
 > {
@@ -737,7 +746,7 @@ function sectionsOf(
         .map((pick): SetAsideRow => ({ kind: 'pick', pick, need })),
     ),
     ...own
-      .filter((item) => item.dismissedAt !== null)
+      .filter((item) => item.dismissedAt !== null && !wasFound(item))
       .map((pick): SetAsideRow => ({ kind: 'pick', pick, need: undefined })),
   ];
   const withdrawn = (row: SetAsideRow) =>
@@ -756,6 +765,7 @@ function sectionsOf(
         !need.picks.some((pick) => pick.id === need.resolvedGarmentId),
     ),
     setAside: decided.filter((row) => !withdrawn(row)),
+    found: own.filter(wasFound),
     withdrawn: decided.filter(withdrawn),
     sessionSetAside: needs.filter(withSession),
   };

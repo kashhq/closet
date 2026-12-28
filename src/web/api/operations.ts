@@ -455,6 +455,7 @@ export const PAGE_WRITES: Readonly<
   'POST /wardrobe/:id/choose': { api: 'decideWishlistPick' },
   'POST /wardrobe/:id/dismiss': { api: 'decideWishlistPick' },
   'POST /wardrobe/:id/undo': { api: 'decideWishlistPick' },
+  'POST /wardrobe/:id/look-again': { api: 'decideWishlistPick' },
   // With `?proposal=` (#1384 C2), "Bought it" confirms the agent's bought proposal.
   'POST /wardrobe/:id/bought': {
     api: ['buyWishlistItem', 'buyHousekeepingProposal'],

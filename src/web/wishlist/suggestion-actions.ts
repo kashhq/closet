@@ -528,6 +528,12 @@ export async function updateNeed(
     if (updated.reason === 'decided') {
       throw new HttpError(409, decided());
     }
+    if (updated.reason === 'piece-budget') {
+      throw new HttpError(
+        409,
+        t('refusal.need.pieceBudget', { id: updated.lookingForId }),
+      );
+    }
     throw nameRefusal(updated);
   }
   logOp(logger, actor, 'need.updated', {

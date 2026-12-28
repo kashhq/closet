@@ -868,6 +868,37 @@ describe('a need for a piece looked for (#1535)', () => {
     );
   });
 
+  it('is looked for again only once found and still on the wishlist, its need left alone', () => {
+    const again = { kind: 'look-again', garmentId: PIECE } as const;
+    const found = pick(PIECE, { dismissedAt: AT, dismissedReason: 'found' });
+    expect(
+      decideSuggestion(forPiece('found', settled), [found], again),
+    ).toEqual({ ok: true, group: undefined, dismiss: [], restore: [PIECE] });
+    for (const other of [
+      pick(PIECE),
+      { ...found, wanted: false },
+      { ...found, dismissedReason: 'not_now' as const },
+    ]) {
+      expect(decideSuggestion(undefined, [other], again)).toEqual({
+        ok: false,
+        refusal: 'not-allowed',
+      });
+    }
+    expect(decideSuggestion(undefined, [], again).ok).toBe(false);
+  });
+
+  it('a need undone after what was bought was deleted looks for its piece again, unless another purchase stands', () => {
+    const lost = forPiece('found', { ...settled, resolvedGarmentId: null });
+    const undoNeed = { kind: 'undo-group', groupId: 7 } as const;
+    expect(decideSuggestion(lost, [pick(2)], undoNeed)).toMatchObject({
+      group: { status: 'open' },
+      restore: [PIECE],
+    });
+    expect(
+      decideSuggestion(lost, [pick(2, { wanted: false })], undoNeed),
+    ).toMatchObject({ restore: [] });
+  });
+
   it('refuses an Undo that would leave two standing needs in one place, whoever decided', () => {
     const groups: GroupState[] = [
       {

@@ -218,7 +218,12 @@ export function GarmentPage(props: {
           />
         )}
         {model.pieceNeed && (
-          <PieceOptions piece={model.pieceNeed} viewOwner={model.viewOwner} />
+          <PieceOptions
+            pieceId={garment.id}
+            piece={model.pieceNeed}
+            isOwner={model.canDelete}
+            viewOwner={model.viewOwner}
+          />
         )}
       </Summary>
       {/* Anyone who sees the garment may ask about it, a grantee too (#1286). */}

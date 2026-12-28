@@ -226,8 +226,12 @@ const needNoteInput = () =>
 /** The piece the owner is looking for that a need is for (#1535). */
 const lookingForIdInput = () =>
   rowId().describe(
-    "The piece the owner is looking for that this is for (get_styling_context's lookingFor): the need takes its name and budget unless you give them, and what the owner buys takes the piece's place in their outfits.",
+    "The piece the owner is looking for that this is for (get_styling_context's lookingFor): the need takes its name unless you give one, and always its budget (give none: update_garment's lookingForBudget sets it), and what the owner buys takes the piece's place in their outfits.",
   );
+
+/** A budget given with lookingForId: refused, never dropped, so the agent knows where it goes. */
+const PIECE_BUDGET =
+  "A need for a piece takes the piece's budget: leave budget out, and set lookingForBudget with update_garment.";
 
 /** A need's budget as the writers store it: per piece, '300.00'; null for none. */
 const storedBudget = (budget: number | undefined) =>
@@ -255,7 +259,7 @@ const SuggestOptionFields = z.object({
   budget: needBudgetInput()
     .optional()
     .describe(
-      'With needName, a new need’s budget: the most one should cost, in US dollars.',
+      'With needName, a new need’s budget: the most one should cost, in US dollars. Never with lookingForId, whose budget is the piece’s.',
     ),
   needNote: needNoteInput()
     .optional()
@@ -339,6 +343,9 @@ function productPlacementIssues(
       message:
         'budget and needNote describe a new need: give them with needName or lookingForId (update_need corrects one).',
     });
+  }
+  if (given(product.lookingForId) && given(product.budget)) {
+    issues.push({ path: 'budget', message: PIECE_BUDGET });
   }
   if (given(product.sessionId) && given(product.sessionTitle)) {
     issues.push({
@@ -1071,6 +1078,10 @@ export const suggestionTools = [
       .refine(
         (need) => need.name !== undefined || need.lookingForId !== undefined,
         { path: ['name'], message: 'Give name or lookingForId' },
+      )
+      .refine(
+        (need) => need.lookingForId === undefined || need.budget === undefined,
+        { path: ['budget'], message: PIECE_BUDGET },
       ),
     writes: true,
     idempotent: false,
@@ -1092,7 +1103,7 @@ export const suggestionTools = [
     name: 'update_need',
     title: 'Correct a need',
     description:
-      "WRITES: corrects an open need of yours: its name, its budget or its note (give only what changes; null clears the budget or the note). Its options stay. Prefer it to withdrawing a need and creating another: the owner keeps one card. A name another need holds (open, chosen, or set aside by the owner) is refused as create_option_group's is; a need the owner decided (chosen, bought, set aside) or you withdrew is refused. Answers the need as it stands.",
+      "WRITES: corrects an open need of yours: its name, its budget or its note (give only what changes; null clears the budget or the note; a budget for a need with lookingForId is refused: it is the piece's, set by update_garment's lookingForBudget). Its options stay. Prefer it to withdrawing a need and creating another: the owner keeps one card. A name another need holds (open, chosen, or set aside by the owner) is refused as create_option_group's is; a need the owner decided (chosen, bought, set aside) or you withdrew is refused. Answers the need as it stands.",
     input: z
       .object({
         needId: rowId().describe('The need, from list_suggestions.'),

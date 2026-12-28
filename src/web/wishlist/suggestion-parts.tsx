@@ -55,6 +55,7 @@ const DECISION_TOASTS = [
   'dismiss-outfit',
   'undo',
   'returned',
+  'look-again',
   'boughtFor',
   'session-set-aside',
   'session-done',
@@ -288,6 +289,22 @@ export function UndoForm(props: {
         {props.label ?? t('agent.UNDO')}
       </button>
     </PostForm>
+  );
+}
+
+/** A found piece looked for again (#1535): the owner's, on the Wishlist and the piece's page. */
+export function LookAgainForm(props: {
+  pieceId: number;
+  returnTo: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <UndoForm
+      action={garmentUrl(props.pieceId, undefined, '/look-again')}
+      returnTo={props.returnTo}
+      label={t('wishlist.LOOK_AGAIN')}
+      ariaLabel={props.ariaLabel}
+    />
   );
 }
 

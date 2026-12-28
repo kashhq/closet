@@ -781,6 +781,7 @@ export const ROUTES: Route[] = [
       ['choose', (f: Fixture) => f.needPickId, {}],
       ['dismiss', (f: Fixture) => f.needPickId, { reason: 'style' }],
       ['undo', (f: Fixture) => f.setAsidePickId, {}],
+      ['look-again', (f: Fixture) => f.foundPieceId, {}],
     ] as const
   ).map(
     ([decision, id, payload]): Route => ({

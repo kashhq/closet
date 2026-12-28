@@ -49,6 +49,9 @@ import { HOUSEHOLD_CURRENCY, toCents } from './money';
  *                                                    again, unless the need stays
  *                                                    settled by another purchase; no
  *                                                    outfit is moved back
+ *   look-again    a piece dismissed `found` (#1535)  its dismissal clears: looked for
+ *                                                    again. Its need stays settled and
+ *                                                    no outfit is moved back
  *   withdraw-pick an open pick of an open group, or  the pick dismissed `withdrawn`
  *                 an open lone suggestion (the       by the agent's token
  *                 agent's: superseded, mistaken)
@@ -335,6 +338,8 @@ export type SuggestionDecision =
       groupId?: number;
     }
   | { kind: 'returned'; garmentId: number }
+  /** A found piece was not found after all (#1535): the wrong garment picked, or that one deleted. */
+  | { kind: 'look-again'; garmentId: number }
   /** The agent takes back an open suggestion of its own, by `tokenId`. */
   | { kind: 'withdraw-pick'; garmentId: number; tokenId: number }
   | { kind: 'withdraw-group'; groupId: number; tokenId: number }
@@ -467,7 +472,8 @@ function othersAside(picks: readonly PickState[], kept: number): Dismissal[] {
  * What `decision` changes, or why it is refused. `group` is undefined for
  * a suggestion outside any group (only its own dismissal applies);
  * `picks` are the group's garments (its picks and its resolving garment),
- * or the lone suggestion. `clashes` matter to an undo alone.
+ * or the lone suggestion, or for `look-again` the piece itself. `clashes`
+ * matter to an undo alone.
  */
 export function decideSuggestion(
   group: GroupState | undefined,
@@ -725,6 +731,7 @@ function decideOnPick(
         | 'dismiss-pick'
         | 'undo-pick'
         | 'returned'
+        | 'look-again'
         | 'withdraw-pick';
     }
   >,
@@ -742,6 +749,10 @@ function decideOnPick(
       return undoPick(group, picks, pick, clashes);
     case 'returned':
       return returnedOf(group, picks, pick, clashes);
+    case 'look-again':
+      return pick.wanted && pick.dismissedReason === FOUND
+        ? { ok: true, group: undefined, dismiss: [], restore: [pick.id] }
+        : NOT_ALLOWED;
     case 'withdraw-pick':
       return withdrawPick(group, pick, decision.tokenId);
   }
@@ -822,20 +833,23 @@ function returnedOf(
     return NOT_ALLOWED;
   }
   const reopens = settledBy(group, pick) !== undefined && !clashes.nameTaken;
-  const stillBought = picks.some(
-    (other) =>
-      other.id !== pick.id &&
-      !other.wanted &&
-      other.dismissedReason !== 'returned',
-  );
-  const piece = group?.piece;
+  const others = picks.filter((other) => other.id !== pick.id);
   return {
     ok: true,
     group: reopens ? REOPENED : undefined,
     dismiss: [{ garmentId: pick.id, reason: 'returned', note: null }],
-    restore:
-      piece?.state === 'found' && (reopens || !stillBought) ? [piece.id] : [],
+    restore: reopens || !others.some(isBought) ? foundPieceOf(group) : [],
   };
+}
+
+/** Bought and kept: what can still stand for the piece its need was for. */
+function isBought(pick: PickState): boolean {
+  return !pick.wanted && pick.dismissedReason !== 'returned';
+}
+
+/** The piece the need is for, when something bought for it dismissed it `found`. */
+function foundPieceOf(group: GroupState | undefined): number[] {
+  return group?.piece?.state === 'found' ? [group.piece.id] : [];
 }
 
 /**
@@ -963,7 +977,11 @@ function undoGroup(
     ok: true,
     group: REOPENED,
     dismiss: [],
-    restore: setAsideWith(group, picks, 'chose_another'),
+    // What was bought for its piece deleted since: that is wanted again too.
+    restore: [
+      ...setAsideWith(group, picks, 'chose_another'),
+      ...(picks.some(isBought) ? [] : foundPieceOf(group)),
+    ],
   };
 }
 

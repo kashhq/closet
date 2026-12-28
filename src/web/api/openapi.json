@@ -6361,6 +6361,7 @@
           "items",
           "stillLooking",
           "setAside",
+          "found",
           "withdrawn",
           "sessionSetAside"
         ],
@@ -6395,6 +6396,13 @@
           },
           "setAside": {
             "$ref": "#/components/schemas/WishlistSetAside"
+          },
+          "found": {
+            "description": "Pieces you were looking for and found (setAsideReason `found`): something was bought for each. `look-again` takes one up again",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WishlistGarment"
+            }
           },
           "withdrawn": {
             "$ref": "#/components/schemas/WishlistWithdrawn"
@@ -6731,6 +6739,22 @@
           }
         }
       },
+      "PickLookAgain": {
+        "title": "PickLookAgain",
+        "description": "A piece you were looking for, set aside as `found` when something was bought for it: looked for again. Its need stays settled and no outfit or capsule is moved back",
+        "type": "object",
+        "required": [
+          "event"
+        ],
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "look-again"
+            ]
+          }
+        }
+      },
       "PickDecision": {
         "title": "PickDecision",
         "anyOf": [
@@ -6742,6 +6766,9 @@
           },
           {
             "$ref": "#/components/schemas/PickUndo"
+          },
+          {
+            "$ref": "#/components/schemas/PickLookAgain"
           }
         ]
       },
@@ -17308,11 +17335,11 @@
     "/api/v1/garments/{id}/decisions": {
       "post": {
         "operationId": "decideWishlistPick",
-        "summary": "Decides one of the agent’s options",
+        "summary": "Decides one of the agent’s options, or a piece you found",
         "tags": [
           "wishlist"
         ],
-        "description": "This one (`choose`), Not for me (`dismiss`, with your reason) or its Undo, the owner's alone (a share is a 403). An option outside the wardrobe is a 404; a move its state does not take (a double tap, a stale screen) a 409.",
+        "description": "This one (`choose`), Not for me (`dismiss`, with your reason) or its Undo; and `look-again` on a piece you were looking for and found, which takes it up again and moves no outfit. The owner's alone (a share is a 403). An option outside the wardrobe is a 404; a move its state does not take (a double tap, a stale screen) a 409.",
         "requestBody": {
           "required": true,
           "content": {

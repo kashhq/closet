@@ -3,21 +3,24 @@ import { t } from '../i18n';
 import { categoryLabel } from '../wardrobe/garment';
 import { garmentUrl, needUrl } from '../wardrobe/urls';
 import { isOpenPick, type Need } from './inbox';
-import { FromAgent, NeedLink } from './suggestion-parts';
+import { FromAgent, LookAgainForm, NeedLink } from './suggestion-parts';
 import { OtherOptions } from './suggestion-section';
 
-/** What became of a piece the owner is looking for (#1535), from the needs that are for it. */
-export type PieceNeed =
+/** Where a piece the owner is looking for (#1535) stands, from the needs that are for it. */
+export interface PieceNeed {
   /** Its standing need: open, or an option chosen and not bought yet. */
-  | { kind: 'standing'; need: Need }
-  /** Found: something was bought for it, which took its place in the outfits. */
-  | { kind: 'found'; bought: NonNullable<Need['resolver']> };
+  standing: Need | undefined;
+  /** Something was bought for it, which took its place in the outfits. */
+  found: boolean;
+  /** What that was; undefined once it is deleted. */
+  bought: Need['resolver'] | undefined;
+}
 
 /**
- * Where a looked-for piece stands, from every need that is for it: a
- * standing one first (at most one, createOptionGroup), else, once the piece
- * is `found`, the newest purchase that settled one. Undefined when nothing
- * is under way: a need set aside or withdrawn leaves the piece as it was.
+ * Where a looked-for piece stands, from every need that is for it: the
+ * standing one (at most one, createOptionGroup), and once the piece is
+ * `found` the newest purchase that settled one. Undefined when nothing is
+ * under way: a need set aside or withdrawn leaves the piece as it was.
  */
 export function pieceNeedOf(
   needs: readonly Need[],
@@ -28,38 +31,83 @@ export function pieceNeedOf(
       need.status === 'open' ||
       (need.status === 'resolved' && need.resolver?.status === 'wishlist'),
   );
-  if (standing) return { kind: 'standing', need: standing };
-  if (!found) return undefined;
-  const bought = needs
-    .map((need) => need.resolver)
-    .findLast((resolver) => resolver?.status === 'closet');
-  return bought ? { kind: 'found', bought } : undefined;
+  if (!standing && !found) return undefined;
+  const bought = found
+    ? needs
+        .map((need) => need.resolver)
+        .findLast((resolver) => resolver && resolver.status !== 'wishlist')
+    : undefined;
+  return { standing, found, bought };
 }
 
 /**
- * A looked-for piece's part of its garment page: the products found for it
- * so far, with the way to its need, where the owner decides between them;
- * or, once one was bought, which garment that was.
+ * A looked-for piece's part of its garment page: once found, which garment
+ * that was and the owner's way back; and the products found for it so far,
+ * with the way to its need, where the owner decides between them.
  */
 export function PieceOptions(props: {
+  pieceId: number;
   piece: PieceNeed;
+  isOwner: boolean;
   viewOwner: number | undefined;
 }) {
   const { piece, viewOwner } = props;
-  if (piece.kind === 'found') {
-    const { bought } = piece;
-    return (
-      <Card as="section" variant="content" bodyClass="p-4 gap-2">
+  return (
+    <>
+      {piece.found && (
+        <FoundPiece
+          pieceId={props.pieceId}
+          bought={piece.bought}
+          isOwner={props.isOwner}
+          viewOwner={viewOwner}
+        />
+      )}
+      {piece.standing && (
+        <StandingNeed need={piece.standing} viewOwner={viewOwner} />
+      )}
+    </>
+  );
+}
+
+function FoundPiece(props: {
+  pieceId: number;
+  bought: PieceNeed['bought'];
+  isOwner: boolean;
+  viewOwner: number | undefined;
+}) {
+  const { bought } = props;
+  return (
+    <Card as="section" variant="content" bodyClass="p-4 gap-2">
+      {bought ? (
         <p data-piece-found={String(bought.id)}>
           {t('wishlist.FOUND_AS')}{' '}
-          <a href={garmentUrl(bought.id, viewOwner)} class="link">
+          <a href={garmentUrl(bought.id, props.viewOwner)} class="link">
             {bought.name ?? categoryLabel(bought.category)}
           </a>
         </p>
-      </Card>
-    );
-  }
-  const { need } = piece;
+      ) : (
+        <p data-piece-found="">{t('wishlist.FOUND_GONE')}</p>
+      )}
+      {props.isOwner && (
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p class="text-sm text-muted">{t('wishlist.LOOK_AGAIN_HINT')}</p>
+          <LookAgainForm
+            pieceId={props.pieceId}
+            returnTo={garmentUrl(props.pieceId, undefined)}
+          />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function StandingNeed({
+  need,
+  viewOwner,
+}: {
+  need: Need;
+  viewOwner: number | undefined;
+}) {
   const options = need.picks.filter(isOpenPick);
   const compare = needUrl(need.id, viewOwner);
   return (

@@ -11,6 +11,7 @@ import {
 } from '../../src/db/schema';
 import { ownerTransaction } from '../../src/web/auth/queries';
 import { acceptInvite, createInvite } from '../../src/web/sharing/queries';
+import { createOptionGroup } from '../../src/web/wishlist/decisions';
 import { deviceToken } from './api';
 import { createGarment, garmentRow } from './garments';
 import { createTestApp, hasText, type TestApp, userIdOf } from './harness';
@@ -740,15 +741,49 @@ describe('options for a piece looked for', () => {
       });
     });
 
-    it('update_need corrects its words; cleared, its budget is the piece’s again', async () => {
-      const group = await needFor(coat, { budget: 90 });
+    it('a budget is the piece’s to give: refused with lookingForId and on its need, naming where it goes', async () => {
+      for (const refused of [
+        await callTool(t, agent, 'create_option_group', {
+          lookingForId: coat,
+          budget: 90,
+          sessionId,
+        }),
+        await callTool(t, agent, 'suggest_garment', {
+          lookingForId: coat,
+          budget: 90,
+          sessionId,
+          url: 'https://shop.invalid/coat',
+        }),
+      ]) {
+        expect(refused.isError).toBe(true);
+        expect(refused.value.error).toContain('update_garment');
+      }
       expect(
-        await tool(t, agent, 'update_need', { needId: group, budget: 120 }),
-      ).toMatchObject({ budget: '120.00' });
+        await t.db.$count(
+          optionGroup,
+          eq(optionGroup.lookingForGarmentId, coat),
+        ),
+      ).toBe(0);
+      const group = await needFor(coat);
+      const refused = await callTool(t, agent, 'update_need', {
+        needId: group,
+        budget: 120,
+        note: 'For the snow',
+      });
+      expect(refused.value.error).toContain(`garment ${coat}`);
+      expect(await need(group)).toMatchObject({ budget: null, note: null });
+      for (const change of [{ note: 'For the snow' }, { budget: null }]) {
+        expect(
+          await tool(t, agent, 'update_need', { needId: group, ...change }),
+        ).toMatchObject({ budget: BUDGET, note: 'For the snow' });
+      }
+      await tool(t, agent, 'update_garment', {
+        id: coat,
+        lookingForBudget: 120,
+      });
       expect(
         await tool(t, agent, 'update_need', { needId: group, budget: null }),
-      ).toMatchObject({ budget: BUDGET });
-      expect((await need(group)).budget).toBeNull();
+      ).toMatchObject({ budget: '120.00' });
     });
 
     it('another user’s piece, an unknown one, and one not looked for are refused', async () => {
@@ -843,11 +878,25 @@ describe('options for a piece looked for', () => {
   });
 
   describe('the budget', () => {
-    it('is on the need for the owner and a MANAGE grantee, never for VIEW, whoever set it', async () => {
+    /** A need whose agent stated a budget beside the piece, at the writer, below the tools' refusal. */
+    const statedFor = async () => {
+      const id = await lookFor(`Budgeted ${++count}`);
+      const made = await createOptionGroup(t.db, ownerId, {
+        name: `Stated ${++count}`,
+        budget: '377.13',
+        note: null,
+        tokenId: null,
+        sessionId,
+        lookingForId: id,
+      });
+      if (!made.ok) throw new Error(made.reason);
+      return { piece: id, group: made.id };
+    };
+
+    it('is on the need for the owner and a MANAGE grantee, never for VIEW, and never stays behind', async () => {
       const derived = await needFor(coat);
       await optionOf(derived);
-      const second = await lookFor(`Budgeted ${++count}`);
-      const stated = await needFor(second, { budget: 377.13 });
+      const { piece: second, group: stated } = await statedFor();
       const chosenPiece = await lookFor(`Chosen ${++count}`);
       const chosen = await needFor(chosenPiece);
       await post(`/wardrobe/${await optionOf(chosen)}/choose`);
@@ -897,14 +946,258 @@ describe('options for a piece looked for', () => {
         manager.cookie,
       );
       expect(managed.body).toContain(BUDGET);
-      expect((await get(`/wardrobe/wishlist/needs/${stated}`)).body).toContain(
-        '377.13',
+    });
+
+    /** VIEW's reads of the Wishlist, the need and their API, none showing a budget. */
+    const viewSeesNoBudget = async (group: number) => {
+      const query = `?ownerId=${ownerId}`;
+      const seen = [
+        await get(`/wardrobe/wishlist${query}`, viewer.cookie),
+        await get(`/wardrobe/wishlist/needs/${group}${query}`, viewer.cookie),
+        await api('GET', `/wishlist${query}`, undefined, viewer.token),
+      ];
+      for (const res of seen) {
+        expect(res.statusCode).toBe(200);
+        expect(res.body).not.toContain('377');
+        expect(res.body).not.toContain('431');
+      }
+      return seen;
+    };
+
+    it('a budget the agent stated is gone once the need is the piece’s, so deleting the piece shows VIEW nothing', async () => {
+      // Stated for a plain need, which the piece's first option then links.
+      const linkedName = `Linked ${++count}`;
+      const linkedPiece = await lookFor(linkedName);
+      const { id: linked } = await tool<{ id: number }>(
+        t,
+        agent,
+        'create_option_group',
+        { name: linkedName, budget: 377.13, sessionId },
+      );
+      // The shop does not answer; the need is placed before the fetch.
+      await callTool(t, agent, 'suggest_garment', {
+        lookingForId: linkedPiece,
+        needName: linkedName,
+        sessionId,
+        url: 'https://shop.invalid/coat',
+      });
+      expect(await need(linked)).toMatchObject({
+        lookingForGarmentId: linkedPiece,
+        budget: null,
+      });
+      const { piece: statedPiece, group: stated } = await statedFor();
+      for (const [group, id] of [
+        [linked, linkedPiece],
+        [stated, statedPiece],
+      ]) {
+        await optionOf(group);
+        await viewSeesNoBudget(group);
+        await deleted(id);
+        expect((await need(group)).lookingForGarmentId).toBeNull();
+        const [, page] = await viewSeesNoBudget(group);
+        expect(page.body).toContain('Option');
+      }
+    });
+
+    it('nor does the piece bought itself, then merged into another garment', async () => {
+      const { piece: bothPiece, group } = await statedFor();
+      await optionOf(group);
+      await bought(bothPiece);
+      const kept = await createGarment(t, {
+        name: `Kept coat ${++count}`,
+        category: 'outerwear',
+      });
+      const merged = await post(`/wardrobe/${bothPiece}/merge`, {
+        into: String(kept),
+      });
+      expect(merged.statusCode, merged.body).toBeLessThan(400);
+      expect(await garmentRow(t, bothPiece)).toBeUndefined();
+      expect(await need(group)).toMatchObject({
+        lookingForGarmentId: null,
+        resolvedGarmentId: kept,
+        budget: null,
+      });
+      await viewSeesNoBudget(group);
+      // Returned, the need is open again, and still says nothing.
+      await returned(kept);
+      expect((await need(group)).status).toBe('open');
+      await viewSeesNoBudget(group);
+    });
+  });
+
+  describe('looked for again', () => {
+    // A token of its own: /mcp's calls a minute are a token's.
+    beforeAll(async () => {
+      agent = await createAccessToken(t, { name: 'Second stylist' });
+    });
+
+    const lookAgain = (id: number, cookie?: string) =>
+      post(
+        `/wardrobe/${id}/look-again${cookie ? `?ownerId=${ownerId}` : ''}`,
+        {},
+        cookie,
       );
 
-      // Deleted, the piece takes its budget with it: nothing was copied.
-      await deleted(coat);
-      const after = await get(pages[1], viewer.cookie);
-      expect(after.body).not.toContain('431');
+    it('the wrong garment picked: reached from the Wishlist, it is wanted again and no outfit moves back', async () => {
+      const group = await needFor(coat);
+      await optionOf(group);
+      const look = await outfitWith([tee, coat]);
+      const winter = await capsuleOf([coat]);
+      const res = await post('/wardrobe', {
+        name: 'Not a coat at all',
+        category: 'outerwear',
+        to: 'closet',
+        forNeed: String(group),
+      });
+      expect(res.statusCode, res.body).toBe(302);
+      const wrong = (await need(group)).resolvedGarmentId!;
+      expect(await piece(coat)).toEqual(FOUND);
+
+      const list = (await get('/wardrobe/wishlist')).body;
+      expect(list).toContain(`data-found-piece="${coat}"`);
+      expect(list).toContain(`action="/wardrobe/${coat}/look-again"`);
+      const before = await revisions([look], [winter]);
+      const again = await lookAgain(coat);
+      expect(again.statusCode, again.body).toBe(303);
+      expect(again.headers.location).toContain('decided=look-again');
+      const landed = (await get(String(again.headers.location))).body;
+      expect(landed).toContain('Your outfits stay as they are');
+      expect(landed).toContain(`/wardrobe/${coat}/bought`);
+
+      expect(await piece(coat)).toEqual(WANTED);
+      expect(await worn(look)).toEqual([tee, wrong]);
+      expect(await members(winter)).toEqual([wrong]);
+      expect((await revisions([look], [winter])).rows).toEqual(before.rows);
+      expect(await need(group)).toMatchObject({
+        status: 'resolved',
+        resolvedGarmentId: wrong,
+      });
+      const after = (await get('/wardrobe/wishlist')).body;
+      expect(after).toContain(`data-looking-for="${coat}"`);
+      expect(after).not.toContain(`data-found-piece="${coat}"`);
+
+      // The agent starts over with a need of its own, and that purchase swaps.
+      const next = await needFor(coat);
+      expect(next).not.toBe(group);
+      const later = await outfitWith([coat, jeans]);
+      const right = await optionOf(next);
+      await bought(right);
+      expect(await worn(later)).toEqual([right, jeans]);
+      expect(await worn(look)).toEqual([tee, wrong]);
+    });
+
+    it('tapped twice, on a piece never found, on an option and on another’s: 409, 409, 404, 404', async () => {
+      const group = await needFor(coat);
+      const option = await optionOf(group);
+      expect((await lookAgain(coat)).statusCode).toBe(409);
+      expect((await lookAgain(option)).statusCode).toBe(404);
+      expect((await lookAgain(999_999)).statusCode).toBe(404);
+      await bought(option);
+      const taps = await Promise.all([lookAgain(coat), lookAgain(coat)]);
+      expect(taps.map((res) => res.statusCode).sort()).toEqual([303, 409]);
+      expect(await piece(coat)).toEqual(WANTED);
+      // Not a way to set the piece aside, or to choose it, either.
+      for (const event of ['choose', 'dismiss', 'undo']) {
+        const res = await post(`/wardrobe/${coat}/${event}`, {
+          reason: 'colour',
+        });
+        expect(res.statusCode, event).toBe(404);
+      }
+    });
+
+    it('the bought garment deleted: the piece’s page says so, and the need’s Undo looks for it again too', async () => {
+      const make = async () => {
+        const wanted = await lookFor(`Lost coat ${++count}`);
+        const group = await needFor(wanted);
+        const [option, other] = [await optionOf(group), await optionOf(group)];
+        const look = await outfitWith([tee, wanted]);
+        await bought(option);
+        await deleted(option);
+        expect(await piece(wanted)).toEqual(FOUND);
+        expect(await worn(look)).toEqual([tee, null]);
+        return { wanted, group, other, look };
+      };
+      const first = await make();
+      const page = (await get(`/wardrobe/${first.wanted}`)).body;
+      expect(page).toContain('data-piece-found=""');
+      expect(page).toContain('no longer in your wardrobe');
+      expect((await lookAgain(first.wanted)).statusCode).toBe(303);
+      expect(await piece(first.wanted)).toEqual(WANTED);
+
+      const second = await make();
+      const undone = await post(
+        `/wardrobe/wishlist/needs/${second.group}/undo`,
+      );
+      expect(undone.statusCode, undone.body).toBe(303);
+      expect(await piece(second.wanted)).toEqual(WANTED);
+      const refill = await outfitWith([second.wanted, jeans]);
+      await bought(second.other);
+      expect(await worn(refill)).toEqual([second.other, jeans]);
+      expect(await worn(second.look)).toEqual([tee, null]);
+    });
+
+    it('is the owner’s alone: VIEW and MANAGE see the piece found, with no button, and are a 403', async () => {
+      const option = await optionOf(await needFor(coat));
+      await bought(option);
+      for (const { cookie, token } of [viewer, manager]) {
+        for (const url of ['/wardrobe/wishlist', `/wardrobe/${coat}`]) {
+          const seen = await get(`${url}?ownerId=${ownerId}`, cookie);
+          expect(seen.statusCode, url).toBe(200);
+          expect(seen.body, url).not.toContain('look-again');
+        }
+        expect((await lookAgain(coat, cookie)).statusCode).toBe(403);
+        const twin = await api(
+          'POST',
+          `/garments/${coat}/decisions?ownerId=${ownerId}`,
+          { event: 'look-again' },
+          token,
+        );
+        expect(twin.statusCode).toBe(403);
+      }
+      expect(await piece(coat)).toEqual(FOUND);
+    });
+
+    it('with another need open for the piece: both stand on its page, and that need’s purchase swaps again', async () => {
+      const older = await needFor(coat, { name: `Older ${++count}` });
+      const olderOption = await optionOf(older);
+      await post(`/wardrobe/wishlist/needs/${older}/dismiss`, {
+        reason: 'not_now',
+      });
+      await bought(await optionOf(await needFor(coat)));
+      const undone = await post(`/wardrobe/wishlist/needs/${older}/undo`);
+      expect(undone.statusCode, undone.body).toBe(303);
+      const page = (await get(`/wardrobe/${coat}`)).body;
+      expect(page).toContain('data-piece-found=');
+      expect(page).toContain(`data-piece-need="${older}"`);
+
+      expect((await lookAgain(coat)).statusCode).toBe(303);
+      expect(await piece(coat)).toEqual(WANTED);
+      const look = await outfitWith([coat, shoes]);
+      const refused = await callTool(t, agent, 'create_option_group', {
+        lookingForId: coat,
+        name: `Second ${++count}`,
+        sessionId,
+      });
+      expect(refused.value.error).toContain(`id ${older}`);
+      await bought(olderOption);
+      expect(await worn(look)).toEqual([olderOption, shoes]);
+    });
+
+    it('the API lists what was found and takes it up again', async () => {
+      const option = await optionOf(await needFor(coat));
+      await bought(option);
+      const found = async () =>
+        (await api('GET', '/wishlist'))
+          .json<{ found: { id: number }[] }>()
+          .found.map(({ id }) => id);
+      expect(await found()).toContain(coat);
+      const res = await api('POST', `/garments/${coat}/decisions`, {
+        event: 'look-again',
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ setAside: [], restored: [coat] });
+      expect(await found()).not.toContain(coat);
+      expect(await piece(coat)).toEqual(WANTED);
     });
   });
 

@@ -99,6 +99,26 @@ Rolling forward again is a plain deploy: 0072 runs again and drops the column.
 
 **Rolling back past 0086 (#1453)** is the pre-migration dump. 0086 drops `garment.price`, the contract step of 0084 (#1441), which had copied it into `listed_price` (a wishlist row's) and `price_paid` (an owned row's), so an older image would find no column to read; there are no down steps for 0086 or 0084.
 
+**Rolling back past 0094 (#1535)** needs no dump. The older image refuses to boot until 0094's row is gone, like any image behind its database; these steps put its schema back. What was found (`found`, a reason it does not know) is looked for again, no outfit is moved, and the needs' links to their pieces are lost. Run against the build before it (`15295497c`) on a scratch database holding such rows: it boots, serves the Wishlist, the needs, the pieces and their outfits, and buys an option, without the swap. After rolling back every later migration the same way (Migrations and rollback, below), with the container stopped:
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+-- The sync triggers refuse a garment write whose owner is not locked (0052).
+SELECT set_config('closet.locked_owners', ',' || string_agg(id::text, ',') || ',', true)
+FROM (SELECT id FROM "user" ORDER BY id FOR UPDATE) AS owners;
+UPDATE garment SET dismissed_at = NULL, dismissed_reason = NULL, dismissed_note = NULL
+  WHERE dismissed_reason = 'found';
+ALTER TABLE garment DROP CONSTRAINT garment_dismissed_reason_check,
+  ADD CONSTRAINT garment_dismissed_reason_check CHECK (dismissed_reason IN ('too_pricey', 'colour', 'style', 'already_have', 'fit_size', 'not_now', 'chose_another', 'returned', 'withdrawn'));
+ALTER TABLE option_group DROP COLUMN looking_for_garment_id;
+-- 0094's row (its journal when): without this the older image refuses to boot (#651).
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798440551842;
+COMMIT;
+```
+
+Rolling forward again is a plain deploy: 0094 runs again, with no need linked to a piece.
+
 Deploy now, data fixes and production's paths: homelab `stacks/closet/README.md`.
 
 ## SSO

@@ -273,6 +273,10 @@ export const Wishlist = Type.Object(
         description: 'What was set aside, each with its Undo',
       },
     ),
+    found: Type.Array(WishlistGarment, {
+      description:
+        'Pieces you were looking for and found (setAsideReason `found`): something was bought for each. `look-again` takes one up again',
+    }),
     withdrawn: Type.Object(
       {
         needs: Type.Array(NeedResource),
@@ -328,6 +332,7 @@ export function toWishlistResource(inbox: Inbox): Static<typeof Wishlist> {
     items: inbox.own.map(toOwnItem),
     stillLooking: inbox.stillLooking.map(toNeed),
     setAside: toSetAside(inbox.setAside),
+    found: inbox.found.map(toOwnItem),
     withdrawn: toSetAside(inbox.withdrawn),
     sessionSetAside: inbox.sessionSetAside.map(toNeed),
   };
@@ -571,6 +576,14 @@ export const PickDecisionInput = Type.Union(
         title: 'PickUndo',
         description:
           "A pick set aside back among its need's options, while the need is open (a choice is undone on the need)",
+      },
+    ),
+    Type.Object(
+      { event: Type.Literal('look-again') },
+      {
+        title: 'PickLookAgain',
+        description:
+          'A piece you were looking for, set aside as `found` when something was bought for it: looked for again. Its need stays settled and no outfit or capsule is moved back',
       },
     ),
   ],

@@ -66,7 +66,11 @@ const SessionsQuery = Type.Object({
 });
 
 /** A pick's decisions without a reason, as decide() names them. */
-const PICK_DECISIONS = { choose: 'choose', undo: 'undo-pick' } as const;
+const PICK_DECISIONS = {
+  choose: 'choose',
+  undo: 'undo-pick',
+  'look-again': 'look-again',
+} as const;
 
 /** A typed note, trimmed; null when blank (as the page's). */
 function noteOf(note: string | undefined): string | null {
@@ -186,9 +190,9 @@ export const wishlistApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       schema: {
         operationId: 'decideWishlistPick',
         tags: ['wishlist'],
-        summary: 'Decides one of the agent’s options',
+        summary: 'Decides one of the agent’s options, or a piece you found',
         description:
-          "This one (`choose`), Not for me (`dismiss`, with your reason) or its Undo, the owner's alone (a share is a 403). An option outside the wardrobe is a 404; a move its state does not take (a double tap, a stale screen) a 409.",
+          "This one (`choose`), Not for me (`dismiss`, with your reason) or its Undo; and `look-again` on a piece you were looking for and found, which takes it up again and moves no outfit. The owner's alone (a share is a 403). An option outside the wardrobe is a 404; a move its state does not take (a double tap, a stale screen) a 409.",
         params: GarmentParams,
         querystring: WishlistQuery,
         body: PickDecisionInput,
