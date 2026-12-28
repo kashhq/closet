@@ -14,7 +14,7 @@ import { GarmentMark, markLabel } from '../layout/garment-mark';
 import { GarmentSilhouette } from '../layout/parts';
 import { stylingUrl } from '../styling/urls';
 import { categoryLabel, priceLabel } from '../wardrobe/garment';
-import { sessionUrl } from '../wardrobe/urls';
+import { garmentUrl, needUrl, sessionUrl } from '../wardrobe/urls';
 import { NotForMe, reasonText, UndoForm } from '../wishlist/suggestion-parts';
 import { DECLINE_NOTE_MAX } from './schemas';
 import {
@@ -159,6 +159,8 @@ const SECONDARY = 'btn btn-ghost btn-sm';
 type Primary =
   | { kind: 'save' | typeof LOVE_AND_CHOOSE | 'alternatives' }
   | { kind: 'choose'; piece: AgentPiece }
+  /** Loved, and every piece missing is still looked for with nothing to choose. */
+  | { kind: 'waiting' }
   | { kind: 'replace'; piece: AgentPiece };
 
 const LOVE_AND_CHOOSE = 'love-and-choose';
@@ -168,14 +170,17 @@ function primaryOf(item: AgentOutfit): Primary {
   if (gone && item.reaction !== 'declined') {
     return { kind: 'replace', piece: gone };
   }
-  const toBuy = item.pieces.find(isPieceToBuy);
-  if (item.reaction === 'loved' && toBuy) {
-    return { kind: 'choose', piece: toBuy };
+  const toBuy = item.pieces.filter(isPieceToBuy);
+  if (toBuy.length === 0) return { kind: 'save' };
+  if (item.reaction === 'loved') {
+    const piece = toBuy.find(
+      ({ lookingFor, optionsNeedId }) => !lookingFor || optionsNeedId !== null,
+    );
+    return piece ? { kind: 'choose', piece } : { kind: 'waiting' };
   }
-  if (!toBuy) return { kind: 'save' };
   // Two options of one need: Love and choose refuses it (choosePieces,
   // #1411), so the card leads to Styling to keep one.
-  return needsHeldTwice(item.pieces.filter(isPieceToBuy)).length > 0
+  return needsHeldTwice(toBuy).length > 0
     ? { kind: 'alternatives' }
     : { kind: LOVE_AND_CHOOSE };
 }
@@ -322,6 +327,13 @@ function toBuyText(piece: AgentPiece): string {
     : name;
 }
 
+/** Where a piece to buy is decided: a looked-for one's options are its need's. */
+function choiceUrl(piece: AgentPiece): string {
+  return piece.optionsNeedId === null
+    ? garmentUrl(piece.id, undefined)
+    : needUrl(piece.optionsNeedId, undefined);
+}
+
 function PrimaryAction(props: {
   item: AgentOutfit;
   primary: Primary;
@@ -352,13 +364,15 @@ function PrimaryAction(props: {
     case 'choose':
       return (
         <a
-          href={`/wardrobe/${primary.piece.id}`}
+          href={choiceUrl(primary.piece)}
           class="btn btn-primary btn-block"
           data-agent-primary="choose"
         >
           {t('outfits.agent.CHOOSE_PIECES')}
         </a>
       );
+    case 'waiting':
+      return null;
     case 'replace':
     case 'alternatives':
       return (

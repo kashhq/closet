@@ -62,6 +62,7 @@ import {
   type GarmentScope,
   inCloset,
   inScope,
+  isFound,
   isLookedFor,
   onWishlist,
   ownedGarment,
@@ -684,6 +685,8 @@ export interface GarmentDetail
   suggestedAt: Date | null;
   suggestionGroupId: number | null;
   dismissedAt: Date | null;
+  /** A piece looked for, found by buying something for it (isFound, #1535). */
+  found: boolean;
   /**
    * An agent made it over MCP (#682). Never its name: that depends on who
    * reads it, so it is read with the viewer (garmentAgentSql, garmentsByIds).
@@ -736,6 +739,7 @@ const detailColumns = {
   suggestedAt: garment.suggestedAt,
   suggestionGroupId: garment.suggestionGroupId,
   dismissedAt: garment.dismissedAt,
+  found: isFound(),
   lookingFor: isLookedFor(),
   madeByAgent: sql<boolean>`${garment.addedByTokenId} is not null`,
   photo: photoWithCutoutJson,

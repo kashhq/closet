@@ -872,7 +872,7 @@ export const garmentTools = [
     name: 'list_wishlist',
     title: 'List the wishlist',
     description:
-      "A wardrobe's wishlist: what its owner is thinking of buying, newest first, each with its brand, category, listed price and currency (never on a VIEW share), product link, the closet garment it would replace, and lookingFor (with lookingForBudget) when it is a kind of piece the owner has not found yet, not a product. None of it is in the closet (search_garments never lists it).",
+      "A wardrobe's wishlist: what its owner is thinking of buying, newest first, each with its brand, category, listed price and currency (never on a VIEW share), product link, the closet garment it would replace, and lookingFor (with lookingForBudget, and openNeedId when options are being collected for it) when it is a kind of piece the owner has not found yet, not a product. None of it is in the closet (search_garments never lists it).",
     input: z.object({ ownerId: ownerIdInput }),
     writes: false,
     async run({ ownerId }, ctx) {
@@ -888,6 +888,7 @@ export const garmentTools = [
           currency: item.currency,
           lookingFor: item.lookingFor,
           lookingForBudget: item.lookingForBudget,
+          openNeedId: item.openNeedId ?? undefined,
           sourceUrl: item.sourceUrl,
           replaces: item.replaces && {
             id: item.replaces.id,

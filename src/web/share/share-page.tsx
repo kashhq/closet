@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { PageShell } from '../layout/page-shell';
 import { GarmentThumb, HangerIcon } from '../layout/parts';
 import { FootMark } from '../outfits/collage';
+import { garmentMarks } from '../../wardrobe/marks';
 import { isPieceToBuy } from '../outfits/references';
 import type { ViewContext } from '../view-context';
 import type { SharedGarment, SharedOutfit } from './queries';
@@ -122,7 +123,7 @@ function OutfitCard({ outfit }: { outfit: SharedOutfit }) {
             isPieceToBuy(garment) ? (
               <span class="relative">
                 <GarmentThumb garment={garment} class="rounded-box" />
-                <FootMark marks={['to-buy']} />
+                <FootMark marks={garmentMarks(garment, { ownerView: false })} />
               </span>
             ) : (
               <GarmentThumb garment={garment} class="rounded-box" />

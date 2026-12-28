@@ -40,7 +40,9 @@ export type PurchaseOutcome =
  * The purchase's writes, inside the caller's ownerTransaction of `ownerId`
  * (the owner lock taken before buyGarment's garment locks: decide needs
  * it, and a pick takes it before its garments, so the other order could
- * deadlock): the buy, then an agent pick's need settled. A refusal is
+ * deadlock): the buy, then an agent pick's need settled, and with it a
+ * piece the owner was looking for found: the garment takes its places in
+ * outfits and capsules (decide's swap, #1535). A refusal is
  * answered, never thrown, so a caller may record it in the same
  * transaction (a housekeeping proposal's confirm, #1384).
  */
@@ -52,7 +54,8 @@ export async function purchaseIn(
 ): Promise<PurchaseOutcome> {
   const bought = await buyGarment(tx, garmentId, ownerId, purchase);
   if (!bought.ok) return bought;
-  // Not a suggestion: the writer finds no group and writes nothing.
+  // Neither an option nor a piece with a need: the writer finds no group
+  // and writes nothing.
   const settled = await decide(tx, ownerId, { kind: 'bought', garmentId });
   return { ...bought, settled };
 }
@@ -91,6 +94,12 @@ export function logGarmentBought(
     archivedReplaced,
     needId: need?.groupId ?? null,
     setAside: need?.dismissed ?? [],
+    ...(need?.found && {
+      foundPiece: need.found.pieceId,
+      outfitsMoved: need.found.outfits.length,
+      outfitsHoldingBoth: need.found.outfitsHoldingBoth.length,
+      capsulesMoved: need.found.capsules.length,
+    }),
     ...proposal,
   });
 }

@@ -18,6 +18,7 @@ import {
   type GroupState,
   type OptionGroupStatus,
   type PickState,
+  type PieceState,
   MAX_OPTIONS_PER_GROUP,
   NO_CLASHES,
   productUrlKey,
@@ -35,7 +36,15 @@ import {
   type JudgedReaction,
   reactionWrites,
 } from '../outfits/reactions';
-import { onWishlist, setGarmentStatus, wanted } from '../wardrobe/status';
+import { type MovedPlaces, movePlaces } from '../wardrobe/garment-places';
+import { needBudgetSql } from '../wardrobe/private-fields';
+import {
+  isFound,
+  isLookedFor,
+  onWishlist,
+  setGarmentStatus,
+  wanted,
+} from '../wardrobe/status';
 import {
   judgePickSession,
   NAMED_SESSION_COLUMNS,
@@ -82,12 +91,19 @@ export interface Decided {
   groupId: number | null;
   dismissed: number[];
   restored: number[];
+  /** The piece a purchase found, and where the garment bought took its place (#1535). */
+  found?: FoundPiece;
   /**
    * Where the owner goes next (`leadOn`, #1393): the need of its session
    * still waiting on them (nextWaitingNeed), null once none does.
    * Undefined when not asked, or for a lone suggestion (no session).
    */
   next?: { sessionId: number; needId: number | null };
+}
+
+/** A piece the owner was looking for, found by a purchase: its places are the garment's now. */
+export interface FoundPiece extends MovedPlaces {
+  pieceId: number;
 }
 
 /**
@@ -125,6 +141,8 @@ interface GroupRow {
   dismissedReason: DismissReason | null;
   decidedAt: string | null;
   sessionOpen: boolean;
+  /** The piece the owner is looking for that it is for (#1535). */
+  piece: PieceState | null;
   sessionId: number;
   /** Its session's needs in the agent's order: read only `withQueue`. */
   queue?: QueuedNeed[];
@@ -146,8 +164,10 @@ export interface SubjectRead {
   picks: PickRow[];
   /** The decision's garment, the owner's: a purchase must name one bought. */
   garmentStatus: GarmentStatus | null;
-  /** Another need holds the group's name (the name guard), read only `withClashes`. */
+  /** Another need holds the group's name (the name guard) or its piece, read only `withClashes`. */
   nameTaken: boolean;
+  /** That need still stands (UndoClashes.stands). */
+  stands: boolean;
 }
 
 /** The decisions a link may clash for (the product rule, UndoClashes). */
@@ -181,13 +201,16 @@ const subjectGroup = alias(optionGroup, 'subject_group');
  * The machine's inputs for every subject of `subjects`, a relation of
  * (ordinal, group_id, garment_id, by_garment), as one JSON list in ordinal order, for a
  * statement of the caller's (one selectScalars column). Each subject's group
- * is the one it names, else the group its garment is a pick of or resolved
+ * is the one it names, else the group its garment is a pick of or resolved,
+ * else the standing need for it when it is a piece the owner is looking for
+ * (#1535: "Bought it" on the piece itself settles that need)
  * (none when it is not the owner's); its garments are the group's picks,
  * the garment that resolved it, and the named garment when it is a
  * suggestion of the owner's outside any group. `withClashes` reads whether
  * another need holds the group's name (sameNameNeedSql, the group left
- * out); the products a link is matched against are suggestedProductsSql,
- * read once beside it. `withQueue` reads the group's session's needs, each
+ * out) or stands for its piece (standingNeedForSql), and whether that one
+ * still stands; the products a link is matched against are
+ * suggestedProductsSql, read once beside it. `withQueue` reads the group's session's needs, each
  * waiting on the owner or not (an open need with a wanted option), in the
  * agent's order: where a page's decision leads (decideMany's `leadOn`).
  * decideMany's (a VALUES list) and transitionSession's (a session's needs)
@@ -202,13 +225,24 @@ export function subjectsReadSql(
   const garmentOf = sql`(select ${garment.suggestionGroupId} from ${garment}
     where ${garment.id} = subject.garment_id and ${eq(garment.ownerId, ownerId)})`;
   const resolvedBy = needSettledBySql(sql`subject.garment_id`, ownerId);
-  const nameTaken = withClashes
-    ? sql`exists (${sameNameNeedSql(
-        ownerId,
-        sql`trim(${subjectGroup.name})`,
-        sql`${subjectGroup.id}`,
-      )})`
-    : sql`false`;
+  // Its place in the owner's needs: the status of the one that has it.
+  const placeTakenBy = withClashes
+    ? sql`(select coalesce(
+        (select status from (${standingNeedForSql(
+          ownerId,
+          sql`${subjectGroup.lookingForGarmentId}`,
+          sql`${subjectGroup.id}`,
+        )}) as same_piece),
+        (select status from (${sameNameNeedSql(
+          ownerId,
+          sql`trim(${subjectGroup.name})`,
+          {
+            exceptId: sql`${subjectGroup.id}`,
+            lookingFor: sql`${subjectGroup.lookingForGarmentId}`,
+          },
+        )}) as same_name)
+      ))`
+    : sql`null::text`;
   const queue = withQueue
     ? sql`, 'queue', (
         select json_agg(json_build_object(
@@ -234,6 +268,15 @@ export function subjectsReadSql(
           select 1 from ${stylingSession}
           where ${stylingSession.id} = ${subjectGroup.sessionId} and ${stylingSession.state} = 'open'
         ),
+        'piece', (
+          select json_build_object('id', ${garment.id}, 'state', case
+            when ${isLookedFor()} and ${wanted()} then 'wanted'
+            when ${onWishlist()} and ${isFound()} then 'found'
+            else 'other'
+          end)
+          from ${garment}
+          where ${garment.id} = ${subjectGroup.lookingForGarmentId} and ${eq(garment.ownerId, ownerId)}
+        ),
         'sessionId', ${subjectGroup.sessionId}${queue}
       ) end,
       'picks', (
@@ -255,13 +298,19 @@ export function subjectsReadSql(
         select ${garment.status} from ${garment}
         where ${eq(garment.ownerId, ownerId)} and ${garment.id} = subject.garment_id
       ),
-      'nameTaken', ${subjectGroup.id} is not null and ${nameTaken}
+      'nameTaken', place.taken_by is not null,
+      'stands', coalesce(place.taken_by <> 'dismissed', false)
     ) order by subject.ordinal), '[]')
     from ${subjects} as subject(ordinal, group_id, garment_id, by_garment)
     left join ${optionGroup} as subject_group on ${eq(subjectGroup.ownerId, ownerId)}
       and ${subjectGroup.id} = case when subject.by_garment
-        then coalesce(${garmentOf}, ${resolvedBy})
+        then coalesce(${garmentOf}, ${resolvedBy}, (select id from (${standingNeedForSql(
+          ownerId,
+          sql`subject.garment_id`,
+        )}) as standing))
         else subject.group_id end
+    left join lateral (select ${placeTakenBy} as taken_by) as place
+      on ${subjectGroup.id} is not null
   )`;
 }
 
@@ -290,6 +339,7 @@ function groupState(row: GroupRow): GroupState {
     dismissedReason: row.dismissedReason,
     decidedAt: row.decidedAt === null ? null : new Date(row.decidedAt),
     sessionOpen: row.sessionOpen,
+    piece: row.piece,
   };
 }
 
@@ -299,7 +349,7 @@ function clashesOf(
   products: readonly SuggestedProduct[] | undefined,
 ): UndoClashes {
   if (products === undefined) {
-    return read.nameTaken ? { ...NO_CLASHES, nameTaken: true } : NO_CLASHES;
+    return { ...NO_CLASHES, nameTaken: read.nameTaken, stands: read.stands };
   }
   // A pick never matches itself: set aside by the owner, it is one of the products.
   const repeated = read.picks.filter(
@@ -312,6 +362,7 @@ function clashesOf(
   );
   return {
     nameTaken: read.nameTaken,
+    stands: read.stands,
     repeated: new Set(repeated.map((pick) => pick.id)),
   };
 }
@@ -626,7 +677,9 @@ function cascadeOf(
  * (subjectsReadSql, and for a withdrawal or an Undo the agent outfits
  * holding its pieces, locked) and one write (decisionWrites, and the
  * outfits judgeCascade moves) for any count, plus Returned's archive of
- * each garment it takes back (setGarmentStatus). Dismissals and the
+ * each garment it takes back (setGarmentStatus) and, for a purchase that
+ * found a piece the owner was looking for, its places moved to the garment
+ * (movePlaces, #1535). Dismissals and the
  * groups' decided_at are stamped with the transaction's time (now()), so a
  * choice and the siblings it set aside share one instant, which is how its
  * undo finds them. `leadOn` (a page's decision, #1393) reads each group's
@@ -668,6 +721,8 @@ export function decideMany(
       });
       if (!archived.ok) return { ...NOT_ALLOWED, index };
     }
+    // Before the writes: they take the piece, dismissed, out of its capsules.
+    const found = await swapFound(tx, judged);
     const reacted = read.outfits
       ? cascadeOf(judged, read.subjects, read.outfits)
       : [];
@@ -681,11 +736,31 @@ export function decideMany(
         groupId: one.groupId,
         dismissed: one.outcome.dismiss.map((d) => d.garmentId),
         restored: one.outcome.restore,
+        found: found.get(one),
         next: leadOn ? nextOf(read.subjects[index], one) : undefined,
       })),
       outfits: cascadedOutfits(reacted),
     };
   });
+}
+
+/** The pieces the judged purchases found, each one's places given to the garment bought. */
+async function swapFound(
+  tx: Queryable,
+  judged: readonly Judged[],
+): Promise<Map<Judged, FoundPiece>> {
+  const found = new Map<Judged, FoundPiece>();
+  for (const one of judged) {
+    const { swap } = one.outcome;
+    if (!swap) continue;
+    const moved = await movePlaces(
+      tx,
+      { fromId: swap.from, toId: swap.to },
+      'drop',
+    );
+    found.set(one, { pieceId: swap.from, ...moved });
+  }
+  return found;
 }
 
 /**
@@ -984,19 +1059,33 @@ export interface NeedInput {
    * room under the cap if this is its first row (namedSessionSql).
    */
   sessionId: number;
+  /**
+   * The piece the owner is looking for that it is for (#1535): the owner's,
+   * still looked for, and with no standing need yet. Its budget is never
+   * copied into `budget` (needBudgetSql).
+   */
+  lookingForId?: number;
 }
 
 export type CreateGroupOutcome =
   | { ok: true; id: number }
   | NameRefusal
+  | PieceRefusal
   | SessionRefusal;
 
+/** The piece named is not one the owner is looking for (any more). */
+export type PieceRefusal =
+  /** Not in their wardrobe: a 404 like an unknown id. */
+  | { ok: false; reason: 'piece-not-found' }
+  /** Bought, found, unticked or set aside: a 409. */
+  | { ok: false; reason: 'piece-not-wanted' };
+
 /** The name guard's refusals (sameNameNeedSql): a new need's and a renamed one's. */
-type NameRefusal =
+export type NameRefusal =
   /**
    * A need of that name is open already: add options to it instead. Its
    * budget and note as they stand, so a reuse can show the words it kept
-   * (suggest_garment's needName, #1490).
+   * (suggest_garment's needName, #1490), and the piece it is for (#1535).
    */
   | {
       ok: false;
@@ -1004,6 +1093,7 @@ type NameRefusal =
       id: number;
       budget: string | null;
       note: string | null;
+      lookingForId: number | null;
     }
   /** The owner chose an option for a need of that name and has not bought it yet: decided. */
   | { ok: false; reason: 'chosen'; id: number }
@@ -1025,6 +1115,50 @@ interface SameNameRow {
   dismissedReason: DismissReason | null;
   budget: string | null;
   note: string | null;
+  lookingForId: number | null;
+}
+
+/** A need as the guards read it (SameNameRow), over `optionGroup`: the owner's own agent reads it. */
+const NEED_ROW = sql`${optionGroup.id} as id, ${optionGroup.status} as status,
+  ${optionGroup.dismissedReason} as dismissed_reason,
+  ${needBudgetSql('OWN')} as budget, ${optionGroup.note} as note,
+  ${optionGroup.lookingForGarmentId} as looking_for_id`;
+
+/** NEED_ROW's columns by name, to read a CTE of it. */
+const NEED_ROW_NAMES = sql.raw(
+  'id, status, dismissed_reason, budget, note, looking_for_id',
+);
+
+/** Over a resolved `optionGroup`: the pick chosen is not bought yet. */
+const CHOICE_UNBOUGHT = sql`exists (
+  select 1 from ${garment}
+  where ${garment.id} = ${optionGroup.resolvedGarmentId} and ${onWishlist()}
+)`;
+
+/**
+ * The need that stands for the piece `pieceId` the owner is looking for
+ * (#1535): open, or chosen and not bought yet, open first. At most one: a
+ * new need is refused while it stands, and so is an Undo that would bring
+ * back another (option_group_looking_for_garment_id_open_unique holds the
+ * open half). A CTE body of NEED_ROW.
+ */
+function standingNeedForSql(
+  ownerId: number,
+  pieceId: SQL,
+  exceptId?: SQL,
+): SQL {
+  return sql`
+    select ${NEED_ROW}
+    from ${optionGroup}
+    where ${and(
+      eq(optionGroup.ownerId, ownerId),
+      sql`${optionGroup.lookingForGarmentId} = ${pieceId}`,
+      exceptId === undefined ? undefined : ne(optionGroup.id, exceptId),
+      sql`(${optionGroup.status} = 'open'
+        or (${optionGroup.status} = 'resolved' and ${CHOICE_UNBOUGHT}))`,
+    )}
+    order by ${optionGroup.status} = 'open' desc, ${optionGroup.id} desc
+    limit 1`;
 }
 
 /**
@@ -1036,31 +1170,35 @@ interface SameNameRow {
  * round again, and so may one the agent withdrew (#1358) or one set aside
  * with its session (#1359). `exceptId` leaves out the need being renamed
  * (updateOptionGroup) or brought back (an Undo, or Returned's reopen,
- * subjectsReadSql; `name` its stored name as SQL, trimmed). A CTE body of
- * id, status, dismissed_reason, budget (text) and note.
+ * subjectsReadSql; `name` its stored name as SQL, trimmed). `lookingFor`,
+ * the piece the need is for (#1535): the owner started looking for it after
+ * they set such a need aside, so that refusal no longer speaks; one after
+ * it does. A CTE body of NEED_ROW.
  */
 function sameNameNeedSql(
   ownerId: number,
   name: string | SQL,
-  exceptId?: number | SQL,
+  { exceptId, lookingFor }: { exceptId?: number | SQL; lookingFor?: SQL } = {},
 ): SQL {
+  const lookedForSince = lookingFor
+    ? sql`(select ${garment.lookingForAt} from ${garment} where ${and(
+        sql`${garment.id} = ${lookingFor}`,
+        eq(garment.ownerId, ownerId),
+      )})`
+    : sql`null::timestamptz`;
   return sql`
-    select ${optionGroup.id} as id, ${optionGroup.status} as status,
-      ${optionGroup.dismissedReason} as dismissed_reason,
-      ${optionGroup.budget}::text as budget, ${optionGroup.note} as note
+    select ${NEED_ROW}
     from ${optionGroup}
     where ${and(
       eq(optionGroup.ownerId, ownerId),
       exceptId === undefined ? undefined : ne(optionGroup.id, exceptId),
       sql`lower(trim(${optionGroup.name})) = lower(${name})`,
       ownersWord(optionGroup.dismissedReason),
-      sql`(${optionGroup.status} <> 'resolved' or exists (
-        select 1 from ${garment}
-        where ${garment.id} = ${optionGroup.resolvedGarmentId}
-          and ${onWishlist()}
-      ))`,
+      sql`(${optionGroup.status} <> 'dismissed'
+        or (${optionGroup.decidedAt} < ${lookedForSince}) is not true)`,
+      sql`(${optionGroup.status} <> 'resolved' or ${CHOICE_UNBOUGHT})`,
     )}
-    order by ${optionGroup.status} = 'open' desc, ${optionGroup.id} desc
+    order by ${optionGroup.status} = 'dismissed', ${optionGroup.status} = 'open' desc, ${optionGroup.id} desc
     limit 1`;
 }
 
@@ -1073,6 +1211,7 @@ function sameNameRefusal(row: SameNameRow): NameRefusal {
       id: row.id,
       budget: row.budget,
       note: row.note,
+      lookingForId: row.lookingForId,
     };
   }
   if (row.status === 'resolved') {
@@ -1092,13 +1231,21 @@ function sameNameRefusal(row: SameNameRow): NameRefusal {
  * (sameNameNeedSql) and by its session (not the owner's, not open, or
  * full at its first row: namedSessionSql, judged first). Under the owner
  * lock, so two calls with one name make one need; the lookup and the
- * insert are one statement.
+ * insert are one statement. One for a piece the owner is looking for
+ * (`lookingForId`, #1535) is refused too while another need stands for the
+ * piece, whatever its name. With `reuseOpen` (needNamed, which answers an
+ * open need instead of refusing it) an open need of that name and session
+ * that is for no piece yet is made this piece's: its options were asked for
+ * the piece, and buying one must find it.
  */
 export function createOptionGroup(
   db: Queryable,
   ownerId: number,
   need: NeedInput,
+  { reuseOpen = false }: { reuseOpen?: boolean } = {},
 ): Promise<CreateGroupOutcome> {
+  const pieceId = need.lookingForId ?? null;
+  const piece = sql`${pieceId}::int`;
   return ownerTransaction(db, ownerId, 'createOptionGroup', async (tx) => {
     const { rows } = await tx.execute<
       {
@@ -1108,24 +1255,55 @@ export function createOptionGroup(
         dismissedReason: DismissReason | null;
         budget: string | null;
         note: string | null;
+        lookingForId: number | null;
+        pieceWanted: boolean | null;
       } & NamedSessionRow
     >(sql`
-      with same as (${sameNameNeedSql(ownerId, need.name)}),
+      with piece as (
+        select (${isLookedFor()} and ${wanted()}) as wanted
+        from ${garment}
+        where ${garment.id} = ${piece} and ${eq(garment.ownerId, ownerId)}
+      ),
+      standing as (${standingNeedForSql(ownerId, piece)}),
+      named as (${sameNameNeedSql(ownerId, need.name, { lookingFor: piece })}),
+      same as (
+        select ${NEED_ROW_NAMES} from standing
+        union all
+        select ${NEED_ROW_NAMES} from named where not exists (select from standing)
+      ),
       ${namedSessionSql(ownerId, need.sessionId)},
       created as (
-        insert into ${optionGroup} (owner_id, name, budget, note, suggested_by_token_id, session_id)
+        insert into ${optionGroup} (owner_id, name, budget, note, suggested_by_token_id, session_id, looking_for_garment_id)
         select ${ownerId}::int, ${need.name}::text, ${need.budget}::numeric,
-          ${need.note}::text, ${need.tokenId}::int, ${need.sessionId}::int
+          ${need.note}::text, ${need.tokenId}::int, ${need.sessionId}::int, ${piece}
         where not exists (select from same) and ${SESSION_WRITABLE}
+          and (${piece} is null or exists (select from piece where wanted))
         returning id
+      ),
+      linked as (
+        update ${optionGroup} set looking_for_garment_id = ${piece}
+        where ${reuseOpen} and ${optionGroup.id} = (select id from same where status = 'open')
+          and ${optionGroup.lookingForGarmentId} is null
+          and ${optionGroup.sessionId} = ${need.sessionId}::int
+          and ${SESSION_WRITABLE} and exists (select from piece where wanted)
+        returning looking_for_garment_id as piece_id
       )
       select (select id from created) as "createdId", same.id as "sameId",
         same.status, same.dismissed_reason as "dismissedReason",
-        same.budget, same.note, ${NAMED_SESSION_COLUMNS}
+        same.budget, same.note,
+        coalesce((select piece_id from linked), same.looking_for_id) as "lookingForId",
+        (select wanted from piece) as "pieceWanted", ${NAMED_SESSION_COLUMNS}
       from (values (1)) as one left join same on true`);
     const [row] = rows;
     const refused = sessionRefused(row);
     if (refused) return refused;
+    if (pieceId !== null && !row.pieceWanted) {
+      return {
+        ok: false,
+        reason:
+          row.pieceWanted === null ? 'piece-not-found' : 'piece-not-wanted',
+      };
+    }
     if (row.createdId !== null) return { ok: true, id: row.createdId };
     return sameNameRefusal({
       id: row.sameId!,
@@ -1133,6 +1311,7 @@ export function createOptionGroup(
       dismissedReason: row.dismissedReason,
       budget: row.budget,
       note: row.note,
+      lookingForId: row.lookingForId,
     });
   });
 }
@@ -1179,8 +1358,8 @@ export function updateOptionGroup(
 ): Promise<UpdateGroupOutcome> {
   const same =
     changes.name === undefined
-      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason, null::text as budget, null::text as note where false`
-      : sameNameNeedSql(ownerId, changes.name, groupId);
+      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason, null::text as budget, null::text as note, null::int as looking_for_id where false`
+      : sameNameNeedSql(ownerId, changes.name, { exceptId: groupId });
   const ownNeed = and(
     eq(optionGroup.id, groupId),
     eq(optionGroup.ownerId, ownerId),
@@ -1199,7 +1378,8 @@ export function updateOptionGroup(
       .returning({
         id: optionGroup.id,
         name: optionGroup.name,
-        budget: optionGroup.budget,
+        // As every read of the need answers it: its piece's when it has none.
+        budget: needBudgetSql('OWN').as('budget'),
         note: optionGroup.note,
       });
     // The status is the statement's snapshot, before the update: what
@@ -1212,7 +1392,7 @@ export function updateOptionGroup(
       with same as (${same}), updated as (${update.getSQL()})
       select
         (select ${optionGroup.status} from ${optionGroup} where ${ownNeed}) as status,
-        (select json_build_object('id', id, 'status', status, 'dismissedReason', dismissed_reason, 'budget', budget, 'note', note) from same) as same,
+        (select json_build_object('id', id, 'status', status, 'dismissedReason', dismissed_reason, 'budget', budget, 'note', note, 'lookingForId', looking_for_id) from same) as same,
         (select json_build_object('id', id, 'name', name, 'budget', budget::text, 'note', note) from updated) as updated`);
     const [row] = rows;
     if (row.updated) return { ok: true, need: row.updated };

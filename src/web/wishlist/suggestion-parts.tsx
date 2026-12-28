@@ -401,10 +401,17 @@ export function NeedFacts(props: {
  * decision screen (a need's name is a phrase of its own, "A navy blazer",
  * never spliced into a sentence).
  */
-export function NeedLink(props: { name: string; href: string }) {
+export function NeedLink(props: {
+  /** What the link is to; default: the need. */
+  label?: string;
+  name: string;
+  href: string;
+}) {
   return (
     <p class="text-xs" data-need-link="">
-      <span class="text-muted uppercase tracking-wide">{t('agent.NEED')}</span>{' '}
+      <span class="text-muted uppercase tracking-wide">
+        {props.label ?? t('agent.NEED')}
+      </span>{' '}
       <a href={props.href} class="link link-hover break-words">
         {props.name}
       </a>

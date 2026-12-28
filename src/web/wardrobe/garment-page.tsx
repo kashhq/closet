@@ -50,6 +50,7 @@ import {
   type DecisionToastState,
   SUBJECT_FLAG,
 } from '../wishlist/suggestion-parts';
+import { type PieceNeed, PieceOptions } from '../wishlist/piece-options';
 import { SuggestionSection } from '../wishlist/suggestion-section';
 import type { BrandSize } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
@@ -132,6 +133,8 @@ export interface GarmentPageModel {
    * (SuggestionSection); undefined for any other garment.
    */
   suggestion: SuggestionContext | undefined;
+  /** A looked-for piece's need with its options, or what was bought for it (#1535). */
+  pieceNeed: PieceNeed | undefined;
   /** The agent that made it over MCP, as the viewer may see it (#822). */
   agent: AgentLabel | null;
   /** An agent decision made on this page landed here: its toast. */
@@ -214,6 +217,9 @@ export function GarmentPage(props: {
             viewOwner={model.viewOwner}
           />
         )}
+        {model.pieceNeed && (
+          <PieceOptions piece={model.pieceNeed} viewOwner={model.viewOwner} />
+        )}
       </Summary>
       {/* Anyone who sees the garment may ask about it, a grantee too (#1286). */}
       <AskAgent subject={{ kind: 'garment', id: garment.id }} label={title} />
@@ -225,7 +231,8 @@ export function GarmentPage(props: {
             or outfits until "Bought it" (the route reads none); what it
             has is how it would go with the closet, and the capsules it is
             to buy for (#1454) until set aside. */}
-      <GoesWithSection goesWith={model.goesWith} />
+      {/* A found piece is not to buy any more: nothing to weigh up. */}
+      {!garment.found && <GoesWithSection goesWith={model.goesWith} />}
       {inCapsulesRow(garment) && (
         <GarmentCapsules
           garmentId={garment.id}
@@ -423,6 +430,8 @@ function backUrl(garment: GarmentDetail, viewOwner: number | undefined) {
  * just below.
  */
 function StatusMark({ model }: { model: GarmentPageModel }) {
+  // Neither to buy nor to find any more: PieceOptions says what it became.
+  if (model.garment.found) return null;
   const marks = garmentMarks(
     {
       status: model.garment.status,
@@ -477,6 +486,7 @@ function PrimaryActions({ model }: { model: GarmentPageModel }) {
   const buy =
     model.canEdit &&
     garment.status === 'wishlist' &&
+    !garment.found &&
     !(model.canDelete && model.suggestion);
   if (!model.styling.canStyle && !buy) return null;
   return (

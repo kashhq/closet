@@ -21,6 +21,8 @@ import {
   wearSummarySql,
 } from '../wears/queries';
 import {
+  type Need,
+  pieceNeedsSql,
   type SuggestionContext,
   suggestionContextSql,
 } from '../wishlist/inbox';
@@ -68,6 +70,8 @@ interface OwnerRecords {
  * - `suggestion`: the agent's note and the need it is a pick of, with its
  *   siblings (#333), for a suggestion; anyone who sees it reads the agent's
  *   notes (owner decision, 2026-10-05);
+ * - `pieceNeeds`: the needs for a piece the owner is looking for (#1535),
+ *   with their options, to anyone who sees it, as a suggestion's need is;
  * - `agent`: the agent that made it over MCP (#682), as the viewer may see
  *   it (agentLabelSql: a grantee's agent's token name is that grantee's).
  */
@@ -80,6 +84,7 @@ export interface GarmentContext {
   goesWith: GoesWithInputs | undefined;
   brandSize: BrandSize | undefined;
   suggestion: SuggestionContext | undefined;
+  pieceNeeds: Need[];
   agent: AgentLabel | null;
 }
 
@@ -123,6 +128,7 @@ export async function garmentContext(
     goesWith: row.goesWith && readGoesWithInputs(row.goesWith),
     brandSize: row.brandSize ?? undefined,
     suggestion: row.suggestion ?? undefined,
+    pieceNeeds: row.pieceNeeds ?? [],
     agent: row.agent ?? null,
   };
 }
@@ -162,12 +168,14 @@ function contextColumns(
     suggestionGroupId,
     madeByAgent,
     dismissedAt,
+    lookingFor,
   }: GarmentDetail,
   { ownerId, role, viewerId }: ContextReader,
   today: IsoDate,
 ) {
   const owned = status !== 'wishlist';
   const isOwner = can(role, 'own');
+  const viewer = { viewerId, ownsWardrobe: isOwner };
   const when = <T>(read: boolean, column: () => T) =>
     read ? column() : undefined;
   return {
@@ -187,17 +195,12 @@ function contextColumns(
     brandSize:
       !owned && isOwner && brand ? brandSizeSql(ownerId, brand) : undefined,
     suggestion: when(suggestedAt !== null, () =>
-      suggestionContextSql(
-        ownerId,
-        id,
-        suggestionGroupId,
-        { viewerId, ownsWardrobe: isOwner },
-        role,
-      ),
+      suggestionContextSql(ownerId, id, suggestionGroupId, viewer, role),
     ),
-    agent: when(madeByAgent, () =>
-      garmentAgentSql(id, { viewerId, ownsWardrobe: isOwner }),
+    pieceNeeds: when(lookingFor, () =>
+      pieceNeedsSql(ownerId, id, viewer, role),
     ),
+    agent: when(madeByAgent, () => garmentAgentSql(id, viewer)),
   };
 }
 

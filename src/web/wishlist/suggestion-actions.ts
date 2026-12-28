@@ -1,6 +1,8 @@
 import type { Queryable } from '../../db/client';
+import { selectScalars } from '../../db/select-scalars';
 import {
   MAX_OPTIONS_PER_GROUP,
+  NEED_NAME_MAX,
   type SuggestionDecision,
   type UndoClash,
 } from '../../wardrobe/suggestions';
@@ -9,6 +11,8 @@ import { type ActionDeps, logOp } from '../op-log';
 import { t, type Translated } from '../i18n';
 import type { WebOptions } from '../plugin';
 import { NotFound, type Resource } from '../refusals';
+import { categoryLabel } from '../wardrobe/garment';
+import { garmentRefSql } from './queries';
 import {
   type Actor,
   type AuthorizedWardrobe,
@@ -17,6 +21,8 @@ import {
 import {
   type CreateGroupOutcome,
   createOptionGroup,
+  type NameRefusal,
+  type PieceRefusal,
   type Decided,
   decide,
   markSuggestedProduct,
@@ -349,9 +355,7 @@ export function logSuggestedPick(
 }
 
 /** The name guard's refusal (sameNameNeedSql) as its 409, naming the need it found. */
-function nameRefusal(
-  refused: Exclude<CreateGroupOutcome, { ok: true } | { reason: 'session' }>,
-): HttpError {
+function nameRefusal(refused: NameRefusal): HttpError {
   if (refused.reason === 'chosen') {
     return new HttpError(409, t('refusal.need.chosen', { id: refused.id }));
   }
@@ -376,7 +380,7 @@ function nameRefusal(
 export async function createNeed(
   deps: ActionDeps,
   actor: Actor,
-  need: NeedInput,
+  need: StatedNeed,
 ): Promise<number> {
   return (await stateNeed(deps, actor, need, { reuseOpen: false })).id;
 }
@@ -394,11 +398,13 @@ export type NamedNeed =
  * call gave and the need did not take show. Chosen and set aside are
  * refused as createNeed refuses them. A need open in another session is
  * answered too: the pick's own check then refuses it naming that session.
+ * With `lookingForId` (#1535) the need that stands for that piece is the
+ * one answered, whatever its name.
  */
 export async function needNamed(
   deps: ActionDeps,
   actor: Actor,
-  need: NeedInput,
+  need: StatedNeed,
 ): Promise<NamedNeed> {
   const stated = await stateNeed(deps, actor, need, { reuseOpen: true });
   return stated.ok
@@ -411,26 +417,97 @@ export async function needNamed(
       };
 }
 
+/**
+ * A need as the agent states it: named, or for a piece the owner is looking
+ * for (`lookingForId`, #1535), whose own name is then the default.
+ */
+export type StatedNeed = Omit<NeedInput, 'name'> & { name?: string };
+
+/** The need's name: the one given, else the piece's (its category's label for an unnamed one). */
+async function needNameOf(
+  db: Queryable,
+  ownerId: number,
+  { name, lookingForId }: StatedNeed,
+): Promise<string> {
+  if (name !== undefined) return name;
+  if (lookingForId === undefined) {
+    throw new Error('A need stated with neither a name nor a piece');
+  }
+  const { piece } = await selectScalars(db, {
+    piece: garmentRefSql(lookingForId, ownerId),
+  });
+  if (!piece) throw new NotFound('garment');
+  const own = piece.name?.trim() || categoryLabel(piece.category);
+  return own.slice(0, NEED_NAME_MAX).trim();
+}
+
+/** Why a need for the piece named cannot be stated: not the actor's, or not looked for (any more). */
+function pieceRefusal(refused: PieceRefusal, pieceId: number | undefined) {
+  return refused.reason === 'piece-not-found'
+    ? new NotFound('garment')
+    : new HttpError(409, t('refusal.need.notLookedFor', { id: pieceId ?? '' }));
+}
+
+/**
+ * An open need met by one stated: the piece's own, or another of its name,
+ * which is no place for this piece's options when it is for something else.
+ */
+function openRefusal(
+  refused: Extract<NameRefusal, { reason: 'open' }>,
+  pieceId: number | undefined,
+): HttpError {
+  if (pieceId === undefined || refused.lookingForId === null) {
+    return nameRefusal(refused);
+  }
+  return new HttpError(
+    409,
+    refused.lookingForId === pieceId
+      ? t('refusal.need.openForPiece', { id: refused.id })
+      : t('refusal.need.openForOther', { id: refused.id }),
+  );
+}
+
 /** createNeed and needNamed: the one writer, createOptionGroup, and the one line. */
 async function stateNeed(
   { db, logger }: ActionDeps,
   actor: Actor,
-  need: NeedInput,
+  need: StatedNeed,
   { reuseOpen }: { reuseOpen: boolean },
 ): Promise<Extract<CreateGroupOutcome, { ok: true } | { reason: 'open' }>> {
-  const stated = await createOptionGroup(db, actor.userId, need);
-  if (stated.ok || (reuseOpen && stated.reason === 'open')) {
+  const { lookingForId } = need;
+  const stated = await createOptionGroup(
+    db,
+    actor.userId,
+    { ...need, name: await needNameOf(db, actor.userId, need) },
+    { reuseOpen },
+  );
+  const reused =
+    reuseOpen &&
+    !stated.ok &&
+    stated.reason === 'open' &&
+    // One for something else is no place for the piece's options.
+    (lookingForId === undefined || stated.lookingForId === lookingForId);
+  if (stated.ok || reused) {
     logOp(logger, actor, 'need.created', {
       needId: stated.id,
       changed: stated.ok,
       tokenId: need.tokenId,
       sessionId: need.sessionId,
+      lookingForId,
     });
     return stated;
   }
-  throw stated.reason === 'session'
-    ? namedSessionRefusal(stated)
-    : nameRefusal(stated);
+  switch (stated.reason) {
+    case 'session':
+      throw namedSessionRefusal(stated);
+    case 'piece-not-found':
+    case 'piece-not-wanted':
+      throw pieceRefusal(stated, lookingForId);
+    case 'open':
+      throw openRefusal(stated, lookingForId);
+    default:
+      throw nameRefusal(stated);
+  }
 }
 
 /**

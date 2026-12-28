@@ -30,6 +30,7 @@ import {
 } from '../../wardrobe/agent-requests';
 import { agentConnectedSql } from '../auth/personal-tokens';
 import { viewsWardrobeSql } from '../sharing/access';
+import { needBudgetSql } from '../wardrobe/private-fields';
 import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
 
 /**
@@ -201,7 +202,8 @@ export function needsOf(db: Queryable, ownerId: number, ids: number[]) {
     .select({
       id: optionGroup.id,
       name: optionGroup.name,
-      budget: optionGroup.budget,
+      // The asker's own need, so its piece's budget too (#1535).
+      budget: needBudgetSql('OWN'),
       note: optionGroup.note,
     })
     .from(optionGroup)

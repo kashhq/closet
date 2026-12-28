@@ -38,10 +38,11 @@ import { type AgentOutfit, agentOutfitsSql } from '../outfits/proposals';
 import {
   listingJsonPairs,
   lookingForBudgetJsonPair,
+  needBudgetSql,
 } from '../wardrobe/private-fields';
 import { type QuestionAnswer, sessionAnswersSql } from '../requests/queries';
 import { isLookedFor, onWishlist, wanted } from '../wardrobe/status';
-import { type GarmentRef } from './queries';
+import { openNeedOfPieceSql, type GarmentRef } from './queries';
 import {
   type InboxSession,
   inboxSessionsSql,
@@ -111,7 +112,10 @@ export interface Need {
   sessionId: number;
   sessionTitle: string;
   name: string;
-  /** Per piece, '300.00'; null when the agent set none. */
+  /**
+   * Per piece, '300.00'; null for none. The agent's, or its piece's, and
+   * never shown without `private` on a need for a piece (needBudgetSql).
+   */
   budget: string | null;
   /** The agent's reasoning for the need. */
   note: string | null;
@@ -128,6 +132,8 @@ export interface Need {
   /** Its picks on the wishlist, wanted or set aside, the agent's rank order. */
   picks: AgentPick[];
   resolver: GarmentRef | null;
+  /** The piece the owner is looking for that it is for (#1535), while that is on the wishlist. */
+  lookingFor: GarmentRef | null;
 }
 
 /** An owner's own wishlist item (or a suggestion outside any need). */
@@ -148,6 +154,8 @@ interface OwnItem {
   lookingFor: boolean;
   /** The most the owner would pay for it, in the household currency; absent without `private`. */
   lookingForBudget?: string | null;
+  /** The open need for it (openNeedOfPieceSql); null for none. */
+  openNeedId: number | null;
   /** The agent that added it, as the reader may see it (#822); a plain item's badge. */
   agent: AgentLabel | null;
   dismissedAt: string | null;
@@ -206,6 +214,8 @@ const resolver = aliased('resolver');
 const resolverGarment = resolver.columns;
 const replaced = aliased('replaced');
 const replacedGarment = replaced.columns;
+const lookedFor = aliased('looked_for');
+const lookedForGarment = lookedFor.columns;
 
 /** A pick as `viewer` reads it with `role`: its listing only with `private`. */
 const pickJson = (
@@ -256,6 +266,19 @@ const resolverSql = sql<GarmentRef | null>`(
   where ${eq(resolverGarment.id, optionGroup.resolvedGarmentId)}
 )`;
 
+/** The piece a need is for, while it is on the wishlist: bought itself, it is the need's resolver. */
+const lookedForSql = sql<GarmentRef | null>`(
+  select json_build_object(
+    'id', ${lookedForGarment.id},
+    'name', ${lookedForGarment.name},
+    'category', ${lookedForGarment.category},
+    'status', ${lookedForGarment.status}
+  )
+  from ${lookedFor.from}
+  where ${eq(lookedForGarment.id, optionGroup.lookingForGarmentId)}
+    and ${lookedForGarment.status} = 'wishlist'
+)`;
+
 /** The owner's needs `which` picks, as JSON, oldest first, as `viewer` reads them with `role`. */
 function needsSql(
   ownerId: number,
@@ -268,7 +291,7 @@ function needsSql(
       'id', ${optionGroup.id},
       'sessionId', ${optionGroup.sessionId},
       'name', ${optionGroup.name},
-      'budget', ${optionGroup.budget}::text,
+      'budget', ${needBudgetSql(role)},
       'note', ${optionGroup.note},
       'status', ${optionGroup.status},
       'resolvedGarmentId', ${optionGroup.resolvedGarmentId},
@@ -285,11 +308,30 @@ function needsSql(
       'agent', ${agentLabelSql(optionGroup.suggestedByTokenId, viewer)},
       'withdrawnBy', ${withdrawnBySql(optionGroup, viewer)},
       'picks', ${needPicksSql(viewer, role)},
-      'resolver', ${resolverSql}
+      'resolver', ${resolverSql},
+      'lookingFor', ${lookedForSql}
     ) order by ${optionGroup.id}), '[]')
     from ${optionGroup}
     where ${and(eq(optionGroup.ownerId, ownerId), which)}
   )`;
+}
+
+/**
+ * Every need that is or was for the piece `pieceId` the owner is looking
+ * for (#1535), oldest first: its garment page's (pieceNeedOf).
+ */
+export function pieceNeedsSql(
+  ownerId: number,
+  pieceId: number,
+  viewer: AgentViewer,
+  role: WardrobeRole,
+): SQL<Need[]> {
+  return needsSql(
+    ownerId,
+    eq(optionGroup.lookingForGarmentId, pieceId),
+    viewer,
+    role,
+  );
 }
 
 /**
@@ -344,6 +386,7 @@ function ownItemsSql(
       ${listingJsonPairs(role)}
       'lookingFor', ${isLookedFor()},
       ${lookingForBudgetJsonPair(role)}
+      'openNeedId', ${openNeedOfPieceSql()},
       'sourceUrl', ${garment.sourceUrl},
       'photo', ${photoRefJson},
       'suggested', ${garment.suggestedAt} is not null,

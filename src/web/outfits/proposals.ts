@@ -13,6 +13,7 @@ import type { LookReaction } from '../../wardrobe/look-reaction';
 import type { OutfitSetAsideReason } from '../../wardrobe/suggestions';
 import { privateColumns } from '../wardrobe/private-fields';
 import { isLookedFor, offeredToStyle, onWishlist } from '../wardrobe/status';
+import { needWithOptionsForPieceSql } from '../wishlist/queries';
 import {
   agentOutfit,
   agentOutfitNeedsReplacement,
@@ -57,6 +58,8 @@ export interface AgentPiece {
   setAside: boolean;
   /** The need it is an option of, if any: two of one need are alternatives (needsHeldTwice). */
   needId: number | null;
+  /** A looked-for piece's need with options to choose from (needWithOptionsForPieceSql). */
+  optionsNeedId: number | null;
   photo: SignablePhotoRef | null;
 }
 
@@ -90,6 +93,7 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
       'currency', ${privateColumns('OWN').currency},
       'setAside', ${onWishlist()} and not ${offeredToStyle()},
       'needId', ${garment.suggestionGroupId},
+      'optionsNeedId', ${needWithOptionsForPieceSql()},
       'photo', ${photoRefJson}
     ) order by ${outfitSlot.position}), '[]')
     from ${outfitSlot}

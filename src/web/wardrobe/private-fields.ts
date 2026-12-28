@@ -1,5 +1,5 @@
 import { type SQL, sql } from 'drizzle-orm';
-import { garment } from '../../db/schema';
+import { garment, optionGroup } from '../../db/schema';
 import type { EntryStatus } from '../../wardrobe/status';
 import { can, type WardrobeRole } from '../sharing/access';
 
@@ -117,6 +117,24 @@ export function lookingForBudgetJsonPair(role: WardrobeRole): SQL {
   return seesPrivate(role)
     ? sql`'lookingForBudget', ${garment.lookingForBudget}::text,`
     : sql``;
+}
+
+/**
+ * A need's budget (over `optionGroup`) as text, as `role` reads it: the
+ * agent's own, else the budget of the piece the need is for (#1535), read
+ * where it lives and never copied, so an edit of the piece's shows at once
+ * and a deleted piece leaves none behind. That budget is private, so
+ * without `private` a need for a piece shows no budget at all, whichever of
+ * the two it is: one stated by the agent was read from the piece's.
+ */
+export function needBudgetSql(role: WardrobeRole): SQL<string | null> {
+  return seesPrivate(role)
+    ? sql<
+        string | null
+      >`coalesce(${optionGroup.budget}, (select ${garment.lookingForBudget} from ${garment} where ${garment.id} = ${optionGroup.lookingForGarmentId}))::text`
+    : sql<
+        string | null
+      >`case when ${optionGroup.lookingForGarmentId} is null then ${optionGroup.budget} end::text`;
 }
 
 /**

@@ -99,11 +99,11 @@ import {
 import { BRAND_MAX, BRAND_NOTE_MAX, SIZE_MAX } from '../wardrobe/brands';
 import { GARMENT_STATUSES, type GarmentStatus } from '../wardrobe/status';
 import {
-  DISMISS_REASONS,
+  NEED_DISMISS_REASONS,
   OUTFIT_SET_ASIDE_REASONS,
   type OutfitSetAsideReason,
   type DismissReason,
-  NO_SIGNAL_REASONS,
+  OUTFIT_NO_SIGNAL_REASONS,
   PICK_DISMISS_REASONS,
   type PickDismissReason,
   MAX_OPTIONS_PER_GROUP,
@@ -1456,6 +1456,11 @@ export const optionGroup = pgTable(
     // The styling session the need belongs to (#1359); its picks are in it
     // through it.
     sessionId: integer('session_id').notNull(),
+    // The piece the owner is looking for that the need is for (#1535): a
+    // purchase for the need finds it (decide's swap). Its own budget is
+    // never copied into `budget` (needBudgetSql). Null when the piece is
+    // deleted: the need stays.
+    lookingForGarmentId: integer('looking_for_garment_id'),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -1475,7 +1480,7 @@ export const optionGroup = pgTable(
     ),
     check(
       'option_group_dismissed_reason_check',
-      sql`${table.dismissedReason} is null or (${table.status} = 'dismissed' and ${table.dismissedReason} in (${sqlList(DISMISS_REASONS)}))`,
+      sql`${table.dismissedReason} is null or (${table.status} = 'dismissed' and ${table.dismissedReason} in (${sqlList(NEED_DISMISS_REASONS)}))`,
     ),
     check(
       'option_group_withdrawn_check',
@@ -1509,6 +1514,20 @@ export const optionGroup = pgTable(
     foreignKey({
       name: 'option_group_resolved_garment_id_foreign',
       columns: [table.resolvedGarmentId],
+      foreignColumns: [garment.id],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
+    index('option_group_looking_for_garment_id_index').on(
+      table.lookingForGarmentId,
+    ),
+    // One open need a piece (createOptionGroup and the undos judge it first).
+    uniqueIndex('option_group_looking_for_garment_id_open_unique')
+      .on(table.lookingForGarmentId)
+      .where(sql`${table.status} = 'open'`),
+    foreignKey({
+      name: 'option_group_looking_for_garment_id_foreign',
+      columns: [table.lookingForGarmentId],
       foreignColumns: [garment.id],
     })
       .onUpdate('cascade')
@@ -1565,7 +1584,7 @@ export const outfit = pgTable(
     // Where a styling session's Set aside (#1359) or a withdrawal (#1383)
     // found the proposal, so its Undo puts back exactly that
     // (lookReactionTransition's restore): set exactly while declined for a
-    // NO_SIGNAL_REASONS reason (outfit_set_aside_from_check).
+    // OUTFIT_NO_SIGNAL_REASONS reason (outfit_set_aside_from_check).
     setAsideFrom: text('set_aside_from').$type<SetAsideFrom>(),
     // Who made it (#659, src/wardrobe/outfit-origin.ts): the Saved tab and
     // the pickers list the kept ones (keptOutfit). Written by createOutfit,
@@ -1642,7 +1661,7 @@ export const outfit = pgTable(
     ),
     check(
       'outfit_set_aside_from_check',
-      sql`(${table.setAsideFrom} is not null) = coalesce(${table.dismissedReason} in (${sqlList(NO_SIGNAL_REASONS)}), false) and (${table.setAsideFrom} is null or ${table.setAsideFrom} in (${sqlList(SET_ASIDE_FROM)}))`,
+      sql`(${table.setAsideFrom} is not null) = coalesce(${table.dismissedReason} in (${sqlList(OUTFIT_NO_SIGNAL_REASONS)}), false) and (${table.setAsideFrom} is null or ${table.setAsideFrom} in (${sqlList(SET_ASIDE_FROM)}))`,
     ),
   ],
 );

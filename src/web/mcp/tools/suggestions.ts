@@ -128,7 +128,11 @@ export function needOut(need: Pick<Need, 'id' | 'name' | 'budget' | 'note'>) {
 
 /** A need as list_suggestions answers it: needOut with its session. */
 function inboxNeedOut(need: Need) {
-  return { ...needOut(need), sessionId: need.sessionId };
+  return {
+    ...needOut(need),
+    sessionId: need.sessionId,
+    ...(need.lookingFor && { lookingForId: need.lookingFor.id }),
+  };
 }
 
 /**
@@ -219,6 +223,12 @@ const needNoteInput = () =>
       'Why the wardrobe needs it, naming the closet pieces it pairs with: shown behind a tap.',
     );
 
+/** The piece the owner is looking for that a need is for (#1535). */
+const lookingForIdInput = () =>
+  rowId().describe(
+    "The piece the owner is looking for that this is for (get_styling_context's lookingFor): the need takes its name and budget unless you give them, and what the owner buys takes the piece's place in their outfits.",
+  );
+
 /** A need's budget as the writers store it: per piece, '300.00'; null for none. */
 const storedBudget = (budget: number | undefined) =>
   budget === undefined ? null : budget.toFixed(2);
@@ -241,6 +251,7 @@ const SuggestOptionFields = z.object({
     .describe(
       'The need by name instead of groupId, in plain words ("A rain jacket"): your open need of that name is added to, otherwise it is created as create_option_group creates it (refused alike when the owner chose or set aside a need of that name).',
     ),
+  lookingForId: lookingForIdInput().optional(),
   budget: needBudgetInput()
     .optional()
     .describe(
@@ -294,6 +305,7 @@ type SuggestOption = Omit<
   SuggestInput,
   | 'groupId'
   | 'needName'
+  | 'lookingForId'
   | 'budget'
   | 'needNote'
   | 'sessionId'
@@ -302,8 +314,8 @@ type SuggestOption = Omit<
 > & { groupId: number; sessionId: number };
 
 /**
- * A product's one-of checks (#1490): its need by groupId or needName,
- * exactly one; its session by sessionId or sessionTitle, at most one
+ * A product's one-of checks (#1490): its need by groupId, or by needName
+ * or the piece it is for (lookingForId, #1535; both name one need); its session by sessionId or sessionTitle, at most one
  * (neither: the only open session); a new need's and session's words only
  * beside the name that creates them.
  */
@@ -312,22 +324,20 @@ function productPlacementIssues(
 ): { path: string; message: string }[] {
   const given = (value: unknown) => value !== undefined;
   const issues: { path: string; message: string }[] = [];
-  if (given(product.groupId) === given(product.needName)) {
+  const named = given(product.needName) || given(product.lookingForId);
+  if (given(product.groupId) === named) {
     issues.push({
       path: 'groupId',
-      message: given(product.groupId)
-        ? 'Give groupId or needName, not both.'
-        : 'Give the need: groupId (from create_option_group) or needName.',
+      message: named
+        ? 'Give groupId, or needName or lookingForId, not both.'
+        : 'Give the need: groupId (from create_option_group), needName or lookingForId.',
     });
   }
-  if (
-    !given(product.needName) &&
-    (given(product.budget) || given(product.needNote))
-  ) {
+  if (!named && (given(product.budget) || given(product.needNote))) {
     issues.push({
       path: 'needName',
       message:
-        'budget and needNote describe a new need: give them with needName (update_need corrects one).',
+        'budget and needNote describe a new need: give them with needName or lookingForId (update_need corrects one).',
     });
   }
   if (given(product.sessionId) && given(product.sessionTitle)) {
@@ -385,6 +395,7 @@ async function placeOption(
   {
     groupId,
     needName,
+    lookingForId,
     budget,
     needNote,
     sessionId,
@@ -411,7 +422,7 @@ async function placeOption(
     return { option: { ...product, groupId, sessionId: session.id }, out };
   }
   // productPlacementIssues lets no product through without one of them.
-  if (needName === undefined) {
+  if (needName === undefined && lookingForId === undefined) {
     throw new Error('suggest_garment called without a need');
   }
   const need = await needNamed(deps(ctx), actor, {
@@ -420,6 +431,7 @@ async function placeOption(
     note: needNote ?? null,
     tokenId: ctx.tokenId,
     sessionId: session.id,
+    lookingForId,
   });
   if (!need.created) {
     out.needReused = { id: need.id, budget: need.budget, note: need.note };
@@ -1048,15 +1060,21 @@ export const suggestionTools = [
     name: 'create_option_group',
     title: 'Create a need',
     description: `WRITES: one need the owner's wardrobe has ("A navy blazer"), to hold 2 to ${MAX_OPTIONS_PER_GROUP} options you then add with suggest_garment. It shows on the owner's Wishlist inbox, open until they choose, buy, or set it aside. A need of the same name already open is refused with its id (add options to it), as is one the owner chose an option for (decided); one they set aside is refused with their reason: never propose it again (but one set aside with its whole session, or withdrawn, may come round in another). Its sessionId (start_session; omit it while exactly one session is open) must be an open session, else it is refused (404 unknown, 409 one the owner set aside or finished, or an empty session past the open-session cap). A one-off ask may skip this call: suggest_garment's needName creates the need with its first product. Answers the need's id.`,
-    input: z.object({
-      name: needNameInput(),
-      budget: needBudgetInput().optional(),
-      note: needNoteInput().optional(),
-      sessionId: sessionIdInput(),
-    }),
+    input: z
+      .object({
+        name: needNameInput().optional(),
+        lookingForId: lookingForIdInput().optional(),
+        budget: needBudgetInput().optional(),
+        note: needNoteInput().optional(),
+        sessionId: sessionIdInput(),
+      })
+      .refine(
+        (need) => need.name !== undefined || need.lookingForId !== undefined,
+        { path: ['name'], message: 'Give name or lookingForId' },
+      ),
     writes: true,
     idempotent: false,
-    async run({ name, budget, note, sessionId }, ctx) {
+    async run({ name, lookingForId, budget, note, sessionId }, ctx) {
       const session = await sessionFor(ctx, sessionId);
       const id = await createNeed(deps(ctx), actorOf(ctx), {
         name,
@@ -1064,6 +1082,7 @@ export const suggestionTools = [
         note: note ?? null,
         tokenId: ctx.tokenId,
         sessionId: session.id,
+        lookingForId,
       });
       return { id, ...defaultedSessionOut(session) };
     },
@@ -1152,7 +1171,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_garment',
     title: 'Suggest products for a need',
-    description: `WRITES: fetches a product page and adds it to the owner's wishlist as your option for a need, with note and rank. The need: groupId (create_option_group) or needName (your open need of that name as it stands, needReused: your budget and needNote unused; else a new one with them). The session: sessionId, sessionTitle (that open session, else a new one with sessionBrief), or neither while one session you started is open. Refused: a need decided or holding ${MAX_OPTIONS_PER_GROUP} open options, a sessionId not open or not the need's, a product you suggested before, above all one the owner set aside, an image url without sourceUrl. Details go in update_garment's fields, never the note. ${MCP_LINK_IMPORT_LIMIT.max} link imports a minute: a spent minute is waited out once, else rate_limited: after retryAfterSeconds resend the same options (one added answers existing). Up to ${OPTIONS_PER_CALL} at once in options, answered by index. Answers ${CONFLICTS_DESCRIPTION}.`,
+    description: `WRITES: fetches a product page and adds it to the owner's wishlist as your option for a need, with note and rank. The need: groupId (create_option_group), needName, or lookingForId, a piece the owner looks for (your open need for it as it stands, needReused: your budget and needNote unused; else a new one with them). The session: sessionId, sessionTitle (that open session, else a new one with sessionBrief), or neither while one session you started is open. Refused: a need decided or holding ${MAX_OPTIONS_PER_GROUP} open options, a sessionId not open or not the need's, a product you suggested before, above all one set aside, an image url without sourceUrl. Details go in update_garment's fields, never the note. ${MCP_LINK_IMPORT_LIMIT.max} link imports a minute: a spent minute is waited out once, else rate_limited: after retryAfterSeconds resend the same options (one added answers existing). Up to ${OPTIONS_PER_CALL} at once in options, answered by index. Answers ${CONFLICTS_DESCRIPTION}.`,
     input: SuggestOptionFields.partial()
       .extend({
         options: z

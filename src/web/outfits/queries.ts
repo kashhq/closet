@@ -36,7 +36,7 @@ import {
   type OutfitDismissReason,
   type OutfitSetAsideReason,
   isNoSignal,
-  NO_SIGNAL_REASONS,
+  OUTFIT_NO_SIGNAL_REASONS,
 } from '../../wardrobe/suggestions';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
 import { ownerTransaction } from '../auth/queries';
@@ -1371,7 +1371,7 @@ export function previewProposal(
 
 /**
  * A proposal declined for no signal (its session's Set aside, #1359, or a
- * withdrawal, #1383: NO_SIGNAL_REASONS), proposed again: the
+ * withdrawal, #1383: OUTFIT_NO_SIGNAL_REASONS), proposed again: the
  * proposal's mark written afresh as insertOutfitOnce writes it (now, the
  * token, the note, the session named, which insertOutfitOnce judged open
  * in its statement), the reaction `proposed` and untouched (no reaction
@@ -1401,7 +1401,7 @@ async function reproposeWithoutSignal(
     .where(
       and(
         eq(outfit.id, outfitId),
-        inArray(outfit.dismissedReason, [...NO_SIGNAL_REASONS]),
+        inArray(outfit.dismissedReason, [...OUTFIT_NO_SIGNAL_REASONS]),
       ),
     );
 }

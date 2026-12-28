@@ -10,6 +10,7 @@ import { actorOf } from '../sharing/access';
 import { navigateTo, renderFragment, renderPage } from '../render';
 import { viewContext } from '../view-context';
 import { type GoesWithCloset, judgeGoesWithCloset } from '../gallery/ideas';
+import { pieceNeedOf } from '../wishlist/piece-options';
 import { decisionToastOf } from '../wishlist/suggestion-parts';
 import type { GoesWithInputs } from '../gallery/queries';
 import { normalizeCategory } from './garment';
@@ -347,6 +348,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             justAddedCopy: request.query.copyAdded === '1',
             justMerged: request.query.merged === '1',
             suggestion: context.suggestion,
+            pieceNeed: pieceNeedOf(context.pieceNeeds, garment.found),
             agent: context.agent,
             decided: decisionToastOf(
               request.query.decided,

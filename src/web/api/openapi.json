@@ -6043,6 +6043,34 @@
           }
         }
       },
+      "WishlistGarmentRef": {
+        "title": "WishlistGarmentRef",
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "wishlist",
+              "closet",
+              "archived"
+            ]
+          }
+        }
+      },
       "WishlistNeed": {
         "title": "WishlistNeed",
         "description": "One need the agent is shopping for (an option group): open, resolved (an option chosen or bought) or set aside",
@@ -6066,7 +6094,7 @@
           },
           "budget": {
             "pattern": "^\\d+\\.\\d{2}$",
-            "description": "A decimal amount in the household currency",
+            "description": "Per piece, in the household currency: the agent’s, else that of the piece the need is for. Absent for a need for a piece without the prices; never to a VIEW share, which gets the garment without it",
             "type": "string"
           },
           "note": {
@@ -6095,11 +6123,15 @@
               "chose_another",
               "returned",
               "withdrawn",
-              "session_set_aside"
+              "session_set_aside",
+              "found"
             ]
           },
           "ownerNote": {
             "type": "string"
+          },
+          "lookingFor": {
+            "$ref": "#/components/schemas/WishlistGarmentRef"
           },
           "agent": {
             "type": "string"
@@ -6107,34 +6139,6 @@
           "withdrawnBy": {
             "description": "Withdrawn (dismissedReason `withdrawn`): the agent that took it back, by its label (\"Agent\" once its token is gone)",
             "type": "string"
-          }
-        }
-      },
-      "WishlistGarmentRef": {
-        "title": "WishlistGarmentRef",
-        "type": "object",
-        "required": [
-          "id",
-          "category",
-          "status"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer"
-          },
-          "name": {
-            "type": "string"
-          },
-          "category": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "wishlist",
-              "closet",
-              "archived"
-            ]
           }
         }
       },
@@ -6231,7 +6235,8 @@
               "chose_another",
               "returned",
               "withdrawn",
-              "session_set_aside"
+              "session_set_aside",
+              "found"
             ]
           },
           "setAsideNote": {
@@ -6242,6 +6247,7 @@
             "type": "string"
           },
           "needId": {
+            "description": "The need of an option set aside, or the open need for a piece looked for",
             "type": "integer"
           },
           "replaces": {
@@ -6592,7 +6598,8 @@
               "chose_another",
               "returned",
               "withdrawn",
-              "session_set_aside"
+              "session_set_aside",
+              "found"
             ]
           },
           "setAsideNote": {
@@ -6603,6 +6610,7 @@
             "type": "string"
           },
           "needId": {
+            "description": "The need of an option set aside, or the open need for a piece looked for",
             "type": "integer"
           },
           "replaces": {

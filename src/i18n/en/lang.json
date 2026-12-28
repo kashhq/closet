@@ -417,6 +417,9 @@
       "withANote": "with a note",
       "chosen": "The owner chose an option for that need (id {id}): it is decided",
       "open": "A need of that name is open already (id {id}): add options to it",
+      "openForPiece": "A need for that piece is open already (id {id}): add options to it",
+      "openForOther": "Need {id} of that name is open for something else: give this one another needName",
+      "notLookedFor": "The owner is not looking for garment {id} (any more): bought, found or set aside",
       "setAside": "The owner set that need aside (id {id}, {reason}): never propose it again",
       "decided": "That need is decided (chosen, bought, set aside or withdrawn): list_suggestions shows the open ones",
       "pickDecided": "That option is decided (chosen, bought, set aside or withdrawn) or its need is: list_suggestions shows the open ones",
@@ -1133,6 +1136,9 @@
   "RESTORE": "Restore to closet",
   "CONFIRM_RESTORE": "Restore this garment? It will show in your wardrobe again.",
   "wishlist": {
+    "PIECE_OPTIONS": "Options for it",
+    "PIECE_NO_OPTIONS": "No options yet.",
+    "FOUND_AS": "Found:",
     "TAB": "Wishlist",
     "TITLE": "Wishlist",
     "ADD": "Add",
@@ -1236,7 +1242,7 @@
     "REVIEW": "Review",
     "STALE": "This changed since the page was drawn. Reload to see where it stands.",
     "undo": {
-      "NAME_TAKEN": "Can’t undo: your agent has another need with this name now.",
+      "NAME_TAKEN": "Can’t undo: your agent has another need like this one now.",
       "PRODUCT_REPEATED": "Can’t undo: this product is among your suggestions again.",
       "NEED_FULL": "Can’t undo: this need has {max} options already. Set one aside first."
     },
@@ -1322,6 +1328,7 @@
       "returned": "Returned",
       "withdrawn": "Withdrawn",
       "session_set_aside": "Set aside with its session",
+      "found": "Found",
       "none": "Not this one"
     },
     "NEED": "Need",

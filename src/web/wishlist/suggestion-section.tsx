@@ -1,3 +1,4 @@
+import type { Child } from 'hono/jsx';
 import { Card } from '../card';
 import { needUndoIsOwners } from '../../wardrobe/suggestions';
 import { t } from '../i18n';
@@ -259,7 +260,9 @@ function BoughtIt(props: { href: string; primary?: boolean }) {
 }
 
 /** The need's other open options, each to its own page, and the way to compare them. */
-function OtherOptions(props: {
+export function OtherOptions(props: {
+  /** What the row is; default: the need's other options. */
+  title?: Child;
   picks: readonly AgentPick[];
   compare: string;
   viewOwner: number | undefined;
@@ -267,7 +270,9 @@ function OtherOptions(props: {
   if (props.picks.length === 0) return null;
   return (
     <div class="flex flex-col gap-2 border-t border-base-300 pt-3">
-      <p class="text-sm font-medium">{t('agent.OTHER_OPTIONS')}</p>
+      <p class="text-sm font-medium">
+        {props.title ?? t('agent.OTHER_OPTIONS')}
+      </p>
       <ul class={THUMB_ROW_WIDE} data-other-options="">
         {props.picks.map((pick) => (
           <li>

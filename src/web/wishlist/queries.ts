@@ -47,6 +47,8 @@ export interface WishlistItem {
   /** Not found yet (#1535), and the most to pay for it (absent without `private`). */
   lookingFor: boolean;
   lookingForBudget?: string | null;
+  /** The open need for it (openNeedOfPieceSql); null for none. */
+  openNeedId: number | null;
   sourceUrl: string | null;
   photo: SignablePhotoRef | null;
   /** The garment it would replace; null for none (or deleted since). */
@@ -54,6 +56,39 @@ export interface WishlistItem {
 }
 
 const replacedGarment = alias(garment, 'replaced');
+
+/**
+ * Over `garment`, a piece the owner is looking for (#1535): the open need
+ * for it, where its options go; null for none (and for any other garment).
+ */
+export function openNeedOfPieceSql(): SQL<number | null> {
+  return sql<number | null>`(
+    select ${optionGroup.id} from ${optionGroup}
+    where ${optionGroup.lookingForGarmentId} = ${garment.id}
+      and ${optionGroup.status} = 'open'
+  )`;
+}
+
+const option = alias(garment, 'option');
+
+/**
+ * Over `garment`: the need whose page has options for that looked-for piece
+ * to choose from, or the one chosen to buy; null while there is none.
+ */
+export function needWithOptionsForPieceSql(): SQL<number | null> {
+  return sql<number | null>`(
+    select ${optionGroup.id} from ${optionGroup}
+    where ${optionGroup.lookingForGarmentId} = ${garment.id}
+      and ${optionGroup.status} <> 'dismissed'
+      and exists (
+        select 1 from ${garment} as ${sql.identifier('option')}
+        where ${option.suggestionGroupId} = ${optionGroup.id}
+          and ${option.status} = 'wishlist' and ${option.dismissedAt} is null
+      )
+    order by ${optionGroup.status} = 'open' desc, ${optionGroup.id} desc
+    limit 1
+  )`;
+}
 
 /**
  * The wardrobe's wishlist, newest first, each item with the garment it
@@ -74,6 +109,7 @@ export async function wishlistItems(
       category: garment.category,
       ...(listedPrice && { listedPrice, currency, lookingForBudget }),
       lookingFor: isLookedFor(),
+      openNeedId: openNeedOfPieceSql(),
       sourceUrl: garment.sourceUrl,
       photo: photoRefJson,
       replaces: {
@@ -105,6 +141,8 @@ export interface LookedFor {
   size: string | null;
   notes?: string | null;
   lookingForBudget?: string | null;
+  /** The open need for it: its options go there. */
+  openNeedId: number | null;
 }
 
 /**
@@ -127,6 +165,7 @@ export function lookingForSql({
       'materials', ${garment.materials},
       ${lookingForBudgetJsonPair(role)}
       ${notes ? sql`'notes', ${notes},` : sql``}
+      'openNeedId', ${openNeedOfPieceSql()},
       'size', ${garment.size}
     ) order by ${garment.id} desc), '[]')
     from ${garment}

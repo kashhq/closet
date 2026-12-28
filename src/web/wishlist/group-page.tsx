@@ -27,6 +27,7 @@ import {
   DecisionToastView,
   FromAgent,
   NeedFacts,
+  NeedLink,
   NotForMe,
   OptionRating,
   PriceAgainstBudget,
@@ -136,6 +137,13 @@ export function NeedPage(props: { ctx: ViewContext; model: NeedPageModel }) {
           <FromAgent agent={need.agent} />
           <NeedState model={model} chosen={chosen} />
         </div>
+        {need.lookingFor && (
+          <NeedLink
+            label={t('mark.LOOKING_FOR')}
+            name={pickName(need.lookingFor)}
+            href={garmentUrl(need.lookingFor.id, model.viewOwner)}
+          />
+        )}
         <NeedFacts budget={need.budget} options={options.length} />
         {need.note && (
           <p class="text-sm whitespace-pre-line break-words" data-need-note="">
