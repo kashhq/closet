@@ -19,6 +19,7 @@ import type { StyleProfileFields } from '../../../wardrobe/style';
 import type { GarmentSummary } from '../../wardrobe/queries';
 import { listSessions } from '../../wishlist/session-actions';
 import { readInbox } from '../../wishlist/inbox';
+import { lookingForSql } from '../../wishlist/queries';
 import type { GrantedAccess } from '../../sharing/access';
 import { actorOf, defineTool, type ToolContext, wardrobeFor } from '../tool';
 import { capsulesOverviewOut } from './capsules';
@@ -42,7 +43,9 @@ import { forecastOut } from './weather';
  * closet and the capsules (VIEW or more, prices per role); the profile,
  * sizes, sessions, suggestions, feedback, looks and weather are always the
  * caller's own. The feedback is read, never acknowledged: only
- * finish_round moves the token's cursor. `missing` names what styling
+ * finish_round moves the token's cursor. `lookingFor` (#1535) is the
+ * addressed wardrobe's, beside its closet: what the owner has not found yet
+ * and wants styled with. `missing` names what styling
  * needs and nobody filled in, for the agent to ask about.
  */
 
@@ -51,6 +54,7 @@ export const STYLING_SECTIONS = [
   'sizes',
   'closet',
   'capsules',
+  'lookingFor',
   'sessions',
   'suggestions',
   'feedback',
@@ -185,7 +189,7 @@ export const stylingContextTools = [
   defineTool({
     name: 'get_styling_context',
     title: 'Get the styling context',
-    description: `Everything a styling round starts from, in one read, each part as its own tool answers it: profile (get_style_profile), sizes (get_sizes), closet (get_wardrobe), capsules (as get_capsule), sessions (your open ones, as list_sessions), suggestions (list_suggestions), feedback (get_suggestion_feedback since your last round: it marks nothing told, so pass its \`until\` to finish_round), inspiration (list_inspiration's first page) and weather (this week's, as get_weather; null when the weather is off). And \`missing\`: every empty field styling needs (profile fields, measurements, sizes for the closet's brands, garments without a photo, size, materials or colours), each with \`ask\`, a question for the owner (or finish_round's questions) instead of guessing. \`sections\` picks parts; all by default. \`ownerId\` reads a shared wardrobe's closet and capsules; the rest is always your own. No photos: get_garment_photo, get_outfit_preview.`,
+    description: `Everything a styling round starts from, in one read, each part as its own tool answers it: profile (get_style_profile), sizes (get_sizes), closet (get_wardrobe), capsules (as get_capsule), lookingFor (what the owner still looks for, to style with), sessions (your open ones, as list_sessions), suggestions (list_suggestions), feedback (get_suggestion_feedback since your last round: it marks nothing told, so pass its \`until\` to finish_round), inspiration (list_inspiration's first page) and weather (this week's, as get_weather; null when the weather is off). And \`missing\`: every empty field styling needs (profile fields, measurements, sizes for the closet's brands, garments without a photo, size, materials or colours), each with \`ask\`, a question for the owner (or finish_round's questions) instead of guessing. \`sections\` picks parts; all by default. \`ownerId\` reads a shared wardrobe's closet, capsules and lookingFor; the rest is your own. No photos: get_garment_photo, get_outfit_preview.`,
     input: z.object({
       ownerId: ownerIdInput,
       sections: z
@@ -242,6 +246,7 @@ function sharedReads(
         capsules: asked.has('capsules')
           ? capsuleOverviewSql(access.ownerId, access.role)
           : undefined,
+        lookingFor: asked.has('lookingFor') ? lookingForSql(access) : undefined,
         outfits: asked.has('suggestions')
           ? agentOutfitsSql(ctx.userId)
           : undefined,
@@ -266,6 +271,7 @@ const PARTS: Record<Section, (reads: SharedReads) => Promise<unknown>> = {
   closet: async ({ closet }) => wardrobeOut(await closet()),
   capsules: async ({ scalars, access }) =>
     capsulesOverviewOut((await scalars()).capsules!, access.role),
+  lookingFor: async ({ scalars }) => (await scalars()).lookingFor!,
   // Open only: a past session is get_suggestion_feedback's and list_sessions'.
   sessions: async ({ ctx }) => {
     const page = await listSessions(ctx.db, actorOf(ctx), {

@@ -12,7 +12,7 @@ import type { SignablePhotoRef } from '../files/image-url';
 import type { LookReaction } from '../../wardrobe/look-reaction';
 import type { OutfitSetAsideReason } from '../../wardrobe/suggestions';
 import { privateColumns } from '../wardrobe/private-fields';
-import { offeredToStyle, onWishlist } from '../wardrobe/status';
+import { isLookedFor, offeredToStyle, onWishlist } from '../wardrobe/status';
 import {
   agentOutfit,
   agentOutfitNeedsReplacement,
@@ -45,6 +45,8 @@ export interface AgentPiece {
   name: string | null;
   category: string;
   status: GarmentStatus;
+  /** Not found yet (#1535): the owner is looking for the right one. */
+  lookingFor: boolean;
   /** The listing, in `currency` (#1441): what a piece to buy costs. */
   listedPrice: string | null;
   currency: string | null;
@@ -83,6 +85,7 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
       'name', ${garment.name},
       'category', ${garment.category},
       'status', ${garment.status},
+      'lookingFor', ${isLookedFor()},
       'listedPrice', ${privateColumns('OWN').listedPrice}::text,
       'currency', ${privateColumns('OWN').currency},
       'setAside', ${onWishlist()} and not ${offeredToStyle()},

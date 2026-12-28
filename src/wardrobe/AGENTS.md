@@ -14,7 +14,7 @@ _Reference, not auto-loaded:_ [`reference.md`](reference.md) holds Some types ar
                        See Wears and washes.
                        status.ts: the garment status state machine (wishlist, closet, archived;
                        garmentStatusTransition, pure). See Wishlist
-                       marks.ts: a garment's status marks, ordered, from its status, away,
+                       marks.ts: a garment's status marks, ordered, from its status, lookingFor, away,
                        wash and set-aside (garmentMarks; ownerView keeps away and the wash
                        from a share's viewer). Drawn by GarmentMark. See Layout
                        occasions.ts: a calendar entry's occasions, their order, weather window and

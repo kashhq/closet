@@ -10,7 +10,7 @@ import { BoughtItLink } from './bought-it';
 import type { BrandSizeLookup } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
 import type { ViewContext } from '../view-context';
-import { categoryLabel } from '../wardrobe/garment';
+import { categoryLabel, priceLabel } from '../wardrobe/garment';
 import {
   destinationParams,
   garmentUrl,
@@ -22,6 +22,7 @@ import {
   WISHLIST_PATH,
 } from '../wardrobe/urls';
 import {
+  TO_LOOK_FOR,
   WardrobeAddSheet,
   wardrobeBar,
   type WardrobeHeaderProps,
@@ -56,6 +57,7 @@ const NEW_SLOT_ID = 'agent-new';
 const NEW_NAMED = 3;
 /** Your wishlist's heading: the sessions' jump link lands on it. */
 const OWN_ID = 'inbox-own';
+const LOOKING_ID = 'inbox-looking-for';
 
 export interface InboxModel {
   inbox: Inbox;
@@ -77,7 +79,8 @@ const TO_WISHLIST = destinationParams({ to: 'wishlist' });
  * 4.4), top to bottom: Ready to buy (chosen, not bought; global, each
  * badged with its session), a card per session (readInbox's `bySession`:
  * where it stands and one move; its needs, questions and outfits are
- * reviewed on its page), the owner's own wishlist, the set-aside list and
+ * reviewed on its page), "Looking for" (#1535: the owner's own items not
+ * found yet), the rest of their own wishlist, the set-aside list and
  * what the agent withdrew (#1358; global, badged), and Past sessions. One
  * primary per card: Bought it, a session's Review, or its Done. One
  * markup: a phone's single column; from `lg` the cards as many as fit.
@@ -135,6 +138,7 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
             withSession
           />
           <Sessions model={model} returnTo={returnTo} />
+          <LookingFor model={model} />
           <OwnWishlist model={model} />
         </>
       )}
@@ -178,12 +182,18 @@ export function InboxPage(props: { ctx: ViewContext; model: InboxModel }) {
 }
 
 /**
- * The empty wishlist's way to its first item: by hand, or from a product
- * link. Once it has items, the header's add sheet adds more.
+ * The empty wishlist's way to its first item: something not found yet, a
+ * product link, or by hand. Once it has items, the header's add sheet adds more.
  */
 function AddButtons({ viewOwner }: { viewOwner: number | undefined }) {
   return (
-    <div class="flex gap-2">
+    <div class="flex flex-wrap justify-center gap-2">
+      <a
+        href={wardrobeUrl(viewOwner, TO_LOOK_FOR, '/wardrobe/new')}
+        class="btn btn-outline btn-sm"
+      >
+        {t('add.LOOKING_FOR')}
+      </a>
       <a
         href={wardrobeUrl(viewOwner, TO_WISHLIST, LINK_IMPORT_PATH)}
         class="btn btn-outline btn-sm"
@@ -242,7 +252,7 @@ function ProductCard(props: {
         href={garmentUrl(item.id, viewOwner)}
         class="flex flex-col gap-1 no-underline"
       >
-        <ProductPhoto photo={item.photo} alt="" />
+        <ProductPhoto photo={item.photo} category={item.category} alt="" />
         <span class="text-sm font-medium line-clamp-2">{itemName(item)}</span>
       </a>
       <div class="text-xs text-muted flex flex-col gap-0.5">
@@ -355,6 +365,10 @@ function Sessions(props: { model: InboxModel; returnTo: string }) {
   const { model } = props;
   const { sessions } = model.inbox;
   const own = model.inbox.own.length;
+  // The first of the owner's own two sections.
+  const ownId = model.inbox.own.some((item) => item.lookingFor)
+    ? LOOKING_ID
+    : OWN_ID;
   if (sessions.length === 0) return null;
   return (
     <section aria-labelledby="inbox-sessions" data-inbox-section="sessions">
@@ -369,7 +383,7 @@ function Sessions(props: { model: InboxModel; returnTo: string }) {
             rather than a scroll past every session on a phone. An in-page
             anchor, which htmx leaves unboosted. */}
         {own > 0 && (
-          <a href={`#${OWN_ID}`} class="link text-sm shrink-0" data-own-jump="">
+          <a href={`#${ownId}`} class="link text-sm shrink-0" data-own-jump="">
             {t('agent.OWN_JUMP', { count: own })}
           </a>
         )}
@@ -483,8 +497,53 @@ function SessionCard(props: {
   );
 }
 
+/**
+ * "Looking for" (#1535): the owner's own items that are a kind of piece they
+ * have not found yet, each with what they would pay (the budget is
+ * `private`, so a VIEW grantee sees none). "Bought it" is on its card as on
+ * any own item's: what is found may be recorded without a stop as a product.
+ */
+function LookingFor({ model }: { model: InboxModel }) {
+  const items = model.inbox.own.filter((item) => item.lookingFor);
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby={LOOKING_ID}>
+      <SectionHeading id={LOOKING_ID} text={t('mark.LOOKING_FOR')} />
+      <ul class={CANDIDATE_GRID} data-inbox-section="looking-for">
+        {items.map((item) => (
+          <ProductCard
+            item={item}
+            viewOwner={model.viewOwner}
+            canBuy={model.canEdit}
+            primary={false}
+            attributes={{ 'data-looking-for': String(item.id) }}
+          >
+            <AgentBadge agent={item.agent} byAgent={false} />
+            {[item.brand, categoryLabel(item.category)]
+              .filter(Boolean)
+              .join(' · ')}
+            {item.lookingForBudget && (
+              <span class="text-base-content" data-looking-for-budget="">
+                {t('wishlist.UP_TO', {
+                  price: priceLabel(item.lookingForBudget),
+                })}
+              </span>
+            )}
+            {item.replaces && (
+              <span>
+                {t('wishlist.REPLACES', { name: itemName(item.replaces) })}
+              </span>
+            )}
+          </ProductCard>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function OwnWishlist({ model }: { model: InboxModel }) {
-  const { own, brandSizes } = model.inbox;
+  const { brandSizes } = model.inbox;
+  const own = model.inbox.own.filter((item) => !item.lookingFor);
   if (own.length === 0) return null;
   return (
     <section aria-labelledby={OWN_ID}>

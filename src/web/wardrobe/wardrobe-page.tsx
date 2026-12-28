@@ -802,6 +802,7 @@ function TileMarks({ tile }: { tile: GarmentTile }) {
   const marks = garmentMarks(
     {
       status: tile.status,
+      lookingFor: tile.lookingFor,
       away: tile.care?.away,
       needsWash: tile.care !== undefined && tile.care.dirty > 0,
     },

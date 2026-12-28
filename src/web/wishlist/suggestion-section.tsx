@@ -276,7 +276,11 @@ function OtherOptions(props: {
               class="flex flex-col gap-1 no-underline"
               data-option={String(pick.id)}
             >
-              <ProductPhoto photo={pick.photo} alt={pickName(pick)} />
+              <ProductPhoto
+                photo={pick.photo}
+                category={pick.category}
+                alt={pickName(pick)}
+              />
               <span class="text-xs truncate">{pickName(pick)}</span>
             </a>
           </li>

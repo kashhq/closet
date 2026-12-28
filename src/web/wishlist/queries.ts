@@ -7,9 +7,18 @@ import type { Condition } from '../../wardrobe/properties';
 import type { GarmentStatus } from '../../wardrobe/status';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
-import { privateColumns } from '../wardrobe/private-fields';
+import {
+  lookingForBudgetJsonPair,
+  privateColumns,
+} from '../wardrobe/private-fields';
 import type { WardrobeRead } from '../wardrobe/queries';
-import { inCloset, onWishlist, ownedGarment, wanted } from '../wardrobe/status';
+import {
+  inCloset,
+  isLookedFor,
+  onWishlist,
+  ownedGarment,
+  wanted,
+} from '../wardrobe/status';
 
 /**
  * The wishlist's reads (#18): wishlist items are garments with status
@@ -35,6 +44,9 @@ export interface WishlistItem {
   /** The listing, in `currency`; absent without `private` (#680). */
   listedPrice?: string | null;
   currency?: string | null;
+  /** Not found yet (#1535), and the most to pay for it (absent without `private`). */
+  lookingFor: boolean;
+  lookingForBudget?: string | null;
   sourceUrl: string | null;
   photo: SignablePhotoRef | null;
   /** The garment it would replace; null for none (or deleted since). */
@@ -53,14 +65,15 @@ export async function wishlistItems(
   db: Db,
   { ownerId, role }: WardrobeRead,
 ): Promise<WishlistItem[]> {
-  const { listedPrice, currency } = privateColumns(role);
+  const { listedPrice, currency, lookingForBudget } = privateColumns(role);
   const rows = await db
     .select({
       id: garment.id,
       name: garment.name,
       brand: garment.brand,
       category: garment.category,
-      ...(listedPrice && { listedPrice, currency }),
+      ...(listedPrice && { listedPrice, currency, lookingForBudget }),
+      lookingFor: isLookedFor(),
       sourceUrl: garment.sourceUrl,
       photo: photoRefJson,
       replaces: {
@@ -79,6 +92,46 @@ export async function wishlistItems(
     .where(and(eq(garment.ownerId, ownerId), wanted()))
     .orderBy(desc(garment.id));
   return rows;
+}
+
+/** Something the owner is looking for, as the agent styles with it (lookingForSql). */
+export interface LookedFor {
+  id: number;
+  name: string | null;
+  category: string;
+  type: string | null;
+  colors: string[] | null;
+  materials: string[] | null;
+  size: string | null;
+  notes?: string | null;
+  lookingForBudget?: string | null;
+}
+
+/**
+ * What the wardrobe's owner is looking for (#1535), newest first, as its
+ * reader's role reads it, a scalar subquery: get_styling_context reads it
+ * with its other lists.
+ */
+export function lookingForSql({
+  ownerId,
+  role,
+}: WardrobeRead): SQL<LookedFor[]> {
+  const { notes } = privateColumns(role);
+  return sql<LookedFor[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${garment.id},
+      'name', ${garment.name},
+      'category', ${garment.category},
+      'type', ${garment.type},
+      'colors', ${garment.colors},
+      'materials', ${garment.materials},
+      ${lookingForBudgetJsonPair(role)}
+      ${notes ? sql`'notes', ${notes},` : sql``}
+      'size', ${garment.size}
+    ) order by ${garment.id} desc), '[]')
+    from ${garment}
+    where ${and(eq(garment.ownerId, ownerId), wanted(), isLookedFor())}
+  )`;
 }
 
 /**

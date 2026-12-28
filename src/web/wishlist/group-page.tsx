@@ -320,12 +320,13 @@ function OptionCard(props: {
         >
           <ProductPhoto
             photo={pick.photo}
+            category={pick.category}
             alt={pickName(pick)}
             eager={props.selected}
           />
         </button>
       ) : (
-        <ProductPhoto photo={null} alt="" />
+        <ProductPhoto photo={null} category={pick.category} alt="" />
       )}
       {pick.rank === 1 && !chosen && (
         <span

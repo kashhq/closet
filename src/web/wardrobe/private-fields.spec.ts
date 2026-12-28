@@ -12,6 +12,7 @@ const NONE = {
   pricePaid: null,
   paidCurrency: null,
   priceCheckedAt: null,
+  lookingForBudget: null,
   notes: null,
 } satisfies Required<PrivateFields>;
 

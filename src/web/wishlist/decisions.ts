@@ -909,7 +909,8 @@ export type PickProvenance = Provenance & { groupId: number };
 /**
  * The one writer of a suggestion's provenance after drizzle/0040: marks
  * the owner's garment `garmentId` as suggested now, only while it is on
- * the wishlist and not a suggestion already (the agent's tools, #337), and
+ * the wishlist, not a suggestion already and not something the owner is
+ * looking for (the agent's tools, #337), and
  * only into an open group of the same owner holding fewer than
  * MAX_OPTIONS_PER_GROUP open options (on the wishlist, not set aside).
  * Under the owner lock, so two at once cannot both take the last place.
@@ -936,6 +937,8 @@ export function markSuggestion(
       eq(garment.ownerId, ownerId),
       onWishlist(),
       isNull(garment.suggestedAt),
+      // What the owner is looking for is theirs, never an option (#1535).
+      isNull(garment.lookingForAt),
       groupId === null ? undefined : groupOpen,
     );
     const marked = await tx

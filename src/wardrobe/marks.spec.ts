@@ -45,6 +45,17 @@ describe('garmentMarks', () => {
     ).toEqual(['to-buy']);
   });
 
+  it('a piece still looked for says so instead of to buy, on the wishlist alone', () => {
+    const lookingFor = true;
+    expect(garmentMarks({ status: 'wishlist', lookingFor }, VIEWER)).toEqual([
+      'looking-for',
+    ]);
+    expect(
+      garmentMarks({ status: 'wishlist', lookingFor, setAside: true }, OWNER),
+    ).toEqual(['set-aside']);
+    expect(garmentMarks({ status: 'closet', lookingFor }, OWNER)).toEqual([]);
+  });
+
   it('a bought or archived pick is no longer set aside', () => {
     expect(garmentMarks({ status: 'closet', setAside: true }, OWNER)).toEqual(
       [],

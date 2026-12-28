@@ -2493,3 +2493,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Decision:** staging a garment's photo (the add sheet's upload, a link import's form with a photo) calls `CutoutQueue.preload()`, so the load runs behind the form. The upload is the trigger, not the sheet's opening: it needs no client change and a photo is certain to exist.
 **Rejected, measured on an M4 with the real model:** a graph optimised ahead of time saves about 0.7 s of load the preload already hides, for 956 MB of disk tied to one CPU; onnxruntime's memory arena showed no gain beyond the noise.
 **Consequence:** an abandoned form holds the model's memory for 15 minutes. A photo replaced on the garment page still loads the model cold: its upload queues the cutout at once.
+
+## 2026-12-28 — "Looking for" is a mark on a wishlist item, not a status (#1535, slice 1)
+
+**Why:** a piece wanted but not found yet ("a wool coat") had no home: every wishlist item read as a product, so styling, the owner's and the agent's, was anchored on things with a link.
+**Decision:** `garment.looking_for_at` (since when) and `looking_for_budget` (household currency, `private`: never to a VIEW grantee). It stays a wishlist item, so every closet read and every plan already leaves it out. The checks tie the budget to the mark and refuse the mark on an agent's suggestion; none ties it to `status = 'wishlist'`, since after a rollback the older image's "Bought it" would fail on it: `lookingForWrite` and "Bought it" keep that rule. It is cleared by unticking it or by "Bought it", never by adding a link or by a form without the `looking=1` marker. The agent may record one (`create_garment`, attributed by its token) and is told not to shop for it unasked.
+**Consequence:** the page ignores the mark on a closet garment; the API and MCP answer a 400. The public share page still says "To buy". Attaching an agent's options to one, and swapping it in outfits once bought, are slice 2.

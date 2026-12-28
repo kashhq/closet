@@ -19,6 +19,7 @@ import {
   type Sleeve,
   type Warmth,
 } from '../../wardrobe/properties';
+import type { EntryStatus } from '../../wardrobe/status';
 import type { FieldErrors } from '../auth/validation';
 import { t } from '../i18n';
 import { normalizeCategory } from './garment';
@@ -105,6 +106,10 @@ export interface GarmentChanges extends PropertyChanges {
   condition?: Condition;
   /** Kept only while the condition is a problem (readCondition). */
   conditionNote?: string | null;
+  /** "Looking for" (#1535): a wishlist item only, never a suggestion. */
+  lookingFor?: boolean;
+  /** As typed, in the household currency; only while looking for it. */
+  lookingForBudget?: string | null;
 }
 
 /** The changes' property names as the garment model names them. */
@@ -155,8 +160,12 @@ export function readGarmentEdit(
     garment.fabricWeight,
     changes,
   );
-  const cleared = clearedCurrencies(values, changes);
-  if (cleared) return { ok: false, errors: cleared };
+  const refused = refusedChanges(
+    values,
+    changes,
+    garment.status === 'wishlist' && garment.suggestedAt === null,
+  );
+  if (refused) return { ok: false, errors: refused };
   const read = readGarmentForm(formPost(values), audience);
   if (!read.ok) return { ok: false, errors: read.errors };
   return {
@@ -169,18 +178,40 @@ export function readGarmentEdit(
 /**
  * A new garment's fields: `base` (a blank form, or a clone's prefilled
  * from its source, whose weight in grams is `baseGsm`) with the changes,
- * read as the form's post.
+ * read as the form's post. `entry` is where it lands: only a wishlist item
+ * is looked for.
  */
 export function readNewGarment(
   base: GarmentFormValues,
   baseGsm: number | null,
   changes: GarmentChanges,
   audience: FormAudience,
+  entry: EntryStatus,
 ): GarmentForm {
   const values = withChanges(base, baseGsm, changes);
-  const cleared = clearedCurrencies(values, changes);
-  if (cleared) return { ok: false, values, errors: cleared };
+  const refused = refusedChanges(values, changes, entry === 'wishlist');
+  if (refused) return { ok: false, values, errors: refused };
   return readGarmentForm(formPost(values), audience);
+}
+
+/**
+ * What the form cannot say of the changes, which its reader would drop
+ * without a word: a cleared currency beside its price, and "Looking for"
+ * where it cannot stand (`mayLookFor`: a wishlist item, not a suggestion) or
+ * its budget without it. Undefined when there is nothing to refuse.
+ */
+function refusedChanges(
+  values: GarmentFormValues,
+  changes: GarmentChanges,
+  mayLookFor: boolean,
+): FieldErrors<GarmentField> | undefined {
+  const errors = { ...clearedCurrencies(values, changes) };
+  if (changes.lookingFor && !mayLookFor) {
+    errors.lookingFor = [t('validation.LOOKING_FOR_WISHLIST_ONLY')];
+  } else if (changes.lookingForBudget && !values.looking.lookingFor) {
+    errors.lookingForBudget = [t('validation.LOOKING_FOR_BUDGET_ALONE')];
+  }
+  return Object.keys(errors).length > 0 ? errors : undefined;
 }
 
 /**
@@ -251,6 +282,10 @@ export function withChanges(
     dateAquired: text(changes.acquiredOn, base.dateAquired),
     sourceUrl: text(changes.sourceUrl, base.sourceUrl),
     washingDetails: text(changes.careNotes, base.washingDetails),
+    looking: {
+      lookingFor: changes.lookingFor ?? base.looking.lookingFor,
+      budget: text(changes.lookingForBudget, base.looking.budget),
+    },
     properties: changedProperties(base.properties, baseGsm, category, changes),
     // Each as the base has it unless given; the reader keeps the note only
     // with a problem (readCondition), so `good` clears it.

@@ -100,6 +100,8 @@ export interface Destination {
   to: 'closet' | 'wishlist';
   /** A wishlist item's replaced garment (a garment's "Find a replacement"). */
   replaces?: number;
+  /** A wishlist item not found yet (#1535): its form starts ticked "still looking". */
+  looking?: boolean;
   /**
    * The owner's order item a new closet garment is added from (#25, "From
    * your orders"): marked added when the garment is saved, in its
@@ -122,7 +124,11 @@ export function destinationParams(
 ): Record<string, string | number | undefined> {
   return destination.to === 'closet'
     ? { forNeed: destination.forNeed }
-    : { to: destination.to, replaces: destination.replaces };
+    : {
+        to: destination.to,
+        replaces: destination.replaces,
+        looking: destination.looking ? '1' : undefined,
+      };
 }
 
 /** `path` with the query `params`, empty values left out. */

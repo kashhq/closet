@@ -4,7 +4,7 @@ import {
   QUANTITY_MAX,
   WASH_AFTER_CHOICES,
 } from '../../wardrobe/availability';
-import { fromCents, toCents } from '../../wardrobe/money';
+import { fromCents, HOUSEHOLD_CURRENCY, toCents } from '../../wardrobe/money';
 import { CONDITIONS, SIZE_FITS } from '../../wardrobe/properties';
 import type { FieldErrors } from '../auth/validation';
 import { t } from '../i18n';
@@ -68,6 +68,7 @@ import {
   formAudience,
   type GarmentField,
   type GarmentFormValues,
+  type LookingFormValues,
   NAME_MAX,
   PRICE_INPUT_MAX,
   type PriceFormValues,
@@ -85,7 +86,13 @@ import {
  */
 export type GarmentFormMode =
   | { kind: 'new'; destination: Destination }
-  | { kind: 'edit'; garmentId: number; wishlist: boolean }
+  | {
+      kind: 'edit';
+      garmentId: number;
+      wishlist: boolean;
+      /** An agent's option: a real product, never "Looking for" (#1535). */
+      suggestion: boolean;
+    }
   | { kind: 'clone'; garmentId: number; wishlist: boolean };
 
 /**
@@ -106,6 +113,14 @@ export function addsToCloset(mode: GarmentFormMode): boolean {
 function savesWishlistItem(mode: GarmentFormMode): boolean {
   if (mode.kind === 'new') return mode.destination.to === 'wishlist';
   return mode.wishlist;
+}
+
+/**
+ * The form asks "I'm still looking for the right one" (#1535): the garment it
+ * saves is on the wishlist and no agent's option.
+ */
+function mayLookFor(mode: GarmentFormMode): boolean {
+  return savesWishlistItem(mode) && !(mode.kind === 'edit' && mode.suggestion);
 }
 
 /** A form for a wishlist item: a new one, or an edit of one. */
@@ -172,6 +187,9 @@ const TITLES = {
 /** The bar's title; bought for a need, it names the need (#1399). */
 function formTitle({ mode, boughtFor }: GarmentFormModel): string {
   if (boughtFor) return t('agent.BOUGHT_FOR_TITLE', { need: boughtFor.name });
+  if (mode.kind === 'new' && mode.destination.looking) {
+    return t('wishlist.LOOKING_FOR_TITLE');
+  }
   return mode.kind === 'new' && mode.destination.to === 'wishlist'
     ? t('wishlist.ADD_TITLE')
     : t(TITLES[mode.kind]);
@@ -236,7 +254,8 @@ export function GarmentFormPage(props: {
         <>
           {draft && <DraftQueueSection queue={draft} viewOwner={viewOwner} />}
           <DestinationBanner model={model} />
-          {mode.kind === 'new' && !link && (
+          {/* Something not found yet has no link to add it from. */}
+          {mode.kind === 'new' && !link && !mode.destination.looking && (
             <a
               href={wardrobeUrl(
                 viewOwner,
@@ -272,6 +291,12 @@ export function GarmentFormPage(props: {
         />
       )}
       <NameAndCategory model={model} category={category} />
+      {mayLookFor(mode) && (
+        <LookingForFields
+          values={values.looking}
+          errors={errors.lookingForBudget}
+        />
+      )}
       <ColorPicker selected={values.colors} errors={errors.color} />
       <BrandAndSize model={model} />
       <OwnershipFields model={model} wishlist={wishlist} />
@@ -330,6 +355,51 @@ function NameAndCategory(props: { model: GarmentFormModel; category: string }) {
       />
       {model.draft && name}
     </>
+  );
+}
+
+/**
+ * "I'm still looking for the right one" (#1535), and the most to pay for it:
+ * unticking it and saving makes the item a real one (the budget goes with
+ * it, so its field shows only while ticked). With the marker the save reads
+ * both by (GarmentBody.looking).
+ */
+function LookingForFields(props: {
+  values: LookingFormValues;
+  errors?: string[];
+}) {
+  const { values } = props;
+  return (
+    <fieldset class="group/looking flex flex-col gap-3">
+      <legend class="sr-only">{t('mark.LOOKING_FOR')}</legend>
+      <input type="hidden" name="looking" value="1" />
+      <label class="flex items-start gap-3 cursor-pointer py-2">
+        <input
+          type="checkbox"
+          name="lookingFor"
+          value="true"
+          checked={values.lookingFor}
+          class="checkbox checkbox-primary"
+        />
+        <span class="flex flex-col">
+          <span>{t('wishlist.STILL_LOOKING')}</span>
+          <span class="text-sm text-muted">
+            {t('wishlist.STILL_LOOKING_HINT')}
+          </span>
+        </span>
+      </label>
+      <div class="hidden group-has-checked/looking:block">
+        <TextField
+          name="lookingForBudget"
+          label={t('wishlist.BUDGET_FIELD', { currency: HOUSEHOLD_CURRENCY })}
+          value={twoDecimals(values.budget)}
+          maxlength={PRICE_INPUT_MAX}
+          placeholder={t('PRICE_PLACEHOLDER')}
+          inputmode="decimal"
+          errors={props.errors}
+        />
+      </div>
+    </fieldset>
   );
 }
 
@@ -676,8 +746,8 @@ const PRICE_FIELDS = [
 /**
  * "More details" opens by default only when something inside needs
  * attention: a message, or what a link filled in there (materials, the
- * link, the price) for review; and always on a wishlist form, where the
- * product link and price are what the item is.
+ * link, the price) for review; and on a wishlist form, where the product
+ * link and price are what the item is, unless it is not found yet (#1535).
  */
 function moreDetailsOpen(
   { errors = {}, link, values }: GarmentFormModel,
@@ -691,7 +761,7 @@ function moreDetailsOpen(
     errors.reviewCount,
   ].some((messages) => messages !== undefined);
   const linkFilled = link !== undefined && values.sourceUrl !== '';
-  return wishlist || refused || linkFilled;
+  return (wishlist && !values.looking.lookingFor) || refused || linkFilled;
 }
 
 /**

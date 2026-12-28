@@ -265,6 +265,13 @@ export function WardrobeMenu(props: {
 }
 
 const TO_WISHLIST = destinationParams({ to: 'wishlist' });
+const NEW_PATH = '/wardrobe/new';
+/** Something not found yet (#1535): the wishlist's form, started ticked "still looking". */
+export const TO_LOOK_FOR = destinationParams({ to: 'wishlist', looking: true });
+
+/** The magnifying glass: something still looked for. */
+const SEARCH_ICON =
+  'm21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z';
 
 /** The add sheet's id: its openers are the header's ＋ and Today's first-run button (`sheetOpener`). */
 export const ADD_SHEET_ID = 'add-sheet';
@@ -272,7 +279,7 @@ export const ADD_SHEET_ID = 'add-sheet';
 /**
  * The add sheet (plan: "+" in the Wardrobe header): a garment for the
  * closet from the camera, the photo library, a product link or entered by
- * hand; for the wishlist from a link or by hand; on the owner's Capsules
+ * hand; for the wishlist from a link, by hand or as something not found yet; on the owner's Capsules
  * tab a new capsule first. The Wishlist tab lists its own first. Today's
  * first-run path (#666) renders it too, for the requester's own closet.
  */
@@ -293,10 +300,7 @@ export function AddSheet(props: {
       >
         {t('add.FROM_LINK')}
       </AddItem>
-      <AddItem
-        href={wardrobeUrl(viewOwner, {}, '/wardrobe/new')}
-        icon={PENCIL_ICON}
-      >
+      <AddItem href={wardrobeUrl(viewOwner, {}, NEW_PATH)} icon={PENCIL_ICON}>
         {t('add.BY_HAND')}
       </AddItem>
     </AddGroup>
@@ -310,10 +314,16 @@ export function AddSheet(props: {
         {t('add.FROM_LINK')}
       </AddItem>
       <AddItem
-        href={wardrobeUrl(viewOwner, TO_WISHLIST, '/wardrobe/new')}
+        href={wardrobeUrl(viewOwner, TO_WISHLIST, NEW_PATH)}
         icon={PENCIL_ICON}
       >
         {t('add.BY_HAND')}
+      </AddItem>
+      <AddItem
+        href={wardrobeUrl(viewOwner, TO_LOOK_FOR, NEW_PATH)}
+        icon={SEARCH_ICON}
+      >
+        {t('add.LOOKING_FOR')}
       </AddItem>
     </AddGroup>
   );

@@ -417,13 +417,17 @@ function backUrl(garment: GarmentDetail, viewOwner: number | undefined) {
 }
 
 /**
- * Where the garment is when it is not the closet: to buy, or archived.
+ * Where the garment is when it is not the closet: to buy, looked for, or
+ * archived.
  * Status only: the owner's away and wash state are the wear section's,
  * just below.
  */
 function StatusMark({ model }: { model: GarmentPageModel }) {
   const marks = garmentMarks(
-    { status: model.garment.status },
+    {
+      status: model.garment.status,
+      lookingFor: model.garment.lookingFor,
+    },
     { ownerView: model.wear !== undefined },
   );
   if (marks.length === 0) return null;
@@ -697,6 +701,7 @@ function GarmentDetails({
     priceCheckedAt,
     pricePaid,
     paidCurrency,
+    lookingForBudget,
     notes,
   } = garment;
   const rows = [
@@ -718,6 +723,11 @@ function GarmentDetails({
     ),
     garment.styleCode && (
       <Detail label={t('STYLE_CODE')}>{garment.styleCode}</Detail>
+    ),
+    lookingForBudget && (
+      <Detail label={t('wishlist.BUDGET')}>
+        {priceLabel(lookingForBudget)}
+      </Detail>
     ),
     listedPrice && currency && (
       <Detail label={t('LISTED_PRICE')}>

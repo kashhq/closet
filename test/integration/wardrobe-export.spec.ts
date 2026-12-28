@@ -234,6 +234,17 @@ describe('the wardrobe export', () => {
         })
         .where(eq(garment.id, fullId)),
     );
+    // What a suggestion never has (garment_looking_for_check, #1535).
+    await asFixture(t.db, (tx) =>
+      tx
+        .update(garment)
+        .set({
+          status: 'wishlist',
+          lookingForAt: new Date('2026-10-05T07:00:00.000Z'),
+          lookingForBudget: '431.27',
+        })
+        .where(eq(garment.id, plainId)),
+    );
     const [photo] = await asFixture(t.db, (tx) =>
       tx
         .update(file)
@@ -262,10 +273,12 @@ describe('the wardrobe export', () => {
   afterAll(() => t?.cleanup());
 
   it('fills every column in its fixture', async () => {
-    const [full] = (await rowsOf(t.owner.id)).filter(
-      (row) => row.id === fullId,
-    );
-    for (const { key } of COLUMNS) expect(full?.[key], key).not.toBeNull();
+    const rows = await rowsOf(t.owner.id);
+    const full = rows.find((row) => row.id === fullId);
+    const lookedFor = rows.find((row) => row.id === plainId);
+    for (const { key } of COLUMNS) {
+      expect(full?.[key] ?? lookedFor?.[key] ?? null, key).not.toBeNull();
+    }
   });
 
   it('round-trips every garment field through the JSON bundle', async () => {

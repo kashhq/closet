@@ -91,6 +91,17 @@ describe('the server instructions', () => {
     );
   });
 
+  // #1535: asked to style, the agent went shopping for a coat the owner had
+  // only noted, or anchored on real products alone.
+  it('styles with what the owner is looking for, and shops for it only when asked or when a find fits', () => {
+    expect(INSTRUCTIONS).toMatch(
+      /Style with what the owner is looking for[^\n]*Search for products for one only when the owner asks, or when something you came across clearly fits/,
+    );
+    expect(INSTRUCTIONS).toMatch(
+      /create_garment, destination wishlist, lookingFor true/,
+    );
+  });
+
   it('catches a misspelled tool name', () => {
     expect(
       unknownNames(

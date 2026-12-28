@@ -255,6 +255,13 @@ export const GarmentBody = Type.Object({
   // form (a closet garment's, one cached before #18) must leave it alone.
   replaces: Type.Optional(Type.Union([Type.Literal(''), RowId])),
   wishlist: Type.Optional(Type.Literal('1')),
+  // "Looking for" (#1535): the owner still looks for the right one, and
+  // what they would pay for it at most. Read only beside its own marker
+  // `looking=1`, which a wishlist item's forms post: a form cached before it
+  // posts `wishlist=1` without these fields, and must not clear them.
+  looking: Type.Optional(Type.Literal('1')),
+  lookingFor: Type.Optional(Type.Literal('true')),
+  lookingForBudget: Type.Optional(Type.String({ maxLength: PRICE_INPUT_MAX })),
   // A new closet garment's order item (#25, "From your orders"): marked
   // added with it (POST /wardrobe only; the requester's own pending item,
   // else a 404).
@@ -289,7 +296,16 @@ export interface GarmentFormValues {
   care: CareFormValues;
   /** A wishlist item's replaced garment id, '' for none. */
   replaces: string;
+  looking: LookingFormValues;
 }
+
+/** "Looking for" as the form shows it: the tick, and the budget as posted. */
+export interface LookingFormValues {
+  lookingFor: boolean;
+  budget: string;
+}
+
+export const NOT_LOOKING: LookingFormValues = { lookingFor: false, budget: '' };
 
 /** The prices as the form shows them (strings as posted). */
 export interface PriceFormValues {
@@ -406,6 +422,7 @@ export const BLANK_GARMENT_VALUES: GarmentFormValues = {
   properties: BLANK_PROPERTIES,
   care: BLANK_CARE,
   replaces: '',
+  looking: NOT_LOOKING,
 };
 
 export type GarmentField =
@@ -418,7 +435,9 @@ export type GarmentField =
   | 'rating'
   | 'reviewCount'
   | 'linkPhoto'
-  | 'quantity';
+  | 'quantity'
+  | 'lookingFor'
+  | 'lookingForBudget';
 
 /** The properties as stored (null for not set, or not applying to the role). */
 export interface GarmentPropertyFields {
@@ -467,6 +486,17 @@ export interface DetailFields {
   reviewCount: number | null;
 }
 
+/**
+ * "Looking for" (#1535): a wishlist item that is a kind of piece the owner
+ * has not found yet, not a product. Stored as since when
+ * (garment.looking_for_at; lookingForWrite, private-fields.ts).
+ */
+export interface LookingForFields {
+  lookingFor: boolean;
+  /** At most this, in the household currency ('300.00'); null unless looking. */
+  lookingForBudget: string | null;
+}
+
 /** A garment's condition as stored: the note only with a problem. */
 export interface ConditionFields {
   condition: Condition;
@@ -493,6 +523,7 @@ export interface GarmentFields
     Partial<ProductFields>,
     Partial<PriceFields>,
     Partial<DetailFields>,
+    Partial<LookingForFields>,
     Partial<CareFields> {
   name: string | null;
   category: string;
@@ -554,6 +585,10 @@ export function formValues(body: GarmentBody): GarmentFormValues {
     properties: propertyFormValues(body),
     care: careFormValues(body),
     replaces: replacesShown(body.replaces),
+    looking: {
+      lookingFor: body.lookingFor === 'true',
+      budget: body.lookingForBudget ?? '',
+    },
   };
 }
 
@@ -562,8 +597,8 @@ export function formValues(body: GarmentBody): GarmentFormValues {
  * carried taken from the stored garment instead: a form cached before the
  * prices (#1441) or the details (#1452) posts none of them, its save would
  * have left them as stored, and the re-render, which posts them all, must
- * not turn that into clearing them. Details go with their marker; each
- * price with its own field.
+ * not turn that into clearing them. Details and "Looking for" go with
+ * their markers; each price with its own field.
  */
 export function withStoredUnposted(
   values: GarmentFormValues,
@@ -578,6 +613,7 @@ export function withStoredUnposted(
     ...values,
     prices,
     details: body.details === '1' ? values.details : stored.details,
+    looking: body.looking === '1' ? values.looking : stored.looking,
   };
 }
 
@@ -628,6 +664,9 @@ export function formPost(values: GarmentFormValues): GarmentBody {
     care: '1',
     wishlist: '1',
     replaces: values.replaces === '' ? '' : Number(values.replaces),
+    looking: '1',
+    ...(values.looking.lookingFor && { lookingFor: 'true' }),
+    lookingForBudget: values.looking.budget,
     quantity: care.quantity,
     washAfterWears: choiceValue(
       [NEVER_WASH, ...WASH_AFTER_CHOICES],
@@ -871,6 +910,10 @@ export function storedFormValues(
     properties: storedPropertyValues(stored),
     care: storedCareValues(stored, audience),
     replaces: asText(stored.replacesGarmentId),
+    looking: {
+      lookingFor: stored.lookingFor,
+      budget: orEmpty(stored.lookingForBudget),
+    },
   };
 }
 
@@ -1310,6 +1353,29 @@ function readDetailFields(
 }
 
 /**
+ * "Looking for" as stored, or the budget's message; nothing (left as
+ * stored) without its marker (GarmentBody.looking). Unticked clears the
+ * budget with it, whatever its field still says.
+ */
+function readLookingFor(
+  posted: Pick<GarmentBody, 'looking' | 'lookingFor' | 'lookingForBudget'>,
+):
+  | { ok: true; fields: Partial<LookingForFields> }
+  | { ok: false; error: Translated } {
+  if (posted.looking !== '1') return { ok: true, fields: {} };
+  if (posted.lookingFor !== 'true') {
+    return { ok: true, fields: { lookingFor: false, lookingForBudget: null } };
+  }
+  const budget = readPrice(posted.lookingForBudget);
+  return 'error' in budget
+    ? { ok: false, error: budget.error }
+    : {
+        ok: true,
+        fields: { lookingFor: true, lookingForBudget: budget.price },
+      };
+}
+
+/**
  * The posted properties as stored for `category`; none (left as stored)
  * when the posting form predates them (GarmentBody.props).
  */
@@ -1343,6 +1409,7 @@ export function readGarmentForm(
   const prices = readPriceFields(body);
   const details = readDetailFields(body);
   const care = readCareFields(body, audience);
+  const looking = readLookingFor(body);
   const errors = formErrors({
     category,
     colors,
@@ -1352,6 +1419,7 @@ export function readGarmentForm(
     prices,
     details,
     care,
+    looking,
   });
   // (The date check repeats formErrors' to narrow acquiredOn for the store.)
   if (Object.keys(errors).length > 0 || acquiredOn === undefined) {
@@ -1366,6 +1434,7 @@ export function readGarmentForm(
       ...(prices.ok && prices.fields),
       ...(details.ok && details.fields),
       ...(care.ok && care.fields),
+      ...(looking.ok && looking.fields),
       ...readReplaces(body),
       name: line(body.name),
       category,
@@ -1401,6 +1470,7 @@ function formErrors(read: {
   prices: ReturnType<typeof readPriceFields>;
   details: ReturnType<typeof readDetailFields>;
   care: ReturnType<typeof readCareFields>;
+  looking: ReturnType<typeof readLookingFor>;
 }): FieldErrors<GarmentField> {
   const errors: FieldErrors<GarmentField> = {
     ...(!read.product.ok && read.product.errors),
@@ -1416,5 +1486,6 @@ function formErrors(read: {
     errors.fabricWeight = [read.properties.error];
   }
   if (!read.care.ok) errors.quantity = [read.care.error];
+  if (!read.looking.ok) errors.lookingForBudget = [read.looking.error];
   return errors;
 }

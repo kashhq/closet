@@ -34,6 +34,8 @@ export interface RowGarment {
   name: string | null;
   category: string;
   status: GarmentStatus;
+  /** A pick not found yet (#1535); never a closet garment. */
+  lookingFor: boolean;
   photo: SignablePhotoRef | null;
 }
 

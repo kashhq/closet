@@ -15,7 +15,14 @@ import {
 } from './rows';
 
 function garment(id: number, status: RowGarment['status'] = 'closet') {
-  return { id, name: `G${id}`, category: 'tops', status, photo: null };
+  return {
+    id,
+    name: `G${id}`,
+    category: 'tops',
+    status,
+    lookingFor: false,
+    photo: null,
+  };
 }
 
 /** A role's window: `ids` newest first, the cycle's first, of `count`. */

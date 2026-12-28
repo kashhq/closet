@@ -69,6 +69,7 @@ function candidateOf(details: GarmentDetails): GoesWithCandidate {
     null,
     detailsChanges(details),
     { owner: true },
+    'wishlist',
   );
   if (!read.ok) throw refusedForm(read.errors);
   return candidateFields(read.fields);
