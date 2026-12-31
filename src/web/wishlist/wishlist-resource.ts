@@ -653,6 +653,15 @@ export const PurchaseRecorded = Type.Object(
         description: 'The garment it replaces, archived with it',
       }),
     ),
+    capsuleJoined: Type.Optional(
+      Type.Object(
+        { id: Type.Integer(), name: Type.String() },
+        {
+          description:
+            'The capsule its styling session builds, which the garment was added to',
+        },
+      ),
+    ),
   },
   {
     title: 'PurchaseRecorded',

@@ -1,6 +1,7 @@
 import type { Queryable } from '../../db/client';
 import type { Logger } from '../../logger';
 import { ownerTransaction } from '../auth/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { HttpError } from '../errors';
 import { t } from '../i18n';
 import { logOp } from '../op-log';
@@ -93,6 +94,7 @@ export function logGarmentBought(
     ownerId: bought.ownerId,
     archivedReplaced,
     needId: need?.groupId ?? null,
+    capsuleJoined: need?.capsuleJoined?.id ?? null,
     setAside: need?.dismissed ?? [],
     ...(need?.found && {
       foundPiece: need.found.pieceId,
@@ -119,7 +121,12 @@ export async function buyWishlistItem(
   actor: Actor,
   address: GarmentAddress,
   purchase: PurchaseChoice,
-): Promise<AuthorizedWardrobe & { archivedReplaced: number | null }> {
+): Promise<
+  AuthorizedWardrobe & {
+    archivedReplaced: number | null;
+    capsuleJoined?: CapsuleRef;
+  }
+> {
   const wardrobe = await garmentWardrobe(
     db,
     actor,
@@ -133,5 +140,10 @@ export async function buyWishlistItem(
   );
   if (!outcome.ok) throw purchaseRefusal(garmentId, outcome);
   logGarmentBought(logger, actor, { garmentId, ownerId, outcome });
-  return { ...wardrobe, archivedReplaced: outcome.archivedReplaced };
+  const { archivedReplaced, settled } = outcome;
+  return {
+    ...wardrobe,
+    archivedReplaced,
+    capsuleJoined: settled.ok ? settled.capsuleJoined : undefined,
+  };
 }

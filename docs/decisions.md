@@ -2531,3 +2531,8 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Decision:** kept outfits and one-offs still coming are always barred. A one-off last worn or planned within 28 days is barred only while something else is left. An older one is free. A one-off that lost a garment is not reused: it is history, and a new pick makes a new outfit.
 **Consequence:** no migration and no generator version bump. The week planner now often reuses an outfit; Undo leaves a reused one in place.
 
+## 2026-12-31 — A purchase joins the capsule its styling session builds (#1386, step 2)
+
+**Why:** a session could name a capsule, but the owner added each purchase to it by hand.
+**Decision:** `decideMany` adds the garment bought to the capsule of the need's session, in the purchase's own statement: any option, a sibling bought after the need was settled, or a different one. Buying joins, choosing does not. A session done or set aside still links its capsule, so a reopened need's purchase joins it. Returned leaves the membership (archived garments are hidden from capsule reads), and neither Restore nor any Undo adds one back.
+**Consequence:** the API's purchase answer names the capsule (`capsuleJoined`) and the `garment.bought` line carries its id. Coverage, outfits and session counts from the capsule are not part of this step.

@@ -2,11 +2,12 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { agentRequest, capsule, capsuleGarment } from '../../src/db/schema';
 import { selectScalars } from '../../src/db/select-scalars';
-import { lockOwner } from '../../src/web/auth/queries';
+import { lockOwner, ownerTransaction } from '../../src/web/auth/queries';
 import { TO_BUY_SHOWN } from '../../src/web/capsules/capsule-page';
 import { changeMembership } from '../../src/web/capsules/queries';
 import { ideaPoolSql } from '../../src/web/gallery/queries';
 import { decide } from '../../src/web/wishlist/decisions';
+import { purchaseIn } from '../../src/web/wishlist/purchase';
 import { deviceToken } from './api';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
 import {
@@ -418,6 +419,197 @@ describe('capsules: pieces to buy', () => {
       'get_wardrobe',
     );
     expect(wardrobe.garments.map((g) => g.id)).toContain(chosen);
+  });
+
+  describe('a purchase joins the capsule its styling session builds (#1386)', () => {
+    let building: number;
+    let capsuleId: number;
+    let device: string;
+
+    beforeAll(async () => {
+      capsuleId = (await setMembers({ capsuleName: 'Being built' })).capsuleId;
+      building = (
+        await tool<{ id: number }>(t, token, 'start_session', {
+          title: 'Build a capsule',
+          capsuleId,
+        })
+      ).id;
+      device = (await deviceToken(t)).token;
+    });
+
+    /** A need of the building session with one option. */
+    async function planned(name: string, sessionId = building) {
+      const needId = await need(name, sessionId);
+      const item = await option(needId, name, {}, sessionId);
+      return { needId, item };
+    }
+
+    /** "Bought it" through the API, whose answer names what joined. */
+    const buy = async (item: number) => {
+      const res = await t.api(device, {
+        method: 'POST',
+        url: `/api/v1/garments/${item}/purchases`,
+        payload: {},
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<{ capsuleJoined?: { id: number; name: string } }>();
+    };
+    const joined = () => ({
+      capsuleJoined: { id: capsuleId, name: 'Being built' },
+    });
+    /** How many of the capsule's memberships are this garment's. */
+    const held = async (item: number, id = capsuleId) =>
+      (await members(id)).filter((member) => member === item).length;
+    const capsulesOf = async (item: number) =>
+      (
+        await t.db
+          .select({ id: capsuleGarment.capsuleId })
+          .from(capsuleGarment)
+          .where(eq(capsuleGarment.garmentId, item))
+      ).map((row) => row.id);
+
+    it('a bought option joins, not a chosen one, and the feed resends the capsule', async () => {
+      const { item } = await planned('An oxford shirt');
+      expect((await post(`/wardrobe/${item}/choose`)).statusCode).toBe(303);
+      expect(await held(item)).toBe(0);
+
+      expect(await buy(item)).toEqual(joined());
+      expect(await held(item)).toBe(1);
+      expect((await feedCapsule(device, capsuleId))?.garmentIds).toContain(
+        item,
+      );
+    });
+
+    it('a piece to buy already there stays once, nothing said to have joined', async () => {
+      const { item } = await planned('A merino crew');
+      await setMembers({ id: capsuleId, add: [item] });
+      expect(await buy(item)).toEqual({});
+      expect(await held(item)).toBe(1);
+    });
+
+    it('a bought option takes its looked-for piece’s place, once', async () => {
+      const made = await post('/wardrobe', {
+        name: 'Rain shell, any',
+        category: 'outerwear',
+        to: 'wishlist',
+        wishlist: '1',
+        looking: '1',
+        lookingFor: 'true',
+      });
+      const piece = Number(
+        /^\/wardrobe\/(\d+)/.exec(String(made.headers.location))![1],
+      );
+      await setMembers({ id: capsuleId, add: [piece] });
+      const needId = (
+        await tool<{ id: number }>(t, token, 'create_option_group', {
+          sessionId: building,
+          lookingForId: piece,
+        })
+      ).id;
+      const item = await option(needId, 'Rain shell', {}, building);
+
+      expect(await buy(item)).toEqual({});
+      expect(await held(item)).toBe(1);
+      expect(await held(piece)).toBe(0);
+    });
+
+    it('a different one bought for the need joins', async () => {
+      const { needId } = await planned('A chore jacket');
+      const res = await post('/wardrobe', {
+        name: 'Another jacket',
+        category: 'outerwear',
+        forNeed: String(needId),
+      });
+      expect(res.statusCode, res.body).toBe(302);
+      const item = Number(
+        /\/wardrobe\/(\d+)/.exec(String(res.headers.location))![1],
+      );
+      expect(await held(item)).toBe(1);
+    });
+
+    it('Returned keeps it, Restore adds nothing back, and a need reopened in a done session still joins', async () => {
+      const sessionId = (
+        await tool<{ id: number }>(t, token, 'start_session', {
+          title: 'Build, then done',
+          capsuleId,
+        })
+      ).id;
+      const { needId, item } = await planned('A loafer', sessionId);
+      const second = await option(needId, 'A loafer, suede', {}, sessionId);
+      await buy(item);
+      expect(
+        (await post(`/wardrobe/wishlist/sessions/${sessionId}/done`))
+          .statusCode,
+      ).toBe(303);
+
+      expect((await post(`/wardrobe/${item}/returned`)).statusCode).toBe(200);
+      expect(await held(item)).toBe(1);
+      expect(
+        (await readCapsule(capsuleId)).garments.map((g) => g.id),
+      ).not.toContain(item);
+      // Restore is the `kept` decision: it must not add a removed one back.
+      await setMembers({ id: capsuleId, remove: [item] });
+      expect((await post(`/wardrobe/${item}/restore`)).statusCode).toBe(200);
+      expect(await held(item)).toBe(0);
+      expect((await post(`/wardrobe/${item}/returned`)).statusCode).toBe(200);
+
+      // Returned set the sibling free to be bought for the reopened need.
+      expect((await post(`/wardrobe/${second}/undo`)).statusCode).toBe(303);
+      expect(await buy(second)).toEqual(joined());
+    });
+
+    it('joins nothing for a session without a capsule, a deleted capsule or an item without a need', async () => {
+      const plain = await planned('A beanie', session);
+      expect(await buy(plain.item)).toEqual({});
+      expect(await capsulesOf(plain.item)).toEqual([]);
+
+      const own = await createWishlistItem(t, {
+        name: 'My own find',
+        category: 'tops',
+      });
+      expect(await buy(own)).toEqual({});
+      expect(await capsulesOf(own)).toEqual([]);
+
+      const gone = (await setMembers({ capsuleName: 'Short lived' })).capsuleId;
+      const sessionId = (
+        await tool<{ id: number }>(t, token, 'start_session', {
+          title: 'Capsule deleted',
+          capsuleId: gone,
+        })
+      ).id;
+      const { item } = await planned('A linen scarf', sessionId);
+      expect(
+        (
+          await t.inject({
+            method: 'DELETE',
+            url: `/capsules/${gone}`,
+            headers: { 'hx-request': 'true' },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(await buy(item)).toEqual({});
+      expect(await capsulesOf(item)).toEqual([]);
+    });
+
+    it('a purchase rolled back leaves no membership', async () => {
+      const { item } = await planned('A field watch');
+      await expect(
+        ownerTransaction(t.db, t.owner.id, 'spec', async (tx) => {
+          const bought = await purchaseIn(tx, t.owner.id, item, {
+            acquiredOn: null,
+            pricePaid: null,
+            paidCurrency: null,
+            archiveReplaced: false,
+          });
+          expect(bought).toMatchObject({
+            ok: true,
+            settled: joined(),
+          });
+          throw new Error('undone');
+        }),
+      ).rejects.toThrow('undone');
+      expect(await held(item)).toBe(0);
+    });
   });
 
   describe('readers', () => {

@@ -305,9 +305,11 @@ export const wishlistApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
           archiveReplaced,
         },
       );
-      return outcome.archivedReplaced === null
-        ? {}
-        : { archivedReplaced: outcome.archivedReplaced };
+      const { archivedReplaced, capsuleJoined } = outcome;
+      return {
+        ...(archivedReplaced !== null && { archivedReplaced }),
+        ...(capsuleJoined && { capsuleJoined }),
+      };
     },
   );
 
