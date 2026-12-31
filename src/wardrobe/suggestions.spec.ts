@@ -789,6 +789,63 @@ describe('decideSuggestion', () => {
   });
 });
 
+describe('a returned garment restored (kept)', () => {
+  const back = pick(1, {
+    wanted: false,
+    dismissedAt: AT,
+    dismissedReason: 'returned',
+  });
+  const kept = { kind: 'kept', garmentId: 1 } as const;
+  const clears = { ok: true, group: undefined, dismiss: [], restore: [1] };
+
+  it('settles its open need as a purchase does', () => {
+    expect(decideSuggestion(open, [back, pick(2), picks[2]], kept)).toEqual({
+      ok: true,
+      group: {
+        status: 'resolved',
+        resolvedGarmentId: 1,
+        decided: true,
+        dismissedReason: null,
+      },
+      dismiss: [{ garmentId: 2, reason: 'chose_another', note: null }],
+      restore: [1],
+    });
+    const piece = { id: 40, state: 'wanted' } as const;
+    expect(decideSuggestion({ ...open, piece }, [back], kept)).toMatchObject({
+      dismiss: [{ garmentId: 40, reason: 'found', note: null }],
+      restore: [1],
+      swap: { from: 40, to: 1 },
+    });
+  });
+
+  it('only clears its own dismissal with its need settled, dismissed or withdrawn, or with none', () => {
+    const resolved = { ...open, status: 'resolved', decidedAt: AT } as const;
+    const dismissed = { ...open, status: 'dismissed', decidedAt: AT } as const;
+    for (const group of [
+      { ...resolved, resolvedGarmentId: 2 },
+      { ...resolved, resolvedGarmentId: 1 },
+      { ...dismissed, dismissedReason: 'not_now' as const },
+      { ...dismissed, dismissedReason: 'withdrawn' as const },
+      undefined,
+    ]) {
+      expect(decideSuggestion(group, [back, pick(2)], kept)).toEqual(clears);
+    }
+  });
+
+  it('is refused for a garment not owned or not returned', () => {
+    for (const other of [
+      { ...back, wanted: true },
+      { ...back, dismissedAt: null, dismissedReason: null },
+      { ...back, dismissedReason: 'colour' as const },
+    ]) {
+      expect(decideSuggestion(open, [other], kept)).toEqual({
+        ok: false,
+        refusal: 'not-allowed',
+      });
+    }
+  });
+});
+
 describe('a need for a piece looked for (#1535)', () => {
   const PIECE = 40;
   const forPiece = (

@@ -7,7 +7,7 @@ import {
   type GarmentStatusEvent,
   garmentStatusTransition,
 } from '../../wardrobe/status';
-import { FOUND } from '../../wardrobe/suggestions';
+import { FOUND, type PickDismissReason } from '../../wardrobe/suggestions';
 import type { IsoDate } from '../../calendar-date';
 
 /**
@@ -76,6 +76,15 @@ export function isFound(): SQL<boolean> {
 }
 
 /**
+ * Bought, then returned (the `returned` decision): Restore undoes it
+ * (`kept`), and the decision read (subjectsReadSql) finds one that is no
+ * suggestion ("a different one") by it.
+ */
+export function isReturned(): SQL<boolean> {
+  return sql<boolean>`(${garment.dismissedReason} is not distinct from ${'returned' satisfies PickDismissReason})`;
+}
+
+/**
  * Wanted, and not under a need the owner set aside (Not this need right
  * now: its picks are hidden with it, src/web/wishlist/suggestions.md):
  * what Styling's Include picks offers and its rows may carry (#335,
@@ -130,7 +139,13 @@ export type StatusChange =
   | { event: Exclude<GarmentStatusEvent, 'buy'> };
 
 export type StatusOutcome =
-  | { ok: true; from: GarmentStatus; to: GarmentStatus }
+  | {
+      ok: true;
+      from: GarmentStatus;
+      to: GarmentStatus;
+      /** Dismissed `returned`: a Restore has that decision to undo (`kept`). */
+      returned: boolean;
+    }
   /** Not in `ownerId`'s wardrobe: a 404 like an unknown id. */
   | { ok: false; reason: 'not-found' }
   /** The garment's status does not take the event (a 409): where it stays. */
@@ -173,7 +188,12 @@ export function setGarmentsStatus(
     const lock = ownerLockCte(tx, ownerId);
     const rows = await tx
       .with(lock)
-      .select({ id: garment.id, status: garment.status, found: isFound() })
+      .select({
+        id: garment.id,
+        status: garment.status,
+        found: isFound(),
+        returned: isReturned(),
+      })
       .from(garment)
       .where(
         and(
@@ -193,7 +213,7 @@ export function setGarmentsStatus(
       if (move.ok && !(change.event === 'buy' && row.found)) {
         moved.push(row.id);
         to = move.to;
-        outcomes.set(row.id, move);
+        outcomes.set(row.id, { ...move, returned: row.returned });
       } else {
         outcomes.set(row.id, {
           ok: false,

@@ -544,6 +544,11 @@ describe('options for a piece looked for', () => {
   });
 
   describe('when it changes in between', () => {
+    // MCP_LIMIT is per token, and this file calls more tools than one has a minute.
+    beforeAll(async () => {
+      agent = await createAccessToken(t, { name: 'Stylist, later' });
+    });
+
     it('returned: the piece is wanted again, the outfit keeps the returned garment; bought anew, another swaps nothing back', async () => {
       const group = await needFor(coat);
       const option = await optionOf(group);
@@ -560,6 +565,51 @@ describe('options for a piece looked for', () => {
       await bought(next);
       expect(await worn(again)).toEqual([next, jeans]);
       expect(await worn(look)).toEqual([tee, option]);
+    });
+
+    it('returned, then restored: the piece is found again and its places move; the one bought instead keeps the need', async () => {
+      const group = await needFor(coat);
+      const option = await optionOf(group);
+      const look = await outfitWith([tee, coat]);
+      await bought(option);
+      await returned(option);
+      const again = await outfitWith([coat, jeans]);
+      const packed = await capsuleOf([coat]);
+      const restored = await post(`/wardrobe/${option}/restore`);
+      expect(restored.statusCode, restored.body).toBeLessThan(300);
+      expect(await piece(coat)).toEqual(FOUND);
+      expect((await need(group)).resolvedGarmentId).toBe(option);
+      expect(await worn(look)).toEqual([tee, option]);
+      expect(await worn(again)).toEqual([option, jeans]);
+      expect(await members(packed)).toEqual([option]);
+
+      // Returned again, another bought meanwhile: Restore moves nothing.
+      await returned(option);
+      const next = await optionOf(group);
+      await bought(next);
+      const late = await post(`/wardrobe/${option}/restore`);
+      expect(late.statusCode, late.body).toBeLessThan(300);
+      expect((await need(group)).resolvedGarmentId).toBe(next);
+      expect(await worn(again)).toEqual([option, jeans]);
+      expect((await garmentRow(t, option))!.dismissedReason).toBeNull();
+    });
+
+    it('the piece bought itself, returned, then restored settles its need', async () => {
+      const group = await needFor(coat);
+      const option = await optionOf(group);
+      await bought(coat);
+      await returned(coat);
+      const restored = await post(`/wardrobe/${coat}/restore`);
+      expect(restored.statusCode, restored.body).toBeLessThan(300);
+      expect(await piece(coat)).toEqual({
+        status: 'closet',
+        looking: false,
+        reason: null,
+      });
+      expect((await need(group)).resolvedGarmentId).toBe(coat);
+      expect((await garmentRow(t, option))!.dismissedReason).toBe(
+        'chose_another',
+      );
     });
 
     it('returned while another option was bought too: still found', async () => {

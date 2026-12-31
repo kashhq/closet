@@ -41,6 +41,7 @@ import { needBudgetSql } from '../wardrobe/private-fields';
 import {
   isFound,
   isLookedFor,
+  isReturned,
   onWishlist,
   setGarmentStatus,
   wanted,
@@ -62,7 +63,8 @@ import { needSettledBySql } from './queries';
 /**
  * The writers of suggestions and option groups (the agent, #333). decideMany
  * is the one writer of a decision, decide its one-item case: every This
- * one, Not for me, Bought it's settling of the group, Returned and Undo,
+ * one, Not for me, Bought it's settling of the group, Returned, its
+ * Restore and Undo,
  * the agent's withdrawals (#1358) with the agent outfits they take
  * (judgeCascade, #1383), and a session's moves (transitionSession folds
  * its read and writes into its own statements, #1359). markSuggestion is the one writer of provenance,
@@ -89,6 +91,8 @@ function subjectOf(decision: SuggestionDecision): DecisionSubject {
 /** One decision's rows, as decideMany answers them. */
 export interface Decided {
   groupId: number | null;
+  /** It settled that need, rather than leaving it as it was. */
+  settled: boolean;
   dismissed: number[];
   restored: number[];
   /** The piece a purchase found, and where the garment bought took its place (#1535). */
@@ -160,7 +164,7 @@ interface PickRow {
 export interface SubjectRead {
   /** Null when there is none of the owner's. */
   group: GroupRow | null;
-  /** Its picks, the garment that resolved it, and a lone suggestion named. */
+  /** Its picks, the garment that resolved it, and a lone suggestion or returned garment named. */
   picks: PickRow[];
   /**
    * The decision's garment when the owner looks for it, or did until it was
@@ -221,7 +225,8 @@ const subjectGroup = alias(optionGroup, 'subject_group');
  * (#1535: "Bought it" on the piece itself settles that need)
  * (none when it is not the owner's); its garments are the group's picks,
  * the garment that resolved it, and the named garment when it is a
- * suggestion of the owner's outside any group. `withClashes` reads whether
+ * suggestion of the owner's outside any group, or one returned (a
+ * different one lost its need when that reopened). `withClashes` reads whether
  * another need holds the group's name (sameNameNeedSql, the group left
  * out) or stands for its piece (standingNeedForSql), and whether that one
  * still stands; the products a link is matched against are
@@ -300,7 +305,7 @@ export function subjectsReadSql(
         where ${eq(garment.ownerId, ownerId)} and (
           ${garment.suggestionGroupId} = ${subjectGroup.id}
           or ${garment.id} = ${subjectGroup.resolvedGarmentId}
-          or (subject.by_garment and ${garment.id} = subject.garment_id and ${garment.suggestedAt} is not null)
+          or (subject.by_garment and ${garment.id} = subject.garment_id and (${garment.suggestedAt} is not null or ${isReturned()}))
         )
       ),
       'piece', (
@@ -757,6 +762,7 @@ export function decideMany(
       ok: true,
       decided: judged.map((one, index) => ({
         groupId: one.groupId,
+        settled: one.outcome.group?.status === 'resolved',
         dismissed: one.outcome.dismiss.map((d) => d.garmentId),
         restored: one.outcome.restore,
         found: found.get(one),
