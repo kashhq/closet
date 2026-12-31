@@ -1502,6 +1502,8 @@
     "EMPTY_CAPSULE": "No ideas from this capsule. It needs a clean top and bottom (or a dress), and shoes if you have any.",
     "EMPTY_NO_ACTIVEWEAR": "No workout ideas: your closet has no running shoes and athletic bottoms (running shorts, leggings or joggers). Set a garment's type to one of those and a workout is dressed in it.",
     "EMPTY_ACTIVEWEAR_AWAY": "No workout ideas today: your running shoes or athletic bottoms are not clean or at home. Wash them, or bring them back, and they return.",
+    "EMPTY_NOTHING_NEW": "No new ideas: every outfit your clean clothes make is saved or planned already, or ruled out by your style rules.",
+    "EMPTY_NOTHING_NEW_ACTION": "See saved outfits",
     "EMPTY_ACTION": "Go to the wardrobe",
     "PICK_SAVE": "Save this outfit",
     "PICK_DAY": "Plan for {weekday}",

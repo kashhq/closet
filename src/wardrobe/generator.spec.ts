@@ -3,6 +3,7 @@ import type { DayForecast } from '../weather/forecast';
 import { type WeatherNeeds, weatherNeeds } from '../weather/match';
 import {
   colorsGoTogether,
+  generateAvoidingRecent,
   generateIdeas,
   type Idea,
   type IdeaGarment,
@@ -740,5 +741,40 @@ describe('placeKeyer', () => {
     expect(() => keyOfPlaces([known, stray])).toThrow(
       `garment ${stray.id} is in neither`,
     );
+  });
+});
+
+describe('generateAvoidingRecent', () => {
+  const pool = closet();
+  const all = page({ pool, limit: 50 }).ideas.map((idea) => idea.garments);
+  const ask = (
+    recent: IdeaGarment[][],
+    offset = 0,
+    saved: IdeaGarment[][] = [],
+  ) =>
+    generateAvoidingRecent({ seed: 1, pool, saved, offset, limit: 2 }, recent);
+  const keys = (ideas: Idea[]) => ideas.map((idea) => keyOf(idea.garments));
+
+  it('leaves a recent outfit out while there is another', () => {
+    const recent = all.slice(0, 23);
+    expect(keys(ask(recent).ideas)).toEqual([keyOf(all[23])]);
+  });
+
+  it('offers recent ones when nothing else is left, never saved ones', () => {
+    const saved = all.slice(0, 2);
+    const found = keys(ask(all.slice(2), 0, saved).ideas);
+    expect(found).toHaveLength(2);
+    expect(found).not.toContain(keyOf(saved[0]));
+    expect(found).not.toContain(keyOf(saved[1]));
+  });
+
+  it('pages one sequence: a later page ends it, or continues the recent ones', () => {
+    // One fresh idea: page 2 is its end, not the recent ones from the start.
+    expect(ask(all.slice(1), 2).ideas).toEqual([]);
+    // None fresh: page 2 follows page 1 among the recent ones.
+    const first = keys(ask(all).ideas);
+    const second = keys(ask(all, 2).ideas);
+    expect(second).toHaveLength(2);
+    expect(first).not.toContain(second[0]);
   });
 });

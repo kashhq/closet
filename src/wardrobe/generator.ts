@@ -54,8 +54,11 @@ import {
  *   colours and MAX_LOUD_PATTERNS patterned garment; the owner's outfit
  *   rules (outfit-rules.ts: never A with B, always B with A, the avoided
  *   pairs of generator_avoid among the never-rules); no combination equal
- *   to a saved outfit (compared on the drawn roles, so a saved outfit with
- *   a belt still counts); every locked garment in every idea; for an
+ *   to one the caller passes as already had (`saved`, compared on the drawn
+ *   roles, so a saved outfit with a belt still counts; which outfits those
+ *   are is savedSlotsSql's, src/web/gallery/queries.ts, and a recently worn
+ *   one-off gives way when nothing else is left: generateAvoidingRecent);
+ *   every locked garment in every idea; for an
  *   occasion dressed for moving (`active`, OCCASION_HINTS: a workout) its
  *   roles filled with activewear (GarmentType.purpose), or no idea at all
  *   (the soft rules spare its legs' cold floor and its layer's
@@ -325,6 +328,29 @@ export function generateIdeas<G extends IdeaGarment>(
     },
     rules: hardRules(request, compatible, always, rules.brokenAmong(locked)),
   });
+}
+
+/**
+ * generateIdeas over a memory of two strengths: `recent` (one-offs worn
+ * lately) is barred like `saved` while the request has any other idea, and
+ * allowed again when it has none. The pages are one sequence in either
+ * mode: an empty later page is its end, unless the first page would be
+ * empty too.
+ */
+export function generateAvoidingRecent<G extends IdeaGarment>(
+  request: IdeaRequest<G>,
+  recent: readonly SavedOutfit[],
+): IdeaPage<G> {
+  const strict = {
+    ...request,
+    saved: [...(request.saved ?? []), ...recent],
+  };
+  const page = generateIdeas(strict);
+  if (page.ideas.length > 0 || recent.length === 0) return page;
+  const ended =
+    request.offset > 0 &&
+    generateIdeas({ ...strict, offset: 0, limit: 1 }).ideas.length > 0;
+  return ended ? page : generateIdeas(request);
 }
 
 /**

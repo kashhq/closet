@@ -1,5 +1,15 @@
-import { and, eq, inArray, isNotNull, not, type SQL, sql } from 'drizzle-orm';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import {
+  and,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  not,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
+import { alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Queryable } from '../../db/client';
 import {
   garment,
@@ -7,8 +17,10 @@ import {
   outfit,
   outfitCalendar,
   outfitSlot,
+  trip,
   tripOutfit,
 } from '../../db/schema';
+import type { IsoDate } from '../../calendar-date';
 import { KEPT_ORIGINS, ONE_OFF_ORIGINS } from '../../wardrobe/outfit-origin';
 import type { GarmentStatus } from '../../wardrobe/status';
 import { offeredToStyle, onWishlist } from '../wardrobe/status';
@@ -33,6 +45,29 @@ import { offeredToStyle, onWishlist } from '../wardrobe/status';
  */
 export function outfitIsHeld(outfitId: AnyPgColumn | SQL): SQL<boolean> {
   return sql<boolean>`(${outfitId} in (select ${outfitCalendar.outfitId} from ${outfitCalendar} union all select ${tripOutfit.outfitId} from ${tripOutfit}))`;
+}
+
+/**
+ * Whether the calendar, or a trip not over before `since`, has the outfit
+ * on `since` or later. `outfitId` must render qualified (piecesToBuyFrom).
+ */
+export function outfitIsOutSince(
+  outfitId: AnyPgColumn | SQL,
+  since: IsoDate,
+): SQL<boolean> {
+  return sql<boolean>`(${outfitId} in (select ${outfitCalendar.outfitId} from ${outfitCalendar} where ${gte(outfitCalendar.day, since)} union all select ${tripOutfit.outfitId} from ${tripOutfit} inner join ${trip} on ${eq(trip.id, tripOutfit.tripId)} where ${gte(trip.endsOn, since)}))`;
+}
+
+/**
+ * A one-off (ONE_OFF_ORIGINS) with a slot emptied since it was made: a
+ * garment of it was deleted. A one-off is made whole, so what is left is
+ * history, not an outfit a later pick of those garments already is
+ * (sameGarmentsOutfit), which would plan it with the gap. `outfit` must be
+ * the caller's own table.
+ */
+export function oneOffLostAGarment(): SQL {
+  const gap = alias(outfitSlot, 'gap');
+  return sql`(${inArray(outfit.origin, [...ONE_OFF_ORIGINS])} and exists (select 1 from ${outfitSlot} as ${sql.identifier('gap')} where ${and(eq(gap.outfitId, outfit.id), isNull(gap.garmentId))}))`;
 }
 
 /**

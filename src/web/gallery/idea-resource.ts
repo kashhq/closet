@@ -175,10 +175,14 @@ export const IdeaList = ListOf(IdeaResource, {
     weather: Type.Optional(IdeaWeather),
     emptyReason: Type.Optional(
       Type.Union(
-        [Type.Literal('no-activewear'), Type.Literal('none-available')],
+        [
+          Type.Literal('no-activewear'),
+          Type.Literal('none-available'),
+          Type.Literal('nothing-new'),
+        ],
         {
           description:
-            "Present only when there are no ideas and the occasion is dressed for moving (a workout), which takes running shoes and athletic bottoms: 'no-activewear' when the closet has none (set garment types), 'none-available' when it has but none is clean and at home that day",
+            "Present only when there are no ideas and the reason is known. For an occasion dressed for moving (a workout), which takes running shoes and athletic bottoms: 'no-activewear' when the closet has none (set garment types), 'none-available' when it has but none is clean and at home that day. 'nothing-new': the clean garments make outfits, but every one is saved, planned already or ruled out by the style rules",
         },
       ),
     ),

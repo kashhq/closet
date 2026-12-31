@@ -12,6 +12,7 @@ import type { CalendarEntry } from '../calendar/calendar-view';
 import { entriesSql } from '../calendar/queries';
 import { type AwayTrip, awayTripsSql } from '../trips/away';
 import { dailySeed, ideasFor, type IdeasWeather } from '../gallery/ideas';
+import type { IdeasEmptyReason } from '../gallery/ideas';
 import {
   closetCanDress,
   type ClosetKind,
@@ -87,6 +88,7 @@ export interface IdeasRow {
   /** The page Refresh shows: the next, or the first again after the last. */
   nextPage: number;
   weather: IdeasWeather | null;
+  emptyReason: IdeasEmptyReason | undefined;
 }
 
 type TodayRow = PlannedRow | IdeasRow;
@@ -298,5 +300,6 @@ export async function todayIdeas(
     page: shown,
     nextPage: result.more && shown < MAX_TODAY_PAGE ? shown + 1 : 1,
     weather: result.weather,
+    emptyReason: result.emptyReason,
   };
 }

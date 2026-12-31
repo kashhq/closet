@@ -21,6 +21,7 @@ import {
   weekPlanEntry,
   weekReplan,
 } from '../../db/schema';
+import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
 import { washLimit } from '../../wardrobe/availability';
 import type { Occasion } from '../../wardrobe/occasions';
 import { categoryRole, isWarmth } from '../../wardrobe/properties';
@@ -118,6 +119,8 @@ export interface AutoEntryRow {
   outfitId: number;
   weekPlanId: number;
   outfitCreated: boolean;
+  /** Its outfit's: a one-off was made whole (unwearableOn). */
+  origin: OutfitOrigin;
   plannedFor: PlannedNeeds | null;
   /** A trip covers its day (awayOnSql): the re-plan removes it, never judges it (#684). */
   away: boolean;
@@ -160,6 +163,7 @@ function autoEntryOf(row: EntryRow): AutoEntryRow {
     outfitId: row.outfitId,
     weekPlanId: row.weekPlanId,
     outfitCreated: row.outfitCreated,
+    origin: row.origin,
     away: row.away,
     plannedFor: plannedNeedsOf(row),
   };
@@ -193,6 +197,7 @@ export async function claimAutoEntries(
         ${outfitCalendar.outfitId} as "outfitId",
         ${weekPlanEntry.weekPlanId} as "weekPlanId",
         ${weekPlanEntry.outfitCreated} as "outfitCreated",
+        ${outfit.origin} as "origin",
         ${weekPlanEntry.torso} as "torso",
         ${weekPlanEntry.limbs} as "limbs",
         ${weekPlanEntry.layer} as "layer",
@@ -200,6 +205,7 @@ export async function claimAutoEntries(
         ${weekPlanEntry.limbsCeiling} as "limbsCeiling"
       from ${weekPlanEntry}
       inner join ${outfitCalendar} on ${outfitCalendar.id} = ${weekPlanEntry.entryId}
+      inner join ${outfit} on ${outfit.id} = ${outfitCalendar.outfitId}
       where ${outfitCalendar.ownerId} = ${ownerId}
         and ${outfitCalendar.plannedBy} = 'auto'
         and ${outfitCalendar.wornAt} is null

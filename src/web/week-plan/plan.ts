@@ -305,13 +305,18 @@ export function readWeekColumns(
 function generatorSql(ownerId: number, today: IsoDate) {
   return {
     pool: weekPoolSql(ownerId, today),
-    ...generatorMemorySql(ownerId),
+    ...generatorMemorySql(ownerId, today),
   };
 }
 
+type GeneratorColumns = Pick<
+  WeekContext<WeekPoolGarment>,
+  'pool' | 'saved' | 'recent' | 'avoid' | 'rules'
+>;
+
 function readGeneratorColumns(
   row: ScalarValues<ReturnType<typeof generatorSql>>,
-): Pick<WeekContext<WeekPoolGarment>, 'pool' | 'saved' | 'avoid' | 'rules'> {
+): GeneratorColumns {
   return { pool: readWeekPool(row.pool), ...readGeneratorMemory(row) };
 }
 
@@ -320,9 +325,7 @@ async function readGenerator(
   tx: Queryable,
   ownerId: number,
   today: IsoDate,
-): Promise<
-  Pick<WeekContext<WeekPoolGarment>, 'pool' | 'saved' | 'avoid' | 'rules'>
-> {
+): Promise<GeneratorColumns> {
   return readGeneratorColumns(
     await selectScalars(tx, generatorSql(ownerId, today)),
   );

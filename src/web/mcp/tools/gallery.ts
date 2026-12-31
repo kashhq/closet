@@ -175,7 +175,7 @@ export const galleryTools = [
   defineTool({
     name: 'outfit_ideas',
     title: 'Outfit ideas',
-    description: `Whole-outfit ideas from your own closet (a read: proposing one to the owner is suggest_outfit) for a day and an occasion (today, all-day when omitted): top, bottom and shoes (or a dress and shoes), a layer when the weather asks for one, from garments clean and at home, favouring the least recently worn. At most two colours beyond the neutrals and one patterned piece; never a pair you said clashes, anything your outfit rules forbid (get_style_profile) or an outfit you already saved. Each idea says why: how it meets the forecast and the occasion's formality, and which garments it brings back into rotation; fits is false when it has any problem; brokenRules names any of your outfit rules it breaks, in the app's words. Optionally always with one garment (withGarmentId, "style this") or only from a capsule. Seeded: the same seed and page give the same ideas; another seed gives others. Save one with pick_outfit.`,
+    description: `Whole-outfit ideas from your own closet (a read: proposing one to the owner is suggest_outfit) for a day and an occasion (today, all-day when omitted): top, bottom and shoes (or a dress and shoes), a layer when the weather asks for one, from garments clean and at home, favouring the least recently worn. At most two colours beyond the neutrals and one patterned piece; never a pair you said clashes, anything your outfit rules forbid (get_style_profile), an outfit you saved or have coming up, or (while there is another) one worn lately. Each idea says why: how it meets the forecast and the occasion's formality, and which garments it brings back into rotation; fits is false when it has any problem; brokenRules names any of your outfit rules it breaks, in the app's words. Optionally always with one garment (withGarmentId, "style this") or only from a capsule. Seeded: the same seed and page give the same ideas; another seed gives others. Save one with pick_outfit.`,
     input: z.object({
       date: isoDate()
         .optional()
@@ -240,9 +240,11 @@ export const galleryTools = [
         seed: usedSeed,
         page,
         more: result.more,
-        // A workout with no idea for want of activewear: 'no-activewear'
-        // (the closet has none: set garment types) or 'none-available'
-        // (none clean and at home that day).
+        // Why there is no idea, when known: a workout's activewear
+        // ('no-activewear': the closet has none, set garment types;
+        // 'none-available': none clean and at home that day), or
+        // 'nothing-new': every outfit the clean garments make is saved,
+        // planned or ruled out by the style rules.
         emptyReason: result.emptyReason ?? null,
         ...dayOut(occasion, result.weather),
         ideas: result.ideas.map(ideaOut),
