@@ -25,6 +25,9 @@ import { needsNetwork } from './page-contract';
  * 2. **Each save posts the whole form**, read when it is sent (htmx includes
  *    the enclosing form in every non-GET request): the last save carries every
  *    change, those whose own requests were replaced in the queue included.
+ *    That holds only while a save gets through: a queueable checklist's
+ *    unanswered save stores every unconfirmed row in the outbox
+ *    (`queuesRow`, src/offline-writes.ts), not only its own.
  * 3. **The answer never replaces the element that posts**, where htmx keeps
  *    the queue and its listeners (a swapped-in trigger listens only after the
  *    settle delay). It goes into the form's status line (`AutosaveStatus`,

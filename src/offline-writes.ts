@@ -244,6 +244,33 @@ export function isChecklist(kind: QueueableKind): boolean {
   return kind === 'packed' || kind === 'item';
 }
 
+/** A checklist row as a tap, or a save with no answer, found it. */
+export interface ChecklistRow {
+  checked: boolean;
+  /** What the server last confirmed: the box's `defaultChecked`. */
+  confirmed: boolean;
+  /** Changed since the last confirmed answer or queued write. */
+  touched: boolean;
+  /** The row whose change the tap, or the unanswered save, is. */
+  tapped: boolean;
+  /** The intent its pending record holds; undefined without a record. */
+  pending: boolean | undefined;
+}
+
+/**
+ * Whether a checklist row goes to the outbox with a tap or an unanswered
+ * save. Not the tapped one alone: htmx keeps only the last request waiting
+ * behind the one in flight, so the rows of those it replaced are in no
+ * request once that one fails. A row is unconfirmed while its box differs
+ * from the server's, or was touched since: ticked and unticked again, an
+ * unanswered save may have landed the tick.
+ */
+export function queuesRow(row: ChecklistRow): boolean {
+  if (row.tapped) return true;
+  const unconfirmed = row.touched || row.checked !== row.confirmed;
+  return unconfirmed && row.pending !== row.checked;
+}
+
 /**
  * The most records waiting at once: past it the queueable controls are
  * disabled offline, with the banner saying why.

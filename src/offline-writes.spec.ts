@@ -8,6 +8,7 @@ import {
   isReplayRequest,
   offlineNotice,
   packedCount,
+  queuesRow,
   OUTBOX_MAX_PENDING,
   type OutboxStore,
   QUEUEABLE_ROUTES,
@@ -1291,6 +1292,44 @@ describe('packedCount', () => {
     const served = packedCount(1, waiting);
     expect(packedCount(served, [{ served: true, queued: undefined }])).toBe(2);
     expect(packedCount(1, [{ served: true, queued: undefined }])).toBe(1);
+  });
+});
+
+describe('queuesRow', () => {
+  const row = {
+    checked: false,
+    confirmed: false,
+    touched: false,
+    tapped: false,
+    pending: undefined,
+  };
+
+  it('leaves an untouched, confirmed row', () => {
+    expect(queuesRow(row)).toBe(false);
+    expect(queuesRow({ ...row, checked: true, confirmed: true })).toBe(false);
+  });
+
+  it('takes the tapped row whatever it holds', () => {
+    expect(queuesRow({ ...row, tapped: true, pending: false })).toBe(true);
+  });
+
+  it('takes a tick the server has not confirmed', () => {
+    expect(queuesRow({ ...row, checked: true })).toBe(true);
+  });
+
+  it('takes a row ticked then unticked since the last answer', () => {
+    expect(queuesRow({ ...row, touched: true })).toBe(true);
+  });
+
+  it('leaves a row whose pending record holds the same intent', () => {
+    expect(queuesRow({ ...row, checked: true, pending: true })).toBe(false);
+    expect(queuesRow({ ...row, touched: true, pending: false })).toBe(false);
+  });
+
+  it('takes a row whose pending record holds the opposite intent', () => {
+    expect(
+      queuesRow({ ...row, checked: true, touched: true, pending: false }),
+    ).toBe(true);
   });
 });
 
