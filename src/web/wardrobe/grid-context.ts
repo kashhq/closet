@@ -2,7 +2,8 @@ import { type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { garment } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
-import { type CapsuleRef, capsuleNamesSql } from '../capsules/queries';
+import { capsuleNamesSql } from '../capsules/queries';
+import { type CapsuleRef } from '../capsules/ref';
 import { type DraftsWaiting, draftsWaitingSql } from '../files/pending-photos';
 import {
   type SharedWardrobe,

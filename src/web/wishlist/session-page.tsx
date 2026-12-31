@@ -1,5 +1,3 @@
-import { type IsoDate, todayIn } from '../../calendar-date';
-import { dateLabel } from '../date-labels';
 import { t } from '../i18n';
 import { SESSION_REVIEW, SESSION_REVIEW_SIDE } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
@@ -8,12 +6,17 @@ import { SESSION_OUTFITS_ID } from '../outfits/urls';
 import type { QuestionAnswer } from '../requests/queries';
 import { requestUrl } from '../requests/urls';
 import type { ViewContext } from '../view-context';
-import { sessionUrl, wardrobeUrl, WISHLIST_PATH } from '../wardrobe/urls';
+import {
+  capsuleUrl,
+  sessionUrl,
+  wardrobeUrl,
+  WISHLIST_PATH,
+} from '../wardrobe/urls';
 import { Collapsed } from './inbox-page';
 import { reviewList } from './review';
 import { ReviewNeeds, ReviewProgress } from './review-list';
 import type { SessionView } from './session-actions';
-import { SessionAction, verdictText } from './session-parts';
+import { dayLabeller, SessionAction, verdictText } from './session-parts';
 import { PastRoundQuestions, SessionQuestionList } from './session-questions';
 import type { SessionDetail } from './sessions';
 import {
@@ -86,6 +89,16 @@ export function SessionPage(props: {
         </div>
         {session.brief && (
           <p class="text-sm whitespace-pre-line break-words">{session.brief}</p>
+        )}
+        {/* Whoever reads the session reads the wardrobe's capsules too. */}
+        {session.capsule && (
+          <a
+            href={capsuleUrl(session.capsule.id, viewOwner)}
+            class="link link-hover text-sm self-start break-words"
+            data-session-capsule={String(session.capsule.id)}
+          >
+            {t('agent.session.BUILDS_CAPSULE', { name: session.capsule.name })}
+          </a>
         )}
         {/* A request is its asker's alone: a grantee gets no link. */}
         {isOwner && session.requestId !== null && (
@@ -165,16 +178,6 @@ export function SessionPage(props: {
       </div>
     </PageShell>
   );
-}
-
-/**
- * An instant's household day, said on its own ("Tue, Nov 28"): the day is
- * APP_TIMEZONE's, and only the year comes from today, so the page names
- * no relative day.
- */
-function dayLabeller(timeZone: string, now: Date): (instant: string) => string {
-  const today: IsoDate = todayIn(timeZone, now);
-  return (instant) => dateLabel(todayIn(timeZone, new Date(instant)), today);
 }
 
 /**

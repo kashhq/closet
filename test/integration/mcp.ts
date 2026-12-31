@@ -180,6 +180,7 @@ export async function openSession(
     title,
     brief: null,
     requestId: null,
+    capsuleId: null,
     tokenId,
   });
   if (!started.ok) throw new Error(`No session: ${started.reason}`);

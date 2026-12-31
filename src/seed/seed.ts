@@ -214,6 +214,7 @@ export async function seedPersona(
           await archive(tx, ids.get(garment.id)!, userId, garment.id);
         }
       }
+      const capsuleIds = new Map<string, number>();
       for (const capsule of persona.capsules) {
         const capsuleId = await createCapsule(
           tx,
@@ -225,6 +226,7 @@ export async function seedPersona(
         if (capsuleId === 'name-taken') {
           throw new Error(`Capsule "${capsule.fields.name}" twice`);
         }
+        capsuleIds.set(capsule.fields.name, capsuleId);
         await changeMembership(tx, userId, {
           add: {
             capsuleIds: [capsuleId],
@@ -258,6 +260,7 @@ export async function seedPersona(
         userId,
         passwordHash,
         garmentIds: ids,
+        capsuleIds,
         photoIdOf,
       });
       return {

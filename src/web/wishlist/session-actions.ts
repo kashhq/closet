@@ -4,6 +4,7 @@ import {
   type SessionEvent,
   type SessionState,
 } from '../../wardrobe/styling-sessions';
+import { capsuleNotFound } from '../capsules/capsule-actions';
 import { HttpError } from '../errors';
 import { t } from '../i18n';
 import { type ActionDeps, logOp } from '../op-log';
@@ -47,8 +48,9 @@ type Db = WebOptions['db'];
 
 /**
  * Opens a session of the actor's, or answers the open one of the same title
- * (`alreadyOpen`, logged as no change). A request not the actor's, or one
- * withdrawn, is the request's 404; past MAX_OPEN_SESSIONS sessions that
+ * (`alreadyOpen`, logged as no change unless it took the capsule given). A
+ * capsule not the actor's is the capsule's 404; a request not theirs, or
+ * one withdrawn, the request's; past MAX_OPEN_SESSIONS sessions that
  * hold something, a 409. The title and brief are the agent's text and are
  * never logged.
  */
@@ -56,20 +58,23 @@ export async function startSession(
   { db, logger }: ActionDeps,
   actor: Actor,
   session: SessionInput,
-): Promise<{ id: number; alreadyOpen: boolean }> {
+): Promise<{ id: number; alreadyOpen: boolean; capsuleId: number | null }> {
   const started = await insertSession(db, actor.userId, session);
   if (!started.ok) {
+    if (started.reason === 'no-capsule') throw capsuleNotFound();
     if (started.reason === 'no-request') throw new NotFound('agentRequest');
     throw tooMany();
   }
   logOp(logger, actor, 'session.started', {
     sessionId: started.id,
-    changed: !started.alreadyOpen,
+    changed: !started.alreadyOpen || started.linked,
     tokenId: session.tokenId,
     requestId: session.requestId,
+    capsuleId: started.capsuleId,
     pruned: started.pruned,
   });
-  return { id: started.id, alreadyOpen: started.alreadyOpen };
+  const { id, alreadyOpen, capsuleId } = started;
+  return { id, alreadyOpen, capsuleId };
 }
 
 const tooMany = () =>

@@ -314,6 +314,7 @@ describe('the wardrobe export', () => {
         title: 'Wet months',
         brief: 'Rain gear that goes with the raw jeans',
         request_id: requestId,
+        capsule_id: null,
         state: 'done',
         decided_at: '2026-10-05T08:00:00.000Z',
         created_at: '2026-10-01T09:00:00.000Z',

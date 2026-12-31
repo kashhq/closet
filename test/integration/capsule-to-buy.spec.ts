@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { capsule, capsuleGarment } from '../../src/db/schema';
+import { agentRequest, capsule, capsuleGarment } from '../../src/db/schema';
 import { selectScalars } from '../../src/db/select-scalars';
 import { lockOwner } from '../../src/web/auth/queries';
 import { TO_BUY_SHOWN } from '../../src/web/capsules/capsule-page';
@@ -664,6 +664,43 @@ describe('capsules: pieces to buy', () => {
         ]);
         expect(read.toBuy[0]).not.toHaveProperty('listedPrice');
         expect(read).not.toHaveProperty('toSpend');
+      });
+
+      it('a VIEW grantee follows the capsule and its session both ways, without the request; a stranger gets 404s', async () => {
+        const ownerId = t.owner.id;
+        const [request] = await asFixture(t.db, (tx) =>
+          tx
+            .insert(agentRequest)
+            .values({ ownerId, body: 'An office capsule' })
+            .returning({ id: agentRequest.id }),
+        );
+        const { id } = await tool<{ id: number }>(t, token, 'start_session', {
+          title: 'Builds the capsule',
+          capsuleId,
+          requestId: request.id,
+        });
+        await need('A scarf', id);
+
+        const capsulePage = await get(
+          `/capsules/${capsuleId}?ownerId=${ownerId}`,
+          viewer,
+        );
+        const sessionPath = `/wardrobe/wishlist/sessions/${id}?ownerId=${ownerId}`;
+        expect(capsulePage.body).toContain(`href="${sessionPath}"`);
+        expect(capsulePage.body).toContain('1 need open');
+        const sessionPage = await get(sessionPath, viewer);
+        expect(sessionPage.body).toContain(
+          `href="/capsules/${capsuleId}?ownerId=${ownerId}"`,
+        );
+        expect(sessionPage.body).not.toContain('data-session-request');
+
+        const stranger = await t.register('stranger-tobuy@example.com');
+        for (const url of [
+          `/capsules/${capsuleId}?ownerId=${ownerId}`,
+          sessionPath,
+        ]) {
+          expect((await get(url, stranger)).statusCode, url).toBe(404);
+        }
       });
 
       it('a MANAGE grantee adds a piece to buy; a VIEW grantee is refused', async () => {

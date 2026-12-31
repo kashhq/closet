@@ -3,6 +3,7 @@ import type { Queryable } from '../../db/client';
 import {
   agentRequest,
   agentRound,
+  capsule,
   garment,
   optionGroup,
   outfit,
@@ -16,6 +17,7 @@ import {
   type SessionState,
 } from '../../wardrobe/styling-sessions';
 import { ownerTransaction } from '../auth/queries';
+import { type CapsuleRef, capsuleRefSql } from '../capsules/ref';
 import { agentOutfitPending, agentOutfitWaiting } from '../outfits/references';
 import { onWishlist, wanted } from '../wardrobe/status';
 import {
@@ -315,6 +317,8 @@ export interface SessionInput {
   brief: string | null;
   /** The agent request it answers, the owner's own; null for none. */
   requestId: number | null;
+  /** The capsule it builds, the owner's own; null for none. */
+  capsuleId: number | null;
   /** The agent's token: who started it. */
   tokenId: number;
 }
@@ -322,26 +326,39 @@ export interface SessionInput {
 export type StartOutcome =
   /**
    * Opened, or an open session of the same title answered (`alreadyOpen`);
-   * `pruned`, how many abandoned empty sessions went with it.
+   * `capsuleId`, the capsule it has now; `linked`, whether an open one took
+   * the capsule given; `pruned`, how many abandoned empty sessions went
+   * with it.
    */
-  | { ok: true; id: number; alreadyOpen: boolean; pruned: number }
+  | {
+      ok: true;
+      id: number;
+      alreadyOpen: boolean;
+      capsuleId: number | null;
+      linked: boolean;
+      pruned: number;
+    }
   /** MAX_OPEN_SESSIONS open sessions hold something already. */
   | { ok: false; reason: 'too-many' }
   /** `requestId` is not the owner's request, or it was withdrawn. */
-  | { ok: false; reason: 'no-request' };
+  | { ok: false; reason: 'no-request' }
+  /** `capsuleId` is not the owner's capsule. */
+  | { ok: false; reason: 'no-capsule' };
 
 /**
  * start_session's writer (plan section 4.1): after the owner lock, one
  * statement: the open session of the same title (any case), the cap, the
- * request and the insert. An open twin is the answer, so a retried start
- * opens nothing. The lock is its own statement (ownerTransaction), so this
+ * request, the capsule and the insert. An open twin is the answer, so a
+ * retried start opens nothing; it takes the capsule given if it has none,
+ * and keeps its own otherwise. A capsule not the owner's refuses the start
+ * before the twin is touched. The lock is its own statement (ownerTransaction), so this
  * one sees every session committed before it: no twin races in.
  *
  * **Empty sessions are bounded here** (#1374): the owner's open sessions
  * still holding nothing EMPTY_SESSION_TTL_MS after they started are
  * abandoned, and the same statement deletes them, all but the twin it
  * answers, which is taken up again: an empty twin's `created_at` restarts
- * (`revived`), so the agent's next start does not delete what it was just
+ * (`taken_up`), so the agent's next start does not delete what it was just
  * handed (nothing shows an empty session's `created_at`). An empty session
  * is never listed or counted (sessionHolds: a round with questions holds
  * something, #1424), and nothing references it (the round check guards a
@@ -362,11 +379,14 @@ export function insertSession(
     const { rows } = await tx.execute<{
       created_id: number | null;
       twin_id: number | null;
+      twin_capsule_id: number | null;
       request_found: boolean;
+      capsule_found: boolean;
       pruned: number;
     }>(sql`
       with twin as (
-        select ${stylingSession.id} as id from ${stylingSession}
+        select ${stylingSession.id} as id, ${stylingSession.capsuleId} as capsule_id
+        from ${stylingSession}
         where ${stylingSession.ownerId} = ${ownerId}
           and ${stylingSession.state} = 'open'
           and lower(${stylingSession.title}) = lower(${input.title}::text)
@@ -386,10 +406,22 @@ export function insertSession(
           )
         returning 1
       ),
-      revived as (
-        update ${stylingSession} set created_at = now()
+      capsule_named as (
+        select ${input.capsuleId}::int is null or exists (
+          select 1 from ${capsule}
+          where ${capsule.id} = ${input.capsuleId}::int
+            and ${capsule.ownerId} = ${ownerId}
+        ) as found
+      ),
+      taken_up as (
+        update ${stylingSession} set
+          created_at = case when ${sessionHolds(sql`${stylingSession.id}`)}
+            then ${stylingSession.createdAt} else now() end,
+          capsule_id = coalesce(${stylingSession.capsuleId}, ${input.capsuleId}::int)
         where ${stylingSession.id} in (select id from twin)
-          and not ${sessionHolds(sql`${stylingSession.id}`)}
+          and (select found from capsule_named)
+          and (not ${sessionHolds(sql`${stylingSession.id}`)}
+            or (${stylingSession.capsuleId} is null and ${input.capsuleId}::int is not null))
         returning 1
       ),
       request as (
@@ -401,25 +433,35 @@ export function insertSession(
         ) as found
       ),
       created as (
-        insert into ${stylingSession} (owner_id, token_id, title, brief, request_id)
+        insert into ${stylingSession} (owner_id, token_id, title, brief, request_id, capsule_id)
         select ${ownerId}::int, ${input.tokenId}::int, ${input.title}::text,
-          ${input.brief}::text, ${input.requestId}::int
+          ${input.brief}::text, ${input.requestId}::int, ${input.capsuleId}::int
         where not exists (select from twin)
           and (select found from request)
+          and (select found from capsule_named)
           and ${heldOpenSessions(ownerId)} < ${MAX_OPEN_SESSIONS}
         returning id
       )
       select (select id from created) as created_id,
         (select id from twin) as twin_id,
+        (select capsule_id from twin) as twin_capsule_id,
         (select found from request) as request_found,
+        (select found from capsule_named) as capsule_found,
         (select count(*)::int from pruned) as pruned`);
     const [row] = rows;
+    if (!row.capsule_found) return { ok: false, reason: 'no-capsule' };
     const opened = row.twin_id ?? row.created_id;
     if (opened !== null) {
+      const alreadyOpen = row.twin_id !== null;
       return {
         ok: true,
         id: opened,
-        alreadyOpen: row.twin_id !== null,
+        alreadyOpen,
+        capsuleId: row.twin_capsule_id ?? input.capsuleId,
+        linked:
+          alreadyOpen &&
+          row.twin_capsule_id === null &&
+          input.capsuleId !== null,
         pruned: row.pruned,
       };
     }
@@ -439,6 +481,8 @@ export interface SessionSummary {
   createdAt: string;
   decidedAt: string | null;
   requestId: number | null;
+  /** The capsule it builds, null for none. */
+  capsule: CapsuleRef | null;
   /** Its latest round, null before its first; its id is what an answer to a question names (#1396). */
   latestRound: {
     id: number;
@@ -514,6 +558,7 @@ function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
     'createdAt', ${stylingSession.createdAt},
     'decidedAt', ${stylingSession.decidedAt},
     'requestId', ${stylingSession.requestId},
+    'capsule', ${capsuleRefSql(stylingSession.capsuleId, stylingSession.ownerId)},
     'latestRound', (
       select json_build_object(
         'id', ${agentRound.id},
@@ -831,6 +876,44 @@ export function requestSessionsSql(
     from ${stylingSession}
     where ${stylingSession.ownerId} = ${ownerId}
       and ${stylingSession.requestId} = ${requestId}::int
+      and ${sessionHolds(sql`${stylingSession.id}`)}
+  )`;
+}
+
+/** A session as the capsule it builds lists it. */
+export interface CapsuleSession {
+  id: number;
+  title: string;
+  state: SessionState;
+  decidedAt: string | null;
+  /** Its needs still open, with options or without. */
+  needsOpen: number;
+}
+
+/**
+ * The owner's sessions building capsule `capsuleId` that hold something,
+ * open ones first, newest first, then past ones by verdict (as
+ * sessionsPage orders them), as a selectScalars column: the capsule's read
+ * (readCapsuleView).
+ */
+export function capsuleSessionsSql(
+  ownerId: number,
+  capsuleId: number,
+): SQL<CapsuleSession[]> {
+  return sql<CapsuleSession[]>`(
+    select coalesce(json_agg(json_build_object(
+      'id', ${stylingSession.id},
+      'title', ${stylingSession.title},
+      'state', ${stylingSession.state},
+      'decidedAt', ${stylingSession.decidedAt},
+      'needsOpen', (
+        select count(*)::int from ${optionGroup}
+        where ${optionGroup.sessionId} = ${stylingSession.id} and ${optionGroup.status} = 'open'
+      )
+    ) order by coalesce(${stylingSession.decidedAt}, 'infinity'::timestamptz) desc, ${stylingSession.id} desc), '[]')
+    from ${stylingSession}
+    where ${stylingSession.ownerId} = ${ownerId}
+      and ${stylingSession.capsuleId} = ${capsuleId}::int
       and ${sessionHolds(sql`${stylingSession.id}`)}
   )`;
 }

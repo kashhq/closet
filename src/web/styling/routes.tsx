@@ -5,7 +5,7 @@ import { type Static, Type } from '@sinclair/typebox';
 import { GARMENT_ROLES } from '../../wardrobe/properties';
 import { sessionUserId } from '../auth/require-session';
 import { todayIn } from '../../calendar-date';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { HttpError } from '../errors';
 import { dailySeed, parseSeed, shuffledSeed } from '../gallery/ideas';
 import { postedDestination } from '../gallery/pick';

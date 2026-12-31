@@ -64,7 +64,7 @@ export const capsuleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   options,
   done,
 ) => {
-  const { db, logger } = options;
+  const { db, logger, config } = options;
   const deps = { db, logger };
 
   const authorize = wardrobeGuard(db, 'capsule');
@@ -196,6 +196,8 @@ export const capsuleRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             viewOwner,
             canEdit: access.canManage,
             isOwner: access.isOwner,
+            timeZone: config.timeZone,
+            now: new Date(),
             created: created === '1',
             saved:
               added === undefined && removed === undefined

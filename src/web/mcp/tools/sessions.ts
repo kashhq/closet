@@ -14,7 +14,11 @@ import {
   startSession,
   withdrawSession,
 } from '../../wishlist/session-actions';
-import type { OpenSession, SessionSummary } from '../../wishlist/sessions';
+import type {
+  OpenSession,
+  SessionInput,
+  SessionSummary,
+} from '../../wishlist/sessions';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { rowId } from './common';
 
@@ -74,8 +78,8 @@ export const defaultedSessionOut = ({ defaulted }: WriteSession) =>
 /** start_session's write, for start_session and suggest_garment's `sessionTitle` (#1490). */
 export function startSessionFor(
   ctx: ToolContext,
-  session: { title: string; brief: string | null; requestId: number | null },
-): Promise<{ id: number; alreadyOpen: boolean }> {
+  session: Omit<SessionInput, 'tokenId'>,
+): Promise<{ id: number; alreadyOpen: boolean; capsuleId: number | null }> {
   return startSession(deps(ctx), actorOf(ctx), {
     ...session,
     tokenId: ctx.tokenId,
@@ -110,6 +114,7 @@ export function sessionOut(session: SessionSummary) {
     createdAt: iso(session.createdAt),
     decidedAt: session.decidedAt === null ? null : iso(session.decidedAt),
     requestId: session.requestId,
+    capsule: session.capsule,
     latestRound: session.latestRound && {
       id: session.latestRound.id,
       finishedAt: iso(session.latestRound.finishedAt),
@@ -124,7 +129,7 @@ export const sessionTools = [
   defineTool({
     name: 'start_session',
     title: 'Start a styling session',
-    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each session as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round (while it is the only open session they use it without one). A one-off ask needs no call: suggest_garment's sessionTitle opens it. An open session of the same title is answered (alreadyOpen). Name a request you are answering (requestId, from list_agent_requests) to link it. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one of them (list_sessions) instead. A session still empty ${EMPTY_SESSION_TTL_MS / 60_000} minutes after it started is removed at the next start_session: fill it in the conversation that opens it.`,
+    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round (while it is the only open session they use it without one). A one-off ask needs no call: suggest_garment's sessionTitle opens it. An open session of the same title is answered (alreadyOpen), keeping its capsule (capsuleId in the answer). Name a request you answer (requestId) or a capsule you build (capsuleId) to link it. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one (list_sessions). A session still empty after ${EMPTY_SESSION_TTL_MS / 60_000} minutes is removed at the next start_session: fill it in the conversation that opens it.`,
     input: z.object({
       title: sessionTitleInput().describe(
         'The piece of work in a few words, shown as its card’s title and never changed: "Autumn office layers".',
@@ -135,26 +140,34 @@ export const sessionTools = [
       requestId: rowId()
         .optional()
         .describe('The request it answers, from list_agent_requests.'),
+      capsuleId: rowId()
+        .optional()
+        .describe(
+          'The capsule it builds, from list_capsules or set_capsule_membership.',
+        ),
     }),
     writes: true,
     // The same title again answers the open session (alreadyOpen).
     idempotent: true,
-    async run({ title, brief, requestId }, ctx) {
+    async run({ title, brief, requestId, capsuleId }, ctx) {
       const started = await startSessionFor(ctx, {
         title,
         brief: brief ?? null,
         requestId: requestId ?? null,
+        capsuleId: capsuleId ?? null,
       });
-      return started.alreadyOpen
-        ? { id: started.id, alreadyOpen: true }
-        : { id: started.id };
+      return {
+        id: started.id,
+        capsuleId: started.capsuleId,
+        ...(started.alreadyOpen && { alreadyOpen: true }),
+      };
     },
   }),
 
   defineTool({
     name: 'list_sessions',
     title: 'List your styling sessions',
-    description: `The owner's styling sessions that hold something, open first (newest first), then past ones by when the owner decided them, at most ${SESSIONS_PAGE_SIZE}; \`next\` back as \`before\` for more, \`state\` to filter. Each: id, title, brief, state, requestId, latestRound (summary and questions; an answer comes as a request about the session) and counts (needsOpen, stillLooking, readyToBuy, outfitsWaiting, decided). States: \`open\`, you may add to it; \`done\`, the owner decided all of it; \`set_aside\`, the owner turned this batch down, not its items, which may be suggested again in another session; \`withdrawn\`, you withdrew it: no signal, and the owner may Undo it. Continue an open one rather than starting another for the same work.`,
+    description: `The owner's styling sessions that hold something, open first (newest first), then past ones by when the owner decided them, at most ${SESSIONS_PAGE_SIZE}; \`next\` back as \`before\` for more, \`state\` to filter. Each: id, title, brief, state, requestId, capsule, latestRound (summary and questions; an answer comes as a request about the session) and counts (needsOpen, stillLooking, readyToBuy, outfitsWaiting, decided). States: \`open\`, you may add to it; \`done\`, the owner decided all of it; \`set_aside\`, the owner turned this batch down, not its items, which may be suggested again in another session; \`withdrawn\`, you withdrew it: no signal, and the owner may Undo it. Continue an open one rather than starting another for the same work.`,
     input: z.object({
       state: z
         .enum(SESSION_STATES)

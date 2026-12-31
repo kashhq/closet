@@ -1263,6 +1263,8 @@ export const stylingSession = pgTable(
     brief: text('brief'),
     // The request it answers (start_session's requestId).
     requestId: integer('request_id'),
+    // The capsule it builds (start_session's capsuleId, #1386).
+    capsuleId: integer('capsule_id'),
     state: text('state').$type<SessionState>().default('open').notNull(),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -1318,6 +1320,14 @@ export const stylingSession = pgTable(
       name: 'styling_session_request_id_foreign',
       columns: [table.requestId],
       foreignColumns: [agentRequestId()],
+    })
+      .onUpdate('cascade')
+      .onDelete('set null'),
+    index('styling_session_capsule_id_index').on(table.capsuleId),
+    foreignKey({
+      name: 'styling_session_capsule_id_foreign',
+      columns: [table.capsuleId],
+      foreignColumns: [capsule.id],
     })
       .onUpdate('cascade')
       .onDelete('set null'),

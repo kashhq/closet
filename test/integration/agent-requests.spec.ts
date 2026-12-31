@@ -307,6 +307,7 @@ describe('the asker', () => {
       title: 'Autumn office layers',
       brief: null,
       requestId,
+      capsuleId: null,
       tokenId,
     });
     if (!started.ok) throw new Error('no session');
@@ -532,6 +533,7 @@ describe('an answer to a session question', () => {
       title: `Office layers ${questions.length}`,
       brief: null,
       requestId: null,
+      capsuleId: null,
       tokenId,
     });
     if (!started.ok) throw new Error('no session');

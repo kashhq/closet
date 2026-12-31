@@ -62,6 +62,15 @@ const StylingSession = Type.Object(
     requestId: Type.Optional(
       Type.Integer({ description: 'The request of yours it answers' }),
     ),
+    capsule: Type.Optional(
+      Type.Object(
+        { id: Type.Integer(), name: Type.String() },
+        {
+          title: 'StylingSessionCapsule',
+          description: 'The capsule it builds',
+        },
+      ),
+    ),
     latestRound: Type.Optional(RoundResource),
     counts: Type.Object(
       {
@@ -96,6 +105,7 @@ function toSession(session: SessionSummary): Static<typeof StylingSession> {
     createdAt: session.createdAt,
     decidedAt: session.decidedAt,
     requestId: session.requestId,
+    capsule: session.capsule,
     latestRound: session.latestRound && toRound(session.latestRound),
     counts: session.counts,
   });

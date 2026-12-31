@@ -5,7 +5,7 @@ import { DEFAULT_OCCASION, type Occasion } from '../../wardrobe/occasions';
 import { assessOutfit, type FitProblem } from '../../weather/match';
 import type { GarmentRole } from '../../wardrobe/properties';
 import type { WeatherService } from '../weather/service';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { capsuleNotFound } from '../capsules/capsule-actions';
 import { HttpError } from '../errors';
 import { aimIdeas, type IdeasAim } from '../gallery/aim';

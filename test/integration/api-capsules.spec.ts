@@ -73,6 +73,7 @@ describe('capsules', () => {
       id,
       name: 'Office',
       notes: 'Weekdays',
+      sessions: [],
       toBuy: [],
       toSpend: { totals: [], unpriced: 0 },
     });
@@ -96,6 +97,7 @@ describe('capsules', () => {
     expect((await api('GET', `/capsules/${id}`)).json()).toEqual({
       id,
       name: 'Work',
+      sessions: [],
       toBuy: [],
       toSpend: { totals: [], unpriced: 0 },
     });

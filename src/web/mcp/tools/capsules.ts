@@ -49,6 +49,7 @@ export const CAPSULE_FOR_MCP = {
   agent: 'own',
   toBuy: 'own',
   toSpend: 'keep',
+  sessions: 'own',
 } as const satisfies Projection<CapsuleRecord>;
 
 /** A member to buy as get_capsule and get_styling_context answer it: its listing only where the reader sees prices. */
@@ -111,7 +112,7 @@ export const capsuleTools = [
   defineTool({
     name: 'get_capsule',
     title: 'Get a capsule',
-    description: `A capsule's name, notes, agent (when your agent made it) and its garments in the closet, newest first, ${GRID_PAGE_SIZE} a page: pass the answer's \`next\` (a string, null on the last page) back as \`before\` for the next. \`toBuy\` lists every member still on the wishlist (not owned yet; "Bought it" in the app makes it a closet garment), each with its listed price and currency, and \`toSpend\` sums those per currency (never across currencies; \`unpriced\` counts the ones without a price). No prices and no toSpend on a VIEW share.`,
+    description: `A capsule's name, notes, agent (when your agent made it) and its garments in the closet, newest first, ${GRID_PAGE_SIZE} a page: pass the answer's \`next\` (a string, null on the last page) back as \`before\` for the next. \`toBuy\` lists every member still on the wishlist (not owned yet; "Bought it" in the app makes it a closet garment), each with its listed price and currency, and \`toSpend\` sums those per currency (never across currencies; \`unpriced\` counts the ones without a price). No prices and no toSpend on a VIEW share. \`sessions\` lists the styling sessions building it (start_session's capsuleId), open first, with the needs still open.`,
     input: z.object({
       id: rowId().describe('The capsule id, from list_capsules.'),
       ownerId: ownerIdInput,
@@ -134,6 +135,11 @@ export const capsuleTools = [
       return project(record, Capsule, CAPSULE_FOR_MCP, {
         agent: agentNameOf(capsule.agent) ?? null,
         toBuy: capsule.toBuy.map(toBuyOut),
+        sessions: capsule.sessions.map((session) => ({
+          ...session,
+          decidedAt:
+            session.decidedAt && new Date(session.decidedAt).toISOString(),
+        })),
         garments: page.garments.map((garment) =>
           summaryForAgent(garment, ctx.cutouts.enabled),
         ),

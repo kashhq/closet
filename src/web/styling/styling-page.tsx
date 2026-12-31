@@ -9,7 +9,7 @@ import {
 import { PostForm } from '../form';
 import type { IsoDate } from '../../calendar-date';
 import { dayLabel, occasionLabel } from '../date-labels';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { type StringKey, t } from '../i18n';
 import { type PageLayout, PageShell } from '../layout/page-shell';
 import { BackLink, EmptyState } from '../layout/parts';

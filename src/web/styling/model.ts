@@ -1,6 +1,6 @@
 import type { Idea } from '../../wardrobe/generator';
 import type { GarmentRole } from '../../wardrobe/properties';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import type { IdeasAim } from '../gallery/aim';
 import type { PoolGarment } from '../gallery/queries';
 import { parseDestination } from '../outfits/destination';
