@@ -48,6 +48,19 @@ export function outfitIsHeld(outfitId: AnyPgColumn | SQL): SQL<boolean> {
 }
 
 /**
+ * The only outfits ever pruned once unheld: a one-off (ONE_OFF_ORIGINS)
+ * with no public link, which someone may have been given. Remove's
+ * confirmation asks it too, so it never announces a delete that will not
+ * happen. Takes the columns, so an alias of `outfit` works.
+ */
+export function prunableOneOff(row: {
+  origin: AnyPgColumn;
+  shareableId: AnyPgColumn;
+}): SQL<boolean> {
+  return sql<boolean>`(${inArray(row.origin, [...ONE_OFF_ORIGINS])} and ${isNull(row.shareableId)})`;
+}
+
+/**
  * Whether the calendar, or a trip not over before `since`, has the outfit
  * on `since` or later. `outfitId` must render qualified (piecesToBuyFrom).
  */
@@ -115,9 +128,7 @@ export async function removeUnheldOutfits(
           locked.map((row) => row.id),
         ),
         not(outfitIsHeld(outfit.id)),
-        // A one-off only: an adopted outfit is `person` by then, and an
-        // agent's or a person's is never pruned (#748).
-        inArray(outfit.origin, [...ONE_OFF_ORIGINS]),
+        prunableOneOff(outfit),
       ),
     )
     .returning({ id: outfit.id });

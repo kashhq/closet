@@ -10,6 +10,7 @@ import {
 } from '../../src/db/schema';
 import type { Occasion } from '../../src/wardrobe/occasions';
 import { addDays, type IsoDate } from '../../src/calendar-date';
+import { deleteEntry } from '../../src/web/calendar/queries';
 import { replaceEntryOutfit } from '../../src/web/calendar/replace';
 import { pickIdea } from '../../src/web/outfits/pick';
 import { tripModel } from '../../src/web/trips/model';
@@ -244,7 +245,7 @@ describe('changing a planned outfit in place', () => {
         outfitId: second,
         changed: true,
         outfitCreated: false,
-        plannerOutfitsRemoved: 0,
+        oneOffsRemoved: 0,
       });
     });
 
@@ -521,6 +522,25 @@ describe('changing a planned outfit in place', () => {
       expect(await outfitExists(auto.outfitId)).toBe(false);
     });
 
+    it('removes it for a planner entry from before the marker (null)', async () => {
+      const day = addDays(t.today(), 1);
+      const auto = await planAuto([tops[0], bottoms[0], shoes[0]], day, 'work');
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(outfitCalendar)
+          .set({ outfitCreated: null })
+          .where(eq(outfitCalendar.id, auto.entryId)),
+      );
+      const chosen = await outfitOf([tops[1], bottoms[1], shoes[1]]);
+      await post('/calendar', {
+        date: day,
+        outfitId: String(chosen),
+        occasion: 'work',
+        replace: String(auto.entryId),
+      });
+      expect(await outfitExists(auto.outfitId)).toBe(false);
+    });
+
     // #883: the flag describes the outfit the entry holds, so a later remove
     // prunes only an outfit this entry made.
     it('sets the entry’s created flag for the outfit it now holds, and keeps it when the same outfit is chosen again', async () => {
@@ -576,7 +596,8 @@ describe('changing a planned outfit in place', () => {
         day,
         'evening',
       );
-      // Editing the outfit makes the entry the person's (#16).
+      // Saving the outfit makes it the person's; the entry too (#16, #77).
+      await outfitOf([tops[1], bottoms[1], shoes[1]]);
       await asFixture(t.db, (tx) =>
         tx
           .update(outfitCalendar)
@@ -662,6 +683,152 @@ describe('changing a planned outfit in place', () => {
       });
       expect(res.statusCode).toBe(302);
       expect(await outfitExists(saved)).toBe(true);
+    });
+  });
+
+  describe('the one-off the entry’s own pick created', () => {
+    const first = () => [tops[0], bottoms[0], shoes[0]];
+
+    /** An idea picked for the day, as Wear this and a day's pick write it. */
+    const pickFor = async (day: IsoDate, occasion: Occasion) => {
+      const picked = await pickIdea(t.db, t.owner.id, {
+        garmentIds: first(),
+        plan: { day, occasion },
+        origin: 'idea',
+        madeBy: BY_PERSON,
+      });
+      if (picked === 'not-found') throw new Error('garments not found');
+      const [entry] = await entriesFor(day, occasion);
+      return { entryId: entry.id, outfitId: picked.id };
+    };
+
+    const change = async (entryId: number, outfitId: number) => {
+      const replaced = await replaceEntryOutfit(
+        { db: t.db, logger: t.logger },
+        { userId: t.owner.id, surface: 'page' },
+        { entryId },
+        { outfitId },
+        BY_PERSON,
+      );
+      expect(replaced.outcome).toBe('replaced');
+      return replaced;
+    };
+
+    const savedOther = () => outfitOf([tops[2], bottoms[1], shoes[1]]);
+
+    it('removes each one as the day changes, never the saved outfit', async () => {
+      const day = addDays(t.today(), 1);
+      const a = await pickFor(day, 'work');
+      const b = await replaceEntryOutfit(
+        { db: t.db, logger: t.logger },
+        { userId: t.owner.id, surface: 'page' },
+        { entryId: a.entryId },
+        { garmentIds: [tops[1], bottoms[1], shoes[1]], origin: 'idea' },
+        BY_PERSON,
+      );
+      expect(b.outfitsRemoved).toBe(1);
+      expect(await outfitExists(a.outfitId)).toBe(false);
+      const saved = await savedOther();
+      expect((await change(a.entryId, saved)).outfitsRemoved).toBe(1);
+      expect(await outfitExists(b.outfitId)).toBe(false);
+      await change(a.entryId, await outfitOf(first()));
+      expect(await outfitExists(saved)).toBe(true);
+    });
+
+    it('keeps one another day or a trip holds', async () => {
+      const day = addDays(t.today(), 1);
+      const planned = await pickFor(day, 'work');
+      await plan(planned.outfitId, addDays(day, 1), 'evening');
+      await change(planned.entryId, await savedOther());
+      expect(await outfitExists(planned.outfitId)).toBe(true);
+
+      await clear();
+      const packed = await pickFor(day, 'work');
+      const tripId = await createTrip(t.db, t.owner.id, {
+        name: 'Austin',
+        destination: null,
+        startsOn: addDays(day, 3),
+        endsOn: addDays(day, 5),
+        notes: null,
+      });
+      await addTripOutfit(t.db, {
+        tripId,
+        ownerId: t.owner.id,
+        outfitId: packed.outfitId,
+        madeBy: BY_PERSON,
+      });
+      await change(packed.entryId, await savedOther());
+      expect(await outfitExists(packed.outfitId)).toBe(true);
+    });
+
+    it('keeps one the person saved, edited or shared meanwhile', async () => {
+      const day = addDays(t.today(), 1);
+      const meanwhile: Record<string, (outfitId: number) => Promise<unknown>> =
+        {
+          saved: () => outfitOf(first()),
+          edited: async (outfitId) => {
+            const res = await post(`/outfits/${outfitId}`, {
+              name: 'Mine now',
+              category: ['tops', 'bottoms', 'footwear'],
+              garmentId: first().map(String),
+            });
+            expect(res.statusCode).toBe(302);
+          },
+          shared: async (outfitId) => {
+            const res = await post(`/outfits/${outfitId}/share`, {});
+            expect(res.statusCode).toBe(200);
+          },
+        };
+      for (const [what, act] of Object.entries(meanwhile)) {
+        await clear();
+        const planned = await pickFor(day, 'work');
+        await act(planned.outfitId);
+        await change(planned.entryId, await savedOther());
+        expect(await outfitExists(planned.outfitId), what).toBe(true);
+      }
+    });
+
+    it('keeps a shared one on Remove too, which then asks nothing', async () => {
+      const day = addDays(t.today(), 1);
+      const planned = await pickFor(day, 'work');
+      await post(`/outfits/${planned.outfitId}/share`, {});
+      const week = (await get(`/calendar?week=${day}`)).body;
+      expect(week).not.toContain('hx-confirm');
+      expect(
+        await deleteEntry(t.db, planned.entryId, t.owner.id, {
+          asksFirst: true,
+        }),
+      ).toMatchObject({ oneOffRemoved: null });
+      expect(await outfitExists(planned.outfitId)).toBe(true);
+    });
+
+    it('keeps an outfit that existed before the entry', async () => {
+      const day = addDays(t.today(), 1);
+      const earlier = await pickIdea(t.db, t.owner.id, {
+        garmentIds: first(),
+        origin: 'idea',
+        madeBy: BY_PERSON,
+      });
+      if (earlier === 'not-found') throw new Error('garments not found');
+      const planned = await pickFor(day, 'work');
+      expect(planned.outfitId).toBe(earlier.id);
+      await change(planned.entryId, await savedOther());
+      expect(await outfitExists(earlier.id)).toBe(true);
+    });
+
+    it('keeps the selfie as a look on the day when its outfit goes', async () => {
+      const day = t.today();
+      const planned = await pickFor(day, 'work');
+      const taken = await takeSelfie(t, planned.entryId);
+      await post(`/calendar/${planned.entryId}/worn`, { worn: '0' });
+      await change(planned.entryId, await savedOther());
+      expect(await outfitExists(planned.outfitId)).toBe(false);
+      expect(
+        await t.db
+          .select({ day: selfie.day, entry: selfie.outfitCalendarId })
+          .from(selfie)
+          .where(eq(selfie.id, taken.id)),
+      ).toEqual([{ day, entry: null }]);
     });
   });
 

@@ -89,6 +89,7 @@ const unworn = {
   worn: false,
   plannedBy: 'user' as const,
   agent: null,
+  outfitCreated: null,
 };
 
 /** Each path called as `actor`, with its query answering the miss another user's id gets. */

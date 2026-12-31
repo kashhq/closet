@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import {
   afterAll,
@@ -1071,7 +1070,6 @@ describe('the weekly auto-plan', () => {
           tx
             .insert(outfit)
             .values({
-              shareableId: randomUUID(),
               ownerId: t.owner.id,
               name: origin,
               origin,
@@ -1182,7 +1180,6 @@ describe('the weekly auto-plan', () => {
         tx
           .insert(outfit)
           .values({
-            shareableId: randomUUID(),
             ownerId: t.owner.id,
             name: 'known idea',
             origin: 'idea',

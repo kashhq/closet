@@ -19,6 +19,7 @@ import type { WriteOrigin } from '../write-origin';
 import { chooserOf } from './planned-by';
 import {
   entryOf,
+  type EntryToReplace,
   lockEntryToReplace,
   ownsOutfit,
   setEntryOutfit,
@@ -46,9 +47,11 @@ import {
  *   the re-plan and Undo leave it alone (#16). Also when it is the outfit
  *   the entry already had: choosing what the planner chose takes the entry
  *   over (`adopted`), as planning it does (insertEntry).
- * - **An outfit "Plan my week" created for the entry goes** once nothing
- *   holds it (removeUnheldOutfits, Undo's rule), but only while the entry
- *   was still 'auto': one the person took over is theirs.
+ * - **The one-off the entry's own pick created goes** once nothing holds
+ *   it (removeUnheldOutfits, Remove's rule: `outfit_calendar.
+ *   outfit_created`, #748), since it was neither worn nor planned. Also
+ *   the outfit "Plan my week" created for an entry still 'auto' (entries
+ *   from before the marker). A saved, edited or shared one stays.
  * - **The new outfit already on that day** is refused (409, naming its
  *   occasion): an outfit is on a day once (the unique key).
  *
@@ -92,7 +95,7 @@ export interface Replaced {
   adoptedProposal: boolean;
   /** The selfie kept as a look on the day, if the entry had one. */
   selfieDetached?: number;
-  /** Planner-made outfits removed with the swap (0 or 1). */
+  /** One-offs the entry had made, removed with the swap (0 or 1). */
   outfitsRemoved: number;
   /** The entry was the week planner's ('auto') and is now the chooser's. */
   adopted: boolean;
@@ -140,7 +143,7 @@ export async function replaceEntryOutfit(
     outfitCreated: !replaced.alreadySaved,
     adopted: replaced.adopted,
     selfieDetached: replaced.selfieDetached,
-    plannerOutfitsRemoved: replaced.outfitsRemoved,
+    oneOffsRemoved: replaced.outfitsRemoved,
   });
   return replaced;
 }
@@ -214,15 +217,29 @@ function replaceInTransaction(
         },
       );
     }
-    const plannerMade =
-      result.adopted && (await plannerCreatedOutfit(tx, entry.id));
+    // Asked before the entry stops being the planner's.
+    const createdByEntry = await entryCreatedOutfit(tx, entry);
     await setEntryOutfit(tx, entry.id, chosen.id, madeBy, !chosen.alreadySaved);
     const selfieDetached = await detachEntrySelfie(tx, entry.id);
-    const outfitsRemoved = plannerMade
+    const outfitsRemoved = createdByEntry
       ? await removeUnheldOutfits(tx, ownerId, [entry.outfitId])
       : 0;
     return { outcome: 'replaced', ...result, selfieDetached, outfitsRemoved };
   });
+}
+
+/**
+ * Whether the entry's own pick made the outfit it holds: the marker, or for
+ * entries from before it (null) the planner's row, while still 'auto'.
+ */
+async function entryCreatedOutfit(
+  tx: Queryable,
+  entry: EntryToReplace,
+): Promise<boolean> {
+  return (
+    entry.outfitCreated === true ||
+    (replannable(entry.plannedBy) && (await plannerCreatedOutfit(tx, entry.id)))
+  );
 }
 
 async function chosenOutfit(
