@@ -18,7 +18,13 @@ import { markSuggestedProduct } from '../../src/web/wishlist/decisions';
 import { insertSession } from '../../src/web/wishlist/sessions';
 import { createGarment, createWishlistItem } from './garments';
 import { t as text } from '../../src/web/i18n';
-import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
+import {
+  asFixture,
+  createTestApp,
+  TEST_PASSWORD,
+  type TestApp,
+  userIdOf,
+} from './harness';
 import { interleave } from './interleave';
 import {
   html,
@@ -87,11 +93,16 @@ describe('MCP: styling sessions', () => {
     const userId = await userIdOf(t, email);
     const minted = await mintToken(t, userId, 'Stylist');
     if (!minted.created) throw new Error('No token');
-    return { userId, cookie, token: minted.token, tokenId: minted.id };
+    return { email, userId, cookie, token: minted.token, tokenId: minted.id };
   }
 
   const start = (token: string, args: Record<string, unknown>) =>
-    tool<{ id: number; alreadyOpen?: true }>(t, token, 'start_session', args);
+    tool<{ id: number; capsuleId: number | null; alreadyOpen?: true }>(
+      t,
+      token,
+      'start_session',
+      args,
+    );
 
   const need = (token: string, sessionId: number, name: string) =>
     tool<{ id: number }>(t, token, 'create_option_group', { name, sessionId });
@@ -132,11 +143,15 @@ describe('MCP: styling sessions', () => {
         title: '  Autumn office layers ',
         brief: 'Layers for a cold office',
       });
-      expect(opened).toEqual({ id: expect.any(Number) });
+      expect(opened).toEqual({ id: expect.any(Number), capsuleId: null });
       const again = await start(agent.token, {
         title: 'autumn OFFICE layers',
       });
-      expect(again).toEqual({ id: opened.id, alreadyOpen: true });
+      expect(again).toEqual({
+        id: opened.id,
+        capsuleId: null,
+        alreadyOpen: true,
+      });
 
       expect(await sessionsOf(agent.userId)).toEqual([
         expect.objectContaining({
@@ -346,6 +361,7 @@ describe('MCP: styling sessions', () => {
 
       expect(await start(agent.token, { title: 'taken up again' })).toEqual({
         id: twin,
+        capsuleId: null,
         alreadyOpen: true,
       });
       expect(t.logs.ops('session.started')).toContainEqual(
@@ -378,6 +394,7 @@ describe('MCP: styling sessions', () => {
         title: 'Raced',
         brief: null,
         requestId: null,
+        capsuleId: null,
         tokenId: agent.tokenId,
       };
       const [first, second] = await interleave(
@@ -389,12 +406,16 @@ describe('MCP: styling sessions', () => {
         ok: true,
         id: expect.any(Number),
         alreadyOpen: false,
+        capsuleId: null,
+        linked: false,
         pruned: 0,
       });
       expect(second).toEqual({
         ok: true,
         id: first.ok && first.id,
         alreadyOpen: true,
+        capsuleId: null,
+        linked: false,
         pruned: 0,
       });
       expect(await sessionsOf(agent.userId)).toHaveLength(1);
@@ -406,6 +427,7 @@ describe('MCP: styling sessions', () => {
         title: 'Raced in a transaction',
         brief: null,
         requestId: null,
+        capsuleId: null,
         tokenId: agent.tokenId,
       };
       const [first, second] = await interleave(
@@ -423,9 +445,176 @@ describe('MCP: styling sessions', () => {
         ok: true,
         id: first.ok && first.id,
         alreadyOpen: true,
+        capsuleId: null,
+        linked: false,
         pruned: 0,
       });
       expect(await sessionsOf(agent.userId)).toHaveLength(1);
+    });
+  });
+
+  describe('the capsule a session builds', () => {
+    const capsuleOf = async (token: string, capsuleName: string) =>
+      (
+        await tool<{ capsuleId: number }>(t, token, 'set_capsule_membership', {
+          capsuleName,
+        })
+      ).capsuleId;
+
+    const listed = async (token: string) =>
+      (
+        await tool<{ sessions: { id: number; capsule: unknown }[] }>(
+          t,
+          token,
+          'list_sessions',
+        )
+      ).sessions;
+
+    const page = (url: string, cookie: string) =>
+      t.inject({ method: 'GET', url, headers: { cookie } });
+
+    it('refuses another’s capsule and an unknown id alike, creating nothing and leaving an open twin as it was', async () => {
+      const agent = await agentAccount();
+      const stranger = await agentAccount();
+      const theirs = await capsuleOf(stranger.token, 'Theirs');
+      const twin = await start(agent.token, { title: 'Empty twin' });
+      const before = await sessionsOf(agent.userId);
+      for (const capsuleId of [theirs, 999_999]) {
+        for (const title of ['Office', 'empty TWIN']) {
+          expect(
+            await callTool(t, agent.token, 'start_session', {
+              title,
+              capsuleId,
+            }),
+          ).toEqual({ isError: true, value: { error: 'Capsule not found' } });
+        }
+      }
+      expect(await sessionsOf(agent.userId)).toEqual(before);
+      expect(before.map((session) => session.id)).toEqual([twin.id]);
+    });
+
+    it('links on the first start, or a later one of the same title, and keeps its capsule against another', async () => {
+      const agent = await agentAccount();
+      const autumn = await capsuleOf(agent.token, 'Autumn office');
+      const other = await capsuleOf(agent.token, 'Weekend');
+
+      const made = await start(agent.token, {
+        title: 'Linked at once',
+        capsuleId: autumn,
+      });
+      expect(made).toEqual({ id: made.id, capsuleId: autumn });
+      expect(
+        await start(agent.token, {
+          title: 'Linked at once',
+          capsuleId: autumn,
+        }),
+      ).toEqual({ id: made.id, capsuleId: autumn, alreadyOpen: true });
+
+      const plain = await start(agent.token, { title: 'Linked later' });
+      expect(
+        await start(agent.token, { title: 'linked later', capsuleId: autumn }),
+      ).toEqual({ id: plain.id, capsuleId: autumn, alreadyOpen: true });
+      expect(t.logs.ops('session.started')).toContainEqual(
+        expect.objectContaining({
+          sessionId: plain.id,
+          capsuleId: autumn,
+          changed: true,
+        }),
+      );
+      for (const capsuleId of [other, undefined]) {
+        expect(
+          await start(agent.token, { title: 'Linked later', capsuleId }),
+        ).toEqual({ id: plain.id, capsuleId: autumn, alreadyOpen: true });
+      }
+      expect(
+        (await sessionsOf(agent.userId)).map((session) => session.capsuleId),
+      ).toEqual([autumn, autumn]);
+    });
+
+    it('lists on the capsule the sessions that hold something, keeps the link through Set aside and Undo, and loses it with the capsule', async () => {
+      const agent = await agentAccount();
+      const capsuleId = await capsuleOf(agent.token, 'Autumn office');
+      const link = { id: capsuleId, name: 'Autumn office' };
+      const done = await start(agent.token, { title: 'Finished', capsuleId });
+      await need(agent.token, done.id, 'A belt');
+      await leave(done.id, 'done');
+      const { id } = await start(agent.token, { title: 'Layers', capsuleId });
+      await start(agent.token, { title: 'Still empty', capsuleId });
+      await need(agent.token, id, 'A blazer');
+      await need(agent.token, id, 'A shirt');
+
+      const read = await tool<{ sessions: unknown[] }>(
+        t,
+        agent.token,
+        'get_capsule',
+        { id: capsuleId },
+      );
+      expect(read.sessions).toEqual([
+        {
+          id,
+          title: 'Layers',
+          state: 'open',
+          decidedAt: null,
+          needsOpen: 2,
+        },
+        {
+          id: done.id,
+          title: 'Finished',
+          state: 'done',
+          decidedAt: expect.any(String),
+          needsOpen: 1,
+        },
+      ]);
+      const capsulePage = (await page(`/capsules/${capsuleId}`, agent.cookie))
+        .body;
+      expect(capsulePage).toContain(`data-capsule-session="${id}"`);
+      expect(capsulePage).toContain('2 needs open');
+      expect(capsulePage).toContain('Done on ');
+      expect(capsulePage).not.toContain('Still empty');
+
+      const url = `/wardrobe/wishlist/sessions/${id}`;
+      expect((await page(url, agent.cookie)).body).toContain(
+        `data-session-capsule="${capsuleId}"`,
+      );
+      for (const move of ['set-aside', 'undo']) {
+        const moved = await t.inject({
+          method: 'POST',
+          url: `${url}/${move}`,
+          headers: { cookie: agent.cookie },
+        });
+        expect(moved.statusCode, moved.body).toBe(303);
+        expect(await listed(agent.token)).toContainEqual(
+          expect.objectContaining({ id, capsule: link }),
+        );
+      }
+
+      const deleted = await t.inject({
+        method: 'DELETE',
+        url: `/capsules/${capsuleId}`,
+        headers: { cookie: agent.cookie, 'hx-request': 'true' },
+      });
+      expect(deleted.statusCode, deleted.body).toBeLessThan(400);
+      const after = await page(url, agent.cookie);
+      expect(after.statusCode).toBe(200);
+      expect(after.body).not.toContain('data-session-capsule');
+      expect(await listed(agent.token)).toContainEqual(
+        expect.objectContaining({ id, capsule: null }),
+      );
+    });
+
+    it('lets the account go with a linked session and capsule', async () => {
+      const agent = await agentAccount();
+      const capsuleId = await capsuleOf(agent.token, 'Autumn office');
+      const { id } = await start(agent.token, { title: 'Layers', capsuleId });
+      await need(agent.token, id, 'A blazer');
+      const gone = await t.inject({
+        method: 'POST',
+        url: '/auth/delete-account',
+        payload: { email: agent.email, password: TEST_PASSWORD },
+        headers: { cookie: agent.cookie },
+      });
+      expect(gone.statusCode, gone.body).toBeLessThan(400);
+      expect(await sessionsOf(agent.userId)).toEqual([]);
     });
   });
 
@@ -1261,6 +1450,7 @@ describe('MCP: styling sessions', () => {
               summary: 'Latest round',
               questions: ['Wool or cotton?'],
             },
+            capsule: null,
             counts: {
               needsOpen: 1,
               stillLooking: 1,
@@ -1279,6 +1469,7 @@ describe('MCP: styling sessions', () => {
             decidedAt: '2026-10-01T10:00:00.000Z',
             requestId: null,
             latestRound: null,
+            capsule: null,
             counts: {
               needsOpen: 0,
               stillLooking: 0,

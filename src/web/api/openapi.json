@@ -6929,6 +6929,23 @@
           }
         }
       },
+      "StylingSessionCapsule": {
+        "title": "StylingSessionCapsule",
+        "description": "The capsule it builds",
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "StylingSessionRound": {
         "title": "StylingSessionRound",
         "type": "object",
@@ -7037,6 +7054,9 @@
           "requestId": {
             "description": "The request of yours it answers",
             "type": "integer"
+          },
+          "capsule": {
+            "$ref": "#/components/schemas/StylingSessionCapsule"
           },
           "latestRound": {
             "$ref": "#/components/schemas/StylingSessionRound"
@@ -7453,6 +7473,42 @@
           }
         }
       },
+      "CapsuleSession": {
+        "title": "CapsuleSession",
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "state",
+          "needsOpen"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "set_aside",
+              "done",
+              "withdrawn"
+            ]
+          },
+          "decidedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "needsOpen": {
+            "minimum": 0,
+            "description": "Its needs still open, with options or without",
+            "type": "integer"
+          }
+        }
+      },
       "Capsule": {
         "title": "Capsule",
         "description": "A named subset of the wardrobe. Its closet garments: GET /garments?capsuleId={id} (with the same `ownerId`); its pieces to buy: `toBuy`",
@@ -7483,6 +7539,13 @@
           },
           "toSpend": {
             "$ref": "#/components/schemas/CapsuleSpend"
+          },
+          "sessions": {
+            "description": "The styling sessions building it, open first (GET only: absent from a write’s answer)",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapsuleSession"
+            }
           }
         }
       },

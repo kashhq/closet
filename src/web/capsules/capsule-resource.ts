@@ -1,7 +1,8 @@
 import { type Static, Type } from '@sinclair/typebox';
-import { asResource, ListOf, withoutNulls } from '../api/resource';
+import { asResource, ListOf, literals, withoutNulls } from '../api/resource';
 import { imageUrl } from '../files/image-url';
 import { spendOf } from '../../wardrobe/money';
+import { SESSION_STATES } from '../../wardrobe/styling-sessions';
 import { RowId } from '../schemas';
 import type { WardrobeRole } from '../sharing/access';
 import { seesPrivate } from '../wardrobe/private-fields';
@@ -123,6 +124,20 @@ const CapsuleSpend = Type.Object(
   },
 );
 
+const CapsuleSessionResource = Type.Object(
+  {
+    id: Type.Integer(),
+    title: Type.String(),
+    state: literals(SESSION_STATES),
+    decidedAt: Type.Optional(Type.String({ format: 'date-time' })),
+    needsOpen: Type.Integer({
+      minimum: 0,
+      description: 'Its needs still open, with options or without',
+    }),
+  },
+  { title: 'CapsuleSession' },
+);
+
 export const Capsule = Type.Object(
   {
     id: Type.Integer(),
@@ -136,6 +151,12 @@ export const Capsule = Type.Object(
       }),
     ),
     toSpend: Type.Optional(CapsuleSpend),
+    sessions: Type.Optional(
+      Type.Array(CapsuleSessionResource, {
+        description:
+          'The styling sessions building it, open first (GET only: absent from a write’s answer)',
+      }),
+    ),
   },
   {
     title: 'Capsule',
@@ -166,6 +187,7 @@ export function capsuleViewRecord(capsule: CapsuleView, role: WardrobeRole) {
       currency: member.currency,
     })),
     toSpend: seesPrivate(role) ? spendOf(capsule.toBuy) : undefined,
+    sessions: capsule.sessions,
   };
 }
 export type CapsuleRecord = ReturnType<typeof capsuleViewRecord>;

@@ -47,10 +47,9 @@ import {
 import {
   type CapsuleDetail,
   capsuleNamesSql,
-  type CapsuleRef,
-  capsuleRefSql,
   findCapsule,
 } from '../capsules/queries';
+import { type CapsuleRef, capsuleRefSql } from '../capsules/ref';
 import { capsuleNotFound } from '../capsules/capsule-actions';
 import { OUTFIT_NAME_MAX } from '../outfits/queries';
 import { categoryLabel } from '../wardrobe/garment';

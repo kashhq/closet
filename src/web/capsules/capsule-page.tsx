@@ -7,7 +7,9 @@ import { EmptyState, SavedToast, StripFlags } from '../layout/parts';
 import { stylingUrl } from '../styling/urls';
 import type { ViewContext } from '../view-context';
 import type { GridPage } from '../wardrobe/queries';
-import { capsuleUrl, wardrobeUrl } from '../wardrobe/urls';
+import { capsuleUrl, sessionUrl, wardrobeUrl } from '../wardrobe/urls';
+import { dayLabeller, verdictText } from '../wishlist/session-parts';
+import type { CapsuleSession } from '../wishlist/sessions';
 import {
   EMPTY_SEARCH,
   GarmentGrid,
@@ -37,6 +39,9 @@ export interface CapsulePageModel {
   /** One-shot flags: after a create, after the picker saved. */
   created: boolean;
   saved?: { added: number; removed: number };
+  /** APP_TIMEZONE and the request's instant: a session's verdict day. */
+  timeZone: string;
+  now: Date;
 }
 
 /** The capsule page's one-shot flags (CapsulePageQuery). */
@@ -121,6 +126,7 @@ export function CapsulePage(props: {
         </GarmentGrid>
       )}
       <ToBuy model={model} />
+      <Sessions model={model} />
     </PageShell>
   );
 }
@@ -165,6 +171,46 @@ function ToBuy({ model }: { model: CapsulePageModel }) {
       )}
     </section>
   );
+}
+
+/** The styling sessions building it (#1386), each with where it stands. */
+function Sessions({ model }: { model: CapsulePageModel }) {
+  const { sessions } = model.capsule;
+  if (sessions.length === 0) return null;
+  const dayOf = dayLabeller(model.timeZone, model.now);
+  return (
+    <section id="capsule-sessions" class="mt-8 px-2">
+      <h2 class="text-base font-semibold mb-2">{t('CAPSULE_SESSIONS')}</h2>
+      <ul class="flex flex-col gap-2">
+        {sessions.map((session) => (
+          <li data-capsule-session={String(session.id)}>
+            {/* The whole row is the link: a title's own line is too small a target. */}
+            <a
+              href={sessionUrl(session.id, model.viewOwner)}
+              class="flex flex-col justify-center min-h-11 group"
+            >
+              <span class="text-sm break-words group-hover:underline">
+                {session.title}
+              </span>
+              <span class="text-xs text-muted">{standing(session, dayOf)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Where a session stands: its needs still open, or a past one's verdict. */
+function standing(
+  { state, decidedAt, needsOpen }: CapsuleSession,
+  dayOf: (instant: string) => string,
+) {
+  // A past session always has its instant (styling_session_decided_at_check).
+  if (state !== 'open') return verdictText(state, dayOf(decidedAt!));
+  return needsOpen === 1
+    ? t('CAPSULE_SESSION_NEEDS_OPEN_ONE')
+    : t('CAPSULE_SESSION_NEEDS_OPEN', { count: needsOpen });
 }
 
 function SpendLine({ spend }: { spend: Spend }) {

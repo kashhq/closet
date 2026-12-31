@@ -2518,3 +2518,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** Returned is a decision that also archives; Restore only changed the status. Undoing a mistaken Returned left an owned garment badged "Returned", refused a real return later (409), and kept its need open, so the agent went on shopping for it.
 **Decision:** Restore (page and API) sends the decision machine `kept` when, and only when, the garment is dismissed `returned`, in the restore's own owner transaction. It clears the dismissal and, while the garment's need is open, settles it as a purchase does: other open options set aside, a piece looked for found again and its outfit slots and capsules moved. A need answered, set aside or withdrawn meanwhile is left alone.
 **Consequence:** no migration: a garment restored before this is mended by Archive, then Restore. "A different one" lost its link when its need reopened, so restoring it leaves that need open for the owner to close. When another need took the name before the return, the return left the need settled but looked for its piece again; Restore leaves that piece wanted, since the owner may have looked for it again on purpose. Every Restore now takes the owner lock in a statement of its own.
+
+## 2026-12-31 — A styling session may name the capsule it builds (#1386, step 1)
+
+**Why:** an agent planning a capsule had nowhere to say so, and the owner could not go from the capsule to the choices waiting on them.
+**Decision:** `styling_session.capsule_id` (nullable, set null with the capsule): one capsule per session, many sessions per capsule. A later start of an open session links one that has none and never replaces one. The link is recorded and shown only; what a bought option does to the capsule is a later step.
+**Consequence:** whoever reads the session or the capsule reads the link (both are part of the shared wardrobe). The session's emptiness rule applies: a capsule lists no empty session.

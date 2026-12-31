@@ -17,7 +17,7 @@ import { CARE_WASH } from '../../wardrobe/care';
 import { garmentMarks } from '../../wardrobe/marks';
 import { PostForm } from '../form';
 import { Chips } from '../form-field';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { type StringKey, t } from '../i18n';
 import { PageSentinel } from '../page-sentinel';
 import { GALLERY_GRID } from '../layout/columns';

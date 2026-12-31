@@ -1,5 +1,5 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { readGridCursor } from './grid-cursor';
 import {
   capsuleNotFound,

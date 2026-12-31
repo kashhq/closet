@@ -3,11 +3,8 @@ import type { Db } from '../../db/client';
 import { type ScalarValues, selectScalars } from '../../db/select-scalars';
 import type { Idea } from '../../wardrobe/generator';
 import type { IsoDate } from '../../calendar-date';
-import {
-  type CapsuleRef,
-  capsuleNamesSql,
-  capsuleRefSql,
-} from '../capsules/queries';
+import { capsuleNamesSql } from '../capsules/queries';
+import { type CapsuleRef, capsuleRefSql } from '../capsules/ref';
 import type { IdeasAim } from '../gallery/aim';
 import {
   browseIdea,

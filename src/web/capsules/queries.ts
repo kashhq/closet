@@ -35,6 +35,8 @@ import {
   type AgentViewer,
   type WriteOrigin,
 } from '../write-origin';
+import { type CapsuleSession, capsuleSessionsSql } from '../wishlist/sessions';
+import type { CapsuleRef } from './ref';
 
 /**
  * Capsules' reads and writes (plan section 2): a capsule is a named subset
@@ -48,11 +50,6 @@ import {
  * of every closet read here and shown only by the to-buy read
  * (capsuleToBuySql).
  */
-
-export interface CapsuleRef {
-  id: number;
-  name: string;
-}
 
 export interface CapsuleDetail extends CapsuleRef {
   notes: string | null;
@@ -89,6 +86,8 @@ export interface CapsuleView extends CapsuleDetail {
   agent: AgentLabel | null;
   /** Every member to buy, newest first: never capped, so a total covers all. */
   toBuy: ToBuyMember[];
+  /** The styling sessions building it (capsuleSessionsSql). */
+  sessions: CapsuleSession[];
 }
 
 /** A garment in a capsule card's strip. */
@@ -144,24 +143,6 @@ export function capsuleNamesSql(ownerId: number): SQL<CapsuleRef[]> {
     )
     from ${capsule}
     where ${eq(capsule.ownerId, ownerId)}
-  )`;
-}
-
-/**
- * The capsule `id` in `ownerId`'s wardrobe, by name, as a scalar subquery
- * (null when it is not one), for a route that checks `?capsule=` in the
- * statement that reads with it (Styling, #163): its reads through
- * inCapsule match nothing for another's, so reading before the check
- * shows nothing.
- */
-export function capsuleRefSql(
-  id: number,
-  ownerId: number,
-): SQL<CapsuleRef | null> {
-  return sql<CapsuleRef | null>`(
-    select json_build_object('id', ${capsule.id}, 'name', ${capsule.name})
-    from ${capsule}
-    where ${and(eq(capsule.id, id), eq(capsule.ownerId, ownerId))}
   )`;
 }
 
@@ -237,10 +218,12 @@ export async function readCapsuleView(
       where ${and(eq(capsule.id, id), eq(capsule.ownerId, ownerId))}
     )`,
     toBuy: capsuleToBuySql(id, ownerId, reader.role),
+    sessions: capsuleSessionsSql(ownerId, id),
   });
   if (!row.capsule) return undefined;
   return {
     ...row.capsule,
+    sessions: row.sessions,
     toBuy: row.toBuy.map((member) => ({
       ...member,
       photo: plinthPhoto(member.photo),

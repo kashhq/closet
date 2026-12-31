@@ -1,5 +1,3 @@
-import { todayIn } from '../../calendar-date';
-import { dateLabel } from '../date-labels';
 import { t } from '../i18n';
 import { PageShell } from '../layout/page-shell';
 import type { ViewContext } from '../view-context';
@@ -10,7 +8,7 @@ import {
   WISHLIST_PATH,
 } from '../wardrobe/urls';
 import { agentName } from '../write-origin';
-import { verdictText } from './session-parts';
+import { dayLabeller, verdictText } from './session-parts';
 import type { PastSession, SessionOutcome } from './sessions';
 
 export interface PastSessionsModel {
@@ -37,9 +35,7 @@ export function PastSessionsPage(props: {
 }) {
   const { ctx, model } = props;
   const { viewOwner } = model;
-  const today = todayIn(model.timeZone, model.now);
-  const dayOf = (instant: string) =>
-    dateLabel(todayIn(model.timeZone, new Date(instant)), today);
+  const dayOf = dayLabeller(model.timeZone, model.now);
   return (
     <PageShell
       ctx={ctx}

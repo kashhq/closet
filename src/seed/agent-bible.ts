@@ -47,6 +47,8 @@ export interface SeedSession {
   brief: string | null;
   /** The request it answers (start_session's requestId), by key. */
   request: string | null;
+  /** The capsule it builds (start_session's capsuleId), by name. */
+  capsule: string | null;
   /** Its round's one line (finish_round), null for none. */
   summary: string | null;
   questions: string[];
@@ -299,6 +301,7 @@ function readSession(
     title: text(at, row.Title, SESSION_TITLE_MAX),
     brief: brief ? text(at, brief, SESSION_BRIEF_MAX) : null,
     request,
+    capsule: plain(row.Capsule ?? '') || null,
     summary: summary ? text(at, summary, ROUND_SUMMARY_MAX) : null,
     questions: [],
   };

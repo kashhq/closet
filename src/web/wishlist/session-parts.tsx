@@ -1,3 +1,5 @@
+import { type IsoDate, todayIn } from '../../calendar-date';
+import { dateLabel } from '../date-labels';
 import type {
   OwnerSessionEvent,
   SessionState,
@@ -46,6 +48,19 @@ export function SessionAction(props: {
       </button>
     </PostForm>
   );
+}
+
+/**
+ * An instant's household day, said on its own ("Tue, Nov 28"): the day is
+ * APP_TIMEZONE's, and only the year comes from today, so the page names
+ * no relative day.
+ */
+export function dayLabeller(
+  timeZone: string,
+  now: Date,
+): (instant: string) => string {
+  const today: IsoDate = todayIn(timeZone, now);
+  return (instant) => dateLabel(todayIn(timeZone, new Date(instant)), today);
 }
 
 /**

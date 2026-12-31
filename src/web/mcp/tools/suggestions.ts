@@ -420,6 +420,7 @@ async function placeOption(
               title: sessionTitle,
               brief: sessionBrief ?? null,
               requestId: null,
+              capsuleId: null,
             })
           ).id,
           defaulted: undefined,

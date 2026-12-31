@@ -52,6 +52,7 @@ export async function writeAgentWork(
     tokenId: minted.id,
     agent,
     ids: new Map(owner.garmentIds),
+    capsuleIds: owner.capsuleIds,
   };
   await askAndClaim(run);
   await startSessions(run);
@@ -78,6 +79,8 @@ export interface AgentOwner {
   passwordHash: string;
   /** Owned garments' ids by bible id. */
   garmentIds: Map<string, number>;
+  /** The persona's capsules' ids by name. */
+  capsuleIds: ReadonlyMap<string, number>;
   /** An option's photo row (its art stored before the transaction), by bible id. */
   photoIdOf: (bibleId: string) => Promise<number | null>;
 }
@@ -102,6 +105,7 @@ interface AgentRun {
   agent: SeedAgentWork;
   /** Garments (owned, then options), sessions, needs and requests by bible key. */
   ids: Map<string, number>;
+  capsuleIds: AgentOwner['capsuleIds'];
 }
 
 /** The persona asks; the agent claims what it will answer before the work. */
@@ -124,6 +128,13 @@ async function askAndClaim(run: AgentRun): Promise<void> {
   }
 }
 
+// A name the bible's capsules do not have is a mistake in the bible.
+function capsuleIdOf(run: AgentRun, name: string): number {
+  const id = run.capsuleIds.get(name);
+  if (id === undefined) throw new Error(`No capsule "${name}"`);
+  return id;
+}
+
 async function startSessions(run: AgentRun): Promise<void> {
   for (const session of run.agent.sessions) {
     const started = await insertSession(run.tx, run.actor.userId, {
@@ -131,6 +142,8 @@ async function startSessions(run: AgentRun): Promise<void> {
       brief: session.brief,
       requestId:
         session.request === null ? null : run.ids.get(session.request)!,
+      capsuleId:
+        session.capsule === null ? null : capsuleIdOf(run, session.capsule),
       tokenId: run.tokenId,
     });
     if (!started.ok || started.alreadyOpen) {

@@ -538,13 +538,14 @@ fetches one). Prices are as listed, sizes what he should buy (his sizes above).
 
 ### Styling sessions
 
-`Request` is the request a session answers (`start_session`'s requestId); `Summary` its round's line.
+`Request` is the request a session answers (`start_session`'s requestId); `Capsule` the capsule it
+builds, by name (capsuleId); `Summary` its round's line.
 
-| Session | Title | Request | Brief | Summary |
-|---|---|---|---|---|
-| S1 | Winter office and date nights | R1 | Your fall is covered; winter is where the closet thins out. One wool coat, two merinos doing every cold office day, and no smart shoe for sleet. This round fills those gaps in navy, grey, stone and brown, mostly inside your $30-150 band, with the topcoat and the derbies flagged as the two pieces worth spending on. | 12 winter needs for the office and date nights: 27 options and 15 outfits built on your closet. |
-| S2 | Cold-weather runs | — | Your Monday and Thursday runs in Fort Greene Park go on all winter, and the running kit is all summer. Three pieces that keep the 7 am run going below 40°F, inside the budget. | Three pieces to keep the 7 am runs going through the winter. |
-| S3 | Summer linen | — | The white linen shirt carried every hot office day this summer, and the heat wave showed it. Two linen pieces so next July has two looks, not one. | Two linen pieces for next July's hot office days. |
+| Session | Title | Request | Capsule | Brief | Summary |
+|---|---|---|---|---|---|
+| S1 | Winter office and date nights | R1 | Office | Your fall is covered; winter is where the closet thins out. One wool coat, two merinos doing every cold office day, and no smart shoe for sleet. This round fills those gaps in navy, grey, stone and brown, mostly inside your $30-150 band, with the topcoat and the derbies flagged as the two pieces worth spending on. | 12 winter needs for the office and date nights: 27 options and 15 outfits built on your closet. |
+| S2 | Cold-weather runs | — | — | Your Monday and Thursday runs in Fort Greene Park go on all winter, and the running kit is all summer. Three pieces that keep the 7 am run going below 40°F, inside the budget. | Three pieces to keep the 7 am runs going through the winter. |
+| S3 | Summer linen | — | — | The white linen shirt carried every hot office day this summer, and the heat wave showed it. Two linen pieces so next July has two looks, not one. | Two linen pieces for next July's hot office days. |
 
 ### Questions
 

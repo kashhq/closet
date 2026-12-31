@@ -5,7 +5,7 @@ import { displayTemperature } from '../../weather/temperature';
 import { PostForm } from '../form';
 import type { IsoDate } from '../../calendar-date';
 import { dayLabel, occasionLabel } from '../date-labels';
-import type { CapsuleRef } from '../capsules/queries';
+import type { CapsuleRef } from '../capsules/ref';
 import { t } from '../i18n';
 import { PageSentinel } from '../page-sentinel';
 import { PageShell } from '../layout/page-shell';

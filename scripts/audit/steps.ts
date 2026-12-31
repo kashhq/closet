@@ -246,6 +246,7 @@ async function auditSession(f: Fixture): Promise<number> {
     title: 'Audit session',
     brief: null,
     requestId: null,
+    capsuleId: null,
     tokenId: token.id,
   });
   if (!started.ok) throw new Error(`No audit session: ${started.reason}`);
