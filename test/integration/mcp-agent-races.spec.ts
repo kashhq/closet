@@ -4,7 +4,6 @@ import {
   garment,
   pendingPhoto,
   personalAccessToken,
-  stylingSession,
 } from '../../src/db/schema';
 import { MAX_OPTIONS_PER_GROUP } from '../../src/wardrobe/suggestions';
 import { markSuggestion } from '../../src/web/wishlist/decisions';
@@ -200,12 +199,12 @@ describe('suggest_garment, judged again as it writes', () => {
         sessionId: aside,
       })
     ).id;
-    // The owner's Set aside (the plan's PR B1 writes it; here by hand).
+    // The owner's Set aside, which sets the waiting need aside with it.
     const url = await product('Rain jacket', '99.00', async () => {
-      await t.db
-        .update(stylingSession)
-        .set({ state: 'set_aside', decidedAt: new Date() })
-        .where(eq(stylingSession.id, aside));
+      const moved = await post(
+        `/wardrobe/wishlist/sessions/${aside}/set-aside`,
+      );
+      expect(moved.statusCode).toBe(303);
     });
     const refused = await callTool(t, token, 'suggest_garment', {
       url,

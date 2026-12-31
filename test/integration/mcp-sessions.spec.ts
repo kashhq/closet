@@ -20,6 +20,13 @@ import { createGarment, createWishlistItem } from './garments';
 import { t as text } from '../../src/web/i18n';
 import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
 import { interleave } from './interleave';
+import {
+  html,
+  jpeg,
+  type LinkSites,
+  productShot,
+  startLinkSites,
+} from './link-sites';
 import { callTool, mcpRequest, mintToken, tool } from './mcp';
 
 /**
@@ -60,13 +67,18 @@ interface Listed {
 
 describe('MCP: styling sessions', () => {
   let t: TestApp;
+  let sites: LinkSites;
   let accounts = 0;
 
   beforeAll(async () => {
-    t = await createTestApp();
+    sites = await startLinkSites();
+    t = await createTestApp({}, { outboundFetch: sites.outboundFetch });
   });
 
-  afterAll(() => t?.cleanup());
+  afterAll(async () => {
+    await t?.cleanup();
+    await sites?.close();
+  });
 
   /** A new account with an agent token of its own, named Stylist. */
   async function agentAccount() {
@@ -642,15 +654,22 @@ describe('MCP: styling sessions', () => {
         needId,
         session: { id: first.id, title: 'First' },
       });
-      await leave(first.id, 'done');
+      // The owner's Set aside decides the need with its session: the past
+      // session takes no pick.
+      const aside = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/wishlist/sessions/${first.id}/set-aside`,
+        headers: { cookie: agent.cookie },
+      });
+      expect(aside.statusCode).toBe(303);
       expect(
         await mark('https://shop.example/products/third', first.id),
-      ).toEqual({ ok: false, reason: 'session', bar: 'done' });
+      ).toEqual({ ok: false, reason: 'session', bar: 'set_aside' });
       expect(await suggest(first.id)).toEqual({
         isError: true,
         value: {
           error:
-            'The owner finished this session: start a new session for new work',
+            'The owner set this session aside: start a new session for new work',
         },
       });
     });
@@ -700,6 +719,191 @@ describe('MCP: styling sessions', () => {
         sessionId: first.id,
       });
     });
+  });
+
+  describe('a need reopened in a past session', () => {
+    type Agent = Awaited<ReturnType<typeof agentAccount>>;
+
+    /** The owner's page post, which must take: a 303, or htmx's 200. */
+    async function ownerPost(
+      agent: Agent,
+      url: string,
+      payload: Record<string, string> = {},
+    ) {
+      const answer = await t.inject({
+        method: 'POST',
+        url,
+        payload,
+        headers: { cookie: agent.cookie },
+      });
+      expect([200, 303], url).toContain(answer.statusCode);
+    }
+
+    const suggestion = (
+      agent: Agent,
+      groupId: number,
+      sessionId: number,
+      name: string,
+    ) =>
+      callTool(t, agent.token, 'create_garment', {
+        destination: 'suggestion',
+        groupId,
+        sessionId,
+        name,
+        category: 'outerwear',
+        sourceUrl: `https://shop.example/${encodeURIComponent(name)}`,
+      });
+
+    async function productPage(name: string): Promise<string> {
+      const slug = name.replaceAll(' ', '-');
+      sites.serve(`/img/${slug}.jpg`, jpeg(await productShot('#334455')));
+      sites.serve(
+        `/products/${slug}`,
+        html(
+          `<html><head><script type="application/ld+json">${JSON.stringify({
+            '@type': 'Product',
+            name,
+            image: [sites.url(`/img/${slug}.jpg`)],
+          })}</script></head></html>`,
+        ),
+      );
+      return sites.url(`/products/${slug}`);
+    }
+
+    it.each([
+      {
+        event: 'done',
+        refusal:
+          'The owner finished this session: start a new session for new work',
+      },
+      {
+        event: 'set-aside',
+        refusal:
+          'The owner set this session aside: start a new session for new work',
+      },
+    ])(
+      'takes options after $event and Returned, and nothing else new does',
+      async ({ event, refusal }) => {
+        const agent = await agentAccount();
+        const session = (await start(agent.token, { title: 'Winter' })).id;
+        const coat = (await need(agent.token, session, 'Wool coat')).id;
+        const first = await suggestion(agent, coat, session, `${event} first`);
+        const bought = (first.value as { garment: { id: number } }).garment.id;
+        await ownerPost(agent, `/wardrobe/${bought}/bought`);
+        // Set aside takes a session with something still waiting.
+        let waiting: number | undefined;
+        if (event === 'set-aside') {
+          waiting = (await need(agent.token, session, 'Scarf')).id;
+        }
+        await ownerPost(
+          agent,
+          `/wardrobe/wishlist/sessions/${session}/${event}`,
+        );
+        await ownerPost(agent, `/wardrobe/${bought}/returned`);
+
+        const refused = { isError: true, value: { error: refusal } };
+        const created = await suggestion(
+          agent,
+          coat,
+          session,
+          `${event} second`,
+        );
+        expect(created.isError, JSON.stringify(created.value)).toBe(false);
+        const imported = await callTool(t, agent.token, 'suggest_garment', {
+          url: await productPage(`${event} third`),
+          needName: 'wool coat',
+          sessionId: session,
+          category: 'outerwear',
+        });
+        expect(imported.isError, JSON.stringify(imported.value)).toBe(false);
+
+        // A piece looked for is never linked to a need in a past session.
+        const piece = await tool<{ garment: { id: number } }>(
+          t,
+          agent.token,
+          'create_garment',
+          {
+            destination: 'wishlist',
+            lookingFor: true,
+            name: 'Wool coat',
+            category: 'outerwear',
+          },
+        );
+        expect(
+          await callTool(t, agent.token, 'suggest_garment', {
+            url: 'https://shop.example/linked',
+            lookingForId: piece.garment.id,
+            needName: 'Wool coat',
+            sessionId: session,
+          }),
+        ).toEqual({
+          isError: true,
+          value: {
+            error: `A need of that name is open already (id ${coat}): add options to it`,
+          },
+        });
+        const [{ lookingFor }] = await t.db
+          .select({ lookingFor: optionGroup.lookingForGarmentId })
+          .from(optionGroup)
+          .where(eq(optionGroup.id, coat));
+        expect(lookingFor).toBeNull();
+
+        // A new session is sent to the need's own.
+        const other = (await start(agent.token, { title: 'Spring' })).id;
+        expect(await suggestion(agent, coat, other, `${event} else`)).toEqual({
+          isError: true,
+          value: {
+            error: `Need ${coat} is in the session "Winter" (id ${session}): pass that sessionId, or create the need in this session.`,
+          },
+        });
+
+        expect(
+          await callTool(t, agent.token, 'create_option_group', {
+            name: 'Boots',
+            sessionId: session,
+          }),
+        ).toEqual(refused);
+        expect(
+          await callTool(t, agent.token, 'suggest_garment', {
+            url: 'https://shop.example/boots',
+            needName: 'Boots',
+            sessionId: session,
+          }),
+        ).toEqual(refused);
+        expect(
+          await callTool(t, agent.token, 'suggest_outfit', {
+            garmentIds: [
+              await closetGarment(agent, 'Tee', 'tops'),
+              await closetGarment(agent, 'Jeans', 'bottoms'),
+            ],
+            sessionId: session,
+          }),
+        ).toEqual(refused);
+        if (waiting !== undefined) {
+          expect(
+            await suggestion(agent, waiting, session, `${event} scarf`),
+          ).toEqual(refused);
+        }
+
+        expect(
+          await tool(t, agent.token, 'finish_round', { sessionId: session }),
+        ).toMatchObject({ round: { pieces: 2 } });
+        const today = await t.inject({
+          method: 'GET',
+          url: '/',
+          headers: { cookie: agent.cookie },
+        });
+        expect(today.body).toContain('2 pieces to consider');
+
+        const choice = (created.value as { garment: { id: number } }).garment
+          .id;
+        await ownerPost(agent, `/wardrobe/${choice}/choose`);
+        // Decided again: the past session takes nothing more.
+        expect(await suggestion(agent, coat, session, `${event} late`)).toEqual(
+          refused,
+        );
+      },
+    );
   });
 
   describe('finish_round per session', () => {
