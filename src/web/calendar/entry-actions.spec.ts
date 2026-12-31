@@ -260,6 +260,8 @@ describe('the entry path for its owner', () => {
         occasion: 'work',
         plannedBy: 'user',
         worn: false,
+        outfitCreated: null,
+        planner: null,
       },
     });
     await removeEntry(deps, owner, ENTRY);

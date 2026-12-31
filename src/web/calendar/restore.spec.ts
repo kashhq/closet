@@ -6,6 +6,8 @@ const ENTRY: RemovedEntry = {
   day: '2030-10-14',
   occasion: 'work',
   plannedBy: 'auto',
+  outfitCreated: null,
+  planner: null,
 };
 
 describe('the undo store', () => {

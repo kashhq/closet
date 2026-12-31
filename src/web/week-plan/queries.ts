@@ -123,8 +123,9 @@ export interface AutoEntryRow {
   away: boolean;
 }
 
-// A type, not an interface: execute's row type needs its implicit index signature.
-type EntryRow = Omit<AutoEntryRow, 'plannedFor'> & {
+/** week_plan_entry's target columns, all null for an entry planned without weather. */
+// Types, not interfaces: execute's row types need their implicit index signature.
+export type NeedsColumns = {
   torso: number | null;
   limbs: number | null;
   layer: boolean | null;
@@ -132,10 +133,27 @@ type EntryRow = Omit<AutoEntryRow, 'plannedFor'> & {
   limbsCeiling: number | null;
 };
 
-function autoEntryOf(row: EntryRow): AutoEntryRow {
+/** An entry's week_plan_entry row but for its key: what Undo of a removal puts back. */
+export interface PlannerRow extends NeedsColumns {
+  weekPlanId: number;
+  outfitCreated: boolean;
+}
+
+/** The targets the row's columns hold, as recordAutoEntry takes them. */
+export function plannedNeedsOf(row: NeedsColumns): PlannedNeeds | null {
   const { torso, limbs, layer, rain } = row;
   // A column check keeps it 1-5; the guard narrows it for the type.
   const limbsCeiling = isWarmth(row.limbsCeiling) ? row.limbsCeiling : null;
+  // The check constraint keeps the four together.
+  return torso === null || limbs === null || layer === null || rain === null
+    ? null
+    : { torso, limbs, layer, rain, limbsCeiling };
+}
+
+// A type, not an interface: execute's row type needs its implicit index signature.
+type EntryRow = Omit<AutoEntryRow, 'plannedFor'> & NeedsColumns;
+
+function autoEntryOf(row: EntryRow): AutoEntryRow {
   return {
     entryId: row.entryId,
     day: row.day,
@@ -143,11 +161,7 @@ function autoEntryOf(row: EntryRow): AutoEntryRow {
     weekPlanId: row.weekPlanId,
     outfitCreated: row.outfitCreated,
     away: row.away,
-    // The check constraint keeps the four together.
-    plannedFor:
-      torso === null || limbs === null || layer === null || rain === null
-        ? null
-        : { torso, limbs, layer, rain, limbsCeiling },
+    plannedFor: plannedNeedsOf(row),
   };
 }
 
