@@ -2542,3 +2542,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** changing a day from idea A to B to C left A and B under "Worn and planned", neither worn nor planned. #748 gave Remove the marker for this; Change still pruned only the planner's (the 2026-11-13 origin entry's "stay" list). Both paths would also have deleted a one-off with a public share link, breaking the link.
 **Decision:** `replaceEntryOutfit` calls `removeUnheldOutfits` when the old entry had `outfit_created`, or the planner rule holds (entries from before 0060). `prunableOneOff` (`src/web/outfits/references.ts`) is the one predicate for what may be pruned: origin `idea`/`planner` and no `shareable_id`. The prune and Remove's confirmation both ask it, so Undo and the re-plan keep a shared one too.
 **Consequence:** Change asks nothing and has no Undo; saving, editing or sharing an outfit is what keeps it. The op line's `plannerOutfitsRemoved` is now `oneOffsRemoved`.
+
+## 2026-12-31 — A coverage run's log ends by naming what failed
+
+**Why:** a gate's `ci-db` failed and its log tail was only the coverage table (#1539). Vitest skips that table when a test or suite fails (failed suites count as failed tests), so what ends in it is an error no test owns, such as an unhandled rejection, and its report sits above the table.
+**Decision:** `scripts/failure-summary-reporter.ts`, listed beside `configDefaults.reporters` and silent without coverage, prints one line per unhandled error, failed suite and failed test (20 at most) after the table, or at the run's end when there is none. `coverage.reportOnFailure` stays off.
+**Consequence:** a red coverage run says why at its end. An error outside the test run (a globalSetup teardown) is not in the list.

@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 import { clockShift, loadScaled } from './devkit/lint/vitest.base.mjs';
 
@@ -24,6 +24,9 @@ export default defineConfig({
     // (the Mac reached load 95 on 2026-10-12); all cores in CI, where the
     // tests run alone.
     maxWorkers: process.env.CI ? '100%' : 4,
+    // Vitest's own defaults (they differ under an agent and in Actions), then the list of what
+    // failed, last in a coverage run's log.
+    reporters: [...configDefaults.reporters, './scripts/failure-summary-reporter.ts'],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}'],
