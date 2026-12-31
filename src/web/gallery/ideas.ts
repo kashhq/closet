@@ -3,6 +3,7 @@ import type { Db, Queryable } from '../../db/client';
 import { seededRandom } from '../../random';
 import {
   colorsGoTogether,
+  generateAvoidingRecent,
   generateIdeas,
   type Idea,
   inOutfitOrderByCategory,
@@ -38,6 +39,7 @@ import {
   type OccasionDay,
   type Situation,
 } from '../../wardrobe/coverage';
+import { canProduceOutfit, isDrawnType } from '../../wardrobe/properties';
 import { type TemplateSlot, WEEKDAYS } from '../../wardrobe/week';
 import {
   type ConstrainedPiece,
@@ -216,6 +218,9 @@ export async function ideasScope(
   return { capsule, styled };
 }
 
+/** 'nothing-new': the garments make outfits, all had already or ruled out. */
+export type IdeasEmptyReason = ActivewearGap | 'nothing-new';
+
 /** The weather an ideas page was matched to, for its header and the "too warm" buttons. */
 export interface IdeasWeather {
   needs: WeatherNeeds;
@@ -232,10 +237,11 @@ export interface IdeasResult {
   /** The owner's capsules by name, with `capsuleMenu`; else undefined. */
   capsules: CapsuleRef[] | undefined;
   /**
-   * Why a workout has no idea, when it is the closet's activewear
-   * (activewearGap); undefined otherwise, and whenever there are ideas.
+   * Why there is no idea, where it is not a missing garment (or is a
+   * workout's: activewearGap); undefined otherwise, and whenever there are
+   * ideas.
    */
-  emptyReason: ActivewearGap | undefined;
+  emptyReason: IdeasEmptyReason | undefined;
 }
 
 export async function ideasFor(
@@ -270,7 +276,7 @@ export function ideasColumns(
       today: input.today,
       capsuleId: input.capsuleId,
     }),
-    ...generatorMemorySql(ownerId),
+    ...generatorMemorySql(ownerId, input.today),
     weather: weatherColumn(deps, ownerId, input, now),
     capsules: input.capsuleMenu ? capsuleNamesSql(ownerId) : undefined,
     // Only an active occasion tells why it is empty (ideasFrom).
@@ -291,7 +297,7 @@ export async function ideasFrom(
   row: IdeasRow,
   now: Date,
 ): Promise<IdeasResult> {
-  const { saved, avoid, rules } = readGeneratorMemory(row);
+  const { saved, recent, avoid, rules } = readGeneratorMemory(row);
   const pool = readPool(row.pool);
   const weather = await withClosetRainGear(
     deps.db,
@@ -300,25 +306,29 @@ export async function ideasFrom(
     input.tripId,
   );
   const demands = occasionDemands(input.occasion);
-  const page = generateIdeas({
-    seed: input.seed,
-    pool,
-    locked: input.locked ?? [],
-    needs: weather?.needs ?? null,
-    ...demands,
-    avoid,
-    rules,
-    saved,
-    offset: input.offset,
-    limit: input.limit,
-  });
+  const locked = input.locked ?? [];
+  const page = generateAvoidingRecent(
+    {
+      seed: input.seed,
+      pool,
+      locked,
+      needs: weather?.needs ?? null,
+      ...demands,
+      avoid,
+      rules,
+      saved,
+      offset: input.offset,
+      limit: input.limit,
+    },
+    recent,
+  );
   return {
     ...page,
     weather,
     capsules: row.capsules,
     emptyReason:
       page.ideas.length === 0
-        ? activewearGap(
+        ? (activewearGap(
             demands.active,
             (row.closetKinds ?? []).map((kind) => ({
               category: kind.category,
@@ -327,9 +337,22 @@ export async function ideasFrom(
             })),
             pool,
             (garment) => isActivewearFor(weather?.needs, garment),
-          )
+          ) ?? nothingNew([...pool, ...locked]))
         : undefined,
   };
+}
+
+/**
+ * No idea, though these garments could be dressed as an outfit: every
+ * combination is had already or ruled out, so no page says one is missing.
+ */
+function nothingNew(
+  garments: readonly PoolGarment[],
+): 'nothing-new' | undefined {
+  const roles = garments
+    .filter((g) => isDrawnType(g.category, g.type))
+    .map((g) => g.role);
+  return canProduceOutfit(roles) ? 'nothing-new' : undefined;
 }
 
 /**

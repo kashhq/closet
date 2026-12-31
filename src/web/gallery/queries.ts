@@ -4,6 +4,7 @@ import {
   eq,
   inArray,
   isNull,
+  not,
   or,
   type SQL,
   sql,
@@ -29,14 +30,18 @@ import {
 } from '../../wardrobe/properties';
 import type { PlannerGarment } from '../../wardrobe/week-planner';
 import { matchGarment } from '../../weather/match';
-import type { IsoDate } from '../../calendar-date';
+import { addDays, type IsoDate } from '../../calendar-date';
+import {
+  ONE_OFF_ORIGINS,
+  ONE_OFF_REPEAT_DAYS,
+} from '../../wardrobe/outfit-origin';
 import { inCapsule } from '../capsules/queries';
 import type { SignablePhotoRef } from '../files/image-url';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
 import { photoRefJson, readPhotoRef, shownPhotoName } from '../files/queries';
 import { sameGarmentsOutfit } from '../outfits/queries';
-import { outfitIsComplete } from '../outfits/references';
+import { outfitIsComplete, outfitIsOutSince } from '../outfits/references';
 import {
   type OutfitRuleRow,
   outfitRulesSql,
@@ -622,19 +627,26 @@ export async function goesWithInputs(
 
 /** What the generator must not repeat or pair, beside its pool. */
 export interface GeneratorMemory {
-  /** The owner's saved outfits, for the duplicate rule. */
+  /** The outfits already had, for the duplicate rule (savedSlotsSql). */
   saved: SavedOutfit[];
+  /** One-offs worn lately: barred while anything else is left (generateAvoidingRecent). */
+  recent: SavedOutfit[];
   /** The owner's avoided pairs ("Clashes", generator_avoid). */
   avoid: [number, number][];
   /** The owner's outfit rules (outfit_rule, #21). */
   rules: OutfitRule[];
 }
 
-/** Each saved slot's outfit, garment and category (savedSlotsSql). */
-type SavedSlot = [outfitId: number, garmentId: number, category: string];
+/** Each remembered slot's outfit, garment, category and whether its outfit is only `recent` (savedSlotsSql). */
+type SavedSlot = [
+  outfitId: number,
+  garmentId: number,
+  category: string,
+  recent: boolean,
+];
 
 /**
- * The owner's complete saved outfits' chosen garments, as a scalar
+ * The chosen garments of the complete outfits the owner has had, as a scalar
  * subquery (arrays, not objects: json_agg of rows would carry the column
  * names in every element). The duplicate rule's input; read with
  * readGeneratorMemory. An incomplete outfit (a piece not bought yet,
@@ -644,14 +656,27 @@ type SavedSlot = [outfitId: number, garmentId: number, category: string];
  * The agent's proposals count, declined ones too (#335): Ideas never offers a
  * set the agent proposed or the owner turned down, nor the week planner one it
  * would then plan unsaved (outfitMayBeHeld refuses a proposal).
+ *
+ * Every day dressed makes a one-off (ONE_OFF_ORIGINS) that stays, so those
+ * count only while recent, or a small closet runs out of ideas for good:
+ * - kept (a person's or the agent's): always;
+ * - a one-off on the calendar from `today` on, or on a trip not over:
+ *   always;
+ * - a one-off last there within ONE_OFF_REPEAT_DAYS: marked `recent`;
+ * - any other one-off: left out, free to be suggested again.
  */
-function savedSlotsSql(ownerId: number): SQL<SavedSlot[]> {
+function savedSlotsSql(ownerId: number, today: IsoDate): SQL<SavedSlot[]> {
+  const oneOff = inArray(outfit.origin, [...ONE_OFF_ORIGINS]);
+  const lately = outfitIsOutSince(
+    outfit.id,
+    addDays(today, -ONE_OFF_REPEAT_DAYS),
+  );
   return sql<SavedSlot[]>`(
-    select coalesce(json_agg(json_build_array(${outfitSlot.outfitId}, ${garment.id}, ${garment.category})), '[]')
+    select coalesce(json_agg(json_build_array(${outfitSlot.outfitId}, ${garment.id}, ${garment.category}, ${oneOff} and not ${outfitIsOutSince(outfit.id, today)})), '[]')
     from ${outfitSlot}
     inner join ${outfit} on ${eq(outfit.id, outfitSlot.outfitId)}
     inner join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
-    where ${and(eq(outfit.ownerId, ownerId), outfitIsComplete(outfit.id))}
+    where ${and(eq(outfit.ownerId, ownerId), outfitIsComplete(outfit.id), or(not(oneOff), lately))}
   )`;
 }
 
@@ -674,8 +699,8 @@ function avoidedPairsSql(ownerId: number): SQL<[number, number][]> {
  * joined them as a third column, not a third statement. Only ever for the
  * signed-in owner: a grantee's ideas (browseIdea) read none of it.
  */
-export function generatorMemorySql(ownerId: number) {
-  return { saved: savedSlotsSql(ownerId), ...ruleMemorySql(ownerId) };
+export function generatorMemorySql(ownerId: number, today: IsoDate) {
+  return { saved: savedSlotsSql(ownerId, today), ...ruleMemorySql(ownerId) };
 }
 
 /**
@@ -692,17 +717,18 @@ export function readGeneratorMemory(row: {
   avoid: [number, number][];
   rules: OutfitRuleRow[];
 }): GeneratorMemory {
-  const outfits = new Map<
-    number,
-    { id: number; role: IdeaGarment['role'] }[]
-  >();
-  for (const [outfitId, id, category] of row.saved) {
+  type Slots = { id: number; role: IdeaGarment['role'] }[];
+  const saved = new Map<number, Slots>();
+  const recent = new Map<number, Slots>();
+  for (const [outfitId, id, category, isRecent] of row.saved) {
+    const outfits = isRecent ? recent : saved;
     const outfitSlots = outfits.get(outfitId) ?? [];
     outfitSlots.push({ id, role: categoryRole(category) });
     outfits.set(outfitId, outfitSlots);
   }
   return {
-    saved: [...outfits.values()],
+    saved: [...saved.values()],
+    recent: [...recent.values()],
     avoid: row.avoid,
     rules: readOutfitRules(row.rules),
   };

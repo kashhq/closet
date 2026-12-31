@@ -1,6 +1,6 @@
 import { Card } from '../card';
 import type { Idea } from '../../wardrobe/generator';
-import type { ActivewearGap, Occasion } from '../../wardrobe/occasions';
+import type { Occasion } from '../../wardrobe/occasions';
 import { displayTemperature } from '../../weather/temperature';
 import { PostForm } from '../form';
 import type { IsoDate } from '../../calendar-date';
@@ -19,6 +19,7 @@ import {
   DayDestinationLine,
   destinationPickLabel,
 } from '../outfits/destination-views';
+import { savedUrl } from '../outfits/urls';
 import { outfitTabs } from '../outfits/outfit-tabs';
 import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import { brokenRuleLabels } from '../style/labels';
@@ -34,7 +35,12 @@ import {
   problemChip,
   warningChip,
 } from './chips';
-import { ideaName, type IdeasWeather, shuffledSeed } from './ideas';
+import {
+  type IdeasEmptyReason,
+  ideaName,
+  type IdeasWeather,
+  shuffledSeed,
+} from './ideas';
 import type { PoolGarment } from './queries';
 import { type GalleryState, ideasUrl } from './urls';
 import { dismiss, dismissable, needsNetwork } from '../page-contract';
@@ -119,24 +125,53 @@ export function IdeasPage(props: { ctx: ViewContext; model: IdeasPageModel }) {
           <SnapStripsInit />
         </>
       ) : (
-        <EmptyState message={emptyMessage(model)}>
-          <a href="/wardrobe" class="btn btn-primary btn-sm">
-            {t('gallery.EMPTY_ACTION')}
-          </a>
-        </EmptyState>
+        <IdeasEmptyState model={model} />
       )}
     </PageShell>
   );
 }
 
-/** Why there are no ideas: no activewear, or none available (a workout), else the everyday reason. */
-function emptyMessage(model: IdeasPageModel): string {
-  const { emptyReason } = model.cards;
-  if (emptyReason === 'no-activewear') return t('gallery.EMPTY_NO_ACTIVEWEAR');
-  if (emptyReason === 'none-available') {
-    return t('gallery.EMPTY_ACTIVEWEAR_AWAY');
+/** Why there are no ideas, and the way on from there: Ideas and Today's row. */
+export function ideasEmpty(
+  emptyReason: IdeasEmptyReason | undefined,
+  { destination, inCapsule }: EmptyContext,
+): { message: string; href: string; action: string } {
+  if (emptyReason === 'nothing-new') {
+    return {
+      message: t('gallery.EMPTY_NOTHING_NEW'),
+      href: savedUrl(destination),
+      action: t('gallery.EMPTY_NOTHING_NEW_ACTION'),
+    };
   }
-  return t(model.capsule ? 'gallery.EMPTY_CAPSULE' : 'gallery.EMPTY');
+  const messages = {
+    'no-activewear': 'gallery.EMPTY_NO_ACTIVEWEAR',
+    'none-available': 'gallery.EMPTY_ACTIVEWEAR_AWAY',
+  } as const;
+  const everyday = inCapsule ? 'gallery.EMPTY_CAPSULE' : 'gallery.EMPTY';
+  return {
+    message: t(emptyReason ? messages[emptyReason] : everyday),
+    href: '/wardrobe',
+    action: t('gallery.EMPTY_ACTION'),
+  };
+}
+
+interface EmptyContext {
+  destination: OutfitDestination;
+  inCapsule: boolean;
+}
+
+function IdeasEmptyState({ model }: { model: IdeasPageModel }) {
+  const { message, href, action } = ideasEmpty(model.cards.emptyReason, {
+    destination: model.state.destination,
+    inCapsule: model.capsule !== undefined,
+  });
+  return (
+    <EmptyState message={message}>
+      <a href={href} class="btn btn-primary btn-sm">
+        {action}
+      </a>
+    </EmptyState>
+  );
 }
 
 /**
@@ -245,8 +280,8 @@ export interface IdeaCardsModel {
   planning: { day: IsoDate; occasion: Occasion };
   ideas: Idea<PoolGarment>[];
   weather: IdeasWeather | null;
-  /** The Ideas page's empty state, when activewear is why (IdeasResult.emptyReason). */
-  emptyReason?: ActivewearGap;
+  /** The Ideas page's empty state (IdeasResult.emptyReason). */
+  emptyReason?: IdeasEmptyReason;
   /** 1-based. */
   page: number;
   more: boolean;

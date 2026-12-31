@@ -10,7 +10,7 @@ import { dayLabel, occasionLabel } from '../date-labels';
 import { ideaName, type IdeasWeather } from '../gallery/ideas';
 import { adviceChips, ChipList } from '../gallery/chips';
 // eslint-disable-next-line closet/no-foreign-page-import -- Today draws Ideas' Reasons chips; they move to a shared view piece (#718)
-import { Reasons } from '../gallery/ideas-page';
+import { ideasEmpty, Reasons } from '../gallery/ideas-page';
 import type { PoolGarment } from '../gallery/queries';
 import { ideasUrl } from '../gallery/urls';
 import { t, type Translated } from '../i18n';
@@ -612,12 +612,7 @@ export function IdeasRowView(props: { row: IdeasRow; today: IsoDate }) {
           ))}
         </SnapStrip>
       ) : (
-        <p class="px-2 text-sm text-muted">
-          {t('gallery.EMPTY')}{' '}
-          <a href="/wardrobe" class="link">
-            {t('gallery.EMPTY_ACTION')}
-          </a>
-        </p>
+        <IdeasRowEmpty row={row} today={today} />
       )}
       {row.ideas.length > 0 && (
         // Its margin keeps its 44 px area clear of + Plan another below it
@@ -632,6 +627,21 @@ export function IdeasRowView(props: { row: IdeasRow; today: IsoDate }) {
         </a>
       )}
     </section>
+  );
+}
+
+function IdeasRowEmpty({ row, today }: { row: IdeasRow; today: IsoDate }) {
+  const { message, href, action } = ideasEmpty(row.emptyReason, {
+    destination: { kind: 'day', day: today, occasion: row.occasion },
+    inCapsule: false,
+  });
+  return (
+    <p class="px-2 text-sm text-muted">
+      {message}{' '}
+      <a href={href} class="link">
+        {action}
+      </a>
+    </p>
   );
 }
 

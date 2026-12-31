@@ -16,11 +16,12 @@ import {
   type WashState,
 } from './availability';
 import {
-  generateIdeas,
+  generateAvoidingRecent,
   type Idea,
   type IdeaGarment,
   type SavedOutfit,
 } from './generator';
+import { ONE_OFF_ORIGINS, type OutfitOrigin } from './outfit-origin';
 import {
   compareOccasions,
   DAY_OCCASIONS,
@@ -47,7 +48,7 @@ import { occasionsOn, type TemplateSlot } from './week';
  *   since one outfit dresses the day. Today's slots whose window
  *   (OCCASION_HINTS) has ended are left alone.
  * - **Ideas come from the generator** (generateIdeas: its colour, clash,
- *   outfit and saved-outfit rules, the slot's weather needs and the occasion's
+ *   outfit and saved-outfit rules (generateAvoidingRecent), the slot's weather needs and the occasion's
  *   demands, occasionDemands), one per slot, seeded by (day, occasion). The
  *   best idea is taken, a near miss included (its problems travel with it);
  *   a slot with no idea at all stays empty and is reported. A workout's
@@ -129,8 +130,10 @@ export interface WeekContext<G extends PlannerGarment> {
   avoid: readonly (readonly [number, number])[];
   /** The owner's outfit rules (outfit_rule). */
   rules: readonly OutfitRule[];
-  /** The owner's saved outfits (the generator's duplicate rule). */
+  /** The outfits already had (the generator's duplicate rule). */
   saved: readonly SavedOutfit[];
+  /** One-offs worn lately, repeated only when a slot has nothing else. */
+  recent: readonly SavedOutfit[];
 }
 
 export interface WeekInput<G extends PlannerGarment> extends WeekContext<G> {
@@ -231,13 +234,25 @@ export type Unwearable =
     }
   | { reason: 'deleted' };
 
+/** Whether the outfit had a garment in every slot when made, so an empty one is a deletion. */
+function madeWhole(entry: {
+  outfitCreated: boolean;
+  origin: OutfitOrigin;
+}): boolean {
+  return (
+    entry.outfitCreated ||
+    (ONE_OFF_ORIGINS as readonly OutfitOrigin[]).includes(entry.origin)
+  );
+}
+
 /**
  * Why the outfit of an auto entry on `day` cannot be worn as planned, or
  * null when it can: isAvailable on the planned day's terms. Every day, a
  * garment out of the closet (archived, a wishlist item) or away (lent, at
  * repair), and a garment deleted since (its slot emptied; only telling in
- * an outfit the planner created, whose every slot had a garment: a saved
- * outfit reused may have a slot left empty on purpose). **Dirty counts only
+ * an outfit whose every slot had a garment: one the planner created, or any
+ * one-off, which the planner may have found and reused. A kept outfit may
+ * have a slot left empty on purpose). **Dirty counts only
  * on the day itself**: today's wash state is a fact, a later day's is a
  * projection the next load of laundry changes, and the re-plan runs every
  * morning, so a garment still without a clean copy on its day is caught
@@ -249,6 +264,7 @@ export function unwearableOn(
   entry: {
     day: IsoDate;
     outfitCreated: boolean;
+    origin: OutfitOrigin;
     /** The outfit's slots, in order: a garment, or null for an empty slot. */
     slots: readonly (OutfitGarmentState | null)[];
   },
@@ -266,7 +282,7 @@ export function unwearableOn(
       return { reason: 'dirty', garmentId: garment.id };
     }
   }
-  return entry.outfitCreated && entry.slots.includes(null)
+  return madeWhole(entry) && entry.slots.includes(null)
     ? { reason: 'deleted' }
     : null;
 }
@@ -545,17 +561,20 @@ function ideaFor<G extends PlannerGarment>(
       ...g,
       idleDays: idleDaysBy(g.idleDays, ledger.wears(g.id), rested),
     }));
-  const [idea] = generateIdeas({
-    seed: slotSeed(slot),
-    pool,
-    needs,
-    ...occasionDemands(slot.occasion),
-    avoid: context.avoid,
-    rules: context.rules,
-    saved: ledger.outfits,
-    offset: 0,
-    limit: 1,
-  }).ideas;
+  const [idea] = generateAvoidingRecent(
+    {
+      seed: slotSeed(slot),
+      pool,
+      needs,
+      ...occasionDemands(slot.occasion),
+      avoid: context.avoid,
+      rules: context.rules,
+      saved: ledger.outfits,
+      offset: 0,
+      limit: 1,
+    },
+    context.recent,
+  ).ideas;
   // The ideas hold the rotated copies; hand back the caller's own objects.
   return (
     idea && {

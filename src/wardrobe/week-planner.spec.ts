@@ -26,6 +26,7 @@ import {
   type WeekEntry,
   type WeekInput,
 } from './week-planner';
+import type { OutfitOrigin } from './outfit-origin';
 
 /**
  * The weekly planner (#16): which slots are empty, the generator per slot
@@ -123,6 +124,7 @@ function input(
     avoid: [],
     rules: [],
     saved: [],
+    recent: [],
     ...overrides,
   };
 }
@@ -776,7 +778,8 @@ describe('unwearableOn', () => {
     day: IsoDate,
     slots: (OutfitGarmentState | null)[],
     outfitCreated = true,
-  ) => unwearableOn({ day, outfitCreated, slots }, TODAY);
+    origin: OutfitOrigin = 'person',
+  ) => unwearableOn({ day, outfitCreated, origin, slots }, TODAY);
 
   it('wears an outfit whose garments are all in the closet, home and clean', () => {
     expect(
@@ -821,6 +824,12 @@ describe('unwearableOn', () => {
     expect(on(tomorrow, [state(), null])).toEqual({ reason: 'deleted' });
     // A saved outfit it reused may have a slot left empty on purpose.
     expect(on(tomorrow, [state(), null], false)).toBe(null);
+    // A one-off it reused was made whole, so its gap is a deleted garment.
+    for (const origin of ['planner', 'idea'] as const) {
+      expect(on(tomorrow, [state(), null], false, origin)).toEqual({
+        reason: 'deleted',
+      });
+    }
     // A garment it can name comes first.
     const lent = state({ away: 'lent' });
     expect(on(tomorrow, [null, lent])).toEqual({

@@ -78,6 +78,7 @@ import {
   slotRefusalsOf,
 } from './gone-garments';
 import {
+  oneOffLostAGarment,
   keptOutfit,
   agentOutfitWaiting,
   outfitIsHeld,
@@ -878,8 +879,8 @@ async function outfitHeld(tx: Queryable, outfitId: number): Promise<boolean> {
 /**
  * The owner's outfit whose chosen garments are exactly `garmentIds` (empty
  * slots aside), the oldest if several (a garment delete can leave two
- * alike: ON DELETE SET NULL empties a slot): what a save of those garments
- * already is. A query for another statement, never run alone: createOutfit's
+ * alike: ON DELETE SET NULL empties a slot), never a one-off that lost one
+ * (oneOffLostAGarment): what a save of those garments already is. A query for another statement, never run alone: createOutfit's
  * insert, and pickedGarments' read (src/web/gallery/queries.ts).
  */
 export function sameGarmentsOutfit(
@@ -909,7 +910,13 @@ export function sameGarmentsOutfit(
     })
     .from(outfit)
     .innerJoin(outfitSlot, eq(outfitSlot.outfitId, outfit.id))
-    .where(and(eq(outfit.ownerId, ownerId), isNotNull(outfitSlot.garmentId)))
+    .where(
+      and(
+        eq(outfit.ownerId, ownerId),
+        isNotNull(outfitSlot.garmentId),
+        not(oneOffLostAGarment()),
+      ),
+    )
     .groupBy(outfit.id)
     .having(
       sql`array_agg(distinct ${outfitSlot.garmentId} order by ${outfitSlot.garmentId}) = ${wanted}`,

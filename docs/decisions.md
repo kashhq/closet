@@ -2524,3 +2524,10 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** an agent planning a capsule had nowhere to say so, and the owner could not go from the capsule to the choices waiting on them.
 **Decision:** `styling_session.capsule_id` (nullable, set null with the capsule): one capsule per session, many sessions per capsule. A later start of an open session links one that has none and never replaces one. The link is recorded and shown only; what a bought option does to the capsule is a later step.
 **Consequence:** whoever reads the session or the capsule reads the link (both are part of the shared wardrobe). The session's emptiness rule applies: a capsule lists no empty session.
+
+## 2026-12-31 — A one-off outfit counts as a repeat only while it is recent
+
+**Why:** every day dressed leaves a one-off outfit, and the generator never offered a saved combination again, so a closet of 8 tops, 4 bottoms and 3 shoes was planned for 12 weeks and then never again.
+**Decision:** kept outfits and one-offs still coming are always barred. A one-off last worn or planned within 28 days is barred only while something else is left. An older one is free. A one-off that lost a garment is not reused: it is history, and a new pick makes a new outfit.
+**Consequence:** no migration and no generator version bump. The week planner now often reuses an outfit; Undo leaves a reused one in place.
+

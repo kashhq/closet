@@ -577,8 +577,11 @@ async function judgeAndWrite(
   const outfits = readOutfitGarmentStates(row.states);
   const judged = auto.map((a) => {
     const slots = outfits.get(a.outfitId) ?? [];
-    const { day, outfitCreated } = a;
-    const unwearable = unwearableOn({ day, outfitCreated, slots }, today);
+    const { day, outfitCreated, origin } = a;
+    const unwearable = unwearableOn(
+      { day, outfitCreated, origin, slots },
+      today,
+    );
     return { ...a, slots, unwearable };
   });
   const entryById = new Map(week.entries.map((e) => [e.id, e]));

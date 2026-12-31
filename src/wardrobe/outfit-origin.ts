@@ -30,3 +30,10 @@ export const ONE_OFF_ORIGINS = [
   'idea',
   'planner',
 ] as const satisfies readonly OutfitOrigin[];
+
+/**
+ * How long a one-off's last day (on the calendar, or a trip's end) keeps
+ * the generator from offering its garments together again, while anything
+ * else is left (generateAvoidingRecent).
+ */
+export const ONE_OFF_REPEAT_DAYS = 28;
