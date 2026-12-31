@@ -1147,11 +1147,12 @@ interface SameNameRow {
 const NEED_ROW = sql`${optionGroup.id} as id, ${optionGroup.status} as status,
   ${optionGroup.dismissedReason} as dismissed_reason,
   ${needBudgetSql('OWN')} as budget, ${optionGroup.note} as note,
-  ${optionGroup.lookingForGarmentId} as looking_for_id`;
+  ${optionGroup.lookingForGarmentId} as looking_for_id,
+  ${optionGroup.sessionId} as session_id`;
 
 /** NEED_ROW's columns by name, to read a CTE of it. */
 const NEED_ROW_NAMES = sql.raw(
-  'id, status, dismissed_reason, budget, note, looking_for_id',
+  'id, status, dismissed_reason, budget, note, looking_for_id, session_id',
 );
 
 /** Over a resolved `optionGroup`: the pick chosen is not bought yet. */
@@ -1254,7 +1255,9 @@ function sameNameRefusal(row: SameNameRow): NameRefusal {
  * The one writer of a new option group: the owner's open need, its
  * provenance the agent's token, refused by the name guard
  * (sameNameNeedSql) and by its session (not the owner's, not open, or
- * full at its first row: namedSessionSql, judged first). Under the owner
+ * full at its first row: namedSessionSql, judged first; with `reuseOpen`
+ * an open need of the session named is answered even when that session is
+ * past, and nothing is written there). Under the owner
  * lock, so two calls with one name make one need; the lookup and the
  * insert are one statement. One for a piece the owner is looking for
  * (`lookingForId`, #1535) is refused too while another need stands for the
@@ -1285,6 +1288,7 @@ export function createOptionGroup(
         budget: string | null;
         note: string | null;
         lookingForId: number | null;
+        sameSessionId: number | null;
         pieceWanted: boolean | null;
       } & NamedSessionRow
     >(sql`
@@ -1321,10 +1325,17 @@ export function createOptionGroup(
         same.status, same.dismissed_reason as "dismissedReason",
         case when exists (select from linked) then (select budget from linked) else same.budget end as budget,
         same.note, coalesce((select piece_id from linked), same.looking_for_id) as "lookingForId",
+        same.session_id as "sameSessionId",
         (select wanted from piece) as "pieceWanted", ${NAMED_SESSION_COLUMNS}
       from (values (1)) as one left join same on true`);
     const [row] = rows;
-    const refused = sessionRefused(row);
+    // The need to add to is in the session named: its picks are judged by
+    // judgePickSession, which lets an open need take them.
+    const reused =
+      reuseOpen &&
+      row.status === 'open' &&
+      row.sameSessionId === need.sessionId;
+    const refused = reused ? null : sessionRefused(row);
     if (refused) return refused;
     if (pieceId !== null && !row.pieceWanted) {
       return {
@@ -1390,7 +1401,7 @@ export function updateOptionGroup(
 ): Promise<UpdateGroupOutcome> {
   const same =
     changes.name === undefined
-      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason, null::text as budget, null::text as note, null::int as looking_for_id where false`
+      ? sql`select null::int as id, null::text as status, null::text as dismissed_reason, null::text as budget, null::text as note, null::int as looking_for_id, null::int as session_id where false`
       : sameNameNeedSql(ownerId, changes.name, { exceptId: groupId });
   const ownNeed = and(
     eq(optionGroup.id, groupId),

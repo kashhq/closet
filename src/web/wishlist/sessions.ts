@@ -239,6 +239,8 @@ export interface OtherNeedRefusal {
 /** The need's session as pickSessionScalars reads it. */
 interface NeedSession {
   needId: number;
+  /** The need is still `open`: the owner is asking, whatever became of its session. */
+  open: boolean;
   id: number;
   title: string;
 }
@@ -266,7 +268,7 @@ export function pickSessionScalars(
       where ${stylingSession.id} = ${sessionId}::int and ${stylingSession.ownerId} = ${ownerId}
     )`,
     needSession: sql<NeedSession | null>`(
-      select json_build_object('needId', ${optionGroup.id}, 'id', ${stylingSession.id}, 'title', ${stylingSession.title})
+      select json_build_object('needId', ${optionGroup.id}, 'open', ${optionGroup.status} = 'open', 'id', ${stylingSession.id}, 'title', ${stylingSession.title})
       from ${optionGroup}
       join ${stylingSession} on ${stylingSession.id} = ${optionGroup.sessionId}
       where ${optionGroup.id} = ${groupId}::int and ${optionGroup.ownerId} = ${ownerId}
@@ -275,9 +277,11 @@ export function pickSessionScalars(
 }
 
 /**
- * pickSessionScalars' read judged: the named session refused first, then a
- * need in another session. An unknown need is not this judge's (the need's
- * own 404).
+ * pickSessionScalars' read judged. An open need in the session named takes
+ * the pick even when that session is past (Returned, or an Undo, reopens a
+ * need and not its session). Otherwise the named session is refused first,
+ * then a need in another session. An unknown need is not this judge's (the
+ * need's own 404).
  */
 export function judgePickSession(
   sessionId: number,
@@ -286,12 +290,13 @@ export function judgePickSession(
     needSession: NeedSession | null;
   },
 ): PickSessionRefusal | null {
+  const need = read.needSession;
+  if (need?.open && need.id === sessionId) return null;
   const refused = sessionRefused({
     sessionState: read.sessionState,
     sessionRoom: true,
   });
   if (refused) return refused;
-  const need = read.needSession;
   if (need && need.id !== sessionId) {
     return {
       ok: false,

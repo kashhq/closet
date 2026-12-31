@@ -2507,3 +2507,8 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Budget:** a need for a piece stores none; the piece's (private) is its only one, read live, and the agent is refused another. A stored one showed to a VIEW grantee once the piece was deleted and the link with it. Other needs' budgets show as before.
 **Undo:** the owner's Undo of a need is refused while another of its name or piece stands (it was a 500 from the unique index).
 **Consequence:** the mark counts only on the wishlist (`isLookedFor`), so a garment an older image bought reads as an ordinary one. Rolled back by the steps in `docs/operations.md`, an older image buys an option without the swap.
+
+## 2026-12-31 — An open need takes options even when its session is past
+
+**Why:** Returned, or an Undo, reopens a need but not its styling session. The owner saw it as still looking while every way for the agent to add an option was refused, each refusal pointing at another.
+**Decision:** a pick belongs to its need, and an open need is the owner still asking: `judgePickSession` allows it in the need's own session whatever that session's state, and `suggest_garment` by name or `lookingForId` answers that need. The session is not reopened (its title or the open-session cap could bar that), and takes no new need, proposal or questions alone; no need in it is linked to a piece.
