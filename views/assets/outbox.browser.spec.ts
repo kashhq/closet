@@ -1,4 +1,9 @@
-import { type Browser, chromium, type Page } from '@playwright/test';
+import {
+  type Browser,
+  chromium,
+  type Page,
+  type Route,
+} from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   bundlePageModule,
@@ -388,6 +393,209 @@ describe('outbox focus after a queued tap (#1506)', () => {
     );
     await tap(page, 'send');
     await expect.poll(() => activeId(page)).toBe('open');
+    await closePage(page);
+  });
+});
+
+/**
+ * A trip's packing list as the server draws it (an AutosaveForm over one
+ * region per row), signed in and online, with htmx and autosave.js.
+ */
+const ROWS = [1, 2, 3, 4, 5];
+
+const summary = (packed: number, oob = false) =>
+  `<p id="summary"${oob ? ' hx-swap-oob="true"' : ''}><span id="count" data-packed-served="${packed}" data-packed-count="{packed} of 5">${packed} of 5</span></p>`;
+
+const PACKING_PAGE = `<!doctype html><html lang="en"><head><title>t</title>
+<meta name="htmx-config" content='{"allowEval":false,"disableInheritance":true}'>
+</head><body>
+  <div id="app-status" data-account="1" data-time-zone="UTC"
+    data-text-outbox-full="Full" data-text-outbox-unavailable="Unavailable"></div>
+  <section>
+    ${summary(0)}
+    <form method="post" action="/trips/1/packed" hx-post="/trips/1/packed"
+      hx-trigger="change, submit" hx-sync="closest form:queue last"
+      hx-target="find [data-autosave-status]" hx-swap="innerHTML"
+      data-autosave data-offline-queue="packed">
+      <ul>${ROWS.map(
+        (
+          n,
+        ) => `<li data-outbox-key="packed:1:${n}" data-outbox-path="/trips/1/packed" data-outbox-label="Row ${n}">
+        <input type="hidden" name="shown" value="${n}">
+        <label><input type="checkbox" id="row${n}" name="packed" value="${n}">Row ${n}</label></li>`,
+      ).join('')}</ul>
+      <p data-autosave-status></p>
+    </form>
+  </section>
+</body></html>`;
+
+async function packingPage() {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  /** Live saves not yet answered; the outbox's replays never get through. */
+  const saves: Route[] = [];
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') {
+      return route.fulfill({ contentType: 'text/html', body: PACKING_PAGE });
+    }
+    if (request.headers()['x-closet-queued']) return route.abort();
+    saves.push(route);
+  });
+  await page.goto(`${ORIGIN}/trips/1`);
+  await page.addScriptTag({ path: 'node_modules/htmx.org/dist/htmx.min.js' });
+  await page.addScriptTag({ path: 'public/js/autosave.js' });
+  await page.addScriptTag({ content: bundle });
+  /** The nth live save, once it has been sent. */
+  const save = async (n: number) => {
+    await expect.poll(() => saves.length).toBe(n);
+    return saves[n - 1];
+  };
+  /** Answers it as the route does: the status line, the summary out of band. */
+  const saved = async (n: number, packed: number) =>
+    (await save(n)).fulfill({
+      contentType: 'text/html',
+      body: `Saved${summary(packed, true)}`,
+    });
+  return { page, save, saved };
+}
+
+/** The pending records as `key=ticked`, in key order. */
+const queued = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open('closet-outbox');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          if (!open.result.objectStoreNames.contains('writes')) {
+            return resolve([]);
+          }
+          const all = open.result
+            .transaction('writes')
+            .objectStore('writes')
+            .getAll();
+          all.onsuccess = () => {
+            const records = all.result as Array<{
+              key: string;
+              fields: { packed?: string[] };
+            }>;
+            resolve(
+              records
+                .map((r) => `${r.key}=${r.fields.packed?.length ?? 0}`)
+                .sort(),
+            );
+          };
+        };
+      }),
+  );
+
+const count = (page: Page) => page.locator('#count').textContent();
+const goOffline = (page: Page) =>
+  page.evaluate(() => {
+    document.documentElement.setAttribute('data-connectivity', 'offline');
+  });
+
+describe('outbox checklist saves on a dying link', () => {
+  it('keeps every tick made behind a save that gets no answer', async () => {
+    const { page, save } = await packingPage();
+    for (const n of ROWS) await page.click(`#row${n}`);
+    await (await save(1)).abort();
+    // htmx then sends the one request it kept waiting.
+    await (await save(2)).abort();
+    await expect
+      .poll(() => queued(page))
+      .toEqual(ROWS.map((n) => `packed:1:${n}=1`));
+    await expect.poll(() => count(page)).toBe('5 of 5');
+    await closePage(page);
+  });
+
+  it('sends the last intent of a row ticked then unticked behind it', async () => {
+    const { page, save } = await packingPage();
+    await page.click('#row1');
+    await save(1);
+    await page.click('#row1');
+    await (await save(1)).abort();
+    await expect.poll(() => queued(page)).toEqual(['packed:1:1=0']);
+    await closePage(page);
+  });
+
+  it('sends an unticked row whose tick the unanswered save may have landed', async () => {
+    const { page, save, saved } = await packingPage();
+    await page.click('#row3');
+    await save(1);
+    await page.click('#row1');
+    await page.click('#row2');
+    // Row 2's save carries row 1's tick; row 1's own was replaced by it.
+    await saved(1, 1);
+    await save(2);
+    await page.click('#row1');
+    await page.click('#row4');
+    await (await save(2)).abort();
+    await (await save(3)).abort();
+    await expect
+      .poll(() => queued(page))
+      .toEqual(['packed:1:1=0', 'packed:1:2=1', 'packed:1:4=1']);
+    await closePage(page);
+  });
+
+  it('counts from the last live save, not the page load', async () => {
+    const { page, saved } = await packingPage();
+    await page.click('#row1');
+    await saved(1, 1);
+    await expect.poll(() => count(page)).toBe('1 of 5');
+    await goOffline(page);
+    await page.click('#row1');
+    await expect.poll(() => count(page)).toBe('0 of 5');
+    expect(await queued(page)).toEqual(['packed:1:1=0']);
+    await closePage(page);
+  });
+
+  it('confirms an overtaken answer as it was posted, counted once', async () => {
+    const { page, save, saved } = await packingPage();
+    await page.click('#row1');
+    await save(1);
+    await page.click('#row2');
+    // autosave.js drops this answer: row 2 was ticked since it was sent.
+    await saved(1, 1);
+    await (await save(2)).abort();
+    await expect.poll(() => queued(page)).toEqual(['packed:1:2=1']);
+    await expect.poll(() => count(page)).toBe('2 of 5');
+    await closePage(page);
+  });
+
+  it('leaves no row looking saved when the batch passes the cap', async () => {
+    const { page, save } = await packingPage();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('closet-outbox');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const t = open.result.transaction('writes', 'readwrite');
+            for (let n = 0; n < 198; n += 1) {
+              t.objectStore('writes').put({
+                id: `full-${n}`,
+                account: '1',
+                kind: 'packed',
+                key: `packed:2:${n}`,
+                path: '/trips/2/packed',
+                fields: {},
+                label: 'x',
+                queuedAt: 0,
+                attempts: 0,
+                state: 'pending',
+              });
+            }
+            t.oncomplete = () => resolve();
+          };
+        }),
+    );
+    for (const n of ROWS) await page.click(`#row${n}`);
+    await (await save(1)).abort();
+    await (await save(2)).abort();
+    await expect.poll(() => page.locator('input:checked').count()).toBe(0);
+    expect(await queued(page)).toHaveLength(198);
     await closePage(page);
   });
 });

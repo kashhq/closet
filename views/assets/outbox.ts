@@ -21,7 +21,8 @@
  *   (`routesThroughOutbox`: offline, or one of its keys pending in any tab);
  *   an htmx queueable request that never reached the server or got no
  *   answer in time (`htmx:sendError`, `htmx:timeout`: it may have landed,
- *   the replay is idempotent) is queued too. One record per key: a new intent replaces the old one in
+ *   the replay is idempotent) is queued too, a checklist's with every row
+ *   the server has not confirmed (`queuesRow`). One record per key: a new intent replaces the old one in
  *   the same transaction (Wore today then Undo replays only the Undo).
  * - **What shows** is the server's markup: a region with a pending record
  *   shows the state its `<template data-outbox-state>` holds when the shown
@@ -67,6 +68,8 @@ import {
   enqueue,
   isChecklist,
   packedCount,
+  queuesRow,
+  type ChecklistRow,
   OUTBOX_MAX_PENDING,
   OUTBOX_SYNCED_EVENT,
   intentEnding,
@@ -153,7 +156,11 @@ interface Draft {
   path: string;
   label: string;
   fields: Fields;
+  /** A checklist row's box and its state when read (queuesRow). */
+  tick?: Tick;
 }
+
+type Tick = Omit<ChecklistRow, 'pending'> & { box: HTMLInputElement };
 
 /** What one drain did: its saves, and when to retry, if it must. */
 interface DrainResult {
@@ -581,17 +588,54 @@ function endIntent(region: HTMLElement, end: IntentEnd): void {
     if (ending === 'revert') flip(region);
   } else if (checkbox && ending === 'revert') {
     checkbox.checked = checkbox.defaultChecked;
-  } else if (checkbox && checkbox.checked !== checkbox.defaultChecked) {
-    for (const counter of region
-      .closest('section')
-      ?.querySelectorAll<HTMLElement>('[data-packed-served]') ?? []) {
-      counter.dataset.packedServed = String(
-        packedCount(Number(counter.dataset.packedServed), [
-          { served: checkbox.defaultChecked, queued: checkbox.checked },
-        ]),
-      );
-    }
-    checkbox.defaultChecked = checkbox.checked;
+  } else if (checkbox) {
+    serve(region, checkbox, checkbox.checked);
+  }
+}
+
+/**
+ * The server now holds `served` for this row: its `defaultChecked`, and
+ * every counter of its section (`data-packed-served`), moved together.
+ */
+function serve(
+  region: HTMLElement,
+  box: HTMLInputElement,
+  served: boolean,
+): void {
+  if (box.defaultChecked === served) return;
+  for (const counter of region
+    .closest('section')
+    ?.querySelectorAll<HTMLElement>('[data-packed-served]') ?? []) {
+    counter.dataset.packedServed = String(
+      packedCount(Number(counter.dataset.packedServed), [
+        { served: box.defaultChecked, queued: served },
+      ]),
+    );
+  }
+  box.defaultChecked = served;
+}
+
+/**
+ * Checklist boxes changed since the server last confirmed them or a record
+ * took them (queuesRow's `touched`).
+ */
+const touched = new WeakSet<HTMLInputElement>();
+
+/**
+ * A live save went through: each row it posted is confirmed as it was
+ * POSTED, not as its box is now. An answer autosave.js drops, overtaken,
+ * counts too: its save landed. One that is swapped in replaces the summary
+ * with the server's own number after this.
+ */
+function confirmTicks(form: HTMLFormElement, posted: FormData): void {
+  const shown = new Set(posted.getAll('shown'));
+  const packed = new Set(posted.getAll('packed'));
+  for (const region of form.querySelectorAll<HTMLElement>(REGION)) {
+    const box = region.querySelector<HTMLInputElement>('input[name="packed"]');
+    if (!box || !shown.has(box.value)) continue;
+    const served = packed.has(box.value);
+    serve(region, box, served);
+    if (box.checked === served) touched.delete(box);
   }
 }
 
@@ -767,31 +811,38 @@ function guardFull(waiting: number): void {
 /**
  * What a submit of a queueable form writes. A form inside a region is that
  * region's write, its fields as posted. A form holding regions writes each
- * row by itself: the packing lists the tapped row (its tick as `shown` and
- * `packed`, the checklist protocol, so the replay changes only it), the
- * laundry every checked row (a wash, replayed through the garment's Washed).
+ * row by itself: the packing lists the tapped row and every unconfirmed one
+ * (queuesRow; its tick as `shown` and `packed`, the checklist protocol, so
+ * the replay changes only it), the laundry every checked row (a wash,
+ * replayed through the garment's Washed).
  */
 function drafts(form: HTMLFormElement, trigger: EventTarget | null): Draft[] {
   const own = form.closest<HTMLElement>(REGION);
   if (own) return [draftOf(own, formFields(form))].filter(isDraft);
-  const tappedRow =
+  const tapped =
     trigger instanceof Element ? trigger.closest<HTMLElement>(REGION) : null;
-  const rows =
-    tappedRow && form.contains(tappedRow)
-      ? [tappedRow]
-      : Array.from(form.querySelectorAll<HTMLElement>(REGION));
-  return rows
+  return Array.from(form.querySelectorAll<HTMLElement>(REGION))
     .map((row) => {
       const box = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
       const kind = kindOf(row);
       if (!box || !kind) return undefined;
-      if (isChecklist(kind)) {
-        return draftOf(row, {
-          shown: [box.value],
-          packed: box.checked ? [box.value] : [],
-        });
+      if (!isChecklist(kind)) {
+        return box.checked ? draftOf(row, {}) : undefined;
       }
-      return box.checked ? draftOf(row, {}) : undefined;
+      const tick: Tick = {
+        box,
+        checked: box.checked,
+        confirmed: box.defaultChecked,
+        touched: touched.has(box),
+        tapped: row === tapped,
+      };
+      // Before the store is read: could any record make it go?
+      if (!queuesRow({ ...tick, pending: undefined })) return undefined;
+      const draft = draftOf(row, {
+        shown: [box.value],
+        packed: tick.checked ? [box.value] : [],
+      });
+      return draft && { ...draft, tick };
     })
     .filter(isDraft);
 }
@@ -921,12 +972,42 @@ function closeAsk(writes: readonly Draft[]): void {
   }
 }
 
-/** A tap that cannot be queued: why, and a checklist's tick put back. */
-function refuse(message: string, trigger: EventTarget | null): void {
-  if (trigger instanceof HTMLInputElement && trigger.type === 'checkbox') {
-    trigger.checked = !trigger.checked;
+/**
+ * A tap that cannot be queued: why, and every tick it would have stored put
+ * back to the server's (a row with an earlier record shows that again).
+ */
+function refuse(message: string, writes: readonly Draft[]): void {
+  for (const { tick } of writes) {
+    if (!tick) continue;
+    tick.box.checked = tick.box.defaultChecked;
+    touched.delete(tick.box);
   }
+  void refresh();
   showToast({ text: message, kind: 'warning', ttlMs: REFUSAL_TOAST_MS });
+}
+
+/** The drafts no pending record already holds (queuesRow). */
+async function unstored(
+  account: string,
+  writes: readonly Draft[],
+): Promise<Draft[]> {
+  if (!writes.some((write) => write.tick)) return [...writes];
+  const pending = new Map(
+    (await recordsOf(account))
+      .filter(isPending)
+      .map((record) => [record.key, record]),
+  );
+  return writes.filter(
+    ({ key, tick }) =>
+      !tick || queuesRow({ ...tick, pending: intentOf(pending.get(key)) }),
+  );
+}
+
+/** These ticks are a record's now, unless changed again since they were read. */
+function settleTouched(writes: readonly Draft[]): void {
+  for (const { tick } of writes) {
+    if (tick && tick.box.checked === tick.checked) touched.delete(tick.box);
+  }
 }
 
 /**
@@ -934,13 +1015,15 @@ function refuse(message: string, trigger: EventTarget | null): void {
  * stored (`enqueue`); then drained at once if online, after any drain in
  * flight.
  */
-async function queue(
-  writes: Draft[],
-  trigger: EventTarget | null,
-): Promise<void> {
+async function queue(drafted: readonly Draft[]): Promise<void> {
   const account = pageAccount();
   const timeZone = appStatus().timeZone;
-  if (!account || !timeZone || writes.length === 0) return;
+  if (!account || !timeZone) return;
+  const writes = await unstored(account, drafted);
+  if (writes.length === 0) {
+    settleTouched(drafted);
+    return;
+  }
   const now = new Date();
   const today = todayIn(timeZone, now);
   // Wore today's row is judged on the tap's day (#708, showPageDay), but a
@@ -952,7 +1035,7 @@ async function queue(
     console.info(
       `[outbox] ${wear.key} refused: the answer shown is of ${judgedOn}, the tap of ${today}`,
     );
-    refuse(text('textOutboxStaleDay'), trigger);
+    refuse(text('textOutboxStaleDay'), writes);
     return;
   }
   const queued = writes.map((w) => toRecord(w, account, now.getTime(), today));
@@ -970,12 +1053,13 @@ async function queue(
   }
   if (result.outcome === 'full') {
     console.info(`[outbox] ${keys} refused: ${OUTBOX_MAX_PENDING} waiting`);
-    refuse(fullText(), trigger);
+    refuse(fullText(), writes);
   } else if (result.outcome === 'unavailable') {
     console.warn(`[outbox] could not queue ${keys}`, result.error);
-    refuse(text('textOutboxUnavailable'), trigger);
+    refuse(text('textOutboxUnavailable'), writes);
   } else {
     console.info(`[outbox] queued ${keys}`);
+    settleTouched(drafted);
     closeAsk(writes);
     // The autosave line says "Saved" for the last answer the server gave;
     // this tap has none, and the row's "Waiting to sync" is the state.
@@ -1018,7 +1102,10 @@ function route(
   mintAsk(form);
   // Read at the tap: a checklist's tick is the tapped state.
   const writes = drafts(form, trigger);
-  const keys = writes.map((draft) => draft.key);
+  // The tap's own keys decide: the other rows ride along (queuesRow).
+  const keys = writes
+    .filter(({ tick }) => !tick || tick.tapped)
+    .map((draft) => draft.key);
   return serially(async () => {
     const account = pageAccount() ?? '';
     let through: boolean;
@@ -1028,7 +1115,7 @@ function route(
       console.warn('[outbox] could not read the queue; sent directly', error);
       through = false;
     }
-    if (through) await queue(writes, trigger);
+    if (through) await queue(writes);
     else proceed();
   });
 }
@@ -1037,6 +1124,12 @@ function route(
 function queueFormOf(element: unknown): HTMLFormElement | null {
   if (!(element instanceof Element) || !pageAccount()) return null;
   return element.closest<HTMLFormElement>(QUEUE_FORM);
+}
+
+/** htmx:beforeOnLoad's: the request as it was sent, and its answer. */
+interface HtmxAnswerEvent {
+  requestConfig: { elt: Element; formData: FormData };
+  xhr: XMLHttpRequest;
 }
 
 /** htmx:afterSettle's: a whole-page swap's target is the body; xhr, from the server. */
@@ -1083,10 +1176,30 @@ function queueUnanswered(event: Event): void {
   if (!form) return;
   const trigger = detail.requestConfig?.triggeringEvent?.target ?? null;
   const writes = drafts(form, trigger);
-  void serially(() => queue(writes, trigger));
+  void serially(() => queue(writes));
 }
 document.addEventListener('htmx:sendError', queueUnanswered);
 document.addEventListener('htmx:timeout', queueUnanswered);
+
+// Capture: before htmx's own listener on the form issues the save.
+document.addEventListener(
+  'change',
+  (event) => {
+    const box = event.target;
+    if (box instanceof HTMLInputElement && box.type === 'checkbox') {
+      touched.add(box);
+    }
+  },
+  true,
+);
+
+document.addEventListener('htmx:beforeOnLoad', (event) => {
+  const { requestConfig, xhr } = (event as CustomEvent<HtmxAnswerEvent>).detail;
+  const form = queueFormOf(requestConfig.elt);
+  if (form && xhr.status >= 200 && xhr.status < 300) {
+    confirmTicks(form, requestConfig.formData);
+  }
+});
 
 /** Native posts let through after their decision: the resubmit is not held again. */
 const released = new WeakSet<HTMLFormElement>();
