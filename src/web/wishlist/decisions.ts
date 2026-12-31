@@ -30,6 +30,7 @@ import {
 import type { GarmentStatus } from '../../wardrobe/status';
 import { nextWaitingNeed, type QueuedNeed } from '../../wardrobe/review-queue';
 import { ownerTransaction } from '../auth/queries';
+import { type CapsuleRef, capsuleRefSql } from '../capsules/ref';
 import {
   cascadeRowsSql,
   judgeCascade,
@@ -97,6 +98,8 @@ export interface Decided {
   restored: number[];
   /** The piece a purchase found, and where the garment bought took its place (#1535). */
   found?: FoundPiece;
+  /** The capsule its session builds, when a purchase added the garment to it (#1386). */
+  capsuleJoined?: CapsuleRef;
   /**
    * Where the owner goes next (`leadOn`, #1393): the need of its session
    * still waiting on them (nextWaitingNeed), null once none does.
@@ -148,6 +151,10 @@ interface GroupRow {
   /** The piece the owner is looking for that it is for (#1535). */
   piece: PieceState | null;
   sessionId: number;
+  /** The capsule its session builds, the owner's (#1386). */
+  capsule: CapsuleRef | null;
+  /** The decision's garment is a member of it already. */
+  inCapsule: boolean;
   /** Its session's needs in the agent's order: read only `withQueue`. */
   queue?: QueuedNeed[];
 }
@@ -297,7 +304,17 @@ export function subjectsReadSql(
           from ${garment}
           where ${garment.id} = ${subjectGroup.lookingForGarmentId} and ${eq(garment.ownerId, ownerId)}
         ),
-        'sessionId', ${subjectGroup.sessionId}${queue}
+        'sessionId', ${subjectGroup.sessionId},
+        'capsule', (
+          select ${capsuleRefSql(stylingSession.capsuleId, stylingSession.ownerId)}
+          from ${stylingSession} where ${stylingSession.id} = ${subjectGroup.sessionId}
+        ),
+        'inCapsule', exists (
+          select 1 from ${stylingSession}
+          join ${capsuleGarment} on ${capsuleGarment.capsuleId} = ${stylingSession.capsuleId}
+          where ${stylingSession.id} = ${subjectGroup.sessionId}
+            and ${capsuleGarment.garmentId} = subject.garment_id
+        )${queue}
       ) end,
       'picks', (
         select coalesce(json_agg(${PICK_JSON} order by ${garment.id}), '[]')
@@ -400,6 +417,8 @@ export interface Judged {
   decision: SuggestionDecision;
   groupId: number | null;
   outcome: Extract<DecisionOutcome, { ok: true }>;
+  /** A purchase's: the garment bought, and the capsule its need's session builds. */
+  joins?: { garmentId: number; capsule: CapsuleRef };
 }
 
 /**
@@ -460,7 +479,14 @@ export function judgeDecision(
     clashesOf(read, products),
   );
   if (!outcome.ok) return machineRefusal(outcome.refusal);
-  return { decision, groupId: read.group?.id ?? null, outcome };
+  const capsule = read.group?.capsule;
+  return {
+    decision,
+    groupId: read.group?.id ?? null,
+    outcome,
+    ...(decision.kind === 'bought' &&
+      capsule && { joins: { garmentId: decision.garmentId, capsule } }),
+  };
 }
 
 /**
@@ -509,9 +535,10 @@ function byKey<T>(
  * data-modifying CTEs (writeAll): the groups' changes, one update per
  * distinct change; the dismissals, one per reason, note and withdrawing
  * token (a choice's chose_another siblings, a need's withdrawn picks);
- * every restore in one; and the capsule memberships the decisions end
- * (leftCapsulesWrite). So the count of updates never grows with the
- * count of needs, only with how many kinds of change they take.
+ * every restore in one; the capsule memberships the decisions end
+ * (leftCapsulesWrite) and those a purchase starts (joinedCapsulesWrite).
+ * So the count of updates never grows with the count of needs, only with
+ * how many kinds of change they take.
  */
 export function decisionWrites(
   tx: Queryable,
@@ -582,6 +609,8 @@ export function decisionWrites(
   }
   const leaving = leftCapsulesWrite(tx, ownerId, judged);
   if (leaving) writes.push(leaving);
+  const joining = joinedCapsulesWrite(tx, ownerId, judged);
+  if (joining) writes.push(joining);
   return writes;
 }
 
@@ -635,6 +664,50 @@ function leftCapsulesWrite(
       ),
     )
     .getSQL();
+}
+
+/**
+ * A garment bought for a need of a session building a capsule joins it
+ * (#1386), in the purchase's statement, under its owner lock. Both sides
+ * are joined on the owner: a capsule only ever holds its owner's garments,
+ * which the capsule filter relies on. A member already (a piece to buy,
+ * or a found piece's place, movePlaces) stays as it is.
+ */
+function joinedCapsulesWrite(
+  tx: Queryable,
+  ownerId: number,
+  judged: readonly Judged[],
+): SQL | undefined {
+  const pairs = judged.flatMap(({ joins }) =>
+    joins
+      ? [and(eq(capsule.id, joins.capsule.id), eq(garment.id, joins.garmentId))]
+      : [],
+  );
+  if (pairs.length === 0) return undefined;
+  return tx
+    .insert(capsuleGarment)
+    .select(
+      tx
+        .select({ capsuleId: capsule.id, garmentId: garment.id })
+        .from(capsule)
+        .innerJoin(garment, eq(garment.ownerId, capsule.ownerId))
+        .where(and(eq(capsule.ownerId, ownerId), or(...pairs))),
+    )
+    .onConflictDoNothing()
+    .getSQL();
+}
+
+/** The capsule `one`'s purchase added its garment to: not one already there, or moved there. */
+function capsuleJoinedBy(
+  one: Judged,
+  { group }: SubjectRead,
+  found: FoundPiece | undefined,
+): CapsuleRef | undefined {
+  const capsule = one.joins?.capsule;
+  if (!capsule || group?.inCapsule || found?.capsules.includes(capsule.id)) {
+    return undefined;
+  }
+  return capsule;
 }
 
 /**
@@ -766,6 +839,11 @@ export function decideMany(
         dismissed: one.outcome.dismiss.map((d) => d.garmentId),
         restored: one.outcome.restore,
         found: found.get(one),
+        capsuleJoined: capsuleJoinedBy(
+          one,
+          read.subjects[index],
+          found.get(one),
+        ),
         next: leadOn ? nextOf(read.subjects[index], one) : undefined,
       })),
       outfits: cascadedOutfits(reacted),

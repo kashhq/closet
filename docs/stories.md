@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 232 stories, 227 proven, 5 with no test.**
+**Count: 233 stories, 228 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -70,6 +70,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I keep my size for each brand | Sizes | `test/integration/sizes.spec.ts` | `adds a brand, its spelling tidied and its size normalized like a garment’s` |
 | I keep my measurements in the unit I use | Sizes | `test/integration/sizes.spec.ts` | `stores lengths in cm, typed and shown in the unit` |
 | I go from a capsule to the styling sessions building it, and back | Capsules | `test/integration/mcp-sessions.spec.ts` | `lists on the capsule the sessions that hold something, keeps the link through Set aside and Undo, and loses it with the capsule` |
+| I buy an option of a session that builds a capsule, and it joins the capsule | Capsules | `test/integration/capsule-to-buy.spec.ts` | `a bought option joins, not a chosen one, and the feed resends the capsule` |
 | I make a capsule | Capsules | `test/integration/capsules.spec.ts` | `creates a capsule from the form, trimmed, and says so once` |
 | Deleting a capsule keeps its garments | Capsules | `test/integration/capsules.spec.ts` | `deletes it with its membership, never its garments` |
 | I mark an outfit worn and each of its garments gets the wear | Wears and washes | `test/integration/wears.spec.ts` | `snapshots the outfit’s garments when the entry is marked worn; an outfit edit never changes them` |

@@ -6915,6 +6915,22 @@
           "archivedReplaced": {
             "description": "The garment it replaces, archived with it",
             "type": "integer"
+          },
+          "capsuleJoined": {
+            "description": "The capsule its styling session builds, which the garment was added to",
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
           }
         }
       },
