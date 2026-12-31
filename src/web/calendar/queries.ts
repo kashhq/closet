@@ -10,7 +10,6 @@ import {
   weekPlanEntry,
 } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
-import { ONE_OFF_ORIGINS } from '../../wardrobe/outfit-origin';
 import { removalAsksFirst } from './removal';
 import type { Occasion } from '../../wardrobe/occasions';
 import type { PlannedBy } from '../../wardrobe/week';
@@ -28,6 +27,7 @@ import {
   keptOutfit,
   outfitMayBeHeld,
   type PieceToBuy,
+  prunableOneOff,
   removeUnheldOutfits,
 } from '../outfits/references';
 import { deleteEntrySelfie, entrySelfieSql } from '../selfies/queries';
@@ -115,10 +115,7 @@ export function entriesSql(
         'name', ${outfit.name},
         'kept', ${keptOutfit()},
         'createdOneOff', coalesce(${outfitCalendar.outfitCreated}, false)
-          and ${outfit.origin} in (${sql.join(
-            ONE_OFF_ORIGINS.map((o) => sql`${o}`),
-            sql`, `,
-          )}),
+          and ${prunableOneOff(outfit)},
         'garments', (
           select coalesce(json_agg(json_build_object(
             'id', ${garment.id},
@@ -452,6 +449,9 @@ export async function entriesByIds(
   return rows.map(readEntryRow);
 }
 
+/** The entry a Change locks: its row and the marker that says it made its outfit (#748). */
+export type EntryToReplace = EntryRow & { outfitCreated: boolean | null };
+
 /**
  * Locks the owner's entry `entryId` if it is, when given, on `day` and for
  * `occasion` (FOR UPDATE: setEntryWorn and setEntrySelfie lock it too, so a
@@ -464,9 +464,13 @@ export async function lockEntryToReplace(
   tx: Queryable,
   ownerId: number,
   target: { entryId: number; day?: IsoDate; occasion?: Occasion },
-): Promise<EntryRow | undefined> {
+): Promise<EntryToReplace | undefined> {
   const [row] = await tx
-    .select(ENTRY_COLUMNS)
+    // Read here only: the column is internal, not the feed's or the API's.
+    .select({
+      ...ENTRY_COLUMNS,
+      outfitCreated: outfitCalendar.outfitCreated,
+    })
     .from(outfitCalendar)
     .where(
       and(
@@ -481,7 +485,9 @@ export async function lockEntryToReplace(
       ),
     )
     .for('update');
-  return row && readEntryRow(row);
+  if (!row) return undefined;
+  const { outfitCreated, ...entry } = row;
+  return { ...readEntryRow(entry), outfitCreated };
 }
 
 /**
@@ -692,7 +698,8 @@ export interface DeletedEntry {
  * Undo's rule applies to the one-off this entry created (#659, #748): an
  * entry whose outfit is origin `idea` ("Wear this", a day's pick) or
  * `planner` takes that outfit with it once nothing else holds it
- * (removeUnheldOutfits: another day's entry or a trip keeps it), but only
+ * (removeUnheldOutfits: another day's entry, a trip or a public link keeps
+ * it), but only
  * when the entry's own pick created it: `outfit_calendar.outfit_created`,
  * the one marker (the planner's picks write it too; every change of the
  * entry's outfit rewrites it). An outfit that existed before the
@@ -770,10 +777,7 @@ function deleteEntryAsking(
           'rain', ${planner.rain},
           'limbsCeiling', ${planner.limbsCeiling}
         ) from ${weekPlanEntry} as ${planner} where ${planner.entryId} = ${entry.id}) as planner,
-        coalesce((select ${held.origin} in (${sql.join(
-          ONE_OFF_ORIGINS.map((o) => sql`${o}`),
-          sql`, `,
-        )}) from ${outfit} as ${held} where ${held.id} = ${entry.outfitId}), false) as one_off`);
+        coalesce((select ${prunableOneOff(held)} from ${outfit} as ${held} where ${held.id} = ${entry.outfitId}), false) as one_off`);
     if (!deleted) return 'not-found';
     // The server, not the page the tap came from, decides whether this goes
     // without asking (#686): the row may have been worn or become a one-off

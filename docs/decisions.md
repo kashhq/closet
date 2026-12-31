@@ -2536,3 +2536,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** a session could name a capsule, but the owner added each purchase to it by hand.
 **Decision:** `decideMany` adds the garment bought to the capsule of the need's session, in the purchase's own statement: any option, a sibling bought after the need was settled, or a different one. Buying joins, choosing does not. A session done or set aside still links its capsule, so a reopened need's purchase joins it. Returned leaves the membership (archived garments are hidden from capsule reads), and neither Restore nor any Undo adds one back.
 **Consequence:** the API's purchase answer names the capsule (`capsuleJoined`) and the `garment.bought` line carries its id. Coverage, outfits and session counts from the capsule are not part of this step.
+
+## 2026-12-31 — Change removes the one-off it replaces, and a public link keeps a one-off
+
+**Why:** changing a day from idea A to B to C left A and B under "Worn and planned", neither worn nor planned. #748 gave Remove the marker for this; Change still pruned only the planner's (the 2026-11-13 origin entry's "stay" list). Both paths would also have deleted a one-off with a public share link, breaking the link.
+**Decision:** `replaceEntryOutfit` calls `removeUnheldOutfits` when the old entry had `outfit_created`, or the planner rule holds (entries from before 0060). `prunableOneOff` (`src/web/outfits/references.ts`) is the one predicate for what may be pruned: origin `idea`/`planner` and no `shareable_id`. The prune and Remove's confirmation both ask it, so Undo and the re-plan keep a shared one too.
+**Consequence:** Change asks nothing and has no Undo; saving, editing or sharing an outfit is what keeps it. The op line's `plannerOutfitsRemoved` is now `oneOffsRemoved`.
