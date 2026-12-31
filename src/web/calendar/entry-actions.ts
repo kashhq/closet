@@ -12,7 +12,7 @@ import { type EntryWornOutcome, setEntryWorn } from '../wears/queries';
 import type { Chooser } from './planned-by';
 import type { CalendarEntry } from './calendar-view';
 import type { RemovedEntry } from './restore';
-import { BY_PERSON } from '../write-origin';
+import { restoreScheduledEntry } from './restore-queries';
 import {
   deleteEntry,
   type DeletedEntry,
@@ -39,22 +39,6 @@ export function calendarEntryNotFound(): NotFound {
   return new NotFound('calendarEntry');
 }
 
-/** scheduleOutfit refused as every surface refuses it, unlogged: planOutfit's and restoreEntry's. */
-async function schedule(
-  db: Db,
-  actor: Actor,
-  entry: { outfitId: number; day: IsoDate; occasion: Occasion },
-  madeBy: Chooser,
-): Promise<ScheduledEntry> {
-  const scheduled = await scheduleOutfit(db, {
-    ownerId: actor.userId,
-    ...entry,
-    chooser: madeBy,
-  });
-  if (scheduled === 'no-such-outfit') throw outfitNotFound();
-  return scheduled;
-}
-
 /**
  * Plans the actor's outfit on a day (POST /calendar, schedule_outfit, POST
  * /api/v1/calendar-entries): scheduleOutfit's answer, the entry and the
@@ -71,7 +55,12 @@ export async function planOutfit(
   madeBy: Chooser,
   { clientId }: { clientId?: string } = {},
 ): Promise<ScheduledEntry> {
-  const scheduled = await schedule(db, actor, entry, madeBy);
+  const scheduled = await scheduleOutfit(db, {
+    ownerId: actor.userId,
+    ...entry,
+    chooser: madeBy,
+  });
+  if (scheduled === 'no-such-outfit') throw outfitNotFound();
   logOp(logger, actor, 'calendar.entry.planned', {
     entryId: scheduled.entryId,
     outfitId: entry.outfitId,
@@ -86,7 +75,7 @@ export async function planOutfit(
 
 /**
  * Undo of a delete (POST /calendar/restore): the entry the server held
- * planned again as it was, the planner's `auto` or the person's. The
+ * planned again as it was (restoreScheduledEntry). The
  * outfit planned on that day again meanwhile keeps that entry and its
  * occasion: 'already-scheduled', which the toast says (restoredMessage).
  */
@@ -95,13 +84,9 @@ export async function restoreEntry(
   actor: Actor,
   removed: RemovedEntry,
 ): Promise<ScheduledEntry> {
-  const { outfitId, day, occasion, plannedBy } = removed;
-  const scheduled = await schedule(
-    db,
-    actor,
-    { outfitId, day, occasion },
-    plannedBy === 'auto' ? 'planner' : BY_PERSON,
-  );
+  const { outfitId, day, plannedBy } = removed;
+  const scheduled = await restoreScheduledEntry(db, actor.userId, removed);
+  if (scheduled === 'no-such-outfit') throw outfitNotFound();
   logOp(logger, actor, 'calendar.entry.restored', {
     entryId: scheduled.entryId,
     outfitId,

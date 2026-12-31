@@ -25,6 +25,8 @@ export interface RemovedEntry {
   day: IsoDate;
   occasion: Occasion;
   plannedBy: 'auto' | 'user';
+  outfitCreated: boolean | null;
+  planner: DeletedEntry['entry']['planner'];
 }
 
 /** The snapshot of a delete that took nothing else with it, else undefined. */
@@ -37,6 +39,8 @@ export function restorable(removed: DeletedEntry): RemovedEntry | undefined {
     day: entry.day,
     occasion: entry.occasion,
     plannedBy: entry.plannedBy,
+    outfitCreated: entry.outfitCreated,
+    planner: entry.planner,
   };
 }
 

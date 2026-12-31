@@ -1991,6 +1991,90 @@ describe('the weekly auto-plan', () => {
       });
     });
 
+    describe('Undo of a removed entry of the planner’s', () => {
+      const hx = { 'hx-request': 'true' };
+      const rowOf = async (entryId: number) => {
+        const [row] = await t.db
+          .select()
+          .from(weekPlanEntry)
+          .where(eq(weekPlanEntry.entryId, entryId));
+        return row;
+      };
+
+      /** Today's planned entry, its outfit saved by the person so Remove acts at once, then removed. */
+      const removeTodays = async () => {
+        await planWarm();
+        const entry = (await weekEntries()).find((e) => e.day === TODAY)!;
+        const garmentIds = await garmentsOf(entry.outfitId);
+        await post('/outfits/ideas/pick', {
+          garmentId: garmentIds.map(String),
+        });
+        const row = await rowOf(entry.id);
+        const removed = await t.inject({
+          method: 'POST',
+          url: `/calendar/${entry.id}/delete`,
+          headers: hx,
+        });
+        const { token } = JSON.parse(String(removed.headers['hx-trigger']))[
+          'closet:status'
+        ].undo.fields as { token: string };
+        return { entry, row, garmentIds, token };
+      };
+
+      const restore = async (token: string) => {
+        expect((await post('/calendar/restore', { token })).statusCode).toBe(
+          303,
+        );
+        return (await weekEntries()).find((e) => e.day === TODAY)!;
+      };
+
+      it('gives it back to the planner: the next re-plan swaps it', async () => {
+        const { entry, row, garmentIds, token } = await removeTodays();
+        const restored = await restore(token);
+        expect(restored.plannedBy).toBe('auto');
+        expect(await rowOf(restored.id)).toEqual({
+          ...row,
+          entryId: restored.id,
+        });
+
+        const [worn] = garmentIds;
+        onTestFinished(async () => {
+          await post(`/wardrobe/${worn}/restore`);
+        });
+        expect((await post(`/wardrobe/${worn}/archive`)).statusCode).toBe(200);
+        await replanWeeks(deps, at(TODAY, 7));
+        const today = (await weekEntries()).find((e) => e.day === TODAY)!;
+        expect(today.outfitId).not.toBe(entry.outfitId);
+      });
+
+      it('lets Undo of the plan remove it', async () => {
+        const { row, token } = await removeTodays();
+        await restore(token);
+        await post(`/calendar/plan-week/${row.weekPlanId}/undo`);
+        expect(await weekEntries()).toEqual([]);
+      });
+
+      it('changes nothing when the person planned the outfit there again', async () => {
+        const { entry, token } = await removeTodays();
+        await post('/calendar', {
+          outfitId: String(entry.outfitId),
+          date: TODAY,
+          occasion: entry.occasion,
+        });
+        const restored = await restore(token);
+        expect(restored.plannedBy).toBe('user');
+        expect(await rowOf(restored.id)).toBeUndefined();
+      });
+
+      it('is the person’s when the plan was undone in between', async () => {
+        const { row, token } = await removeTodays();
+        await post(`/calendar/plan-week/${row.weekPlanId}/undo`);
+        const restored = await restore(token);
+        expect(restored.plannedBy).toBe('user');
+        expect(await t.db.$count(weekPlanEntry)).toBe(0);
+      });
+    });
+
     describe('before the morning reminder (#76)', () => {
       let deviceId: number;
       let reminders: ReminderDeps;

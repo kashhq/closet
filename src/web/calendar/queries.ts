@@ -7,6 +7,7 @@ import {
   outfit,
   outfitCalendar,
   outfitSlot,
+  weekPlanEntry,
 } from '../../db/schema';
 import { selectScalars } from '../../db/select-scalars';
 import { ONE_OFF_ORIGINS } from '../../wardrobe/outfit-origin';
@@ -38,6 +39,7 @@ import {
 } from '../wears/queries';
 import type { IsoDate } from '../../calendar-date';
 import type { CalendarEntry } from './calendar-view';
+import type { PlannerRow } from '../week-plan/queries';
 import {
   type Chooser,
   chooserOf,
@@ -671,6 +673,9 @@ export interface DeletedEntry {
     occasion: Occasion;
     plannedBy: PlannedBy;
     worn: boolean;
+    outfitCreated: boolean | null;
+    /** The week planner's row for it, which the delete cascades; null: it had none. */
+    planner: PlannerRow | null;
   };
 }
 
@@ -701,9 +706,10 @@ export interface DeletedEntry {
  * Two statements inside the lock, no look-up first (#165): the selfie's
  * delete is scoped to the owner, so for another's or a missing entry it
  * finds nothing, and the entry's own delete (which locks its row) answers
- * whether there was one, whose outfit it held and whether the entry
- * created that one-off (read in the RETURNING). The selfie goes first, while the entry still points at
- * it. Two more only for a one-off.
+ * whether there was one, whose outfit it held, whether the entry
+ * created that one-off and what the planner kept about it (read in the
+ * RETURNING, whose snapshot still holds the row the cascade takes). The
+ * selfie goes first, while the entry still points at it. Two more only for a one-off.
  */
 export async function deleteEntry(
   db: Queryable,
@@ -736,6 +742,7 @@ function deleteEntryAsking(
     // alone in sql``, so each table is named before it.
     const entry = alias(outfitCalendar, 'deleted_entry');
     const held = alias(outfit, 'entry_outfit');
+    const planner = alias(weekPlanEntry, 'planner_row');
     const {
       rows: [deleted],
     } = await tx.execute<{
@@ -744,15 +751,25 @@ function deleteEntryAsking(
       occasion: Occasion;
       planned_by: PlannedBy;
       worn: boolean;
-      created: boolean;
+      outfit_created: boolean | null;
       one_off: boolean;
+      planner: PlannerRow | null;
     }>(sql`
       delete from ${outfitCalendar} as ${entry}
       where ${entry.id} = ${id} and ${entry.ownerId} = ${ownerId}
       returning ${entry.outfitId} as outfit_id, ${entry.day}::text as day,
         ${entry.occasion} as occasion, ${entry.plannedBy} as planned_by,
         ${entry.wornAt} is not null as worn,
-        coalesce(${entry.outfitCreated}, false) as created,
+        ${entry.outfitCreated} as outfit_created,
+        (select json_build_object(
+          'weekPlanId', ${planner.weekPlanId},
+          'outfitCreated', ${planner.outfitCreated},
+          'torso', ${planner.torso},
+          'limbs', ${planner.limbs},
+          'layer', ${planner.layer},
+          'rain', ${planner.rain},
+          'limbsCeiling', ${planner.limbsCeiling}
+        ) from ${weekPlanEntry} as ${planner} where ${planner.entryId} = ${entry.id}) as planner,
         coalesce((select ${held.origin} in (${sql.join(
           ONE_OFF_ORIGINS.map((o) => sql`${o}`),
           sql`, `,
@@ -761,7 +778,7 @@ function deleteEntryAsking(
     // The server, not the page the tap came from, decides whether this goes
     // without asking (#686): the row may have been worn or become a one-off
     // since. Rolled back, so nothing (not even the selfie row) is gone.
-    const takesOutfit = deleted.created && deleted.one_off;
+    const takesOutfit = deleted.outfit_created === true && deleted.one_off;
     if (
       asksFirst &&
       removalAsksFirst({
@@ -784,6 +801,8 @@ function deleteEntryAsking(
         occasion: deleted.occasion,
         plannedBy: deleted.planned_by,
         worn: deleted.worn,
+        outfitCreated: deleted.outfit_created,
+        planner: deleted.planner,
       },
     };
   });
