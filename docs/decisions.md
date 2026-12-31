@@ -2512,3 +2512,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 
 **Why:** Returned, or an Undo, reopens a need but not its styling session. The owner saw it as still looking while every way for the agent to add an option was refused, each refusal pointing at another.
 **Decision:** a pick belongs to its need, and an open need is the owner still asking: `judgePickSession` allows it in the need's own session whatever that session's state, and `suggest_garment` by name or `lookingForId` answers that need. The session is not reopened (its title or the open-session cap could bar that), and takes no new need, proposal or questions alone; no need in it is linked to a piece.
+
+## 2026-12-31 — Restoring a garment marked Returned undoes Returned
+
+**Why:** Returned is a decision that also archives; Restore only changed the status. Undoing a mistaken Returned left an owned garment badged "Returned", refused a real return later (409), and kept its need open, so the agent went on shopping for it.
+**Decision:** Restore (page and API) sends the decision machine `kept` when, and only when, the garment is dismissed `returned`, in the restore's own owner transaction. It clears the dismissal and, while the garment's need is open, settles it as a purchase does: other open options set aside, a piece looked for found again and its outfit slots and capsules moved. A need answered, set aside or withdrawn meanwhile is left alone.
+**Consequence:** no migration: a garment restored before this is mended by Archive, then Restore. "A different one" lost its link when its need reopened, so restoring it leaves that need open for the owner to close. When another need took the name before the return, the return left the need settled but looked for its piece again; Restore leaves that piece wanted, since the owner may have looked for it again on purpose. Every Restore now takes the owner lock in a statement of its own.

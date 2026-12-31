@@ -49,6 +49,10 @@ import { HOUSEHOLD_CURRENCY, toCents } from './money';
  *                                                    again, unless the need stays
  *                                                    settled by another purchase; no
  *                                                    outfit is moved back
+ *   kept          an owned garment dismissed         its dismissal clears; its need,
+ *                 `returned`, restored to the        only while open, is resolved by
+ *                 closet                             it as `bought` does (`found` and
+ *                                                    `swap` too)
  *   look-again    a piece dismissed `found` (#1535)  its dismissal clears: looked for
  *                                                    again. Its need stays settled and
  *                                                    no outfit is moved back
@@ -91,7 +95,8 @@ import { HOUSEHOLD_CURRENCY, toCents } from './money';
  * only while no other need holds its name (the purchase freed it), else
  * the need stays settled: the newer need stands for it.
  *
- * Refused on purpose: a purchase is never undone (Returned is its undo),
+ * Refused on purpose: a purchase is never undone (Returned is its undo,
+ * and `kept`, the archived garment's Restore, is Returned's),
  * and a pick is restored only into an open group (undo the group's
  * decision first), so no group is resolved while it shows open picks.
  */
@@ -338,6 +343,8 @@ export type SuggestionDecision =
       groupId?: number;
     }
   | { kind: 'returned'; garmentId: number }
+  /** A returned garment restored to the closet: it was not returned after all. */
+  | { kind: 'kept'; garmentId: number }
   /** A found piece was not found after all (#1535): the wrong garment picked, or that one deleted. */
   | { kind: 'look-again'; garmentId: number }
   /** The agent takes back an open suggestion of its own, by `tokenId`. */
@@ -731,6 +738,7 @@ function decideOnPick(
         | 'dismiss-pick'
         | 'undo-pick'
         | 'returned'
+        | 'kept'
         | 'look-again'
         | 'withdraw-pick';
     }
@@ -749,6 +757,8 @@ function decideOnPick(
       return undoPick(group, picks, pick, clashes);
     case 'returned':
       return returnedOf(group, picks, pick, clashes);
+    case 'kept':
+      return keptOf(group, picks, pick);
     case 'look-again':
       return pick.wanted && pick.dismissedReason === FOUND
         ? { ok: true, group: undefined, dismiss: [], restore: [pick.id] }
@@ -840,6 +850,24 @@ function returnedOf(
     dismiss: [{ garmentId: pick.id, reason: 'returned', note: null }],
     restore: reopens || !others.some(isBought) ? foundPieceOf(group) : [],
   };
+}
+
+/**
+ * A returned garment restored: Returned undone. Its need, open since, is
+ * settled by it as a purchase settles one (its own dismissal cleared by
+ * resolvedBy). A need settled, dismissed or withdrawn meanwhile keeps its
+ * answer, and one it never reopened (returnedOf's name clash) or lost its
+ * link to ("a different one", reopened) is left as it is.
+ */
+function keptOf(
+  group: GroupState | undefined,
+  picks: readonly PickState[],
+  pick: PickState,
+): DecisionOutcome {
+  if (pick.wanted || pick.dismissedReason !== 'returned') return NOT_ALLOWED;
+  return group?.status === 'open'
+    ? foundBy(group, pick.id, resolvedBy(picks, pick.id))
+    : { ok: true, group: undefined, dismiss: [], restore: [pick.id] };
 }
 
 /** Bought and kept: what can still stand for the piece its need was for. */

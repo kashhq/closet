@@ -11,6 +11,7 @@ import type { Queryable } from '../../db/client';
 import type { Logger } from '../../logger';
 import type { WriteOrigin } from '../write-origin';
 import type { GarmentDetail } from './queries';
+import { ownerTransaction } from '../auth/queries';
 import { mergeGarmentRows, type MergeGate } from './merge';
 import { HttpError } from '../errors';
 import type { EditedCutout } from '../files/photos';
@@ -19,6 +20,7 @@ import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
 import { type ShareableIdAfter, setPublicShare } from '../share/queries';
 import type { Actor, AuthorizedWardrobe } from '../sharing/access';
+import { decide } from '../wishlist/decisions';
 import {
   type AuthorizedGarment,
   type GarmentAddress,
@@ -560,8 +562,55 @@ const STATUS_REFUSED = {
   restore: 'refusal.status.restore',
 } as const;
 
+type StatusEvent = keyof typeof STATUS_REFUSED;
+
+type MoveOutcome =
+  | (StatusOutcome & { ok: false })
+  /** `needId`: the agent need the garment settled by coming back. */
+  | { ok: true; from: GarmentStatus; to: GarmentStatus; needId?: number };
+
 /**
- * Archive or Restore, through setGarmentStatus (the one status writer):
+ * The status write of Archive and Restore, through setGarmentStatus (the
+ * one status writer). Restoring a garment marked Returned undoes that too
+ * (decide's `kept`: no longer returned, its need settled while it is
+ * open), in the same owner transaction, the owner lock before the
+ * garment's as in purchaseIn. Nothing else sends a decision's statements.
+ */
+async function moveGarmentStatus(
+  db: Queryable,
+  ownerId: number,
+  garmentId: number,
+  event: StatusEvent,
+): Promise<MoveOutcome> {
+  if (event === 'archive') {
+    return setGarmentStatus(db, garmentId, ownerId, { event });
+  }
+  return ownerTransaction(db, ownerId, 'restoreGarment', async (tx) => {
+    const restored = await setGarmentStatus(tx, garmentId, ownerId, { event });
+    if (!restored.ok || !restored.returned) return restored;
+    const kept = await decide(tx, ownerId, { kind: 'kept', garmentId });
+    // Read returned and owned under this lock: a refusal is a bug, and
+    // rolls the restore back rather than leave it half undone.
+    if (!kept.ok) {
+      throw new Error(`Garment ${garmentId} not kept: ${kept.reason}`);
+    }
+    const needId = kept.settled ? (kept.groupId ?? undefined) : undefined;
+    return { ...restored, needId };
+  });
+}
+
+/** Archive and Restore's one line, whichever surface moved it. */
+function logStatusMove(
+  logger: Logger,
+  actor: Actor,
+  garmentId: number,
+  { from, to, needId }: MoveOutcome & { ok: true },
+): void {
+  logOp(logger, actor, STATUS_CHANGED, { garmentId, from, to, needId });
+}
+
+/**
+ * Archive or Restore (moveGarmentStatus):
  * owner only, even for a MANAGE grantee. Each names its move, so a page
  * that showed another status (another phone, a stale tab) gets a 409, never
  * the opposite move the old archive toggle made.
@@ -570,21 +619,13 @@ export async function changeGarmentStatus(
   { db, logger }: ActionDeps,
   actor: Actor,
   address: GarmentAddress,
-  event: keyof typeof STATUS_REFUSED,
+  event: StatusEvent,
 ): Promise<AuthorizedWardrobe & StatusMove> {
   const wardrobe = await garmentWardrobe(db, actor, address, 'own');
-  const outcome = await setGarmentStatus(
-    db,
-    address.id,
-    wardrobe.access.ownerId,
-    { event },
-  );
+  const { ownerId } = wardrobe.access;
+  const outcome = await moveGarmentStatus(db, ownerId, address.id, event);
   if (!outcome.ok) throw statusRefusal(address, event, outcome);
-  logOp(logger, actor, STATUS_CHANGED, {
-    garmentId: address.id,
-    from: outcome.from,
-    to: outcome.to,
-  });
+  logStatusMove(logger, actor, address.id, outcome);
   return { ...wardrobe, from: outcome.from, to: outcome.to };
 }
 
@@ -615,18 +656,10 @@ export async function putGarmentStatus(
 ): Promise<AuthorizedWardrobe & StatusMove> {
   const wardrobe = await garmentWardrobe(db, actor, address, 'own');
   const event = EVENT_TO[to];
-  const outcome = await setGarmentStatus(
-    db,
-    address.id,
-    wardrobe.access.ownerId,
-    { event },
-  );
+  const { ownerId } = wardrobe.access;
+  const outcome = await moveGarmentStatus(db, ownerId, address.id, event);
   if (outcome.ok) {
-    logOp(logger, actor, STATUS_CHANGED, {
-      garmentId: address.id,
-      from: outcome.from,
-      to: outcome.to,
-    });
+    logStatusMove(logger, actor, address.id, outcome);
     return { ...wardrobe, from: outcome.from, to: outcome.to };
   }
   if (outcome.reason === 'not-allowed' && outcome.status === to) {
@@ -643,7 +676,7 @@ export async function putGarmentStatus(
 
 function statusRefusal(
   address: GarmentAddress,
-  event: keyof typeof STATUS_REFUSED,
+  event: StatusEvent,
   outcome: StatusOutcome & { ok: false },
 ): HttpError {
   if (outcome.reason === 'not-found') return garmentNotFound();

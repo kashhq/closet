@@ -100,6 +100,7 @@ describe('a decision is the owner’s alone', () => {
     vi.mocked(decide).mockResolvedValue({
       ok: true,
       groupId: NEED,
+      settled: true,
       dismissed: [11],
       restored: [],
       outfits: { withdrawn: [], restored: [] },

@@ -501,6 +501,7 @@ describe('styling sessions: the owner’s moves', () => {
     ).toEqual({
       ok: true,
       groupId: coat,
+      settled: false,
       dismissed: [bought],
       restored: [],
       outfits: { withdrawn: [], restored: [] },

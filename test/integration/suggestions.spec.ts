@@ -6,6 +6,7 @@ import {
   outfitSlot,
   personalAccessToken,
 } from '../../src/db/schema';
+import { ownerTransaction } from '../../src/web/auth/queries';
 import { sessionUrl } from '../../src/web/wardrobe/urls';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
 import { createGarment, createWishlistItem, garmentRow } from './garments';
@@ -18,6 +19,7 @@ import {
 } from './harness';
 import { interleave } from './interleave';
 import { createAccessToken, tool } from './mcp';
+import { deviceToken } from './api';
 import { openSession } from './styling-session';
 
 /**
@@ -364,6 +366,188 @@ describe('suggestions', () => {
         suggestedAt: null,
         suggestionGroupId: null,
       });
+    });
+  });
+
+  describe('a returned garment restored', () => {
+    interface Heard {
+      needs: { needId: number; decision: string }[];
+      picksSetAside: { garmentId: number; reason: string | null }[];
+    }
+    const feedback = () =>
+      tool<Heard>(t, mcpToken, 'get_suggestion_feedback', { all: true });
+    const stillLooking = async () =>
+      (
+        await tool<{ stillLooking: { id: number }[] }>(
+          t,
+          mcpToken,
+          'list_suggestions',
+          {},
+        )
+      ).stillLooking.map(({ id }) => id);
+    const ok = async (url: string, payload?: Record<string, unknown>) => {
+      const res = await post(url, payload);
+      expect(res.statusCode, res.body).toBeLessThan(400);
+    };
+    const buy = (id: number) =>
+      ok(`/wardrobe/${id}/bought`, { acquiredOn: t.today(), price: '95' });
+    const KEPT = { status: 'closet', reason: null, note: null, at: null };
+    let device: string;
+
+    beforeAll(async () => {
+      device = (await deviceToken(t)).token;
+    });
+
+    const putStatus = async (id: number, status: 'closet' | 'archived') => {
+      const res = await t.api(device, {
+        method: 'PUT',
+        url: `/api/v1/garments/${id}/status`,
+        payload: { status },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    const surfaces = [
+      ['the page', (id: number) => ok(`/wardrobe/${id}/restore`)],
+      ['the API', (id: number) => putStatus(id, 'closet')],
+    ] as const;
+
+    it.each(surfaces)(
+      'through %s is owned again and settles its need; Returned works again',
+      async (surface, restore) => {
+        const need = await group(`Derby shoes, ${surface}`);
+        const a = await pick(`Derby A ${surface}`, need, 1);
+        await buy(a);
+        const purchase = await garmentRow(t, a);
+        await ok(`/wardrobe/${a}/returned`);
+        expect((await get(`/wardrobe/${a}`)).body).toContain(
+          'data-suggestion-state="returned"',
+        );
+        expect(await stillLooking()).toContain(need);
+        const added = await pick(`Derby B ${surface}`, need, 2);
+
+        await restore(a);
+        expect(await dismissal(a)).toEqual(KEPT);
+        expect((await get(`/wardrobe/${a}`)).body).not.toContain(
+          'data-suggestion-state="returned"',
+        );
+        expect(await garmentRow(t, a)).toMatchObject({
+          acquiredOn: purchase!.acquiredOn,
+          pricePaid: purchase!.pricePaid,
+          boughtAt: purchase!.boughtAt,
+        });
+        const settled = await groupRow(need);
+        expect(settled).toMatchObject({
+          status: 'resolved',
+          resolvedGarmentId: a,
+        });
+        expect(await dismissal(added)).toMatchObject({
+          status: 'wishlist',
+          reason: 'chose_another',
+          at: settled.decidedAt,
+        });
+        expect(await stillLooking()).not.toContain(need);
+        const heard = await feedback();
+        expect(
+          heard.picksSetAside.map(({ garmentId }) => garmentId),
+        ).not.toContain(a);
+        expect(heard.needs).toContainEqual(
+          expect.objectContaining({ needId: need, decision: 'bought' }),
+        );
+        const lines = t.logs
+          .ops('garment.status.changed')
+          .filter((line) => line.garmentId === a);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({ to: 'closet', needId: need });
+
+        await ok(`/wardrobe/${a}/returned`);
+        expect(await dismissal(a)).toMatchObject({
+          status: 'archived',
+          reason: 'returned',
+        });
+        expect((await groupRow(need)).status).toBe('open');
+      },
+    );
+
+    it('one restored before this was so is mended by Archive, then Restore', async () => {
+      const need = await group('Rain hat');
+      const hat = await pick('Rain hat A', need, 1);
+      await buy(hat);
+      await ok(`/wardrobe/${hat}/returned`);
+      // As Restore used to leave it: in the closet, still returned.
+      await ownerTransaction(t.db, ownerId, 'spec', (tx) =>
+        tx.update(garment).set({ status: 'closet' }).where(eq(garment.id, hat)),
+      );
+      // Already there: answered, nothing written.
+      await putStatus(hat, 'closet');
+      expect((await dismissal(hat)).reason).toBe('returned');
+      await ok(`/wardrobe/${hat}/archive`);
+      await ok(`/wardrobe/${hat}/restore`);
+      expect(await dismissal(hat)).toEqual(KEPT);
+      expect((await groupRow(need)).resolvedGarmentId).toBe(hat);
+    });
+
+    it('a different one bought for the need: owned again, the need still open', async () => {
+      const need = await group('Leather wallet');
+      const option = await pick('Wallet A', need, 1);
+      const made = await t.api(device, {
+        method: 'POST',
+        url: '/api/v1/garments',
+        payload: {
+          name: 'Wallet from the market',
+          category: 'accessories',
+          boughtForNeedId: need,
+        },
+      });
+      expect(made.statusCode, made.body).toBe(201);
+      const { id: mine } = made.json<{ id: number }>();
+      const giveBack = () =>
+        t.api(device, {
+          method: 'POST',
+          url: `/api/v1/garments/${mine}/returns`,
+        });
+      const back = await giveBack();
+      expect(back.statusCode, back.body).toBe(200);
+      expect((await groupRow(need)).status).toBe('open');
+      await putStatus(mine, 'closet');
+      expect(await dismissal(mine)).toEqual(KEPT);
+      expect(await groupRow(need)).toMatchObject({
+        status: 'open',
+        resolvedGarmentId: null,
+      });
+      expect((await dismissal(option)).status).toBe('wishlist');
+    });
+
+    it('settles its own need alone: one of the same name stays open; one settled by another keeps its answer', async () => {
+      const own = await group('Knit tie');
+      const tie = await pick('Knit tie A', own, 1);
+      await buy(tie);
+      // The purchase freed the name, so the return leaves the need settled.
+      const later = await group('Knit tie');
+      const laterTie = await pick('Knit tie B', later, 1);
+      await ok(`/wardrobe/${tie}/returned`);
+      expect((await groupRow(own)).status).toBe('resolved');
+      await ok(`/wardrobe/${tie}/restore`);
+      expect(await dismissal(tie)).toEqual(KEPT);
+      expect((await groupRow(own)).resolvedGarmentId).toBe(tie);
+      expect((await groupRow(later)).status).toBe('open');
+      expect((await dismissal(laterTie)).reason).toBeNull();
+
+      // Opened of the same name after the return reopened the first.
+      const reopened = await group('Bow tie');
+      const bow = await pick('Bow tie A', reopened, 1);
+      await buy(bow);
+      await ok(`/wardrobe/${bow}/returned`);
+      const twin = await group('Bow tie');
+      await ok(`/wardrobe/${bow}/restore`);
+      expect((await groupRow(reopened)).resolvedGarmentId).toBe(bow);
+      expect((await groupRow(twin)).status).toBe('open');
+
+      await ok(`/wardrobe/${bow}/returned`);
+      const second = await pick('Bow tie B', twin, 1);
+      await buy(second);
+      await ok(`/wardrobe/${bow}/restore`);
+      expect((await groupRow(twin)).resolvedGarmentId).toBe(second);
+      expect((await dismissal(second)).reason).toBeNull();
     });
   });
 
