@@ -301,10 +301,12 @@ export interface Route {
    * Every case replays on it with the actor's device token (anonymous: none)
    * and must answer the same outcome: `ok` the twin's own success status,
    * `login` a 401, a refusal the page's status. A clone's twin answers the
-   * new garment as JSON with its `id`.
+   * new garment as JSON with its `id`. `expect` is only for a twin whose
+   * audience is wider than its page's, by design: say why at the route.
    */
   api?: {
     ok: number;
+    expect?: Route['expect'];
     request: (
       f: Fixture,
       ownerQuery: string,
@@ -483,10 +485,13 @@ const casesOf = (routes: Route[]): Case[] =>
           (
             ['owner', 'manager', 'viewer', 'stranger', 'anonymous'] as const
           ).map((actor): Case => {
+            const declared =
+              (surface === 'api' ? route.api?.expect : undefined) ??
+              route.expect;
             const expected =
               actor === 'anonymous'
                 ? (route.anonymous ?? 'login')
-                : route.expect[actor];
+                : declared[actor];
             const outcome = Array.isArray(expected) ? expected[i] : expected;
             const where = via === 'ownerId' ? ' ?ownerId=<owner>' : '';
             const twin = surface === 'api' ? ' (api)' : '';

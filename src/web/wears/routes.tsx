@@ -1,16 +1,17 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import { type FastifyReply, type FastifyRequest } from 'fastify';
+import { parseIsoDate, todayIn } from '../../calendar-date';
 import { AWAY_REASONS } from '../../wardrobe/availability';
 import { sessionUserId } from '../auth/require-session';
 import { announce } from '../announce';
 import { AutosaveSaved } from '../autosave';
-import { todayIn } from '../../calendar-date';
 import { t } from '../i18n';
 import type { WebOptions } from '../plugin';
 import { renderFragment, renderPage } from '../render';
 import {
   answerReplay,
+  dayAheadRefusal,
   isReplay,
   postedInstant,
   replayNote,
@@ -25,11 +26,23 @@ import {
 } from '../schemas';
 import { actorOf, sharedWardrobesOf, wardrobeGuard } from '../sharing/access';
 import { viewContext } from '../view-context';
-import { garmentAddress, garmentNotFound } from '../wardrobe/garment-access';
+import {
+  garmentAddress,
+  garmentNotFound,
+  garmentWardrobe,
+} from '../wardrobe/garment-access';
+import { garmentNotOwnedYet } from '../wardrobe/garment-actions';
 import { garmentUrl, LAUNDRY_PATH, laundryUrl } from '../wardrobe/urls';
 import { CARE_NOTE_MAX } from '../wardrobe/garment-input';
 import { LaundryPage } from './laundry-page';
-import { laundryList, wearStatusOf } from './queries';
+import { laundryList, wearStatusOf, wornDaysOf } from './queries';
+import {
+  DAYS_DONE,
+  DAYS_PER_PAGE,
+  type DaysDone,
+  DaysWornPage,
+} from './days-worn-page';
+import { daysWornUrl } from './urls';
 import {
   putGarmentAway,
   washGarment,
@@ -70,6 +83,19 @@ const AwayBody = Type.Object({
   awayNote: Type.Optional(Type.String({ maxLength: CARE_NOTE_MAX })),
 });
 
+const DaysQuery = Type.Object({
+  ...OwnerQuery.properties,
+  // URL state, so a malformed value falls back: the first page, no toast.
+  before: Type.Optional(Type.String()),
+  done: Type.Optional(Type.String()),
+});
+
+const DayBody = Type.Object({
+  // Any past day, so not year 0, which `format` passes and Postgres refuses.
+  day: Type.String({ format: 'date', pattern: '^(?!0000)' }),
+  worn: Type.Union([Type.Literal('1'), Type.Literal('0')]),
+});
+
 const LaundryBody = Type.Union([
   Type.Object({ ids: Type.Optional(Type.Array(RowId, { maxItems: 2000 })) }),
   Type.Null(),
@@ -83,8 +109,8 @@ const LaundryQuery = Type.Object({
 
 /**
  * Wears, washes and away (docs/plans/2026-09-26-wardrobe-features.md,
- * section 1): the garment page's Wore today, Washed and "where is it", and
- * /laundry. Wore today, Washed and the laundry are `launder` (#680): the
+ * section 1): the garment page's Wore today, Washed and "where is it",
+ * Days worn (/wardrobe/:id/wears, the owner's alone) and /laundry. Wore today, Washed and the laundry are `launder` (#680): the
  * owner's and a MANAGE partner's, through `?ownerId=`; away is the owner's
  * alone. A grantee without what a route needs is refused (403 with
  * `?ownerId=`, where they can see the wardrobe; 404 without, where the
@@ -234,6 +260,78 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         return reply.redirect(garmentUrl(id, undefined), 303);
       }
       return renderFragment(reply, <AutosaveSaved />);
+    },
+  );
+
+  // Days worn: the owner's wear record, so `own` (a MANAGE partner, who
+  // may wash and tap Wore today, is refused here).
+  app.get(
+    '/wardrobe/:id/wears',
+    { schema: { params: GarmentParams, querystring: DaysQuery } },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { access } = await garmentWardrobe(
+        db,
+        actorOf(request),
+        garmentAddress(request),
+        'own',
+      );
+      const before = parseIsoDate(request.query.before);
+      const read = await wornDaysOf(db, id, access.ownerId, {
+        before,
+        // One more than shown says whether there are earlier days.
+        limit: DAYS_PER_PAGE + 1,
+      });
+      if (!read.garment) throw garmentNotFound();
+      if (read.garment.status === 'wishlist') throw garmentNotOwnedYet();
+      return renderPage(
+        reply,
+        <DaysWornPage
+          ctx={viewContext(reply)}
+          garmentId={id}
+          garment={read.garment}
+          days={read.days}
+          before={before}
+          today={today()}
+          done={DAYS_DONE.find((done) => done === request.query.done)}
+        />,
+      );
+    },
+  );
+
+  // Adds a forgotten day or removes a day-level wear, any day up to today:
+  // the replay window is the queued taps' and the API's alone. The writer is
+  // Wore today's (wearGarment), after `own`, which it does not ask for.
+  app.post(
+    '/wardrobe/:id/wears',
+    {
+      schema: {
+        params: GarmentParams,
+        querystring: DaysQuery,
+        body: DayBody,
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { day } = request.body;
+      const worn = request.body.worn === '1';
+      const address = garmentAddress(request);
+      await garmentWardrobe(db, actorOf(request), address, 'own');
+      if (day > today()) throw dayAheadRefusal(`day ${day}`);
+      const { changed } = await wearGarment(deps, actorOf(request), address, {
+        day,
+        worn,
+        wornAt: postedInstant(request, undefined, day, config.timeZone),
+      });
+      let done: DaysDone = 'removed';
+      if (worn) done = changed ? 'added' : 'already';
+      return reply.redirect(
+        daysWornUrl(id, {
+          before: parseIsoDate(request.query.before),
+          done,
+        }),
+        303,
+      );
     },
   );
 

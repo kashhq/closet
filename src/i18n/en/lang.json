@@ -1144,6 +1144,20 @@
     "LAUNDRY_PROMPT_ONE": "1 to wash",
     "LAUNDRY_WASHED": "{count} washed",
     "MARK_WASHED": "Mark washed",
+    "days": {
+      "TITLE": "Days worn",
+      "ADD_A_DAY": "Add a day",
+      "ADD": "Add",
+      "ON_CALENDAR": "On the calendar: {outfits}",
+      "LOGGED": "Logged for this piece",
+      "REMOVE": "Remove",
+      "REMOVE_DAY": "Remove {day}",
+      "EARLIER": "Earlier",
+      "NO_EARLIER": "No earlier days",
+      "ADDED": "Day added",
+      "ALREADY": "That day was already there",
+      "REMOVED": "Day removed"
+    },
     "status": {
       "WORE_TODAY": "Logged as worn today",
       "WORE_TODAY_UNDONE": "Today’s wear removed",

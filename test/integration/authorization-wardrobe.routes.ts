@@ -1091,6 +1091,57 @@ export const ROUTES: Route[] = [
       },
     }),
   ),
+  // Days worn: the owner's wear record, never a partner's or viewer's.
+  {
+    name: 'GET /wardrobe/:id/wears',
+    kind: 'read',
+    ok: 200,
+    secret: garmentName,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'GET',
+      url: `/wardrobe/${f.garmentId}/wears${q}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: ['notFound', 'forbidden'],
+      viewer: ['notFound', 'forbidden'],
+      stranger: 'notFound',
+    },
+  },
+  {
+    name: 'POST /wardrobe/:id/wears',
+    kind: 'write',
+    ok: 303,
+    secret: garmentName,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'POST',
+      url: `/wardrobe/${f.garmentId}/wears${q}`,
+      payload: { day: f.today, worn: '1' },
+    }),
+    expect: {
+      owner: 'ok',
+      manager: ['notFound', 'forbidden'],
+      viewer: ['notFound', 'forbidden'],
+      stranger: 'notFound',
+    },
+    // The page is the owner's record; its twin is Wore today's, which a
+    // MANAGE partner may call (`launder`, #680).
+    api: {
+      ok: 200,
+      request: (f, q) => ({
+        method: 'PUT',
+        url: `/api/v1/garments/${f.garmentId}/wears/${f.today}${q}`,
+      }),
+      expect: {
+        owner: 'ok',
+        manager: ['notFound', 'ok'],
+        viewer: ['notFound', 'forbidden'],
+        stranger: 'notFound',
+      },
+    },
+  },
   // The repair log (#23) is the owner's own record, like wears: a grantee
   // who sees the garment gets a 403 with ?ownerId=, a 404 without it.
   {

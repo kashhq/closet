@@ -32,7 +32,8 @@ export function parseIsoDate(value: string | undefined): IsoDate | undefined {
   const match = value === undefined ? null : ISO_DATE.exec(value);
   if (!match) return undefined;
   const [year, month, day] = match.slice(1).map(Number);
-  if (month < 1 || month > 12) return undefined;
+  // Postgres has no year 0: one let through to a query is a 500.
+  if (year < 1 || month < 1 || month > 12) return undefined;
   if (day < 1 || day > daysInMonth({ year, month })) return undefined;
   return value;
 }

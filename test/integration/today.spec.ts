@@ -242,6 +242,24 @@ describe.each(ZONES)('"today" in $zone', ({ zone, instants }) => {
       expect(await wearDays(garmentId)).toEqual([{ day: today }]);
     });
 
+    it("Days worn adds the household's today, not a day after it", async () => {
+      const id = await createGarment(t, { name: `Days ${at}`, cookie });
+      expect((await get(`/wardrobe/${id}/wears`)).body).toContain(
+        `max="${today}"`,
+      );
+      const add = (day: IsoDate) =>
+        post(`/wardrobe/${id}/wears`, { day, worn: '1' });
+      expect((await add(tomorrow)).statusCode).toBe(409);
+      expect((await add(today)).statusCode).toBe(303);
+      expect(await wearDays(id)).toEqual([{ day: today }]);
+      // The instant is kept on today alone (#676).
+      const [wear] = await t.db
+        .select({ wornAt: garmentWear.wornAt })
+        .from(garmentWear)
+        .where(eq(garmentWear.garmentId, id));
+      expect(wear.wornAt).toEqual(new Date(at));
+    });
+
     it("a selfie can be taken for today's entry, not tomorrow's (409), and wears today (#19)", async () => {
       const { garmentId, outfitId } = await newOutfit(`Selfie ${at}`);
       const photo = { data: await mirrorPhoto() };

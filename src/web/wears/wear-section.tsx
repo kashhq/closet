@@ -22,6 +22,7 @@ import {
   queueForm,
 } from '../outbox';
 import type { LaundryState, WearGarment, WearRecord } from './queries';
+import { daysWornUrl } from './urls';
 
 /** What Wore today and Washed answer: the wear line and the buttons. */
 const WEAR_STATUS_ID = 'garment-wear-status';
@@ -124,6 +125,15 @@ export function WearStatus(props: {
         <p class="text-sm">
           <WornLine garment={garment} panel={panel} />
         </p>
+        {/* The owner's record; no date, so the page stays the same from
+            day to day (#708). */}
+        {panel.record !== undefined && (
+          <a href={daysWornUrl(garment.id)} class="link text-sm self-start">
+            {laundry.lastWorn === null
+              ? t('wear.days.ADD_A_DAY')
+              : t('wear.days.TITLE')}
+          </a>
+        )}
         {(needsWash || garment.lastWashedOn) && (
           <p class="flex flex-wrap items-center gap-2 text-xs text-muted">
             {needsWash && (

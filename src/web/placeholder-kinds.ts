@@ -207,6 +207,8 @@ export const PLACEHOLDER_KINDS = {
   'wear.COPIES_NEED_WASH': { dirty: 'data', quantity: 'data' },
   'wear.LAUNDRY_PROMPT': { count: 'data' },
   'wear.LAUNDRY_WASHED': { count: 'data' },
+  'wear.days.ON_CALENDAR': { outfits: 'data' },
+  'wear.days.REMOVE_DAY': { day: 'data' },
   'mark.NEEDS_WASH_COPIES': { dirty: 'data', copies: 'data' },
   'mark.MORE': { marks: 'copy' },
   'mark.PIECE': { name: 'data', marks: 'copy' },
