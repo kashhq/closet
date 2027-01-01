@@ -212,7 +212,7 @@ export const coverageTools = [
     input: z.object({
       targets: z
         .array(
-          z.object({
+          z.strictObject({
             category: z
               .string()
               .trim()
@@ -237,11 +237,11 @@ export const coverageTools = [
               .optional()
               .describe('A garment needs every one of these.'),
             warmth: z
-              .object({ min: Warmth, max: Warmth })
+              .strictObject({ min: Warmth, max: Warmth })
               .optional()
               .describe('1 (very light) to 5 (very warm), both inclusive.'),
             formality: z
-              .object({ min: Formality, max: Formality })
+              .strictObject({ min: Formality, max: Formality })
               .optional()
               .describe('1 (lounge) to 4 (dressy), both inclusive.'),
             quantity: z

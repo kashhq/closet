@@ -49,7 +49,7 @@ const ROLE_TYPES = INSPIRATION_PIECE_ROLES.map(
   (role) => `${role} (${typesOfRole(role).join(', ')})`,
 ).join('; ');
 
-const pieceInput = z.object({
+const pieceInput = z.strictObject({
   role: z.enum(INSPIRATION_PIECE_ROLES),
   type: z
     .string()

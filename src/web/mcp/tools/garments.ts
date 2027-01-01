@@ -211,7 +211,7 @@ async function garmentForAgent(
 }
 
 /** update_garment's repair (#1501): the repair log's form, as the API's RepairInput. */
-const RepairArgs = z.object({
+const RepairArgs = z.strictObject({
   kind: z.enum(REPAIR_KINDS),
   note: z.string().trim().min(1).max(CARE_NOTE_MAX).describe('What was done.'),
   on: isoDate()

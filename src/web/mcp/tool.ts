@@ -266,7 +266,9 @@ export function registerTools(
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.input,
+        // A misspelled argument is refused, never dropped: zod strips unknown
+        // keys. Top level only: a nested object closes itself (z.strictObject).
+        inputSchema: tool.input.strict(),
         annotations: {
           title: tool.title,
           readOnlyHint: !tool.writes,

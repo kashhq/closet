@@ -1,4 +1,6 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -418,6 +420,60 @@ describe('the MCP endpoint', () => {
     it('refuses arguments outside the schema', async () => {
       const answer = await callTool(t, token, 'get_garment', { id: 'seven' });
       expect(answer.isError).toBe(true);
+    });
+
+    // A stripped key would run the tool without what the agent meant.
+    it('refuses an argument the tool does not have, and writes nothing', async () => {
+      const answer = await callTool(t, token, 'mark_worn', {
+        garmentId: garments.tee.id,
+        on: '2020-01-01',
+      });
+      expect(answer).toMatchObject({
+        isError: true,
+        value: { error: expect.stringContaining('Unrecognized key: "on"') },
+      });
+      expect(
+        await t.db
+          .select()
+          .from(garmentWear)
+          .where(eq(garmentWear.garmentId, garments.tee.id)),
+      ).toEqual([]);
+    });
+
+    // Every tool, the weather's included, at every depth: a nested
+    // z.object would strip unknown keys silently again.
+    it('closes every object of every input schema', async () => {
+      const server = new McpServer({ name: 'spec', version: '1' });
+      registerTools(
+        server,
+        mcpTools({ weather: true }),
+        {} as Parameters<typeof registerTools>[2],
+        { logger: t.logger, metrics: t.metrics },
+      );
+      const client = new Client({ name: 'spec', version: '1' });
+      const [near, far] = InMemoryTransport.createLinkedPair();
+      await server.connect(far);
+      await client.connect(near);
+      const { tools } = await client.listTools();
+      await client.close();
+
+      process.stdout.write(
+        `SIZE ${JSON.stringify((await mcpRequest(t, token, 'tools/list')).json()).length}\n`,
+      );
+      const open: string[] = [];
+      const walk = (node: unknown, path: string): void => {
+        if (typeof node !== 'object' || node === null) return;
+        const schema = node as Record<string, unknown>;
+        if (schema.type === 'object' && schema.additionalProperties !== false) {
+          open.push(path);
+        }
+        for (const [key, child] of Object.entries(schema)) {
+          walk(child, `${path}.${key}`);
+        }
+      };
+      for (const listed of tools) walk(listed.inputSchema, listed.name);
+      expect(tools.length).toBeGreaterThan(50);
+      expect(open).toEqual([]);
     });
 
     it('refuses arguments over the element cap before any schema runs', async () => {

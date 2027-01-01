@@ -64,7 +64,7 @@ const MISSING = {
 /** A set's values to add and to remove, each a line of its own. */
 function setChange<T extends string>(values: readonly T[], what: string) {
   return z
-    .object({
+    .strictObject({
       add: z.array(z.enum(values)).max(values.length).optional(),
       remove: z.array(z.enum(values)).max(values.length).optional(),
     })
@@ -75,7 +75,7 @@ function setChange<T extends string>(values: readonly T[], what: string) {
 }
 
 const ProfileChanges = z
-  .object({
+  .strictObject({
     styles: setChange(STYLES, 'The ways of dressing'),
     palette: setChange(GARMENT_COLORS, 'The palette colours'),
     avoidedMaterials: setChange(
@@ -102,7 +102,7 @@ const ProfileChanges = z
       ),
     categoryBudgets: z
       .array(
-        z.object({
+        z.strictObject({
           category: z.enum(BUDGETED_CATEGORIES),
           ceiling: centsPriceInput()
             .positive()
@@ -117,7 +117,7 @@ const ProfileChanges = z
       .describe('Per-category budget ceilings to set or remove.'),
     brandSizes: z
       .array(
-        z.object({
+        z.strictObject({
           brand: z.string().max(BRAND_MAX),
           size: z.string().max(SIZE_MAX).optional(),
           note: z.string().max(BRAND_NOTE_MAX).optional(),
@@ -220,7 +220,7 @@ const ProposeInput = z
         `archive: the closet garments to archive, 1 to ${ARCHIVE_PROPOSAL_MAX}.`,
       ),
     merges: z
-      .array(z.object({ garmentId: rowId(), intoId: rowId() }))
+      .array(z.strictObject({ garmentId: rowId(), intoId: rowId() }))
       .min(1)
       .max(MERGE_PROPOSAL_MAX)
       .optional()
@@ -228,7 +228,7 @@ const ProposeInput = z
         `merge: 1 to ${MERGE_PROPOSAL_MAX} pairs, each duplicate (garmentId, removed by the merge) and the garment it merges into (intoId, kept, taking the duplicate's outfits, wears and capsules). Both in the closet and of one category; a duplicate once; several may merge into one garment; a kept garment is never another pair's duplicate.`,
       ),
     purchase: z
-      .object({
+      .strictObject({
         garmentId: rowId().describe(
           "The wishlist item bought (list_wishlist, or one of your options in list_suggestions): the owner's own, still on the wishlist.",
         ),
