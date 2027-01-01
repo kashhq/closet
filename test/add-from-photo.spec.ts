@@ -1,6 +1,15 @@
 import { type Page } from '@playwright/test';
 import { expect } from './support/fixtures';
 import sharp from 'sharp';
+import {
+  SHARE_CONFIRM_PATH,
+  SHARE_STASH_CACHE,
+  SHARE_STASH_KEY_PREFIX,
+  SHARED_AT_HEADER,
+  SHARED_NAME_HEADER,
+  SHARED_TITLE_HEADER,
+  SHARED_URL_HEADER,
+} from '../src/web/inspiration/share-target';
 import { test } from './support/cutout-hold';
 import { addPhotographedGarment, createGarment } from './support/e2e-data';
 import { SAME_ORIGIN, signIn } from './support/e2e-session';
@@ -243,6 +252,63 @@ const photo = () =>
     .jpeg()
     .toBuffer();
 
+/**
+ * A photo shared into the app, added to the closet: kept on the device as
+ * the worker keeps one (share-target.ts), posted by the confirmation's
+ * second button, and off the device once the new garment form holds it.
+ * The share sheet itself only a phone can show.
+ */
+async function checkSharedPhotoToCloset(page: Page) {
+  const key = `${SHARE_STASH_KEY_PREFIX}shared-coat`;
+  await page.goto('/');
+  await page.evaluate(
+    async ({ cacheName, url, base64, headers }) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const cache = await caches.open(cacheName);
+      await cache.put(url, new Response(bytes, { headers }));
+    },
+    {
+      cacheName: SHARE_STASH_CACHE,
+      url: key,
+      base64: (await photo()).toString('base64'),
+      headers: {
+        'Content-Type': 'image/jpeg',
+        [SHARED_AT_HEADER]: String(Date.now()),
+        [SHARED_NAME_HEADER]: 'coat.jpg',
+        [SHARED_URL_HEADER]: encodeURIComponent('https://shop.test/coat'),
+        [SHARED_TITLE_HEADER]: 'New%20coat',
+      },
+    },
+  );
+  const kept = () =>
+    page.evaluate(
+      async ({ cacheName, url }) =>
+        (await (await caches.open(cacheName)).match(url)) !== undefined,
+      { cacheName: SHARE_STASH_CACHE, url: key },
+    );
+
+  await page.goto(`${SHARE_CONFIRM_PATH}#shared-coat`);
+  const add = page.getByRole('button', { name: 'Add to closet' });
+  await expect(add).toBeEnabled();
+  // At 390 px the two saves share a row, Cancel under them.
+  const save = (await page
+    .getByRole('button', { name: 'Save look' })
+    .boundingBox())!;
+  const closet = (await add.boundingBox())!;
+  const cancel = (await page.locator('.form-actions > a').boundingBox())!;
+  expect(closet.y).toBe(save.y);
+  expect(cancel.y).toBeGreaterThanOrEqual(save.y + save.height);
+  // The two fill the row (equal halves), Cancel the next one.
+  expect(closet.width).toBeCloseTo(save.width, 0);
+  expect(cancel.width).toBeCloseTo(closet.x + closet.width - save.x, 0);
+  expect(await kept()).toBe(true);
+
+  await add.click();
+  await expect(page).toHaveURL(/\/wardrobe\/new\?photo=[0-9a-f-]+\.webp$/);
+  await expect(page.locator('#link-photo img')).toBeVisible();
+  await expect.poll(kept).toBe(false);
+}
+
 test('the camera row takes a photo, the form opens with it, and saving lands on the garment with its cutout under way', async ({
   page,
   cutouts,
@@ -251,6 +317,7 @@ test('the camera row takes a photo, the form opens with it, and saving lands on 
 }) => {
   const email = await signIn(page, 'add-photo');
   await cutouts.hold(email);
+  await checkSharedPhotoToCloset(page);
   await checkAddMenuReach(page);
   const sheet = await openAddSheet(page);
 
@@ -489,6 +556,10 @@ async function checkFilterSheet(page: Page) {
   // chosen chip (openSheet's focusFirst, #978), Tab walks to each group's
   // chosen chip, and the arrow keys move to the group's clear chip.
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await expect(
+    sheet.getByRole('radio', { name: 'Newest', exact: true }),
+  ).toBeFocused();
+  await pressTab(page);
   await expect(
     sheet.getByRole('radio', { name: 'Tops', exact: true }),
   ).toBeFocused();

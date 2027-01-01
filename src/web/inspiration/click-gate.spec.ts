@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // share-confirm.js's Save look (public/js/ is served as it is, not built):
 // the gate's decisions are these pure helpers, tested here.
-import { clickAllowed, visibleFor } from '../../../public/js/click-gate.js';
+import {
+  clickAllowed,
+  gateClicks,
+  visibleFor,
+} from '../../../public/js/click-gate.js';
 
 /** A document whose visibility the test sets, firing visibilitychange. */
 function fakeDocument(initial: DocumentVisibilityState) {
@@ -62,6 +66,26 @@ describe('clickAllowed', () => {
     ],
   ] as const)('%s', (_case, openedAt, click, pointerDownAt, allowed) => {
     expect(clickAllowed(click, openedAt, pointerDownAt)).toBe(allowed);
+  });
+});
+
+describe('gateClicks', () => {
+  it('shuts every submit it is given until open, then takes only a fresh tap', () => {
+    const form = new EventTarget();
+    const buttons = [new EventTarget(), new EventTarget()];
+    const open = gateClicks(
+      form as HTMLFormElement,
+      buttons as HTMLButtonElement[],
+    );
+    const taken = (target: EventTarget, type: string) =>
+      target.dispatchEvent(new Event(type, { cancelable: true }));
+
+    for (const button of buttons) expect(taken(button, 'click')).toBe(false);
+    expect(taken(form, 'submit')).toBe(false);
+    open();
+    // A keyboard click (no detail) made after opening.
+    for (const button of buttons) expect(taken(button, 'click')).toBe(true);
+    expect(taken(form, 'submit')).toBe(true);
   });
 });
 

@@ -488,7 +488,20 @@ describe('inspiration', () => {
     expect(body).toMatch(
       /<form method="post" action="\/inspiration" enctype="multipart\/form-data"/,
     );
-    expect(body).toMatch(/<button type="submit" class="[^"]*" disabled="">/);
+    // Save look first, so Enter keeps meaning it; Add to closet posts the
+    // same fields to the add sheet's upload. Both shut until the module.
+    expect(body.match(/<button type="submit"[^>]*>[^<]*/g)).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^((?!formaction).)* disabled="">${text('inspiration.SAVE_SHARED')}$`,
+        ),
+      ),
+      expect.stringMatching(
+        new RegExp(
+          `formaction="/wardrobe/new/photo" disabled="">${text('inspiration.SHARE_ADD_TO_CLOSET')}$`,
+        ),
+      ),
+    ]);
     expect(body).toContain('<input type="file" name="photo" accept="image/*"');
     // The link and title precede the file: a browser posts fields in
     // document order, so they never wait behind the photo.
@@ -501,7 +514,34 @@ describe('inspiration', () => {
     );
     expect(body).toContain('data-stash-cache="shares-v1"');
     expect(body).toMatch(/id="share-confirm" data-page-module="share-confirm"/);
-    expect(body).toContain(text('inspiration.SAVE_SHARED'));
+  });
+
+  // Add to closet posts the confirmation's form as it is, link and title too.
+  it('takes the confirmation form at the add-photo route: one pending photo, the link and title ignored', async () => {
+    const looks = await t.db.$count(inspiration);
+    const pending = await t.db.$count(pendingPhoto);
+    const body = await multipart(
+      { url: 'https://shop.test/look?a=1', title: 'Linen suit' },
+      {
+        photo: {
+          data: photo,
+          filename: 'shared.jpg',
+          contentType: 'image/jpeg',
+        },
+      },
+    );
+    const res = await t.inject({
+      method: 'POST',
+      url: '/wardrobe/new/photo',
+      payload: body.payload,
+      headers: body.headers,
+    });
+    expect(res.statusCode).toBe(303);
+    expect(res.headers.location).toMatch(
+      /^\/wardrobe\/new\?photo=[\w-]+\.webp$/,
+    );
+    expect(await t.db.$count(pendingPhoto)).toBe(pending + 1);
+    expect(await t.db.$count(inspiration)).toBe(looks);
   });
 
   // The share's cap, which the worker keeps to as well: a 413 storing nothing.

@@ -198,6 +198,17 @@ describe('adding a garment from a photo', () => {
       expect(html).toContain(`src="/file/thumb/${photo}`);
       expect(html).toContain(text('add.PHOTO_CUTOUT_HINT'));
       expect(html).toContain('action="/wardrobe"');
+      // A photo shared into the app leaves the device here; a form with no
+      // pending photo says nothing about it.
+      const marker = '<template data-page-module="share-saved">';
+      expect(form.body).toContain(marker);
+      const blank = await t.inject({
+        method: 'GET',
+        url: '/wardrobe/new',
+        headers: { cookie },
+      });
+      expect(blank.statusCode).toBe(200);
+      expect(blank.body).not.toContain(marker);
       expectNativePostForms(form);
       expectNoRawI18nKeys(form);
     });

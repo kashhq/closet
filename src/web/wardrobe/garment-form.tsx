@@ -21,6 +21,7 @@ import {
   colorPicker,
   colorPickerPart,
   colorPill,
+  pageModule,
 } from '../page-contract';
 import type { ViewContext } from '../view-context';
 import { GARMENT_COLORS } from '../../wardrobe/properties';
@@ -277,6 +278,10 @@ export function GarmentFormPage(props: {
       }
       after={
         <>
+          {/* views/assets/page/share-saved.ts: a photo shared into the app
+              and added here (share-confirm-page.tsx) is on the server now,
+              so it leaves the device. Nothing marked, nothing done. */}
+          {link?.photo && <template {...pageModule('share-saved')} />}
           {model.lookalikes && <LookalikeCopyForm />}
           {model.repairs && <RepairEditor panel={model.repairs} />}
         </>
