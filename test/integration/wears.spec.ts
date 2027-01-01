@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   garment,
   garmentWear,
+  outfit as outfitTable,
   outfitCalendar,
   wardrobeShare,
 } from '../../src/db/schema';
@@ -28,9 +29,11 @@ import {
   washMoveRows,
 } from '../support/wash-cases';
 import { t as text } from '../../src/web/i18n';
-import { createGarment } from './garments';
+import { createGarment, createWishlistItem } from './garments';
 import {
   createTestApp,
+  OWNER_EMAIL,
+  recordQueries,
   hasText,
   shownMarkup,
   type TestApp,
@@ -523,6 +526,194 @@ describe('wears and washes', () => {
         /<template id="laundry-toast" data-status-message="">1 washed<\/template>/,
       );
       expect(tagOf(after.body, 'laundry-mark-washed')).toContain('autofocus');
+    });
+  });
+
+  describe('Days worn', () => {
+    const add = (id: number, day: IsoDate) =>
+      post(`/wardrobe/${id}/wears`, { day, worn: '1' }, false);
+    const remove = (id: number, day: IsoDate, query = '') =>
+      post(`/wardrobe/${id}/wears${query}`, { day, worn: '0' }, false);
+
+    const daysPage = async (id: number, query = '') => {
+      const res = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/${id}/wears${query}`,
+      });
+      expect(res.statusCode).toBe(200);
+      return unescapeHtml(res.body);
+    };
+    const shownDays = (page: string) =>
+      [...page.matchAll(/<time datetime="([^"]+)"/g)].map((match) => match[1]);
+
+    it('adds forgotten days; the count, last worn, cost per wear and wash state follow', async () => {
+      const tee = await newGarment('Forgotten tee', 'tops');
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ pricePaid: '60.00', paidCurrency: 'USD' })
+          .where(eq(garment.id, tee)),
+      );
+      expect((await garmentPage(tee)).body).toContain(
+        `href="/wardrobe/${tee}/wears" class="link text-sm self-start">${text('wear.days.ADD_A_DAY')}`,
+      );
+
+      const res = await add(tee, daysAgo(1));
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.location).toBe(`/wardrobe/${tee}/wears?done=added`);
+      expect((await add(tee, daysAgo(60))).statusCode).toBe(303);
+      expect((await add(tee, daysAgo(1))).headers.location).toBe(
+        `/wardrobe/${tee}/wears?done=already`,
+      );
+
+      expect(shownDays(await daysPage(tee))).toEqual([daysAgo(1), daysAgo(60)]);
+      const page = unescapeHtml((await garmentPage(tee)).body);
+      expect(page).toContain('Worn 2 times');
+      expect(page).toContain('2 since washed');
+      expect(page).toContain(lastWornOn(daysAgo(1)));
+      expect(page).toContain('$30.00 a wear');
+      expect(page).toContain(`>${text('wear.days.TITLE')}</a>`);
+    });
+
+    it('leaves a garment clean for a day added before its last wash', async () => {
+      const tee = await newGarment('Washed tee', 'tops');
+      await post(`/wardrobe/${tee}/washed`);
+      await add(tee, daysAgo(2));
+      // The wash day itself: a past wear has no instant, so it counts before.
+      await add(tee, today());
+      await add(tee, daysAgo(3));
+      await remove(tee, today());
+      const page = (await garmentPage(tee)).body;
+      expect(page).toContain('0 since washed');
+      expect(page).not.toContain(text('wear.NEEDS_WASH'));
+    });
+
+    it('shows a day with an entry and its own wear once, and removes only the latter', async () => {
+      const tee = await newGarment('Both tee', 'tops');
+      const outfit = await newOutfit('Office <desk>', [tee]);
+      await markWorn(await schedule(outfit, daysAgo(5)));
+      // A second entry that day, its outfit unnamed.
+      // Other pieces, or it is the same outfit saved again.
+      const belt = await newGarment('Both belt', 'accessories');
+      const unnamed = await newOutfit('Nameless', [tee, belt]);
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(outfitTable)
+          .set({ name: null })
+          .where(eq(outfitTable.id, unnamed)),
+      );
+      await markWorn(await schedule(unnamed, daysAgo(5), 'evening'));
+      expect((await add(tee, daysAgo(5))).statusCode).toBe(303);
+
+      const both = await daysPage(tee);
+      expect(shownDays(both)).toEqual([daysAgo(5)]);
+      expect(both).toContain(
+        `href="/calendar?week=${daysAgo(5)}#day-${daysAgo(5)}"`,
+      );
+      expect(both).toContain(
+        `On the calendar: Office <desk>, ${text('UNTITLED_OUTFIT')}`,
+      );
+      const raw = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/${tee}/wears`,
+      });
+      expect(raw.body).not.toContain('<desk>');
+      expect(both).toContain(text('wear.days.LOGGED'));
+      expect((await garmentPage(tee)).body).toContain('Worn once');
+
+      expect((await remove(tee, daysAgo(5))).headers.location).toBe(
+        `/wardrobe/${tee}/wears?done=removed`,
+      );
+      expect(await wearsOf(tee)).toEqual([
+        { day: daysAgo(5), entry: expect.any(Number) },
+        { day: daysAgo(5), entry: expect.any(Number) },
+      ]);
+      const left = await daysPage(tee);
+      expect(shownDays(left)).toEqual([daysAgo(5)]);
+      expect(left).not.toContain(text('wear.days.LOGGED'));
+    });
+
+    it('removes a wear kept from a deleted outfit', async () => {
+      const tee = await newGarment('Kept tee', 'tops');
+      const outfit = await newOutfit('Doomed', [tee]);
+      await markWorn(await schedule(outfit, daysAgo(9)));
+      const deleted = await t.inject({
+        method: 'DELETE',
+        url: `/outfits/${outfit}`,
+        headers: { 'hx-request': 'true' },
+      });
+      expect(deleted.statusCode).toBe(200);
+      expect(shownDays(await daysPage(tee))).toEqual([daysAgo(9)]);
+      await remove(tee, daysAgo(9));
+      expect(await wearsOf(tee)).toEqual([]);
+    });
+
+    it('refuses a day after today with a message, writing nothing', async () => {
+      const tee = await newGarment('Future tee', 'tops');
+      const res = await add(tee, addDays(today(), 1));
+      expect(res.statusCode).toBe(409);
+      expect(unescapeHtml(res.body)).toContain(text('refusal.replay.future'));
+      expect(await wearsOf(tee)).toEqual([]);
+    });
+
+    it('answers a year 0 date, which Postgres cannot hold, without a 500', async () => {
+      const tee = await newGarment('Year zero tee', 'tops');
+      expect((await add(tee, '0000-01-01')).statusCode).toBe(400);
+      expect(await daysPage(tee, '?before=0000-01-01')).toContain(
+        text('wear.NOT_WORN'),
+      );
+    });
+
+    it('pages 50 days at a time, without a repeat or a gap', async () => {
+      const tee = await newGarment('Paged tee', 'tops');
+      const ownerId = await userIdOf(t, OWNER_EMAIL);
+      const days = Array.from({ length: 120 }, (_, at) => daysAgo(at * 3 + 1));
+      await asFixture(t.db, (tx) =>
+        tx
+          .insert(garmentWear)
+          .values(days.map((day) => ({ garmentId: tee, ownerId, day }))),
+      );
+      const seen: string[] = [];
+      let query = '';
+      for (let pages = 0; pages < 3; pages++) {
+        const page = await daysPage(tee, query);
+        seen.push(...shownDays(page));
+        query = /href="\/wardrobe\/\d+\/wears(\?before=[^"]+)" class/.exec(
+          page,
+        )?.[1] as string;
+      }
+      expect(seen).toEqual(days);
+      expect(query).toBeUndefined();
+      // The session's statement and the page's one.
+      expect((await recordQueries(() => daysPage(tee))).statements).toBe(2);
+
+      // A malformed day is the first page; Remove keeps the page it was on.
+      expect(shownDays(await daysPage(tee, '?before=soon'))).toEqual(
+        days.slice(0, 50),
+      );
+      expect(
+        (await remove(tee, days[60], `?before=${days[49]}`)).headers.location,
+      ).toBe(`/wardrobe/${tee}/wears?before=${days[49]}&done=removed`);
+    });
+
+    it('refuses a wishlist item and works for an archived garment', async () => {
+      const wished = await createWishlistItem(t, { name: 'Wished coat' });
+      const page = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/${wished}/wears`,
+      });
+      expect(page.statusCode).toBe(409);
+      expect((await add(wished, daysAgo(1))).statusCode).toBe(409);
+
+      const old = await newGarment('Archived tee', 'tops');
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(garment)
+          .set({ status: 'archived' })
+          .where(eq(garment.id, old)),
+      );
+      expect((await add(old, daysAgo(1))).statusCode).toBe(303);
+      expect(shownDays(await daysPage(old))).toEqual([daysAgo(1)]);
     });
   });
 
@@ -1243,6 +1434,8 @@ describe('wears and washes', () => {
       expect(hasText(worn.body, 'Needs a wash')).toBe(true);
       expect(hasText(worn.body, 'Worn once')).toBe(false);
       expect(worn.body).not.toMatch(/\d a wear/);
+      // Nor a link to the days (the owner's page).
+      expect(worn.body).not.toContain('/wears');
       expect(unescapeHtml(worn.body)).toContain(
         `action="/wardrobe/${shirt}/washed${q}"`,
       );

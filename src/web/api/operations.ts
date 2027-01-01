@@ -360,6 +360,8 @@ export const PAGE_WRITES: Readonly<
   // Wears, washes and away.
   // `worn=0` takes the day's wear off.
   'POST /wardrobe/:id/wear': { api: ['wearGarment', 'unwearGarment'] },
+  // Days worn's Add and Remove, the same write on any past day.
+  'POST /wardrobe/:id/wears': { api: ['wearGarment', 'unwearGarment'] },
   'POST /wardrobe/:id/washed': { api: 'washGarment' },
   'POST /wardrobe/:id/away': { api: 'setGarmentAway' },
   'POST /laundry': { api: 'washGarments' },

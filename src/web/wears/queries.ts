@@ -18,6 +18,7 @@ import {
   GARMENT_WEAR_CLIENT_ID_UNIQUE,
   GARMENT_WEAR_GARMENT_FOREIGN,
   garmentWear,
+  outfit,
   outfitCalendar,
   outfitSlot,
 } from '../../db/schema';
@@ -315,6 +316,67 @@ export async function wearStatusOf(
   return read.shown
     ? { garment: read.shown, laundry: read.wears, record: undefined }
     : undefined;
+}
+
+/** A day a garment was worn, with every record of that day (worn-days). */
+export interface WornDay {
+  day: IsoDate;
+  /** The day has its own wear ("Wore today"'s shape), which can be removed. */
+  dayLevel: boolean;
+  /** The outfits of the worn calendar entries that held it; null is unnamed. */
+  outfits: (string | null)[];
+}
+
+export interface WornDaysRead {
+  /** Null for a garment that is not the owner's. */
+  garment: Pick<WearGarment, 'name' | 'category' | 'status'> | null;
+  /** Newest first. */
+  days: WornDay[];
+}
+
+/**
+ * The owner's garment and the newest `limit` distinct days it was worn
+ * before `before` (all days without it), in one statement: the Days worn
+ * page. The owner's record, never read for a grantee.
+ */
+export async function wornDaysOf(
+  db: Queryable,
+  garmentId: number,
+  ownerId: number,
+  page: { before: IsoDate | undefined; limit: number },
+): Promise<WornDaysRead> {
+  const shown = sql<WornDaysRead['garment']>`(
+    select json_build_object(
+      'name', ${garment.name},
+      'category', ${garment.category},
+      'status', ${garment.status}
+    )
+    from ${garment}
+    where ${and(eq(garment.id, garmentId), eq(garment.ownerId, ownerId))}
+  )`;
+  const earlier = page.before
+    ? sql`and ${garmentWear.day} < ${page.before}`
+    : sql``;
+  const days = sql<WornDay[]>`(
+    select coalesce(json_agg(worn order by worn.day desc), '[]')
+    from (
+      select ${garmentWear.day}::text as day,
+        bool_or(${garmentWear.outfitCalendarId} is null) as "dayLevel",
+        coalesce(
+          json_agg(${outfit.name} order by ${outfitCalendar.id})
+            filter (where ${outfitCalendar.id} is not null),
+          '[]'
+        ) as outfits
+      from ${garmentWear}
+      left join ${outfitCalendar} on ${eq(outfitCalendar.id, garmentWear.outfitCalendarId)}
+      left join ${outfit} on ${eq(outfit.id, outfitCalendar.outfitId)}
+      where ${and(eq(garmentWear.garmentId, garmentId), eq(garmentWear.ownerId, ownerId))} ${earlier}
+      group by ${garmentWear.day}
+      order by ${garmentWear.day} desc
+      limit ${page.limit}
+    ) as worn
+  )`;
+  return selectScalars(db, { garment: shown, days });
 }
 
 /** A garment on the laundry page. */
