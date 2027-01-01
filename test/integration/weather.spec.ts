@@ -799,10 +799,11 @@ describe('weather', () => {
       expect(line).toContain('Near you');
       expect(forecastHits(stub).at(-1)?.get('latitude')).toBe('40.71');
 
-      // Home's forecast is stale by now: served, and refreshed behind it.
+      // Home's forecast is more than six hours old by now: the ask waits for
+      // the new one.
       at(13 * HOUR);
       const later = unescapeHtml((await summary()).body);
-      expect(later).toContain('Fort Greene');
+      expect(later).toContain('Fort Greene · as of 9:30 AM');
       await refreshed(t, 13 * HOUR);
       expect(forecastHits(stub).at(-1)?.get('latitude')).toBe('40.69');
     });

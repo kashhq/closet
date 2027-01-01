@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureLogs } from '../../../test/support/log-capture';
 import type { ZonedLocation } from '../../weather/location';
 import { OutboundFetchError } from '../security/outbound-fetch';
@@ -25,7 +25,10 @@ interface Pending {
   reject(error: unknown): void;
 }
 
-function setup(row?: CacheRow<string>) {
+function setup(
+  row?: CacheRow<string>,
+  waitWhenOlder?: { thanMs: number; forAtMostMs: number },
+) {
   const { logger, logs } = captureLogs();
   let stored = row;
   let clock = NOW;
@@ -37,6 +40,7 @@ function setup(row?: CacheRow<string>) {
     name: 'Forecast',
     freshForMs: HOUR,
     retryAfterMs: 10 * MINUTE,
+    waitWhenOlder,
     now: () => clock,
     logger,
     read: () => {
@@ -93,6 +97,11 @@ const staleRow = (): CacheRow<string> => ({
   fetchedAt: new Date(NOW.getTime() - 2 * HOUR),
   attemptedAt: new Date(NOW.getTime() - 2 * HOUR),
 });
+
+const keptFor = (ageMs: number): CacheRow<string> => {
+  const at = new Date(NOW.getTime() - ageMs);
+  return { value: 'old', fetchedAt: at, attemptedAt: at };
+};
 
 describe('createLocationCache', () => {
   it('serves a fresh answer from the row without asking the provider', async () => {
@@ -298,6 +307,111 @@ describe('createLocationCache', () => {
     expect(s.logs.messages('warn')).toEqual([
       expect.stringMatching(/failed \(timeout\) after \d+ ms; none to serve$/),
     ]);
+  });
+
+  describe('an answer past the age an ask waits at (the forecast, six hours)', () => {
+    const LIMIT = { thanMs: 6 * HOUR, forAtMostMs: 2500 };
+    const OLD_AGE = 7 * HOUR;
+    const old = { value: 'old', fetchedAt: keptFor(OLD_AGE).fetchedAt };
+    const setupOld = () => setup(keptFor(OLD_AGE), LIMIT);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** The ask's answer so far: undefined while it still waits. */
+    function watch<V>(ask: Promise<V>) {
+      const seen: { answer?: V } = {};
+      void ask.then((answer) => {
+        seen.answer = answer;
+      });
+      return seen;
+    }
+
+    it('is served at once while younger', async () => {
+      const s = setup(keptFor(6 * HOUR - MINUTE), LIMIT);
+      await expect(s.cache.get(HERE)).resolves.toMatchObject({ value: 'old' });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(s.calls.fetch).toBe(1);
+    });
+
+    it('waits and gets the new answer, one fetch for two asks, leaving no timer', async () => {
+      const s = setupOld();
+      const first = watch(s.cache.get(HERE));
+      const second = watch(s.cache.get(HERE));
+      await flush();
+      expect([first, second]).toEqual([{}, {}]);
+      s.pending[0].resolve('new');
+      await flush();
+      const answer = { value: 'new', fetchedAt: NOW };
+      expect([first.answer, second.answer]).toEqual([answer, answer]);
+      expect(s.calls.fetch).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('gets the old one when the refresh fails, and nobody waits until the retry', async () => {
+      const s = setupOld();
+      const ask = s.cache.get(HERE);
+      await flush();
+      s.pending[0].reject(new OutboundFetchError('timeout', 'timed out'));
+      await expect(ask).resolves.toEqual(old);
+      s.at(9 * MINUTE);
+      await expect(s.cache.get(HERE)).resolves.toEqual(old);
+      expect(s.calls.fetch).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('gets the old one after the limit, an ask that joined late too, and the new one is saved later', async () => {
+      const s = setupOld();
+      const first = watch(s.cache.get(HERE));
+      await flush();
+      await vi.advanceTimersByTimeAsync(1000);
+      const joined = watch(s.cache.get(HERE));
+      await vi.advanceTimersByTimeAsync(1499);
+      expect([first, joined]).toEqual([{}, {}]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first.answer).toEqual(old);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(joined.answer).toEqual(old);
+
+      s.pending[0].resolve('new');
+      await s.cache.settled();
+      expect(s.row()?.value).toBe('new');
+      expect(s.calls.fetch).toBe(1);
+    });
+
+    it('does not cut a fresh read short', async () => {
+      const s = setupOld();
+      const job = watch(s.cache.get(HERE, { fresh: true }));
+      await flush();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(job).toEqual({});
+      s.pending[0].resolve('new');
+      await flush();
+      expect(job.answer).toMatchObject({ value: 'new' });
+    });
+
+    it("ends the wait with an aborted signal's reason; the refresh goes on", async () => {
+      const s = setupOld();
+      const run = new AbortController();
+      const ask = s.cache.get(HERE, { signal: run.signal });
+      await flush();
+      run.abort(new Error('shutting down'));
+      await expect(ask).rejects.toThrow('shutting down');
+      expect(vi.getTimerCount()).toBe(0);
+      s.pending[0].resolve('new');
+      await s.cache.settled();
+      expect(s.row()?.value).toBe('new');
+    });
+
+    it('is served at once by a cache with no such age (the normals)', async () => {
+      const s = setup(keptFor(400 * 24 * HOUR));
+      await expect(s.cache.get(HERE)).resolves.toMatchObject({ value: 'old' });
+      expect(s.calls.fetch).toBe(1);
+    });
   });
 
   describe("a row the caller read itself (userWeather's one statement, #158)", () => {

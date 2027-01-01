@@ -2578,3 +2578,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** "Wore it" worked only on the day itself, so a forgotten tap lost the wear: the clothes from the suitcase counted as clean and unworn.
 **Decision:** `tripWearDay` replaces `wearableToday`: a dated outfit marks its own day once it has come, after the trip too; one without a day marks today while the trip is on. A page left open past midnight therefore marks yesterday, never today. Worn state stays per day (#573): the entry's day must be the copy's. The API keeps `wornTodayEntryId` and adds `wornEntryId`.
 **Consequence:** `POST .../wears` may answer a day before today. A past day's wears carry no instant, as the calendar's past-day mark. An outfit without a day cannot be marked once the trip is over: nothing says which day it was.
+
+## 2026-12-31 — A forecast six hours old is refreshed before it is shown
+
+**Why:** any kept forecast was served at once and refreshed behind the page (#114), so a trip opened a week later, or Today in the morning, showed and dressed for an old one; nothing else refreshes a trip's destination.
+**Decision:** past 6 hours (`MAX_STALE_MS`) an ordinary ask waits for the refresh, at most 2.5 s (`STALE_WAIT_MS`), then serves the kept one. Between 1 and 6 hours it is served at once, as before. The normals never wait: they change once a year.
+**Consequence:** Today is rendered whole, so with the provider hanging, the loads made while a try is running (one try per 10 minutes, the retry pause) take up to 2.5 s longer; the limit stays small for that reason. The installed app gives a page 3 s before its cached copy answers, so on a slow network such a load can show the cached Today.
