@@ -5,6 +5,7 @@ import {
   colorsGoTogether,
   generateAvoidingRecent,
   generateIdeas,
+  type RestingOutfit,
   type Idea,
   type IdeaGarment,
   type IdeaRequest,
@@ -747,34 +748,109 @@ describe('placeKeyer', () => {
 describe('generateAvoidingRecent', () => {
   const pool = closet();
   const all = page({ pool, limit: 50 }).ideas.map((idea) => idea.garments);
+  const resting = (
+    outfits: readonly IdeaGarment[][],
+    as: Partial<RestingOutfit> = {},
+  ): RestingOutfit[] =>
+    outfits.map((garments) => ({
+      garments,
+      kept: true,
+      lately: false,
+      ...as,
+    }));
   const ask = (
-    recent: IdeaGarment[][],
+    memory: RestingOutfit[],
     offset = 0,
     saved: IdeaGarment[][] = [],
   ) =>
-    generateAvoidingRecent({ seed: 1, pool, saved, offset, limit: 2 }, recent);
+    generateAvoidingRecent({ seed: 1, pool, saved, offset, limit: 2 }, memory);
   const keys = (ideas: Idea[]) => ideas.map((idea) => keyOf(idea.garments));
 
-  it('leaves a recent outfit out while there is another', () => {
-    const recent = all.slice(0, 23);
-    expect(keys(ask(recent).ideas)).toEqual([keyOf(all[23])]);
+  it('offers a new combination while there is one', () => {
+    const memory = [
+      ...resting(all.slice(0, 12)),
+      ...resting(all.slice(12, 23), { lately: true }),
+    ];
+    // Exactly the page a memory that bars them all for good gives.
+    expect(ask(memory)).toEqual(ask([], 0, all.slice(0, 23)));
+    expect(keys(ask(memory).ideas)).toEqual([keyOf(all[23])]);
   });
 
-  it('offers recent ones when nothing else is left, never saved ones', () => {
+  it('then rested ones, then those worn lately, never barred ones', () => {
     const saved = all.slice(0, 2);
-    const found = keys(ask(all.slice(2), 0, saved).ideas);
+    const lately = resting(all.slice(3), { lately: true });
+    const memory = [...resting([all[2]]), ...lately];
+    expect(keys(ask(memory, 0, saved).ideas)).toEqual([keyOf(all[2])]);
+
+    const found = keys(ask(lately, 0, [...saved, all[2]]).ideas);
     expect(found).toHaveLength(2);
-    expect(found).not.toContain(keyOf(saved[0]));
-    expect(found).not.toContain(keyOf(saved[1]));
+    for (const barred of all.slice(0, 3)) {
+      expect(found).not.toContain(keyOf(barred));
+    }
   });
 
-  it('pages one sequence: a later page ends it, or continues the recent ones', () => {
-    // One fresh idea: page 2 is its end, not the recent ones from the start.
-    expect(ask(all.slice(1), 2).ideas).toEqual([]);
-    // None fresh: page 2 follows page 1 among the recent ones.
-    const first = keys(ask(all).ideas);
-    const second = keys(ask(all, 2).ideas);
-    expect(second).toHaveLength(2);
-    expect(first).not.toContain(second[0]);
+  it('pages one sequence: a later page ends it, or continues the resting ones', () => {
+    // One fresh idea: page 2 is its end, not the resting ones from the start.
+    expect(ask(resting(all.slice(1)), 2).ideas).toEqual([]);
+    // None fresh: page 2 follows page 1 among the resting ones.
+    for (const memory of [resting(all), resting(all, { lately: true })]) {
+      const first = keys(ask(memory).ideas);
+      const second = keys(ask(memory, 2).ideas);
+      expect(second).toHaveLength(2);
+      expect(first).not.toContain(second[0]);
+    }
+  });
+
+  describe('an idea that is a kept outfit', () => {
+    const belt = garment('accessory');
+    const bag = garment('bag');
+    const [outfit] = all;
+    const only = (others: IdeaGarment[], pooled: IdeaGarment[]) =>
+      generateAvoidingRecent(
+        { seed: 1, pool: [...outfit, ...pooled], offset: 0, limit: 5 },
+        resting([[...outfit, ...others]]),
+      ).ideas;
+
+    it('takes its accessories from the pool, and leaves the others off', () => {
+      expect(keys(only([belt, bag], [belt, bag]))).toEqual([
+        keyOf([...outfit, belt, bag]),
+      ]);
+      expect(keys(only([belt, bag], [bag]))).toEqual([keyOf([...outfit, bag])]);
+      expect(keys(only([belt], []))).toEqual([keyOf(outfit)]);
+    });
+
+    it('takes none from a one-off, nor one a never-rule forbids', () => {
+      const request = {
+        seed: 1,
+        pool: [...outfit, belt],
+        offset: 0,
+        limit: 5,
+      };
+      const oneOff = resting([[...outfit, belt]], {
+        kept: false,
+        lately: true,
+      });
+      expect(keys(generateAvoidingRecent(request, oneOff).ideas)).toEqual([
+        keyOf(outfit),
+      ]);
+      const clash = generateAvoidingRecent(
+        { ...request, avoid: [[belt.id, outfit[0].id]] },
+        resting([[...outfit, belt]]),
+      );
+      expect(keys(clash.ideas)).toEqual([keyOf(outfit)]);
+    });
+
+    it('takes the one the pool holds whole, whichever comes first', () => {
+      const memory = resting([
+        [...outfit, belt],
+        [...outfit, bag],
+      ]);
+      const request = { seed: 1, pool: [...outfit, bag], offset: 0, limit: 5 };
+      for (const order of [memory, [...memory].reverse()]) {
+        expect(keys(generateAvoidingRecent(request, order).ideas)).toEqual([
+          keyOf([...outfit, bag]),
+        ]);
+      }
+    });
   });
 });

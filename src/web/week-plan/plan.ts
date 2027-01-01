@@ -311,7 +311,7 @@ function generatorSql(ownerId: number, today: IsoDate) {
 
 type GeneratorColumns = Pick<
   WeekContext<WeekPoolGarment>,
-  'pool' | 'saved' | 'recent' | 'avoid' | 'rules'
+  'pool' | 'saved' | 'resting' | 'avoid' | 'rules'
 >;
 
 function readGeneratorColumns(

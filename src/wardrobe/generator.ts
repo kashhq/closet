@@ -56,8 +56,8 @@ import {
  *   pairs of generator_avoid among the never-rules); no combination equal
  *   to one the caller passes as already had (`saved`, compared on the drawn
  *   roles, so a saved outfit with a belt still counts; which outfits those
- *   are is savedSlotsSql's, src/web/gallery/queries.ts, and a recently worn
- *   one-off gives way when nothing else is left: generateAvoidingRecent);
+ *   are is savedSlotsSql's, src/web/gallery/queries.ts, and kept or lately
+ *   worn ones give way when nothing else is left: generateAvoidingRecent);
  *   every locked garment in every idea; for an
  *   occasion dressed for moving (`active`, OCCASION_HINTS: a workout) its
  *   roles filled with activewear (GarmentType.purpose), or no idea at all
@@ -330,27 +330,92 @@ export function generateIdeas<G extends IdeaGarment>(
   });
 }
 
+/** An outfit already had that comes back once a request has nothing else. */
+export interface RestingOutfit {
+  /** All its garments, the accessories too. */
+  garments: SavedOutfit;
+  /** Someone chose to keep it: an idea equal to it takes its other garments. */
+  kept: boolean;
+  /** Worn or planned lately. */
+  lately: boolean;
+}
+
 /**
- * generateIdeas over a memory of two strengths: `recent` (one-offs worn
- * lately) is barred like `saved` while the request has any other idea, and
- * allowed again when it has none. The pages are one sequence in either
- * mode: an empty later page is its end, unless the first page would be
- * empty too.
+ * generateIdeas over a memory of three strengths, each step taken only when
+ * the one before has no idea at all: `saved` and every `resting` outfit
+ * barred (new combinations); then the rested ones allowed again; then those
+ * worn lately too. `saved` is barred throughout. The pages are one sequence
+ * at whichever step: an empty later page is its end, unless the first page
+ * would be empty too.
  */
 export function generateAvoidingRecent<G extends IdeaGarment>(
   request: IdeaRequest<G>,
-  recent: readonly SavedOutfit[],
+  resting: readonly RestingOutfit[],
 ): IdeaPage<G> {
-  const strict = {
+  const barring = (outfits: readonly RestingOutfit[]) => ({
     ...request,
-    saved: [...(request.saved ?? []), ...recent],
+    saved: [...(request.saved ?? []), ...outfits.map((o) => o.garments)],
+  });
+  // A step that lets no more back than the one before is not drawn again.
+  const lately = resting.filter((o) => o.lately);
+  const looser = [lately, []].filter(
+    (step, n) => step.length < [resting, lately][n].length,
+  );
+  let asked = barring(resting);
+  let page = generateIdeas(asked);
+  for (const step of looser) {
+    if (page.ideas.length > 0) break;
+    const ended =
+      request.offset > 0 &&
+      generateIdeas({ ...asked, offset: 0, limit: 1 }).ideas.length > 0;
+    if (ended) break;
+    asked = barring(step);
+    page = generateIdeas(asked);
+  }
+  const kept = resting.filter((o) => o.kept).map((o) => o.garments);
+  return {
+    ...page,
+    ideas: page.ideas.map((idea) => asKeptOutfit(idea, kept, request)),
   };
-  const page = generateIdeas(strict);
-  if (page.ideas.length > 0 || recent.length === 0) return page;
-  const ended =
-    request.offset > 0 &&
-    generateIdeas({ ...strict, offset: 0, limit: 1 }).ideas.length > 0;
-  return ended ? page : generateIdeas(request);
+}
+
+/**
+ * An idea that is a kept outfit on the drawn roles, with that outfit's other
+ * garments (a belt, a bag) from the pool, so a pick finds the outfit itself
+ * instead of saving a copy without them. Of several, the one the pool holds
+ * most of, then by ids. An accessory that would break a never-rule is left
+ * off: hard rules are never relaxed.
+ */
+function asKeptOutfit<G extends IdeaGarment>(
+  idea: Idea<G>,
+  kept: readonly SavedOutfit[],
+  request: IdeaRequest<G>,
+): Idea<G> {
+  const key = drawnKey(idea.garments);
+  const matches = kept.filter(
+    (outfit) =>
+      drawnKey(outfit) === key &&
+      idea.garments.every((g) => outfit.some((o) => o.id === g.id)),
+  );
+  if (matches.length === 0) return idea;
+  const pooled = new Map(request.pool.map((g) => [g.id, g]));
+  const had = new Set(idea.garments.map((g) => g.id));
+  const [best] = matches
+    .map((outfit) => {
+      const others = outfit.filter(
+        (o) => !DRAWN_ROLES.includes(o.role) && !had.has(o.id),
+      );
+      const found = others.flatMap((o) => pooled.get(o.id) ?? []);
+      return {
+        found,
+        missing: others.length - found.length,
+        key: keyOf(outfit),
+      };
+    })
+    .sort((a, b) => a.missing - b.missing || a.key.localeCompare(b.key));
+  if (best.found.length === 0) return idea;
+  const whole = judgeOutfit([...idea.garments, ...best.found], request);
+  return whole.brokenRules.length > idea.brokenRules.length ? idea : whole;
 }
 
 /**

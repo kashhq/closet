@@ -182,7 +182,7 @@ export const IdeaList = ListOf(IdeaResource, {
         ],
         {
           description:
-            "Present only when there are no ideas and the reason is known. For an occasion dressed for moving (a workout), which takes running shoes and athletic bottoms: 'no-activewear' when the closet has none (set garment types), 'none-available' when it has but none is clean and at home that day. 'nothing-new': the clean garments make outfits, but every one is saved, planned already or ruled out by the style rules",
+            "Present only when there are no ideas and the reason is known. For an occasion dressed for moving (a workout), which takes running shoes and athletic bottoms: 'no-activewear' when the closet has none (set garment types), 'none-available' when it has but none is clean and at home that day. 'nothing-new': the clean garments make outfits, but every one is planned already, the agent's and not yet taken, or ruled out by the style rules",
         },
       ),
     ),

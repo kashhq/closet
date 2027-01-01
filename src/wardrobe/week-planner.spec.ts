@@ -124,7 +124,7 @@ function input(
     avoid: [],
     rules: [],
     saved: [],
-    recent: [],
+    resting: [],
     ...overrides,
   };
 }

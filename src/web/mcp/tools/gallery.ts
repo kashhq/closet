@@ -243,8 +243,8 @@ export const galleryTools = [
         // Why there is no idea, when known: a workout's activewear
         // ('no-activewear': the closet has none, set garment types;
         // 'none-available': none clean and at home that day), or
-        // 'nothing-new': every outfit the clean garments make is saved,
-        // planned or ruled out by the style rules.
+        // 'nothing-new': every outfit the clean garments make is planned,
+        // the agent's and not yet taken, or ruled out by the style rules.
         emptyReason: result.emptyReason ?? null,
         ...dayOut(occasion, result.weather),
         ideas: result.ideas.map(ideaOut),

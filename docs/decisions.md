@@ -2608,3 +2608,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** a save of a new outfit with a proposal's garments adopted it, but editing the proposal and saving did not: it stayed "From your agent", off the Saved tab and the pickers, and a day on the Save sheet was refused.
 **Decision:** `updateOutfit` adopts (`adoptProposal`) when a person's write of the rows leaves a pending proposal complete, before the plan, under the same owner lock. "Pending" is a column of `lockForEdit`'s statement, so an ordinary edit costs no more. A Styling Save posts every row, so saving with the garments unchanged adopts too, as composing the same set anew would. Name or notes alone, an outfit still holding a piece to buy, and the agent's own edits change no reaction.
 **Consequence:** `SaveResult` carries `adoptedProposal` (the `outfit.updated` line too); Styling's Save without a `returnTo` lands on the outfit with the "Saved the suggested outfit" toast.
+
+## 2027-01-01 — Saved outfits come back once nothing new is left
+
+**Why:** the generator never offered a kept outfit, so every save or love took a combination out of Today and "Plan my week" for good: a closet of 16 combinations with all 16 saved got an empty week. #1543 had fixed this for one-offs only.
+**Decision:** kept outfits are a fallback, in steps, each only when the one before has no idea: new combinations, then kept ones not on the calendar or a trip within 28 days, then anything worn lately. Outfits still coming and the agent's untaken ones stay barred. An idea that is a kept outfit takes its accessories, so the pick reuses that outfit instead of saving a copy. `generateIdeas` and `GENERATOR_VERSION` are unchanged.
+**Consequence:** `nothing-new` means everything is planned, untaken or ruled out. A closet with new combinations gets the ideas it got before.

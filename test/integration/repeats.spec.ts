@@ -18,9 +18,10 @@ import { BY_PERSON } from '../../src/web/write-origin';
 import { asFixture, createTestApp, type TestApp } from './harness';
 
 /**
- * What counts as an outfit already had (savedSlotsSql): kept ones and
- * one-offs still coming always, one-offs worn lately while anything else is
- * left, older ones not at all, so a small closet keeps getting ideas.
+ * What counts as an outfit already had (savedSlotsSql): ones still coming
+ * and the agent's that are not the owner's always, kept ones while anything
+ * new is left, ones worn lately while anything else is left, older one-offs
+ * not at all, so a small closet keeps getting ideas.
  */
 
 const TODAY = '2026-10-05';
@@ -139,17 +140,33 @@ describe('outfits already had', () => {
     expect(await offered()).toEqual([a]);
   });
 
-  it('never offers a kept outfit or a declined proposal, and says why nothing is left', async () => {
-    const [a, b, c] = tees;
-    await pick([a, jeans], 'person', addDays(TODAY, -90));
-    await pick([b, jeans], 'person');
-    const declined = await pick([c, jeans], 'agent');
-    await asFixture(t.db, (tx) =>
+  const proposal = (id: number, reaction: 'declined' | 'proposed' | 'loved') =>
+    asFixture(t.db, (tx) =>
       tx
         .update(outfit)
-        .set({ proposedAt: new Date(), reaction: 'declined' })
-        .where(eq(outfit.id, declined.id)),
+        .set({ proposedAt: new Date(), reaction })
+        .where(eq(outfit.id, id)),
     );
+
+  it('offers kept outfits once nothing new is left, rested ones before ones worn lately', async () => {
+    const [a, b, c] = tees;
+    await pick([a, jeans], 'person', addDays(TODAY, -90));
+    await pick([b, jeans], 'person', addDays(TODAY, -5));
+    await pick([c, jeans], 'idea', addDays(TODAY, -5));
+    expect(await offered()).toEqual([a]);
+
+    // A proposal the owner loved is theirs, so it comes back as theirs do.
+    const loved = await pick([a, jeans], 'agent', addDays(TODAY, -2));
+    await proposal(loved.id, 'loved');
+    expect(await offered()).toEqual([a, b, c]);
+  });
+
+  it('never offers an outfit still coming or a proposal not the owner’s, and says why nothing is left', async () => {
+    const [a, b, c] = tees;
+    // Coming on the app's own clock too, which the pages read.
+    await pick([a, jeans], 'person', addDays(t.today(), 2));
+    await proposal((await pick([b, jeans], 'agent')).id, 'proposed');
+    await proposal((await pick([c, jeans], 'agent')).id, 'declined');
     expect(await ideas()).toMatchObject({
       ideas: [],
       emptyReason: 'nothing-new',
@@ -203,5 +220,111 @@ describe('outfits already had', () => {
       .where(eq(outfitSlot.outfitId, again.id))
       .orderBy(asc(outfitSlot.position));
     expect(slots.map((s) => s.garmentId)).toEqual([a, jeans]);
+  });
+});
+
+describe('a closet whose every combination is saved', () => {
+  let t: TestApp;
+  /** Each of the 16 saved outfits' ids, a belt in every one. */
+  let savedIds: number[];
+  let belt: number;
+
+  const garmentIn = async (name: string, category: string) => {
+    const res = await t.inject({
+      method: 'POST',
+      url: '/wardrobe',
+      payload: {
+        name,
+        category,
+        props: '1',
+        formality: '2',
+        pattern: 'solid',
+        color: ['black'],
+      },
+    });
+    expect(res.statusCode).toBe(302);
+    return Number(
+      /^\/wardrobe\/(\d+)\?/.exec(String(res.headers.location))![1],
+    );
+  };
+
+  const outfitIds = async () =>
+    (
+      await t.db.select({ id: outfit.id }).from(outfit).orderBy(asc(outfit.id))
+    ).map((row) => row.id);
+
+  beforeAll(async () => {
+    t = await createTestApp();
+    const pairs: Record<string, number[]> = {};
+    for (const [category, count] of [
+      ['tops', 4],
+      ['bottoms', 2],
+      ['footwear', 2],
+    ] as const) {
+      pairs[category] = [];
+      for (let i = 0; i < count; i += 1) {
+        pairs[category].push(await garmentIn(`${category} ${i}`, category));
+      }
+    }
+    belt = await garmentIn('Belt', 'accessories');
+    for (const top of pairs.tops) {
+      for (const bottom of pairs.bottoms) {
+        for (const shoes of pairs.footwear) {
+          await pickIdea(t.db, t.owner.id, {
+            garmentIds: [top, bottom, shoes, belt],
+            origin: 'person',
+            plan: undefined,
+            madeBy: BY_PERSON,
+          });
+        }
+      }
+    }
+    savedIds = await outfitIds();
+    expect(savedIds).toHaveLength(16);
+  });
+
+  afterAll(() => t?.cleanup());
+
+  it('shows Today an idea: a saved outfit, belt and all', async () => {
+    const res = await t.inject({ method: 'GET', url: '/' });
+    const cards = [...res.body.matchAll(/data-idea="([\d,]+)"/g)].map((m) =>
+      m[1].split(',').map(Number),
+    );
+    expect(cards).toHaveLength(3);
+    for (const card of cards) expect(card).toContain(belt);
+  });
+
+  it('plans the week from the saved outfits, and Undo keeps them', async () => {
+    const template = await t.inject({
+      method: 'POST',
+      url: '/auth/profile/week',
+      payload: Object.fromEntries(
+        [0, 1, 2, 3, 4, 5, 6].map((day) => [`day-${day}`, 'all-day']),
+      ),
+    });
+    expect(template.statusCode).toBeLessThan(400);
+    const result = await planMyWeek(t.db, t.owner.id, {
+      today: TODAY,
+      hour: 8,
+      days: planDays(TODAY),
+      forecast: { days: new Map(), offset: 0 },
+    });
+    // The wash limit of the four tops, as with nothing saved.
+    expect(result.planned).toHaveLength(4);
+    const entries = await t.db
+      .select({ outfitId: outfitCalendar.outfitId })
+      .from(outfitCalendar);
+    const planned = entries.map((entry) => entry.outfitId);
+    expect(new Set(planned).size).toBe(4);
+    for (const id of planned) expect(savedIds).toContain(id);
+    expect(await outfitIds()).toEqual(savedIds);
+
+    const undo = await t.inject({
+      method: 'POST',
+      url: `/calendar/plan-week/${result.weekPlanId}/undo`,
+    });
+    expect(undo.statusCode).toBe(303);
+    expect(await t.db.$count(outfitCalendar)).toBe(0);
+    expect(await outfitIds()).toEqual(savedIds);
   });
 });
