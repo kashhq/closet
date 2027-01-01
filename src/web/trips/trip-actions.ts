@@ -2,7 +2,7 @@ import type { Db, Queryable } from '../../db/client';
 import { selectScalars } from '../../db/select-scalars';
 import type { IsoDate } from '../../calendar-date';
 import { DEFAULT_OCCASION, type Occasion } from '../../wardrobe/occasions';
-import { tripPhase, wearableToday } from '../../wardrobe/packing';
+import { tripWearDay } from '../../wardrobe/packing';
 import type { PickedLocation } from '../../weather/location';
 import { type WornOutfit, wearOutfitOn } from '../calendar/queries';
 import { HttpError } from '../errors';
@@ -405,11 +405,11 @@ export async function takeOffTrip(
 }
 
 /**
- * A trip's "Wore it": through the calendar's writers (wearOutfitOn:
- * planned today and marked worn, once), so the calendar stays the one
- * history of what was worn. Only while the trip is on, and only an outfit
- * for today or for no day (wearableToday, which the page's button reads
- * too); else a 409, as a page left open past midnight posts yesterday's.
+ * A trip's "Wore it": through the calendar's writers (wearOutfitOn: planned
+ * on the day and marked worn, once), so the calendar stays the one history
+ * of what was worn. The day is tripWearDay's, which the page's button reads
+ * too; none (a day still to come, an outfit of no day while the trip is not
+ * on) is a 409.
  */
 export async function wearTripOutfit(
   { db, logger }: ActionDeps,
@@ -418,21 +418,21 @@ export async function wearTripOutfit(
   when: { at: Date; today: IsoDate },
 ): Promise<{
   outfitId: number;
-  day: IsoDate | null;
+  /** The trip outfit's own day, null for any day. */
+  outfitDay: IsoDate | null;
+  /** The day marked worn. */
+  day: IsoDate;
   occasion: Occasion;
   worn: WornOutfit;
 }> {
   const found = await findTripOutfit(db, { ...input, ownerId: actor.userId });
   if (!found) throw tripNotFound();
   const { today } = when;
-  if (!wearableToday(found.trip, found.day, today)) {
+  const day = tripWearDay(found.trip, found.day, today);
+  if (day === null) {
     throw new HttpError(
       409,
-      t(
-        tripPhase(found.trip, today) === 'current'
-          ? 'trips.WEAR_OTHER_DAY'
-          : 'trips.WEAR_NOT_ON',
-      ),
+      t(found.day === null ? 'trips.WEAR_NOT_ON' : 'trips.WEAR_NOT_YET'),
       {
         logDetail: `outfit ${found.outfitId} for ${found.day ?? 'any day'} of ${found.trip.startsOn} to ${found.trip.endsOn}, today ${today}`,
       },
@@ -442,24 +442,30 @@ export async function wearTripOutfit(
   const worn = await wearOutfitOn(db, {
     ownerId: actor.userId,
     outfitId: found.outfitId,
-    day: today,
+    day,
     occasion,
     at: when.at,
     today,
   });
-  // The day is today, never after it.
-  if (worn === 'future') throw new Error('Today is after today');
+  // tripWearDay never answers a day after today.
+  if (worn === 'future') throw new Error(`${day} is after ${today}`);
   logOp(logger, actor, 'trip.outfit.worn', {
     ...input,
     outfitId: found.outfitId,
-    day: today,
+    day,
     occasion,
     entryId: worn.entryId,
     entryPlanned: worn.scheduled === 'scheduled',
     changed: worn.worn.changed,
     wears: worn.worn.wears,
   });
-  return { outfitId: found.outfitId, day: found.day, occasion, worn };
+  return {
+    outfitId: found.outfitId,
+    outfitDay: found.day,
+    day,
+    occasion,
+    worn,
+  };
 }
 
 /** A checklist autosave's ticks: checked packed, shown and unchecked not. */

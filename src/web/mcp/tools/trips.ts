@@ -109,6 +109,7 @@ export const TRIP_OUTFIT_FOR_MCP = {
   day: 'keep',
   occasion: 'keep',
   wornTodayEntryId: 'keep',
+  wornEntryId: 'keep',
   agent: 'own',
   garments: 'own',
 } as const satisfies Projection<TripOutfitRecord>;
@@ -614,7 +615,7 @@ export const tripTools = [
   defineTool({
     name: 'get_trip',
     title: 'Get a trip',
-    description: `One of your trips as its page shows it: the days with their outfits (each for a day and an occasion, or for any day), and the packing list, derived from those outfits: every garment grouped by role, how many outfits hold it, its wears on the trip, the copies needed (nothing is washed on the trip) and to pack, whether it is marked packed, and warnings: too-few, wash (fewer clean copies now than to pack), away (lent or at the repair shop), archived. Then the extras (charger, toiletries...) packed or not. With weather on and the destination located, its forecast for the trip's days within the 16-day forecast (forecastUnavailable when there is none yet), and for later days their typical weather (typicalDays, each marked typical: the last ${NORMAL_YEARS} years' average around that date, never a forecast, with what such a day asks of an outfit).`,
+    description: `One of your trips as its page shows it: the days with their outfits (each for a day and an occasion, or for any day), and the packing list, derived from those outfits: every garment grouped by role, how many outfits hold it, its wears on the trip, the copies needed (nothing is washed on the trip) and to pack, whether it is marked packed, and warnings: too-few, wash (fewer clean copies now than to pack), away (lent or at the repair shop), archived. An outfit marked worn carries wornEntryId, its calendar entry for its own day (today for any day), and wornTodayEntryId when that day is today. Then the extras (charger, toiletries...) packed or not. With weather on and the destination located, its forecast for the trip's days within the 16-day forecast (forecastUnavailable when there is none yet), and for later days their typical weather (typicalDays, each marked typical: the last ${NORMAL_YEARS} years' average around that date, never a forecast, with what such a day asks of an outfit).`,
     input: z.object({ tripId: rowId().describe('The trip, from list_trips.') }),
     writes: false,
     async run({ tripId }, ctx) {

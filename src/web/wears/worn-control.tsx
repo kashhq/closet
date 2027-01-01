@@ -38,7 +38,8 @@ type WornControlTarget =
     }
   /**
    * Not on the calendar yet (a trip's outfit): "Wore it" posts to the
-   * caller's create-and-wear route, which plans it today and marks it worn.
+   * caller's create-and-wear route, which plans it on its day (today for
+   * any day) and marks it worn.
    */
   | {
       worn: false;

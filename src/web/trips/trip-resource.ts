@@ -98,6 +98,12 @@ const TripOutfitResource = Type.Object(
     garments: Type.Array(OutfitGarmentResource),
     /** Its calendar entry marked worn today, while the trip is on. */
     wornTodayEntryId: Type.Optional(Type.Integer()),
+    wornEntryId: Type.Optional(
+      Type.Integer({
+        description:
+          'Its calendar entry marked worn for its own day, also after the trip; for an outfit of any day, today while the trip is on',
+      }),
+    ),
     agent: Type.Optional(AgentResource),
   },
   { title: 'TripOutfit' },
@@ -222,7 +228,7 @@ type Trip = Static<typeof Trip>;
  * rows of its sync children (outfits, extras, packed marks). No `phase`
  * (it moves with the day, not the trip), no `days` or `anyDay` grouping
  * (the outfits' days, flat here), no outfit names or garments (the
- * outfits'), no `wornTodayEntryId` (the calendar's) and no `packing`: the
+ * outfits'), no `wornTodayEntryId` or `wornEntryId` (the calendar's) and no `packing`: the
  * list is derived from the outfits' slots and the garments, whose edits
  * never move the trip's revision; the client derives it as the server does.
  */
@@ -299,17 +305,18 @@ export function toTripListItem(trip: TripSummary, today: string): TripListItem {
   return asResource(TripListItem, tripListRecord(trip, today));
 }
 
-function tripOutfitRecord(
-  view: TripOutfitView,
-  wornToday: ReadonlyMap<number, number>,
-) {
+function tripOutfitRecord(view: TripOutfitView, model: TripModel) {
+  const wornEntryId = model.worn.get(view.id) ?? null;
+  // Worn today: the entry of a copy for today, or for any day.
+  const isToday = (view.day ?? model.today) === model.today;
   return {
     id: view.id,
     outfitId: view.outfitId,
     name: view.name,
     day: view.day,
     occasion: view.occasion,
-    wornTodayEntryId: wornToday.get(view.id) ?? null,
+    wornTodayEntryId: isToday ? wornEntryId : null,
+    wornEntryId,
     agent: toAgentResource(view.agent),
     garments: view.garments.map(outfitGarmentRecord),
   };
@@ -317,14 +324,14 @@ function tripOutfitRecord(
 
 /** A trip in full, nulls kept: the API's Trip (toTripResource) and MCP's get_trip. */
 export function tripRecord(model: TripModel) {
-  const { trip, packing, wornToday } = model;
+  const { trip, packing } = model;
   return {
     ...tripFieldsRecord(trip, model.phase),
     days: model.days.map(({ day, outfits }) => ({
       day,
-      outfits: outfits.map((view) => tripOutfitRecord(view, wornToday)),
+      outfits: outfits.map((view) => tripOutfitRecord(view, model)),
     })),
-    anyDay: model.undated.map((view) => tripOutfitRecord(view, wornToday)),
+    anyDay: model.undated.map((view) => tripOutfitRecord(view, model)),
     packing: {
       garments: packing.garments,
       packed: packing.packed,
@@ -506,10 +513,12 @@ export const TripOutfitRemoved = Type.Object(
 export const TripOutfitWorn = Type.Object(
   {
     outfitId: Type.Integer(),
-    day: CloneType(IsoDateSchema, { description: 'Today' }),
+    day: CloneType(IsoDateSchema, {
+      description: "The day marked: the outfit's own, or today for any day",
+    }),
     occasion: literals(OCCASIONS),
-    entryId: Type.Integer({ description: 'Its calendar entry today' }),
-    /** False: it was marked worn today already. */
+    entryId: Type.Integer({ description: 'Its calendar entry that day' }),
+    /** False: it was marked worn that day already. */
     changed: Type.Boolean(),
   },
   { title: 'TripOutfitWorn' },

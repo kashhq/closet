@@ -5317,6 +5317,10 @@
           "wornTodayEntryId": {
             "type": "integer"
           },
+          "wornEntryId": {
+            "description": "Its calendar entry marked worn for its own day, also after the trip; for an outfit of any day, today while the trip is on",
+            "type": "integer"
+          },
           "agent": {
             "$ref": "#/components/schemas/Agent"
           }
@@ -5804,7 +5808,7 @@
             "type": "integer"
           },
           "day": {
-            "description": "Today",
+            "description": "The day marked: the outfit's own, or today for any day",
             "format": "date",
             "type": "string"
           },
@@ -5820,7 +5824,7 @@
             ]
           },
           "entryId": {
-            "description": "Its calendar entry today",
+            "description": "Its calendar entry that day",
             "type": "integer"
           },
           "changed": {
@@ -16796,11 +16800,11 @@
     "/api/v1/trips/{id}/outfits/{tripOutfitId}/wears": {
       "post": {
         "operationId": "wearTripOutfit",
-        "summary": "Wore it today: a trip's \"Wore it\"",
+        "summary": "Wore it: a trip's \"Wore it\"",
         "tags": [
           "trips"
         ],
-        "description": "Planned on today's calendar for its occasion (all day without one) and marked worn there, once: a repeat is `changed: false`. Only while the trip is on, and only an outfit for today or for any day; else a 409.",
+        "description": "Planned on the calendar for its occasion (all day without one) and marked worn there, once: a repeat is `changed: false`. The day is the outfit's own, once it has come, also after the trip (`day` in the answer); an outfit for any day is today's, only while the trip is on. Else a 409.",
         "parameters": [
           {
             "schema": {
