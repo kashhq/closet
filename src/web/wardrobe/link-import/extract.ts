@@ -11,6 +11,7 @@ import {
   guessColors,
   guessFabricWeight,
   guessKind,
+  guessListedKind,
   guessMaterials,
   guessWeightWarmth,
 } from './guess';
@@ -319,7 +320,8 @@ function hintText({ name, material, description }: MergedFields): string {
 function kindOf(
   fields: MergedFields,
 ): Pick<ExtractedProduct, 'category' | 'type' | 'sleeve'> {
-  const kind = guessKind(fields.name ?? '') ?? guessKind(fields.category ?? '');
+  const kind =
+    guessKind(fields.name ?? '') ?? guessListedKind(fields.category ?? '');
   return kind
     ? { category: kind.category, type: kind.type, sleeve: kind.sleeve ?? null }
     : { category: null, type: null, sleeve: null };

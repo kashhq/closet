@@ -3,6 +3,7 @@ import {
   guessColors,
   guessFabricWeight,
   guessKind,
+  guessListedKind,
   guessMaterials,
   guessWeightWarmth,
 } from './guess';
@@ -77,6 +78,53 @@ describe('guessKind', () => {
     expect(guessKind(text)).toEqual({ category, type });
   });
 
+  // The name goes on after the garment, or holds a word that only looks
+  // like another one.
+  it.each([
+    ['Heavyweight Tee in Ring-Spun Cotton', 'tops', 't-shirt'],
+    ['Ringspun Cotton Tee', 'tops', 't-shirt'],
+    ['Jeans with Belt', 'bottoms', 'jeans'],
+    ['Wool Coat with Belt', 'outerwear', 'coat'],
+    ['Midi Dress with Cap Sleeves', 'dresses', 'day-dress'],
+    ['Cap Sleeve Midi Dress', 'dresses', 'day-dress'],
+    ['Slip Dress with Jacket', 'dresses', 'day-dress'],
+    ['Slim Jeans, Boot Cut', 'bottoms', 'jeans'],
+    ['Trail Running Shoes - Top Rated', 'footwear', 'running-shoes'],
+    ['High-Top Canvas Sneakers', 'footwear', 'sneakers'],
+    ['Chinos with Belt Loops', 'bottoms', 'chinos'],
+    ['Acme - Linen Shirt', 'tops', 'shirt'],
+    ['Navy / Merino Sweater', 'tops', 'sweater'],
+    ['Made in Italy Leather Belt', 'accessories', 'belt'],
+    ['Wide Leg Pant', 'bottoms', 'trousers'],
+    ['Fleece Sweat Pant', 'bottoms', 'sweatpants'],
+    ['Flannel Sleep Pant', 'bottoms', 'sleepwear'],
+    ['Leather Oxfords', 'footwear', 'dress-shoes'],
+    ['Oxford Cloth Shirt', 'tops', 'shirt'],
+    ['Suede Mules', 'footwear', null],
+    ['Leather Clogs', 'footwear', null],
+    ['Canvas Espadrilles', 'footwear', null],
+    ['Waffle Henley', 'tops', null],
+    ['Ribbed Bodysuit', 'tops', null],
+    ['Cotton Shirt Jacket', 'outerwear', 'jacket'],
+    ['Knit Top Handle Bag', 'bags', null],
+    ['Hooded Rain Jacket', 'outerwear', 'rain-jacket'],
+    ['Polo Sweater', 'tops', 'sweater'],
+    ['Leather Belt with Brass Buckle', 'accessories', 'belt'],
+    ['Gold Ring', 'accessories', 'jewelry'],
+    ['Running Cap', 'accessories', 'cap'],
+  ])('%s is %s / %s', (text, category, type) => {
+    expect(guessKind(text)).toEqual({ category, type });
+  });
+
+  it.each([
+    'High-Top Canvas',
+    'Top-Rated Favourite',
+    'Contrast Top Stitching',
+    'Tie-Dye Bandana',
+  ])('finds nothing in the look-alike %j', (text) => {
+    expect(guessKind(text)).toBeNull();
+  });
+
   // A sports top keeps its type (and its active purpose); the phrase names
   // the sleeve where it states one (#765).
   it.each([
@@ -104,6 +152,15 @@ describe('guessKind', () => {
 
   it.each(['Gift Card', 'Acme Supply', ''])('finds nothing in %j', (text) => {
     expect(guessKind(text)).toBeNull();
+  });
+});
+
+describe('guessListedKind', () => {
+  it('takes the last kind of a category path, whatever separates it', () => {
+    expect(guessListedKind('Tops, Tees & Blouses')).toEqual({
+      category: 'tops',
+      type: 'blouse',
+    });
   });
 });
 
