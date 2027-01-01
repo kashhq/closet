@@ -73,7 +73,7 @@ volumes:
 
 **Behind HTTPS.** The installed app, its offline shell and push need a secure origin. With `PWA_ENABLED: 'true'` the server refuses to start unless `SITE_URL` is an `https://` URL and both VAPID keys are set, and it names the missing key. Set `TRUSTED_PROXIES` to your reverse proxy so the client address is read correctly.
 
-Open [http://localhost:3000](http://localhost:3000) and create an account: signing in is always required. Only the first account can register (`REGISTRATION=first-user`, the default); to add a household member, set `REGISTRATION=open` while they sign up, then `closed` ([details](docs/operations.md)).
+Open [http://localhost:3000](http://localhost:3000) and create an account: signing in is always required. Only the first account can register (`REGISTRATION=first-user`, the default); to add a household member, run `npm run user:add -- partner@example.com` on the server (in a container: `docker exec -it closet ...`), or set `REGISTRATION=open` while they sign up, then `closed` ([details](docs/operations.md)).
 
 ### Upgrading
 
@@ -272,6 +272,8 @@ npm run maintenance:reconcile [-- --dry-run] [--force]
 npm run maintenance:retrim-thumbs [-- --dry-run]
                         # trim every cutout's thumb to its garment, once after upgrading past #373; see Upgrading
                         # (needs `npm run build`; on the NAS: docker exec closet npm run ...)
+npm run user:add -- <email>
+                        # create an account without opening registration (needs `npm run build`)
 npm run user:set-password -- <email>
                         # set a locked-out user's password (needs `npm run build`; see below)
 npm run cutout:fetch-model

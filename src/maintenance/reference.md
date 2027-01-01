@@ -15,7 +15,9 @@ Moved out of `AGENTS.md` (#723) so the auto-loaded doc keeps only invariants, go
                        run in flight at most STOP_WAIT_MS, and stopBeforeClose, the preClose hook
                        that stops them all before the pool ends), cli.ts (runCli: config, logger, schema check,
                        pool, exit status), reconcile.cli.ts (`npm run maintenance:reconcile`),
+                       add-user.ts + .cli.ts (`npm run user:add -- <email>`): an account without opening registration,
                        set-password.cli.ts (`npm run user:set-password -- <email>`): the locked-out recovery,
+                       password-input.ts (the prompt both read a new password with),
                        revoke-push.cli.ts (`npm run push:revoke-all`): every push subscription, after
                        a secret rotation, bind-order-mail-owner.ts + .cli.ts (`npm run order-mail:bind-owner`,
                        #976: the order mail's stored owner moved on purpose), retrim-thumbs.ts + .cli.ts (`npm run maintenance:retrim-thumbs`):
@@ -45,6 +47,9 @@ npm run maintenance:reconcile -- --repair-storage-identity --confirm [--orphan <
 npm run maintenance:reconcile -- --restore-from-trash <uuid>.webp | <day>/<entry>
                               # moves one quarantined set back into DATA_PATH (Gotchas: the quarantine);
                               # exits 3 refused (no match, several, or a live set of that name)
+npm run user:add -- <email>   # creates an account in any REGISTRATION mode (password read as below);
+                              # 1 a taken or bad address or a weak password, 2 usage. In production:
+                              # docker exec -it closet npm run user:add -- <email>
 npm run user:set-password -- <email>
                               # sets a locked-out user's password (read without echo, or piped
                               # stdin), signs out their sessions, revokes their access tokens and
