@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 264 stories, 259 proven, 5 with no test.**
+**Count: 265 stories, 260 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -138,6 +138,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | Today tells me when no agent is connected to answer | Agent requests | `test/integration/agent-requests.spec.ts` | `Today says no agent is connected while an older request waits beyond the shown few` |
 | I am notified when my agent answers an ask | Agent requests | `test/integration/request-answered-push.spec.ts` | `tells the devices taking the agent’s rounds, once: the token’s name, the question’s first line, never the answer` |
 | An ask made offline is sent when I am back online | Agent requests | `test/ask-agent.spec.ts` | `an ask queued offline syncs on reconnect and shows on Today` |
+| An ask that could not be sent shows what I typed, to copy | Agent requests | `test/ask-agent.spec.ts` | `an ask that cannot be sent keeps its text readable and copyable` |
 | The agent's needs to decide wait for me on Today | Today | `test/integration/today-home.spec.ts` | `shows the agent’s needs to decide as a card, in the same three statements, until none is left` |
 | Each styling session is one card in the inbox, with its progress and Review | Wishlist | `test/integration/agent-inbox.spec.ts` | `gives a session one card with its progress and Review, and its page lists every need as a row` |
 | I review a session on my phone, one need after another | Wishlist | `test/session-review.spec.ts` | `a phone reviews the session start to finish, one need after another` |
