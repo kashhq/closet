@@ -72,12 +72,18 @@ function readOpened(
     : undefined;
 }
 
-/** The JSON with its text's line breaks as the form posts them back (lfLineBreaks). */
+/** The fields shown in a textarea; a browser's other inputs hold no line break. */
+const MULTI_LINE = new Set(['notes', 'washingDetails']);
+
+/** The JSON with its text's line breaks as a browser posts them back untouched. */
 function parsed(text: string): unknown {
   try {
-    return JSON.parse(text, (_key, value: unknown) =>
-      typeof value === 'string' ? lfLineBreaks(value) : value,
-    );
+    return JSON.parse(text, (key, value: unknown) => {
+      if (typeof value !== 'string') return value;
+      return MULTI_LINE.has(key)
+        ? lfLineBreaks(value)
+        : value.replaceAll(/[\r\n]/g, '');
+    });
   } catch {
     return undefined;
   }
@@ -89,6 +95,7 @@ const PROPERTIES: readonly FieldKey[] = Object.values(PROPERTY_OF);
 const LISTING = ['listedPrice', 'regularPrice', 'currency'] as const;
 const PAID = ['pricePaid', 'paidCurrency'] as const;
 const CONDITION = ['condition', 'conditionNote'] as const;
+const LOOKING = ['lookingFor', 'lookingForBudget'] as const;
 
 /** The fields another field's rule is judged against; each a plain column. */
 export type StandsOn = Partial<
@@ -103,7 +110,8 @@ export type StandsOn = Partial<
  * the row still has those, the fields keep readGarmentForm's rules beside
  * what is stored, and one guarded update is the save; else mergeFormEdit.
  * A new category writes the properties whole, so none set meanwhile stays on
- * a role without it; a price paid and its currency are one amount.
+ * a role without it; a price paid and its currency are one amount, and a
+ * budget is nothing without its "Looking for".
  */
 export function formWrite({ opened, posted }: FormEdit): {
   fields: Partial<GarmentFields>;
@@ -113,7 +121,9 @@ export function formWrite({ opened, posted }: FormEdit): {
   const touches = (keys: readonly FieldKey[]) =>
     keys.some((key) => key in fields);
   if ('category' in fields) Object.assign(fields, picked(posted, PROPERTIES));
-  if (touches(PAID)) Object.assign(fields, picked(posted, PAID));
+  for (const pair of [PAID, LOOKING]) {
+    if (touches(pair)) Object.assign(fields, picked(posted, pair));
+  }
   return {
     fields,
     standsOn: {
@@ -132,7 +142,7 @@ export function formWrite({ opened, posted }: FormEdit): {
  * does not have is dropped. Answers only what differs from the row. Where
  * the two cannot both stand, the form's save wins: a listing in another
  * currency, or a regular price below the listed one, is written as posted,
- * and a note on what is wrong keeps its condition.
+ * and so are a problem and its note where the garment was set good.
  */
 export function mergeFormEdit(
   stored: GarmentDetail,
@@ -149,7 +159,7 @@ export function mergeFormEdit(
     );
   const listing = 'currency' in standsOn ? picked(posted, LISTING) : {};
   const condition =
-    fields.conditionNote && row.condition === 'good'
+    'condition' in standsOn && posted.conditionNote && row.condition === 'good'
       ? picked(posted, CONDITION)
       : {};
   let read = over({

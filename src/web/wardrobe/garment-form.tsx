@@ -973,7 +973,8 @@ function TextArea(props: {
         maxlength={TEXT_MAX}
         placeholder={props.placeholder}
       >
-        {props.value}
+        {/* The parser drops a textarea's first line break: this one, not the text's. */}
+        {`\n${props.value}`}
       </textarea>
     </FormField>
   );

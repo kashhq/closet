@@ -41,12 +41,15 @@ function formFields(html: string): Fields {
   for (const [tag] of form.matchAll(/<input[^>]*>/g)) {
     const ticked = /\schecked/.test(tag);
     if (/type="(checkbox|radio)"/.test(tag) && !ticked) continue;
-    add(attribute(tag, 'name'), attribute(tag, 'value') ?? '');
+    // A one-line input holds no line break, whatever its value says.
+    const value = attribute(tag, 'value') ?? '';
+    add(attribute(tag, 'name'), value.replaceAll(/[\r\n]/g, ''));
   }
   for (const [, tag, text] of form.matchAll(
     /<textarea([^>]*)>([\s\S]*?)<\/textarea>/g,
   )) {
-    add(attribute(tag, 'name'), unescapeHtml(text));
+    // The parser drops a textarea's first line break.
+    add(attribute(tag, 'name'), unescapeHtml(text.replace(/^\n/, '')));
   }
   for (const [, tag, options] of form.matchAll(
     /<select([^>]*)>([\s\S]*?)<\/select>/g,
@@ -184,7 +187,10 @@ describe('an edit form saved after another write', () => {
       washAfterWears: '3',
     });
     // An agent's text keeps the line breaks it was sent with.
-    await meanwhile(id, { notes: 'One\r\n"two" & <three>\nfour' });
+    await meanwhile(id, {
+      notes: '\nOne\r\n"two" & <three>\nfour',
+      brand: 'Uni\nqlo',
+    });
     const form = await open(id);
     const { revision } = await row(id);
     const record = await recordQueries(() => save(id, form));
@@ -340,6 +346,29 @@ describe('an edit form saved after another write', () => {
       condition: 'replace_soon',
       conditionNote: 'Hole',
     });
+  });
+
+  it('a problem chosen with the note the form shows keeps it, set good meanwhile', async () => {
+    const id = await create({
+      condition: 'needs_repair',
+      conditionNote: 'Hole',
+    });
+    const form = await open(id);
+    await meanwhile(id, { condition: 'good', conditionNote: null });
+    expect(await saved(id, form, { condition: 'replace_soon' })).toMatchObject({
+      condition: 'replace_soon',
+      conditionNote: 'Hole',
+    });
+  });
+
+  it('a budget typed while the agent stopped the search keeps both', async () => {
+    const id = await createWishlistItem(t, { name: 'Coat' });
+    await meanwhile(id, { lookingFor: true, lookingForBudget: '100.00' });
+    const form = await open(id);
+    await meanwhile(id, { lookingFor: false });
+    const row = await saved(id, form, { lookingForBudget: '150' });
+    expect(row.lookingForBudget).toBe('150.00');
+    expect(row.lookingForAt).not.toBeNull();
   });
 
   it('"Bought it" on another phone keeps its day and price, a refused save between', async () => {
