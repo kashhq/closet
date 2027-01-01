@@ -20,9 +20,10 @@ import {
   wardrobeBar,
 } from '../wardrobe/wardrobe-header';
 import type { LaundryItem } from './queries';
+import { washUndoAction } from './wash-undo';
 
-/** The one-shot flag POST /laundry's redirect carries. */
-const LAUNDRY_FLAGS = ['washed'] as const;
+/** The one-shot flags POST /laundry's redirect carries. */
+const LAUNDRY_FLAGS = ['washed', 'undo'] as const;
 
 /** The hamper's form: Mark washed, in the page's action bar, submits it. */
 const LAUNDRY_FORM_ID = 'laundry-form';
@@ -48,6 +49,8 @@ export function LaundryPage(props: {
   sharedWardrobes: SharedWardrobe[];
   /** After POST /laundry: how many were washed (the toast). */
   washed: number | undefined;
+  /** And the token its Undo posts. */
+  undo: string | undefined;
 }) {
   const { ctx, items, viewOwner } = props;
   const due = items.filter((item) => item.dirty > 0);
@@ -93,6 +96,11 @@ export function LaundryPage(props: {
               <SavedToast
                 id="laundry-toast"
                 text={t('wear.LAUNDRY_WASHED', { count: props.washed })}
+                undo={
+                  props.undo
+                    ? washUndoAction(props.undo, laundryUrl(viewOwner))
+                    : undefined
+                }
               />
               <StripFlags names={LAUNDRY_FLAGS} />
             </>

@@ -2666,3 +2666,11 @@ Exemptions were per file, so each new route or page with the Fastify type import
 **Decision:** a path of `*` in `scripts/ci/upstream_exempt.txt` exempts a line in any file, only for a one-form line that new files keep needing (an import, a bare tag or utility row in the class sorter's order, a library idiom); a `*` entry nothing matches is stale like any other. Every other exemption stays per file. The blames run `UPSTREAM_JOBS` at a time (default half the CPUs), niced.
 
 **Consequence:** inherited text matching a `*` entry is not reported wherever it turns up, which is what "has one form" already claims of it.
+
+## 2027-01-01 — A wash has an Undo in its toast; the offline queue still has none
+
+**Decision:** Mark washed (the laundry page and select mode) and a garment's Washed offer Undo, held by the server for 30 s like the calendar's Remove. It puts back a garment's earlier wash only while its last wash is still exactly the one undone. This replaces "washed has no undo" (2026-11-12, offline queued writes); `/washed` keeps its replay contract, a wash still never moves back through the normal writers, and a replayed tap, the API and MCP offer none.
+
+**Why:** the laundry page opens with everything due ticked, so one tap marked the whole hamper clean for good, and dirty clothes were then suggested, planned and packed as clean.
+
+**Consequence:** a restart or the 30 s loses the Undo; no wash history is kept.

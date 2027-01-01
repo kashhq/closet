@@ -864,6 +864,26 @@ export const ROUTES: Route[] = [
       }),
     },
   },
+  // The token is the washer's alone: here the owner's, so a partner with
+  // `launder` is refused like anyone (their own wash: wash-undo.spec.ts).
+  {
+    name: 'POST /laundry/restore',
+    kind: 'write',
+    ok: 303,
+    secret: garmentName,
+    vias: ['own'],
+    request: async (f) => ({
+      method: 'POST',
+      url: '/laundry/restore',
+      payload: { token: await f.washUndoToken() },
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+  },
   // Outfit selfies (#19) are the owner's like the calendar: every refusal
   // is a 404 and stores nothing (the upload is refused before its body is
   // read). A new one replaces the fixture's.

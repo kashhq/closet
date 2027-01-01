@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 268 stories, 263 proven, 5 with no test.**
+**Count: 269 stories, 264 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -90,6 +90,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I tap Wore today on a garment, and can undo it | Wears and washes | `test/integration/garment-page.spec.ts` | `Wore today and its undo: the write, then the wear line it answers` |
 | I add a day I forgot to log, and the garment’s count and cost per wear follow | Wears and washes | `test/integration/wears.spec.ts` | `adds forgotten days; the count, last worn, cost per wear and wash state follow` |
 | I remove a wear logged by mistake, and the day’s calendar wear stays | Wears and washes | `test/integration/wears.spec.ts` | `shows a day with an entry and its own wear once, and removes only the latter` |
+| I take back Mark washed or Washed from its toast | Wears and washes | `test/integration/wash-undo.spec.ts` | `puts back each garment’s own earlier wash from the laundry toast, and keeps a wear logged since` |
 | I mark worn, wash, log a wear alone and do the laundry, in the browser | Wears and washes | `test/wears.spec.ts` | `mark an outfit worn, wash it, log a wear alone, and do the laundry` |
 | I lend a garment with a note and bring it back | Wears and washes | `test/integration/wears.spec.ts` | `lends a garment with a note, takes it off the available list, and brings it back` |
 | A planned outfit warns me of a piece lent, archived or in the wash | Calendar | `test/integration/planned-marks.spec.ts` | `marks Today's planned cards: lent, archived and the wash` |

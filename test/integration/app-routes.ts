@@ -129,6 +129,7 @@ export const ADDRESS: Fixture = {
   otherTripId: 113,
   today: '2026-09-28',
   ownerToken: () => Promise.resolve(114),
+  washUndoToken: () => Promise.resolve('undo'),
   nameOwner: () => Promise.resolve(),
   editShare: () => Promise.resolve(127),
   touchUpCutout: () => Promise.resolve(),

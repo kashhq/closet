@@ -687,11 +687,13 @@ export function expectInPlaceWritesKeepFocus(
 export function expectStatusMessage(
   res: LightMyRequestResponse,
   message: string,
+  /** The Undo the toast offers, when the write is reversible. */
+  undo?: Record<string, unknown>,
 ): void {
   const trigger = res.headers['hx-trigger'];
   expect(typeof trigger).toBe('string');
   expect(JSON.parse(String(trigger))).toEqual({
-    [STATUS_EVENT]: { message },
+    [STATUS_EVENT]: { message, ...(undo && { undo }) },
   });
 }
 

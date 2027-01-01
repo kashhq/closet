@@ -16,7 +16,16 @@ import {
   garmentWardrobe,
 } from '../wardrobe/garment-access';
 import { findGarment } from '../wardrobe/queries';
-import { markWashed, setAway, setWoreToday, type WashOutcome } from './queries';
+import { NotFound } from '../refusals';
+import {
+  markWashed,
+  type MovedWash,
+  restoreWashes,
+  setAway,
+  setWoreToday,
+  type WashOutcome,
+} from './queries';
+import type { WashUndoStore } from './wash-undo';
 
 /**
  * The wear path (#188, #193a): Wore today, Washed and away on one garment,
@@ -94,6 +103,11 @@ export async function wearGarment(
   return { wardrobe, changed };
 }
 
+export interface WashWrite extends WearWrite {
+  /** The wash if it moved, for Undo (empty otherwise). */
+  moved: MovedWash[];
+}
+
 /**
  * Washed on `day` at `at`, its instant on that day or null (markWashed: a
  * wash never moves back, so an older one is unchanged).
@@ -103,11 +117,12 @@ export async function washGarment(
   actor: Actor,
   address: GarmentAddress,
   wash: { day: IsoDate; at: Date | null },
-): Promise<WearWrite> {
+): Promise<WashWrite> {
   const wardrobe = await garmentWardrobe(db, actor, address, 'launder');
   const { access } = wardrobe;
   const {
     washed: [washed],
+    moved,
   } = await markWashed(db, access.ownerId, [address.id], wash.day, wash.at);
   if (!washed) throw await refusalOf(db, address.id, access.ownerId);
   logOp(logger, actor, 'garment.washed', {
@@ -116,7 +131,7 @@ export async function washGarment(
     day: wash.day,
     changed: washed.changed,
   });
-  return { wardrobe, changed: washed.changed };
+  return { wardrobe, changed: washed.changed, moved };
 }
 
 /**
@@ -157,6 +172,35 @@ export async function washGarments(
     ...outcome.skipped,
   });
   return outcome;
+}
+
+/**
+ * Takes back the wash behind `token` (restoreWashes): the token is the
+ * washer's, works once and expires; `launder` is asked again of the wardrobe
+ * it was made in, since a share may have ended meanwhile. `restored` is 0
+ * when every garment was washed again since.
+ */
+export async function undoWashes(
+  { db, logger, washUndo }: ActionDeps & { washUndo: WashUndoStore },
+  actor: Actor,
+  token: string,
+): Promise<{ viewOwner: number | undefined; restored: number }> {
+  const held = washUndo.take(actor.userId, token);
+  if (!held) throw new NotFound('washUndo');
+  const { access, viewOwner } = await authorizeWardrobe(
+    db,
+    actor,
+    held.ownerId,
+    'launder',
+    'wardrobe',
+  );
+  const restored = await restoreWashes(db, access.ownerId, held.moved);
+  logOp(logger, actor, 'garments.wash.undone', {
+    ownerId: access.ownerId,
+    restored,
+    asked: held.moved.length,
+  });
+  return { viewOwner, restored };
 }
 
 /** Away (lent, at the repair shop) with a note, or back in the closet (null): setAway. */

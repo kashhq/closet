@@ -219,6 +219,8 @@ export interface Fixture {
    * MAX_ACTIVE_TOKENS of each kind.
    */
   ownerToken: (kind?: TokenKind) => Promise<number>;
+  /** The owner washes the garment: the token of that wash's Undo. */
+  washUndoToken: () => Promise<string>;
   /** Gives the owner a name (OWNER_FIRST_NAME), which their name form shows. */
   nameOwner: () => Promise<void>;
   /**
@@ -1166,6 +1168,20 @@ export function describeMatrix(
         photo,
         cutout,
         shopPhotoUrl: sites.url('/photo.jpg'),
+        washUndoToken: async () => {
+          const res = await t.inject({
+            method: 'POST',
+            url: '/laundry',
+            payload: { ids: [String(garmentId)] },
+            headers: { cookie },
+          });
+          const token = new URL(
+            res.headers.location!,
+            'http://x',
+          ).searchParams.get('undo');
+          if (!token) throw new Error('The wash moved nothing to undo');
+          return token;
+        },
         nameOwner: async () => {
           await t.db
             .update(user)
