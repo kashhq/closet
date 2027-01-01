@@ -609,6 +609,11 @@ describe('GET /offline/warm', () => {
       /^\/wardrobe\/wishlist\/sessions\/\d+$/,
     ];
 
+    // A request's page takes a Reply once answered, and is opened online,
+    // from the answer's notification or from Today: nothing to warm.
+    const LEFT_OUT_ON_PURPOSE = [/^\/requests\/\d+$/];
+    const NOT_ON_THE_LIST = [...WARMED_BY_THEIR_OWN, ...LEFT_OUT_ON_PURPOSE];
+
     // The invariant: a page showsQueuedWrite names is Today, a tab root, a
     // warmed garment page, a warmed open session's page (agent-inbox.spec.ts)
     // or a queueable page the warm list holds.
@@ -623,6 +628,7 @@ describe('GET /offline/warm', () => {
         `/wardrobe/${id}`,
         `/outfits/${id}`,
         `/wardrobe/wishlist/sessions/${id}`,
+        `/requests/${id}`,
         '/wardrobe',
         '/wardrobe/wishlist',
         '/insights',
@@ -632,7 +638,7 @@ describe('GET /offline/warm', () => {
       const covered = (path: string) =>
         path === '/' ||
         TAB_ROOTS.has(path) ||
-        WARMED_BY_THEIR_OWN.some((page) => page.test(path)) ||
+        NOT_ON_THE_LIST.some((page) => page.test(path)) ||
         (isQueueablePage(path) && list.pages.includes(path));
       for (const kind of Object.keys(QUEUEABLE_ROUTES) as QueueableKind[]) {
         const write = queuedTarget(kind, id).path;

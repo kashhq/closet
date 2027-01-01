@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
 import { setWritesReachable } from './support/connectivity';
+import { answerAsAgent } from './support/e2e-agent';
 import { expect, test } from './support/fixtures';
-import { SAME_ORIGIN } from './support/e2e-session';
 import { pageErrors } from './support/page-errors';
 
 /**
@@ -414,31 +414,12 @@ async function besideTheReview(page: Page): Promise<void> {
   await sheet.getByRole('button', { name: 'Ask', exact: true }).click();
   await expect(page).toHaveURL(/\/requests\/\d+$/);
   const id = Number(/\/requests\/(\d+)$/.exec(page.url())![1]);
-  const minted = await page.request.post('/auth/tokens', {
-    data: { name: 'Review Claude', currentPassword: PASSWORD, writes: 'on' },
-    headers: SAME_ORIGIN,
-  });
-  const token = /closet_[A-Za-z0-9_-]{43}/.exec(await minted.text())![0];
-  const answered = await page.request.post('/mcp', {
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: 'application/json, text/event-stream',
-    },
-    data: {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: {
-        name: 'answer_agent_request',
-        arguments: {
-          id,
-          answer:
-            'The camel one: it goes with 50 outfits.\nThe navy one adds 12.',
-        },
-      },
-    },
-  });
-  expect(answered.ok()).toBe(true);
+  await answerAsAgent(
+    page,
+    PASSWORD,
+    id,
+    'The camel one: it goes with 50 outfits.\nThe navy one adds 12.',
+  );
   await page.goto('/requests');
   const row = page.locator(`[data-request="${id}"]`);
   await expect(row.locator('[data-request-status="answered"]')).toBeVisible();

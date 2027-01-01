@@ -95,7 +95,8 @@ export function queuedTarget(
 /**
  * An ask's region (src/web/requests/ask-sheet.tsx), by its subject:
  * `request` on Today, `request:garment:41` on a garment's page,
- * `request:session:5:answer:12:2` under a session's question. Every ask
+ * `request:session:5:answer:12:2` under a session's question,
+ * `request:reply:7` under a request's answer. Every ask
  * is its own record, the region's key completed with the client id the
  * outbox mints into the sheet's form at the tap (requestRecordKey), so two
  * asks never collapse into one and a replay is idempotent on
@@ -429,7 +430,7 @@ const VERDICT_OF_STATUS: Readonly<Partial<Record<number, ReplayVerdict>>> = {
 /**
  * What the person typed that only this record holds, so dismissing or
  * discarding it loses it: an ask's text, or an answer's to a session's
- * question (both kind `request`). Undefined for every other write.
+ * question, or a reply's (all kind `request`). Undefined for every other write.
  */
 export function typedText(
   kind: QueueableKind,
@@ -721,6 +722,7 @@ const ENTRY_PAGES = new Set(['/', '/calendar']);
 // the session is open (warm-list.ts), and it answers the agent's questions.
 /** The requests list: its Ask posts here, and it lists what was asked. */
 const REQUESTS_PAGE = '/requests';
+const REQUEST_PAGE = /^\/requests\/[1-9]\d{0,9}$/;
 const SESSION_PAGE = /^\/wardrobe\/wishlist\/sessions\/[1-9]\d{0,9}$/;
 
 /**
@@ -760,14 +762,17 @@ export function showsQueuedWrite(writePath: string, pagePath: string): boolean {
     case 'item':
       return pagePath === `/trips/${id}`;
     case 'request':
-      // Today's card and the requests list (its own Ask, #1399) list it; a
+      // Today's card and the requests list (its own Ask, #1399) list it; an
+      // answered request's page links its reply in the field's place; a
       // styling session's page shows an answer to its question under it
       // (#1420: until then the region shows the queued one, so a stale copy
       // would offer the field again); the path names no session, so every
-      // session page. The write's path is the list's (`POST /requests`).
+      // session page and every request's. The write's path is the list's
+      // (`POST /requests`).
       return (
         pagePath === '/' ||
         pagePath === REQUESTS_PAGE ||
+        REQUEST_PAGE.test(pagePath) ||
         SESSION_PAGE.test(pagePath)
       );
     case undefined:

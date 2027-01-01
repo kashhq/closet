@@ -657,6 +657,36 @@ describe('queued writes', () => {
     ).toEqual([]);
   });
 
+  // A reply is an ask too: its replay stores one request following the
+  // answered one.
+  it('stores a reply queued offline exactly once', async () => {
+    const [followed] = await asFixture(t.db, (tx) =>
+      tx
+        .insert(agentRequest)
+        .values({
+          ownerId: t.owner.id,
+          body: 'Boots?',
+          status: 'answered',
+          answer: 'Which colour?',
+          answeredAt: new Date(),
+        })
+        .returning({ id: agentRequest.id }),
+    );
+    const clientId = '1a2b3c4d-0000-4000-8000-00000000a5c2';
+    const reply = { body: 'Brown', followsId: String(followed.id), clientId };
+    expect(outcome(await replay('/requests', reply))).toEqual([204, 'changed']);
+    expect(outcome(await replay('/requests', reply))).toEqual([
+      204,
+      'unchanged',
+    ]);
+    expect(
+      await t.db
+        .select({ followsId: agentRequest.followsId })
+        .from(agentRequest)
+        .where(eq(agentRequest.clientId, clientId)),
+    ).toEqual([{ followsId: followed.id }]);
+  });
+
   // An answer to a session's question (#1396) is an ask too: its replay
   // stores one request naming the round and the question.
   it('stores an answer queued offline exactly once, with what it answers', async () => {

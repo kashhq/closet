@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 273 stories, 268 proven, 5 with no test.**
+**Count: 275 stories, 270 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -140,6 +140,8 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | On a trip, Today and the reminder say the destination's weather and suggest only what I packed | Today | `test/integration/today-trip.spec.ts` | `says the destination’s weather and draws only packed garments, page 2 too` |
 | I ask my agent for something from Today and see where it stands | Agent requests | `test/integration/agent-requests.spec.ts` | `shows Today and the pages where each request stands` |
 | I withdraw an ask, and an agent answering after is refused | Agent requests | `test/integration/agent-requests.spec.ts` | `asks, reads it back, withdraws once; an agent answering after is refused` |
+| I reply to my agent's answer from its request's page | Agent requests | `test/integration/agent-requests.spec.ts` | `is offered under an answer alone, lands on what it follows, and takes the field’s place` |
+| A reply made offline says so, and is sent when I am back online | Agent requests | `test/ask-agent.spec.ts` | `a reply to an answer queued offline says so, and links once synced` |
 | My agent reads the earlier exchange when I reply to its answer | Agent requests | `test/integration/mcp-requests.spec.ts` | `reads the exchanges before it, oldest first, at most five` |
 | Today tells me when no agent is connected to answer | Agent requests | `test/integration/agent-requests.spec.ts` | `Today says no agent is connected while an older request waits beyond the shown few` |
 | I am notified when my agent answers an ask | Agent requests | `test/integration/request-answered-push.spec.ts` | `tells the devices taking the agent’s rounds, once: the token’s name, the question’s first line, never the answer` |

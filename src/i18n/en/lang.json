@@ -1909,6 +1909,10 @@
     "NO_AGENT": "No agent is connected yet. It will wait until one connects.",
     "CONNECT_AGENT": "Connect an agent",
     "GOT_IT": "Got it",
+    "REPLY_LABEL": "Reply",
+    "REPLY_SEND": "Send",
+    "REPLY_QUEUED": "Replied",
+    "YOU_REPLIED": "You replied:",
     "WITHDRAW": "Withdraw",
     "WITHDRAW_CONFIRM": "Withdraw this request? Your agent will not answer it.",
     "status": {

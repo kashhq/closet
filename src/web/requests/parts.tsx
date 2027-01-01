@@ -1,16 +1,23 @@
-import type { RequestStatus } from '../../wardrobe/agent-requests';
+import { requestTarget } from '../../offline-writes';
+import {
+  REQUEST_BODY_MAX,
+  type RequestStatus,
+} from '../../wardrobe/agent-requests';
 import { AgentBadge } from '../agent-badge';
 import { TOKENS_PATH } from '../auth/urls';
 import { PostForm } from '../form';
+import { FormField, inputAttributes } from '../form-field';
 import { t } from '../i18n';
+import { OutboxAlternate, OutboxPending, outboxRegion } from '../outbox';
 import type { AgentLabel } from '../write-origin';
-import { requestUrl } from './urls';
+import { REQUESTS_PATH, requestUrl } from './urls';
 
 /**
  * The pieces Today's card and the requests pages share (#1286, plan
  * section 3.6): where a request stands, the no-agent line, and the asker's
- * two moves. Withdraw and Got it act on a row the page may hold stale, so
- * they stay `data-needs-network` (PostForm's default), never queued.
+ * moves. Withdraw and Got it act on a row the page may hold stale, so
+ * they stay `data-needs-network` (PostForm's default), never queued; a
+ * Reply is an ask, queued as any (ReplyForm).
  */
 
 /**
@@ -66,11 +73,13 @@ export function RequestStatusLine(props: {
   }
 }
 
+export const firstLine = (text: string) => text.split('\n', 1)[0];
+
 /** The answer's first line, cut to one line, on the requests list (its page shows it whole). */
 export function AnswerPreview(props: { answer: string }) {
   return (
     <p class="text-sm truncate" data-request-preview="">
-      {props.answer.split('\n', 1)[0]}
+      {firstLine(props.answer)}
     </p>
   );
 }
@@ -79,17 +88,11 @@ export function AnswerPreview(props: { answer: string }) {
 export function AnswerView(props: {
   answer: string;
   answeredBy: AgentLabel | null;
-  /** Today's card clamps it; the request's page shows it whole. */
-  clamp?: boolean;
 }) {
   return (
     <div class="flex flex-col gap-1" data-request-answer="">
       <AgentBadge agent={props.answeredBy} />
-      <p
-        class={`text-sm whitespace-pre-line break-words${props.clamp ? ' line-clamp-4' : ''}`}
-      >
-        {props.answer}
-      </p>
+      <p class="text-sm whitespace-pre-line break-words">{props.answer}</p>
     </div>
   );
 }
@@ -103,6 +106,61 @@ export function NoAgentLine() {
         {t('requests.CONNECT_AGENT')}
       </a>
     </p>
+  );
+}
+
+/**
+ * A reply to an answer: an ask that follows it (`followsId`), so it takes
+ * that request's subject and marks the answer read. Queued offline, the
+ * outbox flips the region to "Replied" as a session question's answer
+ * (AnswerForm, src/web/wishlist/session-questions.tsx).
+ */
+export function ReplyForm(props: {
+  id: number;
+  /** What the outbox's notices name the reply by. */
+  label: string;
+}) {
+  const fieldId = `reply-${props.id}`;
+  return (
+    <div
+      {...outboxRegion(
+        requestTarget({ kind: 'reply', id: props.id }),
+        props.label,
+      )}
+      class="flex flex-col gap-1"
+      data-reply-form=""
+    >
+      <PostForm
+        action={REQUESTS_PATH}
+        offlineQueue="request"
+        class="flex flex-col gap-1"
+      >
+        <input type="hidden" name="clientId" value="" />
+        <input type="hidden" name="followsId" value={String(props.id)} />
+        <FormField id={fieldId} label={t('requests.REPLY_LABEL')}>
+          <div class="join w-full">
+            <input
+              type="text"
+              name="body"
+              maxlength={REQUEST_BODY_MAX}
+              required
+              {...inputAttributes(fieldId, 'join-item flex-1 min-w-0')}
+            />
+            <button type="submit" class="btn btn-primary join-item">
+              {t('requests.REPLY_SEND')}
+            </button>
+          </div>
+        </FormField>
+      </PostForm>
+      {/* Outside the form: a flip moves every child of the region but its chip. */}
+      <OutboxAlternate>
+        {/* Focused when it takes the focused Send's place (flip). */}
+        <p class="text-sm text-muted" tabindex={-1} data-reply-queued="">
+          {t('requests.REPLY_QUEUED')}
+        </p>
+      </OutboxAlternate>
+      <OutboxPending class="self-start" />
+    </div>
   );
 }
 
