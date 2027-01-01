@@ -69,6 +69,8 @@ const CUTOUT_MARGIN = 0.05;
 // blowing a speck up to the tile.
 const MIN_CONTENT_FRACTION = 0.005;
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 };
+// What a photo's transparent pixels become (onWhite).
+const PHOTO_BACKGROUND = '#ffffff';
 // Link import's photo choices (preview): small enough that six inline as
 // data: URLs keep the page light.
 const PREVIEW_MAX_PX = 240;
@@ -105,6 +107,16 @@ function rawImage(
 }
 
 /**
+ * A photo without its transparency, on white: a lifted subject or a shop's
+ * cut-out product picture hides some colour (usually black) under its
+ * transparent pixels, which dropping the alpha or encoding a JPEG exposes. A
+ * photo without alpha is unchanged. Never for a cutout, whose alpha is its mask.
+ */
+function onWhite(decoded: Sharp): Sharp {
+  return decoded.flatten({ background: PHOTO_BACKGROUND });
+}
+
+/**
  * Image bytes from wherever Photos takes them: an upload's multipart part
  * (storeUpload), the seed's generated art (src/seed/), a fetched product
  * photo (link import, #6).
@@ -127,8 +139,8 @@ export interface StoreImageOptions {
   /**
    * The image's transparency is already its cutout (art drawn on a
    * transparent background, the seed's): the original is stored flattened
-   * on white, as a photo of the garment would be, and the cutout is the art
-   * as drawn, padded square like every cutout; the thumb derives from it.
+   * on white, as every photo is, and the cutout is the art as drawn, padded
+   * square like every cutout; the thumb derives from it.
    * The caller inserts the row as a finished cutout,
    * initialCutoutState('ready'), rather than queueing it.
    */
@@ -264,9 +276,9 @@ export class Photos {
 
   /**
    * Transcodes the image to the original variant (1080 px, WebP, the decode
-   * bound and HEIC included) and derives its thumb; with `alphaIsCutout`
-   * the cutout too. Returns the row to insert; on failure nothing is left in
-   * storage. Bytes that are not an image are the sender's error: a 400.
+   * bound and HEIC included), opaque (onWhite), and derives its thumb; with
+   * `alphaIsCutout` the cutout too. Returns the row to insert; on failure
+   * nothing is left in storage. Bytes that are not an image are the sender's error: a 400.
    */
   async storeImage(
     source: ImageSource,
@@ -295,7 +307,7 @@ export class Photos {
     if (!art) {
       await this.transcodeUpload(
         pixels,
-        originalTransformer(oriented),
+        originalTransformer(onWhite(oriented)),
         fileName,
       );
     }
@@ -618,8 +630,8 @@ export class Photos {
    */
   async cutoutInput(fileName: string, size: number): Promise<Buffer> {
     const source = await this.getOrNotFound(fileName);
-    const transformer = decoder()
-      .removeAlpha()
+    // onWhite: originals stored before uploads were flattened keep alpha.
+    const transformer = onWhite(decoder())
       .resize(size, size, { fit: 'fill', kernel: 'lanczos3' })
       .raw();
     source.on('error', (error) => transformer.destroy(error));
@@ -706,7 +718,7 @@ export class Photos {
     maskSize: number,
   ): Promise<Buffer> {
     const source = await this.getOrNotFound(fileName);
-    const decode = decoder().removeAlpha().raw();
+    const decode = onWhite(decoder()).raw();
     source.on('error', (error) => decode.destroy(error));
     const { data: rgb, info } = await source
       .pipe(decode)
@@ -727,16 +739,13 @@ export class Photos {
     return squareCutout(rgba, width, height);
   }
 
-  // storeImage's alphaIsCutout: the original is the art on white (the share
-  // preview is a JPEG of the original and the mask editor paints it back,
-  // so neither may meet transparency), the cutout is the art's own alpha,
-  // padded as composeCutout pads the model's.
+  // storeImage's alphaIsCutout: the original is the art on white, the cutout
+  // is the art's own alpha, padded as composeCutout pads the model's.
   private async storeArtwork(
     { data, info }: { data: Buffer; info: OutputInfo },
     fileName: string,
   ): Promise<void> {
-    const original = await rawImage(data, info.width, info.height, 4)
-      .flatten({ background: '#ffffff' })
+    const original = await onWhite(rawImage(data, info.width, info.height, 4))
       .webp({ quality: IMAGE_QUALITY })
       .toBuffer();
     await this.storage.store(fileName, Readable.from(original));
@@ -1027,7 +1036,8 @@ export class Photos {
   async watermarked(shareableId: string): Promise<Readable> {
     const fileName = await findPhotoByShareableId(this.db, shareableId);
     if (!fileName) throw new NotServed();
-    const transformer = decoder()
+    // onWhite flattens the photo only; the icon composited on it keeps its alpha.
+    const transformer = onWhite(decoder())
       .resize(IMAGE_MAX_PX, IMAGE_MAX_PX, { fit: sharp.fit.inside })
       .toFormat('jpeg');
     if (this.config.watermarkEnabled) {
