@@ -2038,7 +2038,7 @@
     "ENDS_BEFORE_START": "The last day comes before the first",
     "TOO_LONG": "A trip is at most {days} days",
     "NOT_A_TRIP_DAY": "The date must be a day of the trip, {startsOn} to {endsOn}",
-    "WEAR_OTHER_DAY": "This outfit is for another day of the trip",
+    "WEAR_NOT_YET": "This outfit's day has not come yet",
     "WEAR_NOT_ON": "The trip is not on today",
     "LOCATE_HINT": "The trip has no located destination yet, which its weather and weather-matched ideas need: call again with tripId and a place, or the owner uses Find on the trip page",
     "LOCATE_PICK_HINT": "Several places have that name: call again with tripId and place set to the candidate meant, or the owner uses Find on the trip page",

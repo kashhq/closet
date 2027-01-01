@@ -387,7 +387,7 @@ describe('the trip path for its owner', () => {
     );
   });
 
-  it('refuses "Wore it" (409) unless the outfit is for today of a trip that is on', async () => {
+  it('refuses "Wore it" (409) for a day to come, or no day off the trip', async () => {
     const wear = (today: string) =>
       wearTripOutfit(
         deps,
@@ -403,8 +403,14 @@ describe('the trip path for its owner', () => {
     });
     await expect(wear(TODAY)).rejects.toMatchObject({
       statusCode: 409,
-      message: 'This outfit is for another day of the trip',
+      message: "This outfit's day has not come yet",
       logDetail: `outfit 30 for 2026-11-14 of ${TODAY} to 2026-11-15, today ${TODAY}`,
+    });
+    vi.mocked(findTripOutfit).mockResolvedValue({
+      outfitId: 30,
+      day: null,
+      occasion: null,
+      trip: { startsOn: TODAY, endsOn: '2026-11-15' },
     });
     await expect(wear('2026-11-16')).rejects.toMatchObject({
       statusCode: 409,

@@ -2,7 +2,7 @@ import { Card } from '../card';
 import {
   type PackingRow,
   type PackingWarning,
-  wearableToday,
+  tripWearDay,
 } from '../../wardrobe/packing';
 import { AgentBadge } from '../agent-badge';
 import { PostForm } from '../form';
@@ -48,7 +48,7 @@ import { needsNetwork } from '../page-contract';
  * that finds the place on the map), a section per day with its outfits (and
  * "Any day"; from lg as many to a row as fit), each with "+ Add" (a saved
  * outfit) and Ideas (the gallery for that day, with the destination's
- * forecast), "Wore it" (and its Undo) while the trip is on. The aside, after
+ * forecast), "Wore it" or "Worn?" (and its Undo) once its day has come. The aside, after
  * the outfits on a phone and sticky beside them from lg: the packing list
  * (the garments by role with the copies to pack and warnings, checkboxes
  * saved on change), the extras (checkboxes, add, copy from a previous trip)
@@ -100,7 +100,7 @@ function queuedKinds(model: TripPageModel): QueueableKind[] {
   return [
     ...(model.packing.garments > 0 ? (['packed'] as const) : []),
     ...(model.items.length > 0 ? (['item'] as const) : []),
-    ...(model.wornToday.size > 0 ? (['entry'] as const) : []),
+    ...(model.worn.size > 0 ? (['entry'] as const) : []),
   ];
 }
 
@@ -340,10 +340,10 @@ function DayBlock(props: {
   );
 }
 
-/** Worn today (undo), wearable today (mark it), or nothing (null). */
+/** Worn (undo), its day here (mark it, asking after the day), or nothing (null). */
 function tripWornControl(model: TripPageModel, outfit: TripOutfitView) {
   const tripId = model.trip.id;
-  const wornEntry = model.wornToday.get(outfit.id);
+  const wornEntry = model.worn.get(outfit.id);
   if (wornEntry !== undefined) {
     return (
       <WornControl
@@ -356,10 +356,12 @@ function tripWornControl(model: TripPageModel, outfit: TripOutfitView) {
       />
     );
   }
-  if (!wearableToday(model.trip, outfit.day, model.today)) return null;
+  const day = tripWearDay(model.trip, outfit.day, model.today);
+  if (day === null) return null;
   return (
     <WornControl
       worn={false}
+      past={day < model.today}
       createUrl={tripUrl(tripId, `/outfits/${outfit.id}/wear`)}
       size="pill"
       returnTo={`${tripUrl(tripId)}#${dayAnchor(outfit.day)}`}

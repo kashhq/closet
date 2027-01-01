@@ -1078,47 +1078,186 @@ describe('trips', () => {
       });
     });
 
-    it('is refused (409) for an outfit of another day of the trip, as a page left open past midnight posts it', async () => {
+    /** An outfit of a shirt of its own, so no other spec's save is this one. */
+    const ownOutfit = async (
+      name: string,
+      more: [category: string, id: number][] = [],
+    ) =>
+      outfitOf(name, [
+        ['tops', await garment({ name, category: 'shirt' })],
+        ...more,
+      ]);
+
+    /** A trip from `from` days of today, and its outfits' rows by day. */
+    async function tripAround(
+      name: string,
+      [from, to]: [number, number],
+      outfits: [number, number | null][],
+    ) {
       const today = t.today();
-      const yesterday = addDays(today, -1);
       const id = await newTrip({
-        name: 'Over midnight',
-        startsOn: yesterday,
-        endsOn: addDays(today, 1),
+        name,
+        startsOn: addDays(today, from),
+        endsOn: addDays(today, to),
       });
-      expect(
-        (await addOutfit(id, dinnerOutfit, { day: yesterday })).statusCode,
-      ).toBe(303);
-      const [row] = await t.db
-        .select({ id: tripOutfit.id })
+      for (const [outfitId, offset] of outfits) {
+        const slot = offset === null ? {} : { day: addDays(today, offset) };
+        expect((await addOutfit(id, outfitId, slot)).statusCode).toBe(303);
+      }
+      const rows = await t.db
+        .select({ id: tripOutfit.id, day: tripOutfit.day })
         .from(tripOutfit)
-        .where(eq(tripOutfit.tripId, id));
-      const entriesBefore = await t.db.$count(outfitCalendar);
-      const wearsBefore = await t.db.$count(garmentWear);
-      const res = await post(`/trips/${id}/outfits/${row.id}/wear`, {});
-      expect(res.statusCode).toBe(409);
-      expect(res.body).toContain('This outfit is for another day of the trip');
-      expect(await t.db.$count(outfitCalendar)).toBe(entriesBefore);
-      expect(await t.db.$count(garmentWear)).toBe(wearsBefore);
-      // The page never offered it.
-      expect(unescapeHtml((await get(`/trips/${id}`)).body)).not.toContain(
-        `/outfits/${row.id}/wear"`,
+        .where(eq(tripOutfit.tripId, id))
+        .orderBy(asc(tripOutfit.id));
+      return {
+        id,
+        rows,
+        wear: (row: number) => `/trips/${id}/outfits/${rows[row].id}/wear`,
+        page: async () => unescapeHtml((await get(`/trips/${id}`)).body),
+      };
+    }
+
+    const entriesOf = (outfitId: number) =>
+      t.db
+        .select({
+          id: outfitCalendar.id,
+          day: outfitCalendar.day,
+          wornAt: outfitCalendar.wornAt,
+        })
+        .from(outfitCalendar)
+        .where(eq(outfitCalendar.outfitId, outfitId))
+        .orderBy(asc(outfitCalendar.day));
+
+    const wearsOf = (entryId: number) =>
+      t.db
+        .select({ day: garmentWear.day, wornAt: garmentWear.wornAt })
+        .from(garmentWear)
+        .where(eq(garmentWear.outfitCalendarId, entryId));
+
+    it.each([
+      ['while the trip is on', [-1, 1]],
+      ['after the trip ended', [-3, -1]],
+    ] as const)(
+      "marks yesterday's outfit worn on yesterday %s, and undoes it",
+      async (when, span) => {
+        const yesterday = addDays(t.today(), -1);
+        const outfit = await ownOutfit(`Yesterday ${when}`, [
+          ['footwear', sneakers],
+        ]);
+        const trip = await tripAround(
+          `Yesterday ${when}`,
+          [...span],
+          [[outfit, -1]],
+        );
+        // Asked, not told: the past day's quiet "Worn?".
+        expect(await trip.page()).toMatch(
+          new RegExp(`action="${trip.wear(0)}"[\\s\\S]*?Worn\\?`),
+        );
+        expect((await post(trip.wear(0), {})).statusCode).toBe(303);
+        const [entry, ...others] = await entriesOf(outfit);
+        expect(others).toEqual([]);
+        expect(entry).toMatchObject({
+          day: yesterday,
+          wornAt: expect.any(Date),
+        });
+        // As the calendar's past-day mark: the wears are the day's, no instant.
+        expect(await wearsOf(entry.id)).toEqual([
+          { day: yesterday, wornAt: null },
+          { day: yesterday, wornAt: null },
+        ]);
+        const worn = await trip.page();
+        expect(worn).toContain('✓ Worn');
+        expect(worn).toContain(`action="/calendar/${entry.id}/worn"`);
+        expect(worn).not.toContain(trip.wear(0));
+
+        const undo = await post(`/calendar/${entry.id}/worn`, { worn: '0' });
+        expect(undo.statusCode).toBe(303);
+        expect(await wearsOf(entry.id)).toEqual([]);
+        const undone = await trip.page();
+        expect(undone).not.toContain('✓ Worn');
+        expect(undone).toContain(trip.wear(0));
+      },
+    );
+
+    it('marks only the day tapped of an outfit on several, once', async () => {
+      const outfit = await ownOutfit('Two past days');
+      const trip = await tripAround(
+        'Two past days',
+        [-2, 0],
+        [
+          [outfit, -2],
+          [outfit, -1],
+        ],
       );
+      for (let tap = 0; tap < 2; tap += 1) {
+        expect((await post(trip.wear(0), {})).statusCode).toBe(303);
+      }
+      expect((await entriesOf(outfit)).map((e) => e.day)).toEqual([
+        addDays(t.today(), -2),
+      ]);
+      expect(t.logs.ops('trip.outfit.worn').at(-1)).toMatchObject({
+        day: addDays(t.today(), -2),
+        changed: false,
+      });
+      const page = await trip.page();
+      expect(page.match(/✓ Worn/g)).toHaveLength(1);
+      expect(page).toContain(trip.wear(1));
     });
 
-    it('is refused (409) while the trip is not on', async () => {
-      const id = await newTrip();
-      expect((await addOutfit(id, poloOutfit)).statusCode).toBe(303);
-      const [row] = await t.db
-        .select({ id: tripOutfit.id })
-        .from(tripOutfit)
-        .where(eq(tripOutfit.tripId, id));
-      const res = await post(`/trips/${id}/outfits/${row.id}/wear`, {});
-      expect(res.statusCode).toBe(409);
-      expect(unescapeHtml((await get(`/trips/${id}`)).body)).not.toContain(
-        '/wear"',
+    it('shows an outfit marked worn through the calendar for its day', async () => {
+      const outfit = await ownOutfit('Marked on the calendar');
+      const trip = await tripAround(
+        'Marked on the calendar',
+        [-2, -1],
+        [[outfit, -2]],
       );
+      const [entry] = await asFixture(t.db, (tx) =>
+        tx
+          .insert(outfitCalendar)
+          .values({
+            ownerId: t.owner.id,
+            outfitId: outfit,
+            day: addDays(t.today(), -2),
+          })
+          .returning({ id: outfitCalendar.id }),
+      );
+      expect(
+        (await post(`/calendar/${entry.id}/worn`, { worn: '1' })).statusCode,
+      ).toBe(303);
+      const page = await trip.page();
+      expect(page).toContain('✓ Worn');
+      expect(page).not.toContain(trip.wear(0));
     });
+
+    it('is refused (409) for a day still to come', async () => {
+      const trip = await tripAround('Not yet', [0, 1], [[dinnerOutfit, 1]]);
+      const entriesBefore = await t.db.$count(outfitCalendar);
+      const res = await post(trip.wear(0), {});
+      expect(res.statusCode).toBe(409);
+      expect(unescapeHtml(res.body)).toContain(
+        "This outfit's day has not come yet",
+      );
+      expect(await t.db.$count(outfitCalendar)).toBe(entriesBefore);
+      expect(await trip.page()).not.toContain(trip.wear(0));
+    });
+
+    it.each([
+      ['before', [3, 4]],
+      ['after', [-4, -3]],
+    ] as const)(
+      'is refused (409) for an outfit of no day %s the trip',
+      async (when, span) => {
+        const trip = await tripAround(
+          `No day ${when}`,
+          [...span],
+          [[poloOutfit, null]],
+        );
+        const res = await post(trip.wear(0), {});
+        expect(res.statusCode).toBe(409);
+        expect(res.body).toContain('The trip is not on today');
+        expect(await trip.page()).not.toContain('/wear"');
+      },
+    );
   });
 
   describe('the destination’s forecast', () => {

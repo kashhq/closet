@@ -397,8 +397,8 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
   );
 
   // A trip's "Wore it" (WornControl's createUrl, on the trip page and
-  // Today): wearTripOutfit, through the calendar's writers; a 409 unless
-  // the outfit is wearable today.
+  // Today): wearTripOutfit, through the calendar's writers; a 409 for a day
+  // still to come, or an outfit of no day while the trip is not on.
   app.post(
     `${TRIPS_PATH}/:id/outfits/:tripOutfitId/wear`,
     { schema: { params: TripOutfitParams, body: WearBody } },
@@ -414,7 +414,7 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
       return reply.redirect(
         safeReturnTo(
           request.body?.returnTo,
-          `${tripUrl(id)}#${dayAnchor(wore.day)}`,
+          `${tripUrl(id)}#${dayAnchor(wore.outfitDay)}`,
         ),
         303,
       );

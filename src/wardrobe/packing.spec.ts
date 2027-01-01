@@ -7,7 +7,7 @@ import {
   packingList,
   tripPhase,
   tripWears,
-  wearableToday,
+  tripWearDay,
   tripOutfitsForDay,
   type TripOutfitCandidate,
 } from './packing';
@@ -246,17 +246,24 @@ describe('trip phase', () => {
   });
 });
 
-describe('wearable today', () => {
-  it('is an outfit for today or for no day, while the trip is on', () => {
-    const today = '2026-10-07';
-    expect(wearableToday(TRIP, today, today)).toBe(true);
-    expect(wearableToday(TRIP, null, today)).toBe(true);
-    // Yesterday's outfit, on a page left open past midnight, and tomorrow's.
-    expect(wearableToday(TRIP, '2026-10-06', today)).toBe(false);
-    expect(wearableToday(TRIP, '2026-10-08', today)).toBe(false);
-    // Not while the trip is ahead or over, dated or not.
-    expect(wearableToday(TRIP, null, '2026-10-04')).toBe(false);
-    expect(wearableToday(TRIP, null, '2026-10-10')).toBe(false);
+describe('the day "Wore it" marks', () => {
+  const today = '2026-10-07';
+
+  it("is a dated outfit's own day, up to today, also after the trip", () => {
+    expect(tripWearDay(TRIP, today, today)).toBe(today);
+    expect(tripWearDay(TRIP, '2026-10-06', today)).toBe('2026-10-06');
+    expect(tripWearDay(TRIP, '2026-10-06', '2026-10-20')).toBe('2026-10-06');
+  });
+
+  it('is none for a day still to come', () => {
+    expect(tripWearDay(TRIP, '2026-10-08', today)).toBeNull();
+    expect(tripWearDay(TRIP, TRIP.startsOn, '2026-10-04')).toBeNull();
+  });
+
+  it('is today for an outfit of no day, only while the trip is on', () => {
+    expect(tripWearDay(TRIP, null, today)).toBe(today);
+    expect(tripWearDay(TRIP, null, '2026-10-04')).toBeNull();
+    expect(tripWearDay(TRIP, null, '2026-10-10')).toBeNull();
   });
 });
 

@@ -111,21 +111,19 @@ export function tripPhase(
 }
 
 /**
- * Whether a trip outfit can be worn on `today` (its "Wore it"):
- * while the trip is on, and only if it is for today or for no day in
- * particular. The trip page offers the button by it and the wear route
- * refuses by it, so a page left open past midnight cannot mark yesterday's
- * outfit worn today.
+ * The day a trip outfit's "Wore it" marks on `today`, null for none: an
+ * outfit with a day, that day once it has come, also after the trip (a
+ * forgotten tap, and a page left open past midnight marks the day it
+ * showed); one without a day, today, only while the trip is on. The trip
+ * page offers the button by it and the wear action marks or refuses by it.
  */
-export function wearableToday(
+export function tripWearDay(
   trip: { startsOn: IsoDate; endsOn: IsoDate },
   outfitDay: IsoDate | null,
   today: IsoDate,
-): boolean {
-  return (
-    tripPhase(trip, today) === 'current' &&
-    (outfitDay === null || outfitDay === today)
-  );
+): IsoDate | null {
+  if (outfitDay !== null) return outfitDay <= today ? outfitDay : null;
+  return tripPhase(trip, today) === 'current' ? today : null;
 }
 
 /** A trip outfit of `today` or of no day, as tripOutfitsForDay judges it. */

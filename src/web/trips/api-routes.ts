@@ -346,9 +346,9 @@ export const tripApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       schema: {
         operationId: 'wearTripOutfit',
         tags: ['trips'],
-        summary: 'Wore it today: a trip\'s "Wore it"',
+        summary: 'Wore it: a trip\'s "Wore it"',
         description:
-          "Planned on today's calendar for its occasion (all day without one) and marked worn there, once: a repeat is `changed: false`. Only while the trip is on, and only an outfit for today or for any day; else a 409.",
+          "Planned on the calendar for its occasion (all day without one) and marked worn there, once: a repeat is `changed: false`. The day is the outfit's own, once it has come, also after the trip (`day` in the answer); an outfit for any day is today's, only while the trip is on. Else a 409.",
         params: TripOutfitParams,
         response: apiResponses({ 200: TripOutfitWorn }),
       },
@@ -356,17 +356,16 @@ export const tripApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
     async (request) => {
       const { id, tripOutfitId } = request.params;
       const at = new Date();
-      const day = todayIn(config.timeZone, at);
       const wore = await wearTripOutfit(
         deps,
         actorOf(request),
         { tripId: id, tripOutfitId },
-        { at, today: day },
+        { at, today: todayIn(config.timeZone, at) },
       );
       const { entryId, worn } = wore.worn;
       return {
         outfitId: wore.outfitId,
-        day,
+        day: wore.day,
         occasion: wore.occasion,
         entryId,
         changed: worn.changed,

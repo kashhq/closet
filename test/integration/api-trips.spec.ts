@@ -446,7 +446,7 @@ describe('trip outfits', () => {
     );
   });
 
-  it("wears today's outfit once through the calendar, and refuses one of another day (409)", async () => {
+  it("wears today's outfit once through the calendar, and refuses one of a day to come (409)", async () => {
     const { outfitId } = await newOutfit('Worn tee');
     const today = t.today();
     const tripId = await newTrip();
@@ -483,15 +483,45 @@ describe('trip outfits', () => {
     expect(entries).toEqual([{ id: entryId, worn: true }]);
     // Only today's copy reports the entry, not the same outfit tomorrow.
     const { days } = (await api('GET', `/trips/${tripId}`)).json<{
-      days: { outfits: { wornTodayEntryId?: number | null }[] }[];
+      days: {
+        outfits: {
+          wornTodayEntryId?: number | null;
+          wornEntryId?: number;
+        }[];
+      }[];
     }>();
     expect(days[0].outfits[0].wornTodayEntryId).toBe(entryId);
+    expect(days[0].outfits[0].wornEntryId).toBe(entryId);
     expect(days[1].outfits[0].wornTodayEntryId ?? null).toBeNull();
     expectProblem(
       await api('POST', `/trips/${tripId}/outfits/${tomorrows.id}/wears`),
       409,
       'conflict',
     );
+  });
+});
+
+describe('a trip outfit marked worn afterwards', () => {
+  it('answers the day it marked, and reads it as worn there, not today', async () => {
+    const { outfitId } = await newOutfit('Forgotten tee');
+    const yesterday = addDays(t.today(), -1);
+    const tripId = await newTrip({ startsOn: yesterday });
+    await api('POST', `/trips/${tripId}/outfits`, {
+      outfitId,
+      day: yesterday,
+    });
+    const [row] = await tripOutfitsOf(tripId);
+    const worn = await api('POST', `/trips/${tripId}/outfits/${row.id}/wears`);
+    expect(worn.statusCode, worn.body).toBe(200);
+    expect(worn.json()).toMatchObject({ day: yesterday, changed: true });
+    const { entryId } = worn.json<{ entryId: number }>();
+    const { days } = (await api('GET', `/trips/${tripId}`)).json<{
+      days: {
+        outfits: { wornTodayEntryId?: number; wornEntryId?: number }[];
+      }[];
+    }>();
+    expect(days[0].outfits[0].wornEntryId).toBe(entryId);
+    expect(days[0].outfits[0].wornTodayEntryId).toBeUndefined();
   });
 });
 

@@ -838,23 +838,28 @@ export function outfitsOnDay(
 }
 
 /**
- * The outfits of the owner's marked worn on `day`, each with its worn entry
- * (an outfit is on a day once: outfit_calendar_owner_id_day_outfit_id_unique),
- * as a scalar subquery: the trip page's worn control and its Undo.
+ * The outfits of the owner's marked worn on a day of their trip, each with
+ * its worn entry (an outfit is on a day once:
+ * outfit_calendar_owner_id_day_outfit_id_unique), as a scalar subquery: the
+ * trip page's worn control and its Undo.
  */
-export function outfitsWornOnSql(
+export function outfitsWornOnTripSql(
+  tripId: number,
   ownerId: number,
-  day: IsoDate,
-): SQL<{ outfitId: number; entryId: number }[]> {
-  return sql<{ outfitId: number; entryId: number }[]>`(
+): SQL<{ outfitId: number; day: IsoDate; entryId: number }[]> {
+  return sql<{ outfitId: number; day: IsoDate; entryId: number }[]>`(
     select coalesce(
-      json_agg(json_build_object('outfitId', ${outfitCalendar.outfitId}, 'entryId', ${outfitCalendar.id})),
+      json_agg(json_build_object('outfitId', ${outfitCalendar.outfitId}, 'day', ${outfitCalendar.day}, 'entryId', ${outfitCalendar.id})),
       '[]'
     )
     from ${outfitCalendar}
+    inner join ${trip} on ${and(
+      eq(trip.id, tripId),
+      eq(trip.ownerId, ownerId),
+      sql`${outfitCalendar.day} between ${trip.startsOn} and ${trip.endsOn}`,
+    )}
     where ${and(
       eq(outfitCalendar.ownerId, ownerId),
-      eq(outfitCalendar.day, day),
       isNotNull(outfitCalendar.wornAt),
     )}
   )`;

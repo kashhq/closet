@@ -2572,3 +2572,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** on the days someone lives out of a suitcase, Today and the morning reminder offered clothes left at home and never the outfit packed for that day.
 **Decision:** they read the trip's outfits of the day beside the calendar, in the statements they already send, and write nothing until "Wore it". get_today and GET /api/v1/today carry them as `tripOutfits`, not as a new row `kind`, which clients read as a closed list.
 **Consequence:** one that dresses the day replaces the home ideas; an evening one alone keeps them. The weather line is still home's.
+
+## 2026-12-31 — A trip outfit is marked worn for its own day, also afterwards
+
+**Why:** "Wore it" worked only on the day itself, so a forgotten tap lost the wear: the clothes from the suitcase counted as clean and unworn.
+**Decision:** `tripWearDay` replaces `wearableToday`: a dated outfit marks its own day once it has come, after the trip too; one without a day marks today while the trip is on. A page left open past midnight therefore marks yesterday, never today. Worn state stays per day (#573): the entry's day must be the copy's. The API keeps `wornTodayEntryId` and adds `wornEntryId`.
+**Consequence:** `POST .../wears` may answer a day before today. A past day's wears carry no instant, as the calendar's past-day mark. An outfit without a day cannot be marked once the trip is over: nothing says which day it was.

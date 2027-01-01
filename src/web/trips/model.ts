@@ -16,7 +16,7 @@ import {
   packingList,
   type TripPhase,
   tripPhase,
-  wearableToday,
+  tripWearDay,
 } from '../../wardrobe/packing';
 import type { IsoDate } from '../../calendar-date';
 import type { SignablePhotoRef } from '../files/image-url';
@@ -25,7 +25,7 @@ import { type OutfitGarment, outfitGarmentsSql } from '../outfits/queries';
 import { wearsSinceWashSql } from '../wears/queries';
 import { listGarmentIdsSql } from './packed';
 import {
-  outfitsWornOnSql,
+  outfitsWornOnTripSql,
   ownTripSql,
   type TripCopySource,
   tripDays,
@@ -42,7 +42,7 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
  * their outfits (occasion order), the outfits without a day, the packing
  * list (derived: src/wardrobe/packing.ts over the outfits' garments, their
  * wash state now and their packed marks), the extras, and which outfits
- * were worn today. **One statement, whatever the trip holds** (#166;
+ * are worn. **One statement, whatever the trip holds** (#166;
  * selectScalars: five before, one round trip each on production's link):
  * every part is a subquery scoped to the owner, so another user's trip
  * reads nothing but the null that makes it a 404.
@@ -82,12 +82,12 @@ export interface TripModel {
   packing: PackingList<PackingGarmentView>;
   items: TripItemRow[];
   /**
-   * Trip outfit id to its calendar entry worn today (only while the trip is
-   * on, and only a copy wearable today: an outfit's entry is per day, so
-   * the same outfit's copy on another day is not worn): the entry Undo
-   * unmarks.
+   * Trip outfit id to its calendar entry marked worn on the day its
+   * "Wore it" marks (tripWearDay): a dated copy its own day's, one without
+   * a day today's while the trip is on. An entry is per day, so the same
+   * outfit's copy on another day is not worn. The entry Undo unmarks.
    */
-  wornToday: ReadonlyMap<number, number>;
+  worn: ReadonlyMap<number, number>;
 }
 
 /** Day order, then occasion order (an unsaid occasion last), then as added. */
@@ -210,24 +210,21 @@ async function readTrip(
     outfits: tripOutfitViewsSql(tripId, ownerId),
     garments: packingGarmentsSql(tripId, ownerId),
     items: tripItemsSql(tripId, ownerId),
-    // Read whatever the phase (which needs the trip's dates): a lookup on
-    // the owner's day, used only while the trip is on.
-    wornToday: outfitsWornOnSql(ownerId, today),
+    worn: outfitsWornOnTripSql(tripId, ownerId),
     copyFrom: withCopyFrom ? tripsWithItemsSql(ownerId, tripId) : undefined,
   });
   if (!row.trip) return undefined;
   const trip = tripRow(row.trip);
   const phase = tripPhase(trip, today);
   const outfits = row.outfits.sort(byDayAndOccasion);
-  const entryOfOutfit = new Map(
-    row.wornToday.map((w) => [w.outfitId, w.entryId]),
+  const entryOfWear = new Map(
+    row.worn.map((w) => [`${w.outfitId} ${w.day}`, w.entryId]),
   );
-  const wornToday = new Map(
+  const worn = new Map(
     outfits.flatMap((o): [number, number][] => {
-      const entryId = entryOfOutfit.get(o.outfitId);
-      return entryId !== undefined && wearableToday(trip, o.day, today)
-        ? [[o.id, entryId]]
-        : [];
+      const day = tripWearDay(trip, o.day, today);
+      const entryId = entryOfWear.get(`${o.outfitId} ${day}`);
+      return entryId === undefined ? [] : [[o.id, entryId]];
     }),
   );
   // Each garment's uses, in reading order (the order the list keeps).
@@ -270,7 +267,7 @@ async function readTrip(
       undated: outfits.filter((o) => o.day === null),
       packing: packingList({ garments, uses, packed, trip, today }),
       items: row.items,
-      wornToday,
+      worn,
     },
     copyFrom: row.copyFrom ?? [],
   };
