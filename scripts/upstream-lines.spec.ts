@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -54,12 +55,12 @@ function commit(email: string, files: Record<string, string>): string {
   return git('rev-parse', 'HEAD');
 }
 
-function run(base: string) {
+function run(base: string, env: Record<string, string> = {}) {
   writeFileSync(join(repo, 'scripts/ci/upstream_base'), `${base}\n`);
   const result = spawnSync('bash', ['scripts/ci/upstream_lines.sh'], {
     cwd: repo,
     encoding: 'utf8',
-    env: hermetic,
+    env: { ...hermetic, ...env },
   });
   return { status: result.status, out: result.stdout, err: result.stderr };
 }
@@ -132,6 +133,52 @@ describe('upstream_lines.sh', () => {
     const result = run(base);
     expect(result.out).toMatch(/^1\t1\tsha\.txt$/m);
     expect(result.status).toBe(1);
+  });
+
+  it('lets a `*` entry exempt any file, and reports an unused one as stale', () => {
+    const rewrapped = `${LONG_LINE.slice(0, -1)},`;
+    writeFileSync(
+      join(repo, 'scripts/ci/upstream_exempt.txt'),
+      `*\texempt word\n*\t${LONG_LINE}\n*\t${rewrapped}\n`,
+    );
+    const base = commit('up@example.com', {
+      'inherited.txt': `exempt word\n${LONG_LINE}\n`,
+      'with space.txt': 'exempt word\n',
+    });
+    commit(OWNER, { 'copy.txt': `  ${rewrapped}\n` });
+    const used = run(base);
+    expect(used.out).toContain('UPSTREAM 0 substantive');
+    expect(used.out).toContain('4 exempt');
+    expect(used.status).toBe(0);
+
+    appendFileSync(
+      join(repo, 'scripts/ci/upstream_exempt.txt'),
+      '*\tno line says this\n',
+    );
+    const unused = run(base);
+    expect(unused.err).toContain('*\tno line says this');
+    expect(unused.err).not.toContain('exempt word');
+    expect(unused.status).toBe(1);
+  });
+
+  it('stops with exit 2 when one blame fails, never reading it as clean', () => {
+    const base = commit('up@example.com', {
+      'inherited.txt': `exempt word\n${LONG_LINE}\n`,
+    });
+    commit(OWNER, { 'bad file.txt': 'a line the owner wrote today\n' });
+    const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+    // Under scripts/, which the scratch repo excludes.
+    writeFileSync(
+      join(repo, 'scripts/git'),
+      `#!/bin/sh\ncase "$*" in "blame "*"bad file.txt") exit 128 ;; esac\nexec ${realGit} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const result = run(base, {
+      PATH: `${join(repo, 'scripts')}:${process.env.PATH}`,
+    });
+    expect(result.err).toContain('git blame failed for bad file.txt');
+    expect(result.out).not.toContain('UPSTREAM');
+    expect(result.status).toBe(2);
   });
 
   it('refuses a fork point that is not an ancestor of HEAD', () => {
