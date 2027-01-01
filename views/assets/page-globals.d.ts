@@ -26,7 +26,7 @@ declare global {
         context: {
           target: Element;
           swap: string;
-          values: Record<string, string>;
+          values?: Record<string, string>;
         },
       ): Promise<void>;
     };

@@ -32,6 +32,7 @@ import { StyleThisLink } from '../styling/style-this';
 import {
   closesMenu,
   MASK_EDITOR_IDS,
+  maskEditorTexts,
   pageModule,
   photoPick,
 } from '../page-contract';
@@ -1070,17 +1071,44 @@ function MaskEditorDialog() {
           />
         </label>
       </div>
+      <div class="flex flex-wrap gap-3">
+        <button id={ids.undo} type="button" class="btn btn-sm" disabled>
+          {t('MASK_EDITOR_UNDO')}
+        </button>
+        <button id={ids.showWhole} type="button" class="btn btn-sm">
+          {t('MASK_EDITOR_SHOW_WHOLE')}
+        </button>
+      </div>
       <div class="rounded-box border border-base-300 bg-base-200 overflow-auto">
         <canvas
           id={ids.canvas}
           class="mask-checkerboard block max-w-full mx-auto cursor-crosshair touch-none"
         ></canvas>
       </div>
+      <p
+        id={ids.error}
+        role="alert"
+        class="text-error text-sm empty:hidden"
+        {...maskEditorTexts({
+          failed: t('MASK_EDITOR_FAILED'),
+          gone: t('MASK_EDITOR_GONE'),
+          notSaved: t('MASK_EDITOR_NOT_SAVED'),
+          notOpened: t('MASK_EDITOR_NOT_OPENED'),
+          discardQuestion: t('MASK_EDITOR_DISCARD_QUESTION'),
+          discard: t('MASK_EDITOR_DISCARD'),
+        })}
+      ></p>
       <div class="modal-action mt-0">
         <button id={ids.skip} type="button" class="btn btn-ghost btn-sm">
           {t('MASK_EDITOR_SKIP')}
         </button>
         <button id={ids.accept} type="button" class="btn btn-primary btn-sm">
+          <span
+            id={ids.busy}
+            class="loading loading-spinner loading-xs"
+            aria-hidden="true"
+            hidden
+          ></span>
           {t('MASK_EDITOR_ACCEPT')}
         </button>
       </div>

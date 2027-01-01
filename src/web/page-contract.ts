@@ -342,18 +342,47 @@ export const MASK_EDITOR_IDS = {
   size: 'maskBrushSize',
   accept: 'maskEditorAccept',
   skip: 'maskEditorSkip',
+  undo: 'maskEditorUndo',
+  showWhole: 'maskEditorShowWhole',
+  busy: 'maskEditorBusy',
+  error: 'maskEditorError',
 } as const;
 export const EDIT_MASK_ID = 'editMaskBtn';
 /** The stored original and cutout the editor loads, and where it posts the edit. */
 export const MASK_ORIGINAL_URL = 'data-original-url';
 export const MASK_CUTOUT_URL = 'data-nobg-url';
 export const MASK_SAVE_URL = 'data-save-url';
+/** The photo's fragment (GarmentPhotoView), swapped in after a save. */
+export const MASK_REFRESH_URL = 'data-refresh-url';
 export const editMaskSources = (urls: {
   original: string;
   cutout: string;
   save: string;
+  refresh: string;
 }) => ({
   [MASK_ORIGINAL_URL]: urls.original,
   [MASK_CUTOUT_URL]: urls.cutout,
   [MASK_SAVE_URL]: urls.save,
+  [MASK_REFRESH_URL]: urls.refresh,
 });
+/**
+ * The editor's own words, on its error line (MASK_EDITOR_IDS.error): what a
+ * script says comes from the server, through i18n.
+ */
+export const MASK_TEXT = {
+  failed: 'data-text-failed',
+  gone: 'data-text-gone',
+  notSaved: 'data-text-not-saved',
+  notOpened: 'data-text-not-opened',
+  discardQuestion: 'data-text-discard-question',
+  discard: 'data-text-discard',
+} as const;
+export const maskEditorTexts = (
+  texts: Record<keyof typeof MASK_TEXT, string>,
+) =>
+  Object.fromEntries(
+    Object.entries(MASK_TEXT).map(([key, attribute]) => [
+      attribute,
+      texts[key as keyof typeof MASK_TEXT],
+    ]),
+  );

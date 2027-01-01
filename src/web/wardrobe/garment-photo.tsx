@@ -296,9 +296,9 @@ function viewerPhotos(garment: PhotoSubject, photo: GarmentPhoto) {
 }
 
 /**
- * The pencil: views/assets/page/mask-editor.ts reads what it edits and
- * where it saves from these attributes at the tap (the button is swapped
- * with the photo), and writes the saved photo's URLs back into them.
+ * The pencil: views/assets/page/mask-editor.ts reads what it edits, where
+ * it saves and where it reads this view again from these attributes at the
+ * tap (the button is swapped with the photo).
  */
 function EditMaskButton(props: {
   garment: PhotoSubject;
@@ -318,6 +318,7 @@ function EditMaskButton(props: {
         save: garmentUrl(props.garment.id, props.viewOwner, '/nobg', {
           photo: props.photo.fileName,
         }),
+        refresh: garmentUrl(props.garment.id, props.viewOwner, '/cutout'),
       })}
     >
       <Icon

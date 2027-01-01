@@ -3,7 +3,8 @@
  * paints transparency; Restore paints the original photo back. The pencil
  * on the garment photo (EditMaskButton, garment-photo.tsx) opens it and
  * the edited cutout replaces the stored one (POST /wardrobe/:id/nobg); no
- * model runs here.
+ * model runs here. The dialog stays open until the save has answered, so a
+ * failed save loses no strokes; leaving it with unsaved ones asks first.
  *
  * page-mount.ts binds it from the garment page's `pageModule('mask-editor')`
  * (garment-page.tsx), so a boosted navigation back to the page binds it
@@ -11,13 +12,16 @@
  * polling swaps the pencil and the photo under it.
  */
 
-import { openSheet } from 'confirm-sheet';
+import { confirmAction, openSheet } from 'confirm-sheet';
+import { showToast } from 'toast';
 import {
   EDIT_MASK_ID,
   MASK_CUTOUT_URL,
   MASK_EDITOR_IDS,
   MASK_ORIGINAL_URL,
+  MASK_REFRESH_URL,
   MASK_SAVE_URL,
+  MASK_TEXT,
 } from '../../../src/web/page-contract';
 
 type Brush = 'erase' | 'restore';
@@ -27,6 +31,22 @@ interface SavedPhoto {
   originalUrl: string;
   nobgUrl: string;
 }
+
+class SaveRefused extends Error {
+  constructor(
+    url: string,
+    readonly status: number,
+  ) {
+    super(`POST ${url}: ${status}`);
+  }
+}
+
+/** The save's answers that a retry cannot change: the photo moved on. */
+const GONE_STATUSES = [404, 409];
+
+// A stroke's or Show whole photo's worth of pixels each (4.6 MB at 1080 px).
+const UNDO_STEPS = 8;
+const TOAST_MS = 6_000;
 
 async function fetchBitmap(url: string): Promise<ImageBitmap> {
   const response = await fetch(url);
@@ -67,23 +87,59 @@ function byId<T extends HTMLElement>(id: string, type: new () => T): T {
   return element;
 }
 
+/** The editor's words (the server's, on its error line). */
+function textOf(key: keyof typeof MASK_TEXT): string {
+  const line = byId(MASK_EDITOR_IDS.error, HTMLElement);
+  return line.getAttribute(MASK_TEXT[key]) ?? '';
+}
+
+function warn(text: string) {
+  showToast({ text, kind: 'warning', ttlMs: TOAST_MS });
+}
+
+async function saveCutout(saveUrl: string, edited: Blob): Promise<SavedPhoto> {
+  const body = new FormData();
+  // WebP, or PNG where the browser cannot encode WebP: the server decodes
+  // the bytes, whatever they are named.
+  body.append('nobgPhoto', edited, 'cutout');
+  const response = await fetch(saveUrl, { method: 'POST', body });
+  if (!response.ok) throw new SaveRefused(saveUrl, response.status);
+  return (await response.json()) as SavedPhoto;
+}
+
+function encode(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (edited) =>
+        edited ? resolve(edited) : reject(new Error('the canvas has no image')),
+      'image/webp',
+      0.92,
+    );
+  });
+}
+
 /**
- * One opening of the editor over `cutout`. Resolves with the edited cutout
- * on Accept, or null when the editor is left any other way (Skip, Close,
- * the backdrop, Escape): nothing is saved then. Rejects when Accept cannot
- * encode the canvas, so a lost edit is a failure, never a silent close.
+ * One opening of the editor over `cutout`, until it is left or saved.
+ * Resolves with what the save answered, or null when nothing was saved: the
+ * editor left (Keep as is, the backdrop, Escape, which ask first once
+ * something changed), or left during a save that then failed.
  */
 function editCutout(
   cutout: ImageBitmap,
   original: ImageBitmap,
-): Promise<Blob | null> {
+  saveUrl: string,
+): Promise<SavedPhoto | null> {
   const dialog = byId(MASK_EDITOR_IDS.dialog, HTMLDialogElement);
   const canvas = byId(MASK_EDITOR_IDS.canvas, HTMLCanvasElement);
   const eraseButton = byId(MASK_EDITOR_IDS.erase, HTMLButtonElement);
   const restoreButton = byId(MASK_EDITOR_IDS.restore, HTMLButtonElement);
   const sizeInput = byId(MASK_EDITOR_IDS.size, HTMLInputElement);
+  const undoButton = byId(MASK_EDITOR_IDS.undo, HTMLButtonElement);
+  const showWholeButton = byId(MASK_EDITOR_IDS.showWhole, HTMLButtonElement);
   const acceptButton = byId(MASK_EDITOR_IDS.accept, HTMLButtonElement);
   const skipButton = byId(MASK_EDITOR_IDS.skip, HTMLButtonElement);
+  const busy = byId(MASK_EDITOR_IDS.busy, HTMLElement);
+  const errorLine = byId(MASK_EDITOR_IDS.error, HTMLElement);
 
   canvas.width = cutout.width;
   canvas.height = cutout.height;
@@ -100,6 +156,44 @@ function editCutout(
     pointerId: number;
     last: { x: number; y: number } | null;
   } | null = null;
+  // The pixels before each of the last UNDO_STEPS changes, and how many
+  // changes are unsaved (more than the history holds, maybe).
+  const history: ImageData[] = [];
+  let changes = 0;
+  let saving = false;
+
+  const render = () => {
+    const controls = [
+      eraseButton,
+      restoreButton,
+      sizeInput,
+      showWholeButton,
+      acceptButton,
+    ];
+    for (const control of controls) control.disabled = saving;
+    undoButton.disabled = saving || history.length === 0;
+    acceptButton.setAttribute('aria-busy', String(saving));
+    busy.hidden = !saving;
+  };
+
+  const remember = () => {
+    history.push(context.getImageData(0, 0, canvas.width, canvas.height));
+    if (history.length > UNDO_STEPS) history.shift();
+    changes += 1;
+    render();
+  };
+  const undo = () => {
+    const before = stroke ? undefined : history.pop();
+    if (!before) return;
+    context.putImageData(before, 0, 0);
+    changes -= 1;
+    render();
+  };
+  const showWhole = () => {
+    if (stroke) return;
+    remember();
+    context.drawImage(source, 0, 0);
+  };
 
   const selectBrush = (next: Brush) => {
     brush = next;
@@ -109,6 +203,8 @@ function editCutout(
     restoreButton.setAttribute('aria-pressed', String(next === 'restore'));
   };
   selectBrush('erase');
+  errorLine.textContent = '';
+  render();
 
   /**
    * Paints from the stroke's last point to the pointer: discs a third of a
@@ -129,19 +225,19 @@ function editCutout(
       1,
       Math.ceil(Math.hypot(point.x - from.x, point.y - from.y) / (radius / 3)),
     );
-    const stroke = new Path2D();
+    const path = new Path2D();
     for (let step = active.last ? 1 : 0; step <= steps; step += 1) {
       const x = from.x + ((point.x - from.x) * step) / steps;
       const y = from.y + ((point.y - from.y) * step) / steps;
-      stroke.moveTo(x + radius, y);
-      stroke.arc(x, y, radius, 0, Math.PI * 2);
+      path.moveTo(x + radius, y);
+      path.arc(x, y, radius, 0, Math.PI * 2);
     }
     context.save();
     if (brush === 'erase') {
       context.globalCompositeOperation = 'destination-out';
-      context.fill(stroke);
+      context.fill(path);
     } else {
-      context.clip(stroke);
+      context.clip(path);
       context.drawImage(source, 0, 0);
     }
     context.restore();
@@ -149,8 +245,9 @@ function editCutout(
   };
 
   const startStroke = (event: PointerEvent) => {
-    if (event.button !== 0 || stroke) return;
+    if (event.button !== 0 || stroke || saving) return;
     canvas.setPointerCapture(event.pointerId);
+    remember();
     stroke = { pointerId: event.pointerId, last: null };
     paintTo(stroke, event);
   };
@@ -172,35 +269,99 @@ function editCutout(
   restoreButton.addEventListener('click', () => selectBrush('restore'), {
     signal,
   });
+  undoButton.addEventListener('click', undo, { signal });
+  showWholeButton.addEventListener('click', showWhole, { signal });
 
-  return new Promise((resolve, reject) => {
-    let accepted = false;
-    acceptButton.addEventListener(
-      'click',
-      () => {
-        accepted = true;
-        dialog.close();
+  return new Promise((resolve) => {
+    let closed = false;
+    const finish = (saved: SavedPhoto | null) => {
+      history.length = 0;
+      resolve(saved);
+    };
+
+    const leave = async (trigger: Element | null) => {
+      if (changes > 0) {
+        const discard = await confirmAction({
+          question: textOf('discardQuestion'),
+          label: textOf('discard'),
+          trigger,
+        });
+        if (!discard) return;
+      }
+      dialog.close();
+    };
+
+    const save = async () => {
+      saving = true;
+      stroke = null;
+      errorLine.textContent = '';
+      render();
+      try {
+        const saved = await saveCutout(saveUrl, await encode(canvas));
+        saving = false;
+        changes = 0;
+        if (closed) finish(saved);
+        else {
+          // The close listener resolves.
+          result = saved;
+          dialog.close();
+        }
+      } catch (error) {
+        console.warn('[mask-editor] the save failed', error);
+        saving = false;
+        if (closed) {
+          warn(textOf('notSaved'));
+          finish(null);
+          return;
+        }
+        const gone =
+          error instanceof SaveRefused && GONE_STATUSES.includes(error.status);
+        errorLine.textContent = textOf(gone ? 'gone' : 'failed');
+        render();
+      }
+    };
+
+    let result: SavedPhoto | null = null;
+    acceptButton.addEventListener('click', () => void save(), { signal });
+    skipButton.addEventListener('click', () => void leave(skipButton), {
+      signal,
+    });
+    // The backdrop is a dialog form, Escape and Android's back a close of the
+    // dialog's own: each is held to ask. Escape is taken at the key, since a
+    // browser lets a second one through a held `cancel`.
+    dialog.addEventListener(
+      'submit',
+      (event) => {
+        event.preventDefault();
+        void leave(null);
       },
       { signal },
     );
-    skipButton.addEventListener('click', () => dialog.close(), { signal });
-    // Every way out closes the dialog, so this is the one place it ends.
+    dialog.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        void leave(null);
+      },
+      { signal },
+    );
+    dialog.addEventListener(
+      'cancel',
+      (event) => {
+        event.preventDefault();
+        void leave(null);
+      },
+      { signal },
+    );
+    // Every way out closes the dialog, so this is the one place it ends; a
+    // save still under way resolves when it answers.
     dialog.addEventListener(
       'close',
       () => {
+        closed = true;
         listeners.abort();
-        if (!accepted) {
-          resolve(null);
-          return;
-        }
-        canvas.toBlob(
-          (edited) =>
-            edited
-              ? resolve(edited)
-              : reject(new Error('the canvas has no image')),
-          'image/webp',
-          0.92,
-        );
+        if (!saving) finish(result);
       },
       { signal },
     );
@@ -208,21 +369,35 @@ function editCutout(
   });
 }
 
-async function saveCutout(saveUrl: string, edited: Blob): Promise<SavedPhoto> {
-  const body = new FormData();
-  // WebP, or PNG where the browser cannot encode WebP: the server decodes
-  // the bytes, whatever they are named.
-  body.append('nobgPhoto', edited, 'cutout');
-  const response = await fetch(saveUrl, { method: 'POST', body });
-  if (!response.ok) throw new Error(`POST ${saveUrl}: ${response.status}`);
-  return (await response.json()) as SavedPhoto;
+/**
+ * The photo as the server now shows it: its view swapped over the old one
+ * (the pencil, the cutout and the full-screen viewer's set). Every /file URL
+ * is immutable and signed over all its parameters, so the pencil and the
+ * photo take the URLs the save answered, never one built or rewritten here,
+ * when the view cannot be had. Nothing once the page was left.
+ */
+async function showSaved(pencil: HTMLButtonElement, saved: SavedPhoto) {
+  const view = pencil.closest('#garment-photo');
+  const url = pencil.getAttribute(MASK_REFRESH_URL);
+  if (!pencil.isConnected) return;
+  if (view && url) {
+    // A URL of its own: the worker answers a slow request from its cached
+    // copy, which for a URL asked before is the view of an earlier save.
+    const fresh = `${url}${url.includes('?') ? '&' : '?'}saved=${Date.now()}`;
+    try {
+      await window.htmx.ajax('get', fresh, { target: view, swap: 'outerHTML' });
+    } catch (error) {
+      console.warn('[mask-editor] the photo was not read again', error);
+    }
+    // htmx swaps no failed answer: a pencil still here was not replaced.
+    if (!pencil.isConnected) return;
+  }
+  pencil.setAttribute(MASK_ORIGINAL_URL, saved.originalUrl);
+  pencil.setAttribute(MASK_CUTOUT_URL, saved.nobgUrl);
+  const photo = pencil.closest('figure')?.querySelector('img');
+  if (photo) photo.src = saved.nobgUrl;
 }
 
-/**
- * Every /file URL is immutable and signed over all its parameters, so the
- * pencil and the photo take the URLs the save answered, never one built or
- * rewritten here.
- */
 async function editFrom(pencil: HTMLButtonElement) {
   const originalUrl = pencil.getAttribute(MASK_ORIGINAL_URL);
   const cutoutUrl = pencil.getAttribute(MASK_CUTOUT_URL);
@@ -244,23 +419,19 @@ async function editFrom(pencil: HTMLButtonElement) {
   }
   const original = originalResult.value;
   const cutout = cutoutResult.value;
-  let edited: Blob | null;
+  let saved: SavedPhoto | null;
   try {
-    edited = await editCutout(cutout, original);
+    saved = await editCutout(cutout, original, saveUrl);
   } finally {
     original.close();
     cutout.close();
   }
-  if (!edited) {
+  if (!saved) {
     console.info('[mask-editor] closed without saving');
     return;
   }
-  const saved = await saveCutout(saveUrl, edited);
-  pencil.setAttribute(MASK_ORIGINAL_URL, saved.originalUrl);
-  pencil.setAttribute(MASK_CUTOUT_URL, saved.nobgUrl);
-  const photo = pencil.closest('figure')?.querySelector('img');
-  if (photo) photo.src = saved.nobgUrl;
   console.info('[mask-editor] edited cutout saved');
+  await showSaved(pencil, saved);
 }
 
 /** Binds the pencil inside `slot` (#garment-photo-slot), whatever replaces it. */
@@ -272,7 +443,8 @@ export function bindMaskEditor(slot: HTMLElement | null) {
     pencil.disabled = true;
     editFrom(pencil)
       .catch((error: unknown) => {
-        console.warn('[mask-editor] the edit failed', error);
+        console.warn('[mask-editor] the editor did not open', error);
+        warn(textOf('notOpened'));
       })
       .finally(() => {
         pencil.disabled = false;
