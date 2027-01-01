@@ -20,6 +20,7 @@ import {
   tripOutfit,
   wardrobeShare,
   weekPlan,
+  user,
 } from '../../src/db/schema';
 import type { SuggestionDecision } from '../../src/wardrobe/suggestions';
 import { insertProposal } from '../../src/web/housekeeping/queries';
@@ -218,6 +219,8 @@ export interface Fixture {
    * MAX_ACTIVE_TOKENS of each kind.
    */
   ownerToken: (kind?: TokenKind) => Promise<number>;
+  /** Gives the owner a name (OWNER_FIRST_NAME), which their name form shows. */
+  nameOwner: () => Promise<void>;
   /**
    * The owner's size note (#24) for the wishlist item's brand, which only
    * the owner's own pages show (OWNER_SIZE_NOTE).
@@ -337,6 +340,7 @@ export const PRIVATE_LISTED_PRICE = '914.48';
 export const PRIVATE_NOTES = 'Owner notes, never a VIEW share';
 export const OWNER_TOKEN_NAME = 'Owner laptop token';
 export const OWNER_DEVICE_NAME = 'Owner phone app';
+export const OWNER_FIRST_NAME = 'Ownerfirstname';
 
 /** A feature off by default whose routes exist only with it on. */
 export type Feature = 'weather' | 'orderMail' | 'pwa';
@@ -1152,6 +1156,12 @@ export function describeMatrix(
         photo,
         cutout,
         shopPhotoUrl: sites.url('/photo.jpg'),
+        nameOwner: async () => {
+          await t.db
+            .update(user)
+            .set({ firstName: OWNER_FIRST_NAME })
+            .where(eq(user.id, t.owner.id));
+        },
         ownerToken: async (kind = 'mcp') => {
           const token = await mintToken(
             t,

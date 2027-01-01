@@ -1165,6 +1165,14 @@ const pages: Step[] = [
   }),
   http({
     ...ACCOUNT,
+    name: 'Your name page',
+    kind: 'page',
+    route: 'GET /auth/update-name',
+    request: () => get('/auth/update-name'),
+    expect: 200,
+  }),
+  http({
+    ...ACCOUNT,
     name: 'Change email page',
     kind: 'page',
     route: 'GET /auth/update-email',
@@ -2613,6 +2621,16 @@ const writes: Step[] = [
         { htmx: true },
       ),
     expect: 200,
+  }),
+  http({
+    ...ACCOUNT,
+    name: 'Set your name',
+    kind: 'action',
+    route: 'POST /auth/update-name',
+    prepare: (f) => f.newAccount(),
+    request: (_f, who: Actor) =>
+      post('/auth/update-name', { firstName: 'Dana' }, { as: who }),
+    expect: 302,
   }),
   http({
     ...ACCOUNT,

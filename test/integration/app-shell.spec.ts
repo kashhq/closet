@@ -158,6 +158,7 @@ describe('app shell', () => {
       expect(body).not.toContain('action="/auth/profile/week"');
       // The account's forms and Sign out everywhere are linked.
       for (const href of [
+        '/auth/update-name',
         '/auth/update-email',
         '/auth/change-password',
         '/auth/delete-account',
@@ -255,6 +256,7 @@ describe('app shell', () => {
 
     it("the account's forms go back to Profile's account section", async () => {
       for (const url of [
+        '/auth/update-name',
         '/auth/update-email',
         '/auth/change-password',
         '/auth/delete-account',

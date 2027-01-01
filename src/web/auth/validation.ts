@@ -37,6 +37,15 @@ export const RegisterBody = Type.Object({
 });
 export type RegisterBody = Static<typeof RegisterBody>;
 
+/** What the name is cut to (displayText), and the input's maxlength. */
+export const FIRST_NAME_MAX = 50;
+
+// A generous cap on what is posted: hidden characters are removed before the
+// cut, so the raw text may be longer than the name.
+export const UpdateNameBody = Type.Object({
+  firstName: Type.String({ maxLength: 200 }),
+});
+
 /** What the inline check of the email form looks at. */
 export const UpdateEmailFields = Type.Object({
   email: Email,

@@ -129,6 +129,7 @@ export const ADDRESS: Fixture = {
   otherTripId: 113,
   today: '2026-09-28',
   ownerToken: () => Promise.resolve(114),
+  nameOwner: () => Promise.resolve(),
   touchUpCutout: () => Promise.resolve(),
   brandSizeId: 115,
   outfitRuleId: 120,

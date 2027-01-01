@@ -55,12 +55,14 @@ import {
   SIGN_OUT_EVERYWHERE_PATH,
   SIGN_OUT_SECTION_ID,
   STYLE_SECTION_ID,
+  UPDATE_NAME_PATH,
 } from './urls';
-import type {
-  ChangePasswordBody,
-  FieldErrors,
-  RegisterBody,
-  UpdateEmailBody,
+import {
+  type ChangePasswordBody,
+  type FieldErrors,
+  FIRST_NAME_MAX,
+  type RegisterBody,
+  type UpdateEmailBody,
 } from './validation';
 import { Icon } from '../layout/icon';
 import { SignedOutNotice, type SsoRefusal, SsoSignIn } from '../sso/pages';
@@ -69,6 +71,7 @@ import { SignedOutNotice, type SsoRefusal, SsoSignIn } from '../sso/pages';
 
 /** Where the account's own forms go back to: Profile › Account. */
 const ACCOUNT_SECTION_PATH = profileSection(ACCOUNT_SECTION_ID);
+const NAME_KEY = 'profile.NAME';
 
 /** "Sign out": the logout page's title, Profile's section and its index entry. */
 const SIGN_OUT_KEY = 'profile.SIGN_OUT' satisfies StringKey;
@@ -493,6 +496,9 @@ function AccountSection({ ctx }: { ctx: ViewContext }) {
       </p>
       <ul class="menu menu-sm bg-base-100 rounded-box w-full p-1">
         <li>
+          <a href={UPDATE_NAME_PATH}>{t(NAME_KEY)}</a>
+        </li>
+        <li>
           <a href="/auth/update-email">{t('UPDATE_EMAIL')}</a>
         </li>
         <li>
@@ -637,6 +643,36 @@ export function UpdateEmailPage(
     >
       <PostForm action="/auth/update-email">
         <UpdateEmailFields input={props.input} errors={props.errors} />
+      </PostForm>
+    </AccountShell>
+  );
+}
+
+/** The name others see for this account; blank clears it. */
+export function UpdateNamePage(props: {
+  ctx: ViewContext;
+  firstName: string | null;
+}) {
+  return (
+    <AccountShell
+      ctx={props.ctx}
+      title={t(NAME_KEY)}
+      back={ACCOUNT_SECTION_PATH}
+    >
+      <PostForm action={UPDATE_NAME_PATH}>
+        <Fieldset legend={t(NAME_KEY)}>
+          <Field
+            id="firstName"
+            label={t(NAME_KEY)}
+            type="text"
+            autocomplete="given-name"
+            value={props.firstName ?? ''}
+            maxlength={FIRST_NAME_MAX}
+            hint={t('profile.NAME_HINT')}
+            optional
+          />
+          <SubmitButton label={t('UPDATE')} />
+        </Fieldset>
       </PostForm>
     </AccountShell>
   );

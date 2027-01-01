@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 255 stories, 250 proven, 5 with no test.**
+**Count: 256 stories, 251 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -19,6 +19,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I sign out from Profile | Auth | `test/integration/app-shell.spec.ts` | `the sign-out form signs out, and the old GET still only asks` |
 | I change my password; this phone stays signed in and my other devices are signed out | Auth | `test/integration/account.spec.ts` | `changes the hash, keeps this session signed in and ends every other session` |
 | I change my email after giving my current password | Auth | `test/integration/account.spec.ts` | `POST /auth/update-email changes the row; only the new address logs in` |
+| I set my name, and whoever I share with sees it instead of my email | Auth | `test/integration/display-name.spec.ts` | `a set name titles the shared wardrobe everywhere, with no email on public pages` |
 | I sign out everywhere: other sessions, devices and their notifications end, my agents keep working | Auth | `test/integration/session-revocation.spec.ts` | `ends the other session, its device token and its pushes; this session continues; agent tokens stay` |
 | I see the devices signed in to my account, by name and last use, and sign one out | Auth | `test/integration/access-tokens.spec.ts` | `Profile › Devices lists the user’s own by name and last use, never the token` |
 | I delete my account and every garment and photo of mine goes with it | Auth | `test/integration/user-delete.spec.ts` | `removes the user, their garments, their File rows and every stored variant` |

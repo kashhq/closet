@@ -299,6 +299,10 @@ export const PAGE_WRITES: Readonly<
   'POST /auth/validate/update-email': FORM_FRAGMENT,
   'POST /auth/change-password': STEP_UP,
   'POST /auth/update-email': STEP_UP,
+  'POST /auth/update-name': {
+    webOnly:
+      "account management: the account's own display name, edited on its web page like the rest of the account",
+  },
   'POST /auth/delete-account': STEP_UP,
   'POST /auth/sign-out-everywhere': STEP_UP,
   'POST /auth/tokens': STEP_UP,

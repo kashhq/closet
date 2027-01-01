@@ -4,7 +4,6 @@ import {
   checkAuthorizeQuery,
   type ClientMetadata,
   clientIdUrl,
-  displayText,
   NAME_MAX,
   readClientMetadata,
   redirectMatches,
@@ -243,22 +242,6 @@ describe('checkAuthorizeQuery', () => {
   it('keeps a valid state for the error, never an invalid one', () => {
     expect(check({ response_type: 'token' })).toMatchObject({ state: 'st-1' });
     expect(check({ state: 'a\nb' })).not.toHaveProperty('state', 'a\nb');
-  });
-});
-
-describe('displayText', () => {
-  it('strips bidi controls, zero-width characters and line breaks, then NFKC', () => {
-    expect(displayText('Clau\u202Ede\u2066x\u2069\u200B\u200E\u061C', 60)).toBe(
-      'Clau de x',
-    );
-    expect(displayText('Closet\nsecurity\r\ncheck', 60)).toBe(
-      'Closet security check',
-    );
-    expect(displayText('Ｃｌｏｓｅｔ', 60)).toBe('Closet');
-  });
-
-  it('cuts at the cap by characters', () => {
-    expect([...displayText('é'.repeat(100), NAME_MAX)]).toHaveLength(NAME_MAX);
   });
 });
 

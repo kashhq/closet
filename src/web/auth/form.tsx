@@ -16,10 +16,15 @@ export interface FieldProps {
   label: string;
   type: 'email' | 'password' | 'text';
   /** https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill */
-  autocomplete: 'username' | 'current-password' | 'new-password';
+  autocomplete: 'username' | 'current-password' | 'new-password' | 'given-name';
   value?: string;
   errors?: string[];
   minlength?: number;
+  maxlength?: number;
+  /** The field may be sent blank. */
+  optional?: boolean;
+  /** A line under the input, read with it. */
+  hint?: string;
 }
 
 /**
@@ -58,11 +63,21 @@ export function Field(props: FieldProps) {
           placeholder={props.label}
           autocomplete={props.autocomplete}
           minlength={props.minlength}
+          maxlength={props.maxlength}
           aria-invalid={invalid ? 'true' : undefined}
-          aria-describedby={`${props.id}-errors`}
-          required
+          aria-describedby={
+            props.hint
+              ? `${props.id}-hint ${props.id}-errors`
+              : `${props.id}-errors`
+          }
+          required={!props.optional}
         />
       </label>
+      {props.hint && (
+        <p id={`${props.id}-hint`} class="text-sm text-muted whitespace-normal">
+          {props.hint}
+        </p>
+      )}
       <MessageSlot field={props.id} messages={props.errors} />
     </>
   );
