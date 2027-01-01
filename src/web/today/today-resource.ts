@@ -51,7 +51,7 @@ const TodayRow = Type.Object(
     weather: Type.Optional(IdeaWeather),
     nextCursor: Type.Optional(
       Type.String({
-        description: `\`ideas\`: Refresh, the next ${TODAY_IDEAS}: GET /ideas?limit=${TODAY_IDEAS}&cursor=<this>; absent after the last`,
+        description: `\`ideas\`: Refresh, the next ${TODAY_IDEAS}: GET /ideas?limit=${TODAY_IDEAS}&cursor=<this>; absent after the last, and on a trip`,
       }),
     ),
   },
@@ -223,12 +223,14 @@ function toTodayRow(row: TodayModel['rows'][number], model: TodayModel) {
     ideas: row.ideas.map(toIdeaResource),
     ...(row.weather && { weather: toIdeaWeather(row.weather) }),
     // todayIdeas' next page, as GET /ideas' cursor reads it (seed, offset).
-    ...(row.nextPage > row.page && {
-      nextCursor: ideasCursor({
-        seed: dailySeed(model.today),
-        offset: (row.nextPage - 1) * TODAY_IDEAS,
+    // None on a trip: GET /ideas draws from the closet in home's weather.
+    ...(row.tripId === undefined &&
+      row.nextPage > row.page && {
+        nextCursor: ideasCursor({
+          seed: dailySeed(model.today),
+          offset: (row.nextPage - 1) * TODAY_IDEAS,
+        }),
       }),
-    }),
   } satisfies TodayRow;
 }
 

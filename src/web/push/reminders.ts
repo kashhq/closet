@@ -547,7 +547,11 @@ async function morningPayload(
         )
       : undefined);
   signal?.throwIfAborted();
-  const model = await todayFor(deps, userId, now, { ownWeather });
+  // A day away reads the destination's instead, as a job reads.
+  const model = await todayFor(deps, userId, now, {
+    ownWeather,
+    weatherRead: { fresh: true, signal },
+  });
   const outfits = [
     ...morningIdea(model),
     ...dayLines(plannedEntries(model), model.tripOutfits),
@@ -653,7 +657,8 @@ function weatherText(
       active,
       settings,
       today: model.today,
-      hour: hourIn(timeZone, now),
+      // The hour where the forecast is: a trip's runs on its own clock.
+      hour: hourIn(cached.forecast.timeZone, now),
     });
   return line ? weatherLineText(line) : null;
 }

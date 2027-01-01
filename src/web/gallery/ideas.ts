@@ -174,6 +174,8 @@ export interface IdeasInput {
   ownWeather?: UserWeather;
   /** Only this capsule's garments (the owner's own capsule; the route checks). */
   capsuleId?: number;
+  /** Only the garments packed for this trip (Today on a day away). */
+  suitcaseOf?: number;
   /**
    * Also read the owner's capsules for a scope menu (the gallery page's),
    * in the same statement as the pool: IdeasResult.capsules.
@@ -275,6 +277,7 @@ export function ideasColumns(
     pool: ideaPoolSql(ownerId, {
       today: input.today,
       capsuleId: input.capsuleId,
+      suitcaseOf: input.suitcaseOf,
     }),
     ...generatorMemorySql(ownerId, input.today),
     weather: weatherColumn(deps, ownerId, input, now),

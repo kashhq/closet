@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 248 stories, 243 proven, 5 with no test.**
+**Count: 249 stories, 244 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -122,6 +122,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | Today shows what I planned, one row per occasion | Today | `test/integration/today-home.spec.ts` | `a run and a dinner planned: their rows, and still the all-day ideas first` |
 | On a trip, Today shows the outfit I packed for the day, ready to mark worn | Today | `test/integration/today-home.spec.ts` | `shows a dated work outfit in place of the ideas, and once, as worn, after "Wore it"` |
 | On a trip, the reminders name what I packed, not clothes at home | Web Push | `test/integration/push-reminders.spec.ts` | `names a trip’s packed outfit, morning and evening, in place of an idea` |
+| On a trip, Today and the reminder say the destination's weather and suggest only what I packed | Today | `test/integration/today-trip.spec.ts` | `says the destination’s weather and draws only packed garments, page 2 too` |
 | I ask my agent for something from Today and see where it stands | Agent requests | `test/integration/agent-requests.spec.ts` | `shows Today and the pages where each request stands` |
 | I withdraw an ask, and an agent answering after is refused | Agent requests | `test/integration/agent-requests.spec.ts` | `asks, reads it back, withdraws once; an agent answering after is refused` |
 | Today tells me when no agent is connected to answer | Agent requests | `test/integration/agent-requests.spec.ts` | `Today says no agent is connected while an older request waits beyond the shown few` |

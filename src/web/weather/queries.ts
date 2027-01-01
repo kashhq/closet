@@ -67,8 +67,9 @@ export const NO_WEATHER_SETTINGS: WeatherSettings = {
 /** Where the user's weather is for now, and what to call it. */
 export interface ActiveLocation {
   location: Location;
-  source: 'here' | 'home';
-  /** The home's name; null for the phone's location (there is no reverse geocoding). */
+  /** `trip`: a destination, on a day away (Today's alone; activeLocation never says it). */
+  source: 'here' | 'home' | 'trip';
+  /** The home's or the destination's name; null for the phone's location (there is no reverse geocoding). */
   name: string | null;
 }
 
@@ -725,6 +726,7 @@ export async function rainGearForDays(
     | null
     | undefined,
   asks: readonly { day: IsoDate; occasion: Occasion }[],
+  scope?: RainGearScope,
 ): Promise<MatchGarment[]> {
   const cached = weather?.cached;
   if (!weather || !cached) return [];
@@ -735,5 +737,6 @@ export async function rainGearForDays(
       const found = forecastDay(cached.forecast, day);
       return found && weatherNeeds(found, occasion, weather.settings.offset);
     }),
+    scope,
   );
 }

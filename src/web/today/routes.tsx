@@ -14,7 +14,7 @@ import { viewContext } from '../view-context';
 import { actorOf } from '../sharing/access';
 import { MAX_WORN_GARMENTS } from './queries';
 import { wearIdeaOn } from './today-actions';
-import { MAX_TODAY_PAGE, todayFor, todayIdeas } from './today';
+import { awayIdeas, MAX_TODAY_PAGE, todayFor, todayIdeas } from './today';
 import { IdeasRowView, TodayPage } from './today-page';
 import {
   type ProposalDecided,
@@ -41,6 +41,8 @@ import {
 const IdeasQuery = Type.Object({
   occasion: Type.Optional(Type.String()),
   page: Type.Optional(Type.String()),
+  /** The row was drawn on a day away (awayIdeas). */
+  away: Type.Optional(Type.String()),
 });
 
 // URL state, so lenient: a malformed or repeated `wore` (`?wore=1&wore=2`
@@ -137,7 +139,8 @@ export const todayRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     async (request, reply) => {
       const ownerId = sessionUserId(request);
       const now = new Date();
-      const row = await todayIdeas(
+      const draw = request.query.away === '1' ? awayIdeas : todayIdeas;
+      const row = await draw(
         deps,
         ownerId,
         now,
@@ -146,7 +149,12 @@ export const todayRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       );
       return renderFragment(
         reply,
-        <IdeasRowView row={row} today={todayIn(config.timeZone, now)} />,
+        // No row (a suitcase with nothing new) swaps the old one away.
+        row ? (
+          <IdeasRowView row={row} today={todayIn(config.timeZone, now)} />
+        ) : (
+          <></>
+        ),
       );
     },
   );

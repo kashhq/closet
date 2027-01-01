@@ -668,6 +668,10 @@ describe('one answer to the rain on every surface (#759)', () => {
     const capsule = (await api('POST', '/capsules', { name: 'Hatless' })).json<{
       id: number;
     }>().id;
+    // Today follows one trip of the day: earlier specs' would come first.
+    await asFixture(t.db, (tx) =>
+      tx.delete(trip).where(eq(trip.ownerId, t.owner.id)),
+    );
     const tripId = (
       await api('POST', '/trips', {
         name: 'Rainy weekend',
@@ -841,7 +845,8 @@ describe('one answer to the rain on every surface (#759)', () => {
       expect(hat.statusCode).toBe(302);
       // A trip day answers with what is on its packing list, never with the
       // closet at home: the hat is not on the list yet.
-      const TRIP_SURFACES = [3, 6];
+      // Today's two (1, 5) are trip surfaces: the trip covers today.
+      const TRIP_SURFACES = [1, 3, 5, 6];
       const answers = (all: ReturnType<typeof pick>[], trip: boolean) =>
         all.map((_, i) => ({
           needsWaterResistance: TRIP_SURFACES.includes(i) ? !trip : false,

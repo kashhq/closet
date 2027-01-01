@@ -2620,3 +2620,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** a tap on a planned outfit opened it in Styling, whose only Save edited it in place: swapping Thursday's shoes changed the saved outfit on every other day and trip, and nothing made a variant of an outfit.
 **Decision:** one flag, `asNew`, on Styling's Save: leave `outfit` and save the rows as a new outfit is saved. An unworn calendar row's link carries the entry (`replace`), so the flag there is "Only for <day>" (`replaceEntryOutfit`, no new write) and without it "Change the outfit everywhere". A name left as the edited outfit's is dropped.
 **Consequence:** "Only for <day>" makes a kept outfit, as any Styling save does. `replace` beside `outfit` is no longer a 400; a trip still is.
+
+## 2027-01-01 — A trip day's weather and ideas are the trip's
+
+**Why:** Today showed a packed day's outfits, but its weather line, the morning reminder and the ideas were home's: weather the traveller was not in, and clothes that were not in the suitcase.
+**Decision:** `todayFor` reads the day's trip (the first located one) with its entries. The weather is the destination's, none while unlocated, the phone's fresh location excepted; ideas draw from the packing list (the closet while it is empty) and no row shows when it makes nothing new. The page's Refresh marks itself `away=1`, so a day at home pays no read; the API gives no `nextCursor` rather than carry the trip in GET /ideas' cursor.
+**Consequence:** "today" is still home's date: a destination a day ahead may have no forecast for it, and then no weather line (its ideas use the typical day). "More ideas" on a trip day opens the trip's gallery, which draws from the whole closet.

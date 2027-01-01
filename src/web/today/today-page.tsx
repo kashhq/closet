@@ -15,6 +15,7 @@ import type { PoolGarment } from '../gallery/queries';
 import { ideasUrl } from '../gallery/urls';
 import { t, type Translated } from '../i18n';
 import { agentName } from '../write-origin';
+import type { OutfitDestination } from '../outfits/destination';
 import { AwayLink } from '../trips/away-link';
 import { tripUrl } from '../trips/urls';
 import { IDEA_GRID } from '../layout/columns';
@@ -652,7 +653,11 @@ export function IdeasRowView(props: { row: IdeasRow; today: IsoDate }) {
           <button
             type="button"
             class="btn btn-ghost btn-xs"
-            hx-get={todayIdeasUrl(row.occasion, row.nextPage)}
+            hx-get={todayIdeasUrl(
+              row.occasion,
+              row.nextPage,
+              row.tripId !== undefined,
+            )}
             hx-target="closest [data-today-row]"
             hx-swap="outerHTML"
             aria-label={t('today.REFRESH_LABEL')}
@@ -687,9 +692,7 @@ export function IdeasRowView(props: { row: IdeasRow; today: IsoDate }) {
         // Its margin keeps its 44 px area clear of + Plan another below it
         // on a phone (#1210).
         <a
-          href={ideasUrl({
-            destination: { kind: 'day', day: today, occasion: row.occasion },
-          })}
+          href={ideasUrl({ destination: destinationOf(row, today) })}
           class="link link-hover text-sm px-2 self-start pointer-coarse:mb-2"
         >
           {t('today.MORE_IDEAS')}
@@ -699,9 +702,17 @@ export function IdeasRowView(props: { row: IdeasRow; today: IsoDate }) {
   );
 }
 
+/** Where "More ideas" aims: the day, or on a trip its day there (the destination's weather). */
+function destinationOf(row: IdeasRow, today: IsoDate): OutfitDestination {
+  const { tripId, occasion } = row;
+  return tripId === undefined
+    ? { kind: 'day', day: today, occasion }
+    : { kind: 'trip', tripId, day: today, occasion };
+}
+
 function IdeasRowEmpty({ row, today }: { row: IdeasRow; today: IsoDate }) {
   const { message, href, action } = ideasEmpty(row.emptyReason, {
-    destination: { kind: 'day', day: today, occasion: row.occasion },
+    destination: destinationOf(row, today),
     inCapsule: false,
   });
   return (

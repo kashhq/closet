@@ -10,6 +10,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { listGarmentIdsSql } from '../trips/packed';
 import type { Db, Queryable } from '../../db/client';
 import { selectScalars } from '../../db/select-scalars';
 import {
@@ -155,7 +156,12 @@ function poolJsonSql<Row extends PoolRow = PoolRow>(
  */
 export function ideaPoolSql(
   ownerId: number,
-  options: { today: IsoDate; capsuleId?: number },
+  options: {
+    today: IsoDate;
+    capsuleId?: number;
+    /** Only the garments on this trip's packing list (the owner's own trip). */
+    suitcaseOf?: number;
+  },
 ): SQL<PoolRow[]> {
   return poolJsonSql(
     and(
@@ -164,6 +170,9 @@ export function ideaPoolSql(
       options.capsuleId === undefined
         ? undefined
         : inCapsule(options.capsuleId),
+      options.suitcaseOf === undefined
+        ? undefined
+        : sql`${garment.id} in ${listGarmentIdsSql(options.suitcaseOf)}`,
     ),
     options.today,
   );

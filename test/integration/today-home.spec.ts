@@ -892,6 +892,8 @@ describe('Today', () => {
       const today = t.today();
       const trip = await newTrip(today, addDays(today, 1));
       await pack(trip, dinner, { day: today, occasion: 'evening' });
+      // Something in the suitcase to make a new outfit of.
+      await pack(trip, spare, { day: addDays(today, 1) });
       const html = await page();
       expect(packedNames(html)).toEqual(['Trip dinner']);
       expect(rowsOf(html)).toEqual([['ideas', 'all-day']]);

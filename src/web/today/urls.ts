@@ -43,6 +43,10 @@ export function todayAfterProposal(decided: ProposalDecided): string {
     : `${TODAY_PATH}?${PROFILE_FLAG}=${decided.profile}`;
 }
 
-export function todayIdeasUrl(occasion: Occasion, page: number): string {
-  return `${TODAY_IDEAS_PATH}?occasion=${occasion}&page=${page}`;
+export function todayIdeasUrl(
+  occasion: Occasion,
+  page: number,
+  away: boolean,
+): string {
+  return `${TODAY_IDEAS_PATH}?occasion=${occasion}&page=${page}${away ? '&away=1' : ''}`;
 }
