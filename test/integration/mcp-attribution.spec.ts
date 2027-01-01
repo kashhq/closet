@@ -286,6 +286,9 @@ describe('agent writes carry their token (#682)', () => {
     async mark_washed() {
       await tool(t, token, 'mark_washed', { garmentIds: [g.top3] });
     },
+    async set_garment_away() {
+      await tool(t, token, 'set_garment_away', { id: g.top3, away: null });
+    },
     async plan_week() {
       // The planner's choice, the agent only pressed the button: `auto`.
       // Evenings every day: slots no other scenario fills.

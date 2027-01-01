@@ -986,6 +986,7 @@ async function checkOutfit(
     occasion: input.occasion,
     ...dayOut(input.occasion, judged.weather),
     outfit: { ...ideaOut(judged.idea), coloursGo: judged.coloursGo },
+    away: judged.away,
     conflicts: conflicts.map((piece) => ({
       garmentId: piece.garmentId,
       conflicts: conflictsOut(piece.conflicts),
@@ -996,6 +997,8 @@ async function checkOutfit(
 /** Which of suggest_outfit's date and occasion the call gave (ifFits judges only those). */
 interface IfFitsAsked {
   date: boolean;
+  /** The date it gave is today. */
+  today: boolean;
   occasion: boolean;
 }
 
@@ -1005,7 +1008,9 @@ interface IfFitsAsked {
  * avoided pairs ('breaks-rule'). The weather's problems stop it only when
  * the call named the day (`date`), formality's only when it named the
  * occasion: the defaults (today, all-day) are a guess, and a winter outfit
- * proposed in July, or a dressy one for later, is no misfit. conflicts and
+ * proposed in July, or a dressy one for later, is no misfit. A piece away
+ * stops it only when the call named today: a proposal is usually for later,
+ * when it is back. conflicts and
  * coloursGo are answered and never stop it: a conflict is a warning
  * (INSTRUCTIONS), and the note says why the piece is worth it.
  */
@@ -1013,14 +1018,23 @@ function checksPass(
   checked: Awaited<ReturnType<typeof checkOutfit>>,
   asked: IfFitsAsked,
 ) {
+  const problems = [
+    ...checked.outfit.problems,
+    ...(checked.away.length > 0 ? (['away'] as const) : []),
+  ];
   return (
     checked.wouldPropose &&
-    checked.outfit.problems.every((problem) => !blocksIfFits(problem, asked))
+    problems.every((problem) => !blocksIfFits(problem, asked))
   );
 }
 
-function blocksIfFits(problem: IdeaProblem, asked: IfFitsAsked): boolean {
+function blocksIfFits(
+  problem: IdeaProblem | 'away',
+  asked: IfFitsAsked,
+): boolean {
   switch (problem) {
+    case 'away':
+      return asked.today;
     case 'breaks-rule':
       return true;
     case 'too-casual':
@@ -1360,7 +1374,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner (their Outfits tab): closet garments and your open options or wishlist items, in the order worn (outer layer to accessories); closet-only is welcome. outfitId revises your proposal instead. Refused, writing nothing: an outfit of the owner's own, one they declined, one you proposed in another session, an option set aside, a sessionId not open (omit it while one session you started is open) or an empty one past the open-session cap; one proposed already in this session is answered (alreadyProposed). dryRun: true writes nothing and needs no room: wouldPropose, refusal, the outfit scored as outfit_ideas scores an idea for date and occasion (fits, problems, brokenRules, coloursGo) and conflicts for pieces still to buy (warnings only). ifFits: true proposes only when those checks would go ahead and break no rule or clash, fitting a given date's weather and occasion's formality (proposed says which); else it answers them, writing nothing.`,
+    description: `WRITES: proposes an outfit to the owner (their Outfits tab): closet garments and your open options or wishlist items, in the order worn (outer layer to accessories); closet-only is welcome. outfitId revises yours instead. Refused, writing nothing: an outfit of the owner's own, one they declined or you proposed in another session, an option set aside, a sessionId not open (omit it while one session you started is open) or an empty one past the open-session cap; one proposed already in this session is answered (alreadyProposed). dryRun: true writes nothing and needs no room: wouldPropose, refusal, the outfit scored as an outfit_ideas idea for date and occasion (fits, problems, brokenRules, coloursGo), away (pieces lent or at repair) and conflicts for pieces still to buy (warnings only). ifFits: true proposes only when those checks would go ahead and break no rule or clash, fitting a given date's weather (today: nothing away) and occasion's formality (proposed says which); else it answers them, writing nothing.`,
     input: z
       .object({
         garmentIds: z
@@ -1467,7 +1481,11 @@ export const suggestionTools = [
         ? await proposeIfFits(
             ctx,
             check,
-            { date: date !== undefined, occasion: occasion !== undefined },
+            {
+              date: date !== undefined,
+              today: date === todayIn(ctx.timeZone, new Date()),
+              occasion: occasion !== undefined,
+            },
             proposal,
           )
         : await proposeOutfitOut(ctx, proposal);

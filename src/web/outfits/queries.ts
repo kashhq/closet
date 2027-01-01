@@ -117,7 +117,7 @@ export interface OutfitGarment {
   /** One not found yet (#1535), so there is nothing to buy; absent where a read leaves it out. */
   lookingFor?: boolean;
   photo: SignablePhotoRef | null;
-  /** Read only by the outfit page, which warns about it (outfitGarmentsSql's `away`). */
+  /** The owner's record, only where a read asks for it (outfitGarmentsSql's `away`). */
   away?: AwayReason | null;
 }
 
@@ -286,7 +286,7 @@ function toolOutfitSql(): SQL {
     'origin', ${outfit.origin},
     'shareableId', ${outfit.shareableId},
     'agent', ${outfitAgentSql},
-    'garments', ${outfitGarmentsSql()},
+    'garments', ${outfitGarmentsSql({ away: true })},
     'proposal', ${proposalSql({ agent: false })}
   )`;
 }
@@ -379,8 +379,9 @@ export interface GarmentOutfits {
  * table unaliased. The scalar subqueries below (the Saved tab, the outfit
  * page, the garment page's strip), and a trip's outfits (tripModel,
  * src/web/trips/model.ts). `away` adds each garment's away, the owner's
- * record: only the outfit page asks (#358), whose outfit is the session's
- * own (the other collages mark only pieces to buy: collagePieces).
+ * record: the outfit page (#358), Today's trip outfits and the tools' and
+ * API's outfits ask, each of the caller's own (the other collages mark only
+ * pieces to buy: collagePieces).
  */
 export function outfitGarmentsSql({
   away = false,

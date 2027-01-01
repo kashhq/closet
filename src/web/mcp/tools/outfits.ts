@@ -35,7 +35,7 @@ import {
 import { HttpError } from '../../errors';
 import { t } from '../../i18n';
 import { actorOf, defineTool, ImageAnswer, originOf } from '../tool';
-import { isoDate, occasionInput, rowId } from './common';
+import { awayOut, isoDate, occasionInput, rowId } from './common';
 
 /**
  * The outfit resources as an agent reads them (#711): the API's records
@@ -51,8 +51,8 @@ export const OUTFIT_GARMENT_FOR_MCP = {
   status: 'keep',
   lookingFor: 'keep',
   thumbUrl: 'omit',
-  // Read only by the outfit page and the calendar; null elsewhere, which
-  // an agent would read as "in the closet".
+  // Answered only while away (awayOut). A trip's outfits do not load it:
+  // its packing list warns instead.
   away: 'omit',
 } as const satisfies Projection<OutfitGarmentRecord>;
 
@@ -71,7 +71,12 @@ export const OUTFIT_FOR_MCP = {
 } as const satisfies Projection<OutfitListRecord>;
 
 export function outfitGarmentForAgent(garment: OutfitGarmentRecord) {
-  return project(garment, OutfitGarmentResource, OUTFIT_GARMENT_FOR_MCP, {});
+  return project(
+    garment,
+    OutfitGarmentResource,
+    OUTFIT_GARMENT_FOR_MCP,
+    awayOut(garment),
+  );
 }
 
 function outfitForAgent(outfit: ToolOutfit) {

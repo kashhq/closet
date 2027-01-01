@@ -394,6 +394,8 @@ export interface GarmentSummary {
   formality: Formality | null;
   quantity: number;
   condition: Condition;
+  /** Lent or at the repair shop: the owner's record, absent for a grantee (`own`). */
+  away?: AwayReason | null;
   /** The listing and the price paid: absent for a reader without `private` (privateColumns). */
   listedPrice?: string | null;
   currency?: string | null;
@@ -447,6 +449,7 @@ export async function garmentSummaries(
       formality: garment.formality,
       quantity: garment.quantity,
       condition: garment.condition,
+      ...(can(wardrobe.role, 'own') && { away: garment.away }),
       ...(listedPrice && { listedPrice, currency, pricePaid, paidCurrency }),
       sourceUrl: garment.sourceUrl,
       status: garment.status,

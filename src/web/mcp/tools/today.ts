@@ -4,6 +4,7 @@ import { ideaName } from '../../gallery/ideas';
 import { todayFor } from '../../today/today';
 import { rainGearForDays } from '../../weather/queries';
 import { defineTool } from '../tool';
+import { awayOut } from './common';
 import { weatherOfDays } from './weather';
 
 /**
@@ -51,6 +52,7 @@ export const todayTools = [
               id: g.id,
               name: g.name,
               category: g.category,
+              ...awayOut(g),
             })),
           })),
         }),
@@ -69,6 +71,7 @@ export const todayTools = [
                     id: g.id,
                     name: g.name,
                     category: g.category,
+                    ...awayOut(g),
                   })),
                 })),
               }

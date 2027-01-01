@@ -21,7 +21,7 @@ import {
   outfit,
   outfitSlot,
 } from '../../db/schema';
-import { washLimit } from '../../wardrobe/availability';
+import { type AwayReason, washLimit } from '../../wardrobe/availability';
 import type {
   IdeaGarment,
   RestingOutfit,
@@ -348,12 +348,16 @@ export function outfitGarmentsSql(
   ownerId: number,
   garmentIds: readonly number[],
   today: IsoDate,
-): SQL<PoolRow[]> {
-  return poolJsonSql(
+): SQL<ChosenRow[]> {
+  return poolJsonSql<ChosenRow>(
     and(inArray(garment.id, [...garmentIds]), eq(garment.ownerId, ownerId)),
     today,
+    { away: garment.away },
   );
 }
+
+/** A row of outfitGarmentsSql: the pool's, and where the piece is. */
+export type ChosenRow = PoolRow & { away: AwayReason | null };
 
 /** styledGarmentsSql alone, in one statement: the gallery's `?with=`. */
 async function styledGarments(
