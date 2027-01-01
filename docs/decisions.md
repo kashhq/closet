@@ -2560,3 +2560,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** a session could build a capsule, but coverage still read the whole closet, so it missed what the capsule lacks, and the owner could not see how far it had come (#1386).
 **Decision:** `get_closet_coverage` takes `capsuleId`: targets, over-representation and situations read the capsule's closet garments; rain gear stays the whole closet's, as Ideas with a capsule has it (an umbrella is not chosen per capsule). A target not owned names the capsule's pieces to buy that match, never counted as owned. The session's capsule carries `owned`, `toBuy` and `openNeeds`, derived in its read and kept out of the changes feed.
 **Consequence:** the counts move without the session's revision. A synced resource must not carry them.
+
+## 2026-12-31 — Dates of the same length move the trip's outfits with it
+
+**Why:** a trip postponed or entered a week off lost its day-by-day plan: every day outside the new dates was treated as left out.
+**Decision:** as many days as before from another first day means the whole trip moved (`tripMovedBy`): each dated `trip_outfit.day` shifts by the same amount, the rows kept. A changed length behaves as before.
+**Consequence:** the outfit-and-day index is checked row by row, so the shift is two updates (out past both date ranges, then back), two statements only a move pays. Worn calendar entries stay where they are.

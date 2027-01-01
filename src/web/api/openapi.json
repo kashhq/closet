@@ -5598,7 +5598,7 @@
       },
       "TripInput": {
         "title": "TripInput",
-        "description": "The trip's own fields, replaced whole (a field left out is cleared); its outfits and extras stay. Outfits on days the new dates leave out move to any day",
+        "description": "The trip's own fields, replaced whole (a field left out is cleared); its outfits and extras stay. New dates of the same length from another first day move every dated outfit with the trip; when the length changes, outfits on days the new dates leave out move to any day",
         "type": "object",
         "required": [
           "name",
@@ -5637,12 +5637,18 @@
         "type": "object",
         "required": [
           "undated",
+          "moved",
           "locationCleared"
         ],
         "properties": {
           "undated": {
             "minimum": 0,
             "description": "Outfits moved to any day, their day outside the new dates",
+            "type": "integer"
+          },
+          "moved": {
+            "minimum": 0,
+            "description": "Outfits moved to another date with the trip, each on the same day of it as before: the new dates are as many as the old, from another first day",
             "type": "integer"
           },
           "locationCleared": {
@@ -16496,7 +16502,7 @@
         "tags": [
           "trips"
         ],
-        "description": "The trip form's save: every field is sent (one left out is cleared), judged as on create. Outfits on days the new dates leave out move to any day; a new destination forgets the located place.",
+        "description": "The trip form's save: every field is sent (one left out is cleared), judged as on create. New dates of the same length from another first day move every dated outfit with the trip; when the length changes, outfits on days the new dates leave out move to any day. A new destination forgets the located place.",
         "requestBody": {
           "required": true,
           "content": {
@@ -16506,7 +16512,7 @@
               }
             }
           },
-          "description": "The trip's own fields, replaced whole (a field left out is cleared); its outfits and extras stay. Outfits on days the new dates leave out move to any day"
+          "description": "The trip's own fields, replaced whole (a field left out is cleared); its outfits and extras stay. New dates of the same length from another first day move every dated outfit with the trip; when the length changes, outfits on days the new dates leave out move to any day"
         },
         "parameters": [
           {

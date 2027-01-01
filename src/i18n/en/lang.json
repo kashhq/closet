@@ -2047,6 +2047,7 @@
     "CREATED_PLACE_LATER": "Trip created without its place: too many places were set this minute. Find it again in a minute for its forecast.",
     "PICKED": "Added to the trip",
     "COPIED": "{count} extras copied",
+    "MOVED": "Outfits moved to the new dates",
     "WEATHER": "Weather",
     "FIND_PLACE": "Find the destination for its forecast",
     "FIND": "Find",
