@@ -7,6 +7,7 @@ import { breakGlassCode, user, userIdentity } from '../../src/db/schema';
 import { runBreakGlass } from '../../src/maintenance/break-glass';
 import { runSsoLink } from '../../src/maintenance/sso-link';
 import { passwordFingerprint } from '../../src/web/auth/tokens';
+import { servesStaleWhileRevalidate } from '../../src/web/page-cache';
 import { linkIdentity } from '../../src/web/sso/queries';
 import {
   createOidcProvider,
@@ -291,7 +292,10 @@ describe('SSO', () => {
   });
 
   describe('an expired session (rule 8)', () => {
-    const expiredToken = async (sso: boolean) => {
+    const expiredToken = async (
+      sso: boolean,
+      claims: { sv?: number; exp?: number } = {},
+    ) => {
       const [row] = await t.db.select().from(user).where(eq(user.id, ownerId));
       const iat = Math.floor(Date.now() / 1000) - 31 * 24 * 60 * 60;
       return jwt.sign(
@@ -303,6 +307,7 @@ describe('SSO', () => {
           iat,
           exp: iat + 30 * 24 * 60 * 60,
           ...(sso ? { sso: true } : {}),
+          ...claims,
         },
         SECRET,
         { algorithm: 'HS256' },
@@ -336,6 +341,7 @@ describe('SSO', () => {
       expect(fragment.headers['hx-redirect']).toBe(
         '/auth/sso/start?returnTo=%2Fcalendar',
       );
+      expect(fragment.headers['x-session-expired']).toBe('1');
     });
 
     it('opened by password, goes to the login page, which says it was signed out', async () => {
@@ -356,20 +362,96 @@ describe('SSO', () => {
       );
     });
 
+    it("says so on the worker's 401, returning to the page it asked for; any other 401 does not", async () => {
+      // As views/assets/src-sw.ts asks for a cached page again.
+      const ask = (cookie?: string) =>
+        t.inject({
+          method: 'GET',
+          url: '/wardrobe',
+          anonymous: cookie === undefined,
+          headers: {
+            ...AT_SITE,
+            'sec-fetch-mode': 'cors',
+            referer: `${SITE_URL}/wardrobe`,
+            ...(cookie ? { cookie } : {}),
+          },
+        });
+      const ranOut = await ask(`access_token=${await expiredToken(false)}`);
+      expect(ranOut.statusCode).toBe(401);
+      expect(ranOut.headers['x-session-expired']).toBe('1');
+      expect(ranOut.headers['x-session-ended']).toBeUndefined();
+      expect(ranOut.headers['hx-redirect']).toBe(
+        '/auth/login?returnTo=%2Fwardrobe',
+      );
+
+      // The worker renews its copy of a public page (the offline page) the same
+      // way; the page asked for by anyone else still renders, signed out.
+      const offlinePage = async (headers: Record<string, string>) =>
+        t.inject({
+          method: 'GET',
+          url: '/offline.html',
+          headers: {
+            cookie: `access_token=${await expiredToken(false)}`,
+            'sec-fetch-mode': 'cors',
+            ...headers,
+          },
+        });
+      const renewed = await offlinePage({ 'x-closet-warm': '1' });
+      expect(renewed.statusCode).toBe(401);
+      expect(renewed.headers['x-session-expired']).toBe('1');
+      expect((await offlinePage({})).statusCode).toBe(200);
+
+      const revoked = { sv: -1 };
+      const ended = await Promise.all([
+        ask(`access_token=${await expiredToken(false, revoked)}`),
+        ask(
+          `access_token=${await expiredToken(false, { ...revoked, exp: Math.floor(Date.now() / 1000) + 60 })}`,
+        ),
+      ]);
+      for (const answer of ended) {
+        expect(answer.statusCode).toBe(401);
+        expect(answer.headers['x-session-ended']).toBe('1');
+        expect(answer.headers['x-session-expired']).toBeUndefined();
+      }
+      const missing = await ask();
+      expect(missing.statusCode).toBe(401);
+      expect(missing.headers['x-session-expired']).toBeUndefined();
+    });
+
     it("signing in again as another account over it drops the previous account's cache", async () => {
       const cookie = `access_token=${await expiredToken(true)}`;
-      const begun = await start();
+      const begun = await start('/wardrobe');
       const back = await callback(
         idp.signIn(begun.location, { subject: 'sub-jessie-0002' }),
         [sent(begun.transaction), cookie],
       );
       expect(back.headers['clear-site-data']).toBe('"cache"');
-      const same = await start();
+      // The worker never saw this sign-in and still holds the first account's
+      // /wardrobe: the landing is one it asks the server for.
+      const landing = String(back.headers.location);
+      expect(new URL(landing, SITE_URL).pathname).toBe('/wardrobe');
+      expect(
+        servesStaleWhileRevalidate(
+          { mode: 'navigate', url: `${SITE_URL}${landing}` },
+          SITE_URL,
+        ),
+      ).toBe(false);
+      const landed = await t.inject({
+        method: 'GET',
+        url: landing,
+        headers: { cookie: sessionOf(back) ?? '' },
+      });
+      expect(landed.statusCode).toBe(200);
+      expect(landed.headers['x-page-account']).toBe(
+        String(await userIdOf(t, JESSIE)),
+      );
+      const same = await start('/wardrobe');
       const again = await callback(
         idp.signIn(same.location, { subject: 'sub-aakash-0001' }),
         [sent(same.transaction), cookie],
       );
       expect(again.headers['clear-site-data']).toBeUndefined();
+      expect(again.headers.location).toBe('/wardrobe');
     });
   });
 

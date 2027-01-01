@@ -22,7 +22,7 @@ import {
   cachedAt,
   conditionalVerdict,
   confirmedHeaders,
-  endedSession,
+  expiredSignInUrl,
   forbidsStorage,
   type FreshPage,
   navigationPostAnswer,
@@ -44,6 +44,7 @@ import {
   sentToLogin,
   serverUnavailable,
   servesStaleWhileRevalidate,
+  sessionVerdict,
   stampedServerTiming,
   walkRecord,
   PAGES_CACHE,
@@ -421,6 +422,8 @@ interface RevalidationResult {
   html?: string;
   /** Its ETag: freshness.js sends it back after a sync, so an unchanged page answers 304 (#900). */
   etag?: string;
+  /** Where the page goes to sign in again, when the session ran out. */
+  signInUrl?: string;
 }
 
 /**
@@ -939,6 +942,7 @@ async function revalidate(
       status: response.status,
       redirected: response.type === 'opaqueredirect' || response.redirected,
       account: renderedAccount(response),
+      signInUrl: expiredSignInUrl(response),
       body: response.status === 200 ? await response.text() : '',
     };
   } catch (error) {
@@ -959,6 +963,7 @@ async function revalidate(
     fetchedAt: Date.now(),
     html: outcome === 'updated' ? fresh?.body : undefined,
     etag: outcome === 'updated' ? etag : undefined,
+    signInUrl: fresh?.signInUrl,
   };
 }
 
@@ -1194,11 +1199,16 @@ self.addEventListener('activate', (event) => {
 });
 
 // The offline page is a rendered view, not a public/ file, so it cannot be
-// precached; warm it into the pages cache at install instead.
+// precached; warm it into the pages cache at install instead. Marked as the
+// worker's: over a session that ran out the gate then answers 401 and the
+// copy there is stays, where the signed-out page would claim the cache for
+// nobody and drop the account's pages (createSessionHook).
 self.addEventListener('install', (event) => {
   const [, stored] = offlinePage.handleAll({
     event,
-    request: new Request(OFFLINE_PAGE_URL),
+    request: new Request(OFFLINE_PAGE_URL, {
+      headers: { [WARM_REQUEST_HEADER]: '1' },
+    }),
   });
   event.waitUntil(stored);
 });
@@ -1248,10 +1258,13 @@ async function revalidateForPage(
     console.warn('[sw] REVALIDATE_PAGE for another origin, ignored');
     return;
   }
-  const request = new Request(
-    url,
-    fragment ? { headers: { 'HX-Request': 'true' } } : undefined,
-  );
+  // The page it asks for, said both ways the session gate reads it
+  // (bounceReturnTo): the worker's own Referer is its script, and a session
+  // that ran out comes back to what it names.
+  const request = new Request(url, {
+    referrer: url,
+    headers: fragment ? { 'HX-Request': 'true', 'HX-Current-URL': url } : {},
+  });
   // A strategy's handler outside a fetch event: it applies the page cache's
   // plugins (key, store and read rules) and holds the event open until
   // destroyed. Strategy.handle runs handlerWillStart; here it is ours to run
@@ -1323,9 +1336,9 @@ async function refetchSyncedPages(
  * pageWarmer's plugins (the offline page's own rules for the offline page),
  * stamped with its run's generation (runOf), marked as the worker's
  * (WARM_REQUEST_HEADER). The answer table is refetchVerdict's
- * (page-cache.ts); a session found ended goes here (endFetchedSession), a
- * gone page's copies too (deleteCachedPages). `what` names the fetch in the
- * log.
+ * (page-cache.ts); a session found ended goes here (endFetchedSession; one
+ * that only ran out drops nothing), a gone page's copies too
+ * (deleteCachedPages). `what` names the fetch in the log.
  */
 async function refetchCachedPage(
   event: ExtendableEvent,
@@ -1372,11 +1385,16 @@ async function refetchCachedPage(
         `[sw] ${new URL(url).pathname} (${what}) answered ${answer.status}: stopped`,
       );
       return { verdict, stop: 'the server is unavailable' };
+    case 'session-expired':
+      return { verdict, stop: SESSION_RAN_OUT };
     case 'session-ended':
       await endFetchedSession(event, run, `${new URL(url).pathname} (${what})`);
       return { verdict, stop: 'signed out' };
   }
 }
+
+/** Why a run stopped at an `expired` answer (sessionVerdict), for the log. */
+const SESSION_RAN_OUT = 'the session ran out';
 
 /**
  * WARM_PAGES (#286, src/web/shell/offline-warm.md): the signed-in account's
@@ -1389,7 +1407,8 @@ async function refetchCachedPage(
  * (sign-out, sign-in, another account's page) mid-warm stops it, and every
  * request of the run, in flight or started after, is refused by the
  * generation check (runOf). An answer saying the session is over (the
- * gate's 401, X-Session-Ended) is a drop of its own. Runs at most once a
+ * gate's 401, X-Session-Ended) is a drop of its own; one saying it only ran
+ * out stops the run and keeps everything (sessionVerdict). Runs at most once a
  * day (WARMED_AT_KEY, which a drop takes with the cache, so a new session
  * warms at once, and so does a new worker: WARMED_AT_KEY older than
  * ACTIVATED_AT_KEY is due); only a run that reached its end with no answer
@@ -1399,6 +1418,7 @@ async function refetchCachedPage(
 type WarmStop =
   | 'the session changed'
   | 'the session ended'
+  | typeof SESSION_RAN_OUT
   | 'unreachable'
   | 'storage budget reached';
 
@@ -1666,16 +1686,6 @@ async function runWarm(event: ExtendableMessageEvent): Promise<void> {
 }
 
 /**
- * Whether a warm's answer says this device's session is over. A worker's
- * fetch is no navigation (Sec-Fetch-Mode: cors), so the session gate
- * refuses it with a 401, never a redirect to the login page; a revoked
- * cookie's answer also says X-Session-Ended and clears it.
- */
-function sessionEndedBy(response: Response): boolean {
-  return response.status === 401 || endedSession(response.headers);
-}
-
-/**
  * A session the worker's own fetch (a warm's, a synced page's refetch)
  * found ended: the session caches and the push subscription go. Only while the generation the
  * answer was asked in lasts: a later one is another session's, whose caches
@@ -1697,7 +1707,7 @@ async function endFetchedSession(
  * stored, when it cannot be had or a drop overtook it (which asks for one
  * more run). A list refused for
  * want of a session means it ended away from this device: the session's
- * caches go (endFetchedSession).
+ * caches go (endFetchedSession), unless it only ran out.
  */
 async function fetchWarmList(
   event: ExtendableEvent,
@@ -1713,7 +1723,12 @@ async function fetchWarmList(
     console.info('[sw] warm list unreachable: nothing warmed', error);
     return undefined;
   }
-  if (sessionEndedBy(response)) {
+  const session = sessionVerdict(response);
+  if (session === 'expired') {
+    console.info(`[sw] warm list: ${SESSION_RAN_OUT}, nothing warmed`);
+    return undefined;
+  }
+  if (session === 'ended') {
     await endFetchedSession(event, since, `${WARM_LIST_PATH} (warm)`);
     console.info('[sw] warm list: signed out, nothing warmed');
     return undefined;
@@ -1844,8 +1859,8 @@ async function dueJobs(
  * Runs the jobs WARM_CONCURRENCY at a time, through each cache's strategy
  * (handleAll: its plugins, each request stamped with the run's generation,
  * runOf). Stops at the first fetch that fails (the device went offline:
- * the next page resumes), at a drop, at an answer saying the session ended,
- * or once the warm has added WARM_USAGE_BUDGET_BYTES to `usageAtStart`.
+ * the next page resumes), at a drop, at an answer saying the session ended
+ * or ran out, or once the warm has added WARM_USAGE_BUDGET_BYTES to `usageAtStart`.
  */
 async function drainWarm(
   event: ExtendableMessageEvent,
@@ -1880,7 +1895,12 @@ async function drainWarm(
         });
         const answer = await response;
         await done;
-        if (sessionEndedBy(answer)) {
+        const session = sessionVerdict(answer);
+        if (session === 'expired') {
+          stop ??= SESSION_RAN_OUT;
+          return;
+        }
+        if (session === 'ended') {
           // Ended by a drop the worker already made (a sign-out between two
           // fetches) is the session changing; one only this answer tells of
           // is ended here.

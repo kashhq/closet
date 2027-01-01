@@ -6,6 +6,7 @@ import { verifyPassword } from '../auth/passwords';
 import { RETURN_TO_PARAM, signInReturnTo } from '../auth/return-to';
 import { sessionUserId } from '../auth/require-session';
 import { sessionAccount, startSession } from '../auth/session';
+import { pastStaleCopy } from '../page-cache';
 import { Password } from '../auth/validation';
 import type { WebOptions } from '../plugin';
 import { renderPage } from '../render';
@@ -262,7 +263,10 @@ export const ssoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         logger.info(
           `User ${account.id} signed in by SSO (${who(identified.subject)})${replaced === undefined ? '' : `, replacing user ${replaced}'s session`}`,
         );
-        return reply.redirect(returnTo, 302);
+        return reply.redirect(
+          replaced === undefined ? returnTo : pastStaleCopy(returnTo),
+          302,
+        );
       },
     );
 

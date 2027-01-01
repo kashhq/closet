@@ -4,7 +4,9 @@ import { bounceReturnTo, loginUrl, ssoStartUrl } from './return-to';
 import { expiredSession } from './expired-session';
 import { decideSessionAccess } from './session-access';
 import { originOf } from '../security/origin';
+import { isWarmRequest } from '../../warm-request';
 import { loggableUrl } from '../loggable-url';
+import { SESSION_EXPIRED_HEADER } from '../page-cache';
 import { surfaceOf } from '../surface';
 import type { Logger } from '../../logger';
 
@@ -55,7 +57,11 @@ declare module 'fastify' {
  * provider's own session usually signs it in again without a prompt, and it
  * lands on the page it left as the same account, so the worker's caches and
  * the outbox stay. Any other expired session goes to the login page, which
- * says it was signed out.
+ * says it was signed out. The 401 of either says so (SESSION_EXPIRED_HEADER):
+ * the service worker takes any other 401 for the session's end. The worker
+ * renewing its copy of a public page (the offline page, after a deploy) gets
+ * that 401 too: rendered signed out, the page would tell it that
+ * nobody is signed in here, and it would drop the caches.
  */
 export function createSessionHook(
   logger: Logger,
@@ -69,7 +75,10 @@ export function createSessionHook(
   ): Promise<FastifyReply | undefined> {
     // /mcp and /api authenticate themselves (a token, never this session).
     if (surfaceOf(request) !== 'page') return;
-    const isPublic = request.routeOptions.config.public === true;
+    const expired = expiredSession(request);
+    const isPublic =
+      request.routeOptions.config.public === true &&
+      !(expired && isWarmRequest(request.headers));
     // Answering from an async hook means returning the reply: Fastify then
     // skips the handler.
     const access = decideSessionAccess(request, isPublic);
@@ -79,7 +88,7 @@ export function createSessionHook(
       access === 'redirect-to-login',
       siteOrigin,
     );
-    const backToSso = ssoEnabled && expiredSession(request)?.viaSso === true;
+    const backToSso = ssoEnabled && expired?.viaSso === true;
     const login = backToSso ? ssoStartUrl(returnTo) : loginUrl(returnTo);
     const returning = login.includes('?') ? ', returning after sign-in' : '';
     if (access === 'redirect-to-login') {
@@ -89,6 +98,7 @@ export function createSessionHook(
     logger.debug(
       `${loggableUrl(request)} -> 401, HX-Redirect ${pathOf(login)}${returning}`,
     );
+    if (expired) reply.header(SESSION_EXPIRED_HEADER, '1');
     return loginRequired(reply, login);
   };
 }

@@ -24,7 +24,8 @@
  * dialog open); otherwise a toast offers it ("Newer version of this page",
  * Refresh), so content never moves under a thumb or a half-typed form. When
  * the session turned out to be gone or to be another account's, the page
- * reloads: what is on screen is not this session's.
+ * reloads: what is on screen is not this session's. When it only ran out,
+ * the page goes to sign in again and comes back.
  */
 import { ageLabel } from 'age-label';
 import { latestOnly } from 'single-flight';
@@ -101,10 +102,18 @@ type DisplayFields = Partial<
  * page's own after a sync: takeServerCopy). `etag` is the ETag header.
  */
 interface Revalidation {
-  outcome: 'current' | 'updated' | 'signed-out' | 'account-changed' | 'failed';
+  outcome:
+    | 'current'
+    | 'updated'
+    | 'signed-out'
+    | 'expired'
+    | 'account-changed'
+    | 'failed';
   html?: string;
   fetchedAt?: number;
   etag?: string;
+  /** With `expired`: a path of this site's (expiredSignInUrl). */
+  signInUrl?: string;
 }
 
 /** The display on screen: replaced whenever the page or its URL changes. */
@@ -227,7 +236,7 @@ function swapIn(html: string, fields: DisplayFields) {
 
 function onRevalidated(
   id: number,
-  { outcome, html, fetchedAt, etag: header }: Revalidation,
+  { outcome, html, fetchedAt, etag: header, signInUrl }: Revalidation,
 ) {
   if (id !== display.id) return; // the user has moved on
   const path = location.pathname;
@@ -259,6 +268,13 @@ function onRevalidated(
     // The worker has dropped every cached page; the reload asks the server.
     console.info(`[freshness] ${path}: ${outcome}, reloading`);
     location.reload();
+  } else if (outcome === 'expired' && signInUrl) {
+    // Nobody tapped, so no link or htmx request can carry this, as for the
+    // reload above. Never a reload: the worker kept its copies, so it would
+    // open this same page again, for ever. Replaced, so Back from the
+    // sign-in does not return to a page that sends here again.
+    console.info(`[freshness] ${path}: the session ran out, signing in again`);
+    location.replace(signInUrl);
   } else {
     update({ quietUntil: 0 }); // failed: the copy stays, and says its age
   }

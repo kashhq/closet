@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 233 stories, 228 proven, 5 with no test.**
+**Count: 234 stories, 229 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -25,6 +25,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I sign in through the household's identity provider | SSO | `test/integration/sso.spec.ts` | `signs a linked identity in to its account, with PKCE, a nonce and a path-scoped transaction cookie` |
 | I link my account to the identity provider from Profile, after giving my password | SSO | `test/integration/sso.spec.ts` | `links a fresh sign-in, once: the account then has its one identity at the issuer` |
 | When my 30-day session runs out, SSO signs me back in to the page I was on, caches kept | SSO | `test/integration/sso.spec.ts` | `opened by SSO, goes back to SSO for the page it was on, keeping its caches` |
+| My phone keeps its notifications when my session runs out | SSO | `test/pwa.spec.ts` | `a session that ran out signs in once, keeping notifications and offline copies` |
 | When someone else signs in on my phone, none of my photos is served to them, offline included | PWA and the service worker | `test/image-cache-privacy.spec.ts` | `after signing out and in as another account, none of the first one’s photos is served, offline included` |
 | An empty closet greets me with one thing to do | Today | `test/integration/first-run.spec.ts` | `greets an empty closet with one primary action and no plan` |
 | I add a garment from a photo and its background is removed | Wardrobe | `test/integration/add-from-photo.spec.ts` | `claims the photo: the garment and its file row commit together, the cutout queued and made` |
