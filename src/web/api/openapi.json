@@ -6959,6 +6959,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "owned": {
+            "description": "Its pieces in the closet",
+            "type": "integer"
+          },
+          "toBuy": {
+            "description": "Its pieces still on the wishlist",
+            "type": "integer"
+          },
+          "openNeeds": {
+            "description": "This session’s needs still open, with options or still looked for",
+            "type": "integer"
           }
         }
       },

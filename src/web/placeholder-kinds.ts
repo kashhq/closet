@@ -237,6 +237,8 @@ export const PLACEHOLDER_KINDS = {
   'agent.round.MORE': { count: 'data' },
   'agent.round.REVIEW_LABEL': { title: 'data' },
   'agent.session.BUILDS_CAPSULE': { name: 'data' },
+  'agent.session.CAPSULE_OWNED': { count: 'data' },
+  'agent.session.CAPSULE_TO_BUY': { count: 'data' },
   'agent.session.DONE_LABEL': { title: 'data' },
   CAPSULE_SESSION_NEEDS_OPEN: { count: 'data' },
   'agent.session.UNDO_LABEL': { title: 'data' },

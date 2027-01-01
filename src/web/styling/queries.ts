@@ -23,7 +23,7 @@ import {
 } from '../../wardrobe/properties';
 import { type MatchGarment, matchGarment } from '../../weather/match';
 import type { GarmentStatus } from '../../wardrobe/status';
-import { inCapsule } from '../capsules/queries';
+import { inCapsule } from '../capsules/ref';
 import { offeredIntoSql, slotMayNameSql } from '../outfits/gone-garments';
 import { inCloset, isLookedFor, offeredToStyle } from '../wardrobe/status';
 import {

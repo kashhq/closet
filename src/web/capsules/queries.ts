@@ -36,6 +36,7 @@ import {
   type WriteOrigin,
 } from '../write-origin';
 import { type CapsuleSession, capsuleSessionsSql } from '../wishlist/sessions';
+import { inCapsule } from './ref';
 import type { CapsuleRef } from './ref';
 
 /**
@@ -108,20 +109,6 @@ export interface CapsuleCard extends CapsuleRef {
 
 /** Thumbs on a capsule card (and the closet's): four fit a phone's width. */
 const CARD_STRIP = 4;
-
-/**
- * "The garment is in capsule `capsuleId`", for a query over `garment`: the
- * wardrobe grid's `?capsule=`, Styling's strips, and the outfit
- * gallery's pool (#9) when it comes. Safe on any wardrobe without checking
- * whose capsule it is: a capsule only ever holds its owner's garments
- * (changeMembership), so on another wardrobe it matches nothing. A route
- * that shows the capsule's name still looks it up (findCapsule). Given the
- * `capsule.id` column, it is correlated with an outer capsule row (the list
- * page's cards).
- */
-export function inCapsule(capsuleId: number | typeof capsule.id): SQL {
-  return sql`${garment.id} in (select ${capsuleGarment.garmentId} from ${capsuleGarment} where ${capsuleGarment.capsuleId} = ${capsuleId})`;
-}
 
 const byName = [asc(sql`lower(${capsule.name})`), asc(capsule.id)];
 

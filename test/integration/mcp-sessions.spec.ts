@@ -576,7 +576,11 @@ describe('MCP: styling sessions', () => {
       expect((await page(url, agent.cookie)).body).toContain(
         `data-session-capsule="${capsuleId}"`,
       );
-      for (const move of ['set-aside', 'undo']) {
+      // Set aside leaves no need open; Undo opens both again.
+      for (const [move, openNeeds] of [
+        ['set-aside', 0],
+        ['undo', 2],
+      ] as const) {
         const moved = await t.inject({
           method: 'POST',
           url: `${url}/${move}`,
@@ -584,7 +588,10 @@ describe('MCP: styling sessions', () => {
         });
         expect(moved.statusCode, moved.body).toBe(303);
         expect(await listed(agent.token)).toContainEqual(
-          expect.objectContaining({ id, capsule: link }),
+          expect.objectContaining({
+            id,
+            capsule: { ...link, owned: 0, toBuy: 0, openNeeds },
+          }),
         );
       }
 

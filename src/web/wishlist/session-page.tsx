@@ -1,3 +1,4 @@
+import type { CapsuleProgress } from '../capsules/ref';
 import { t } from '../i18n';
 import { SESSION_REVIEW, SESSION_REVIEW_SIDE } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
@@ -92,13 +93,20 @@ export function SessionPage(props: {
         )}
         {/* Whoever reads the session reads the wardrobe's capsules too. */}
         {session.capsule && (
-          <a
-            href={capsuleUrl(session.capsule.id, viewOwner)}
-            class="link link-hover text-sm self-start break-words"
-            data-session-capsule={String(session.capsule.id)}
-          >
-            {t('agent.session.BUILDS_CAPSULE', { name: session.capsule.name })}
-          </a>
+          <div class="flex flex-wrap items-baseline gap-x-3 text-sm">
+            <a
+              href={capsuleUrl(session.capsule.id, viewOwner)}
+              class="link link-hover min-w-0 break-words"
+              data-session-capsule={String(session.capsule.id)}
+            >
+              {t('agent.session.BUILDS_CAPSULE', {
+                name: session.capsule.name,
+              })}
+            </a>
+            <span class="text-muted" data-session-capsule-progress="">
+              {capsuleProgressText(session.capsule)}
+            </span>
+          </div>
         )}
         {/* A request is its asker's alone: a grantee gets no link. */}
         {isOwner && session.requestId !== null && (
@@ -178,6 +186,22 @@ export function SessionPage(props: {
       </div>
     </PageShell>
   );
+}
+
+/** "12 owned · 3 to buy · 2 needs open": a zero part but owned is left out. */
+function capsuleProgressText({
+  owned,
+  toBuy,
+  openNeeds,
+}: CapsuleProgress): string {
+  return [
+    t('agent.session.CAPSULE_OWNED', { count: owned }),
+    toBuy > 0 && t('agent.session.CAPSULE_TO_BUY', { count: toBuy }),
+    openNeeds === 1 && t('CAPSULE_SESSION_NEEDS_OPEN_ONE'),
+    openNeeds > 1 && t('CAPSULE_SESSION_NEEDS_OPEN', { count: openNeeds }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /**

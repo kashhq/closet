@@ -17,7 +17,7 @@ import {
   type SessionState,
 } from '../../wardrobe/styling-sessions';
 import { ownerTransaction } from '../auth/queries';
-import { type CapsuleRef, capsuleRefSql } from '../capsules/ref';
+import { type CapsuleProgress, capsuleProgressSql } from '../capsules/ref';
 import { agentOutfitPending, agentOutfitWaiting } from '../outfits/references';
 import { onWishlist, wanted } from '../wardrobe/status';
 import {
@@ -481,8 +481,8 @@ export interface SessionSummary {
   createdAt: string;
   decidedAt: string | null;
   requestId: number | null;
-  /** The capsule it builds, null for none. */
-  capsule: CapsuleRef | null;
+  /** The capsule it builds and how far it has come, null for none. */
+  capsule: CapsuleProgress | null;
   /** Its latest round, null before its first; its id is what an answer to a question names (#1396). */
   latestRound: {
     id: number;
@@ -536,6 +536,14 @@ export interface SessionsPage {
 /** Who reads a session: its owner, or a grantee of the wardrobe (agentLabelSql). */
 export type SessionReader = AgentViewer | typeof OWNER_READS;
 
+/** Session `sessionId`'s needs still open, with options or still looked for. */
+function openNeedsSql(sessionId: SQL): SQL<number> {
+  return sql<number>`(
+    select count(*)::int from ${optionGroup}
+    where ${optionGroup.sessionId} = ${sessionId} and ${optionGroup.status} = 'open'
+  )`;
+}
+
 /**
  * A session as one JSON object (SessionSummary), over the `styling_session`
  * row of the caller's FROM: its agent as `reader` may see it, its latest
@@ -558,7 +566,7 @@ function sessionJsonSql(reader: SessionReader): SQL<SessionSummary> {
     'createdAt', ${stylingSession.createdAt},
     'decidedAt', ${stylingSession.decidedAt},
     'requestId', ${stylingSession.requestId},
-    'capsule', ${capsuleRefSql(stylingSession.capsuleId, stylingSession.ownerId)},
+    'capsule', ${capsuleProgressSql(stylingSession.capsuleId, stylingSession.ownerId, openNeedsSql(sessionId))},
     'latestRound', (
       select json_build_object(
         'id', ${agentRound.id},
@@ -906,10 +914,7 @@ export function capsuleSessionsSql(
       'title', ${stylingSession.title},
       'state', ${stylingSession.state},
       'decidedAt', ${stylingSession.decidedAt},
-      'needsOpen', (
-        select count(*)::int from ${optionGroup}
-        where ${optionGroup.sessionId} = ${stylingSession.id} and ${optionGroup.status} = 'open'
-      )
+      'needsOpen', ${openNeedsSql(sql`${stylingSession.id}`)}
     ) order by coalesce(${stylingSession.decidedAt}, 'infinity'::timestamptz) desc, ${stylingSession.id} desc), '[]')
     from ${stylingSession}
     where ${stylingSession.ownerId} = ${ownerId}
