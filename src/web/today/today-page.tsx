@@ -1,6 +1,6 @@
 import type { Child } from 'hono/jsx';
 import type { Idea } from '../../wardrobe/generator';
-import type { Occasion } from '../../wardrobe/occasions';
+import { DEFAULT_OCCASION, type Occasion } from '../../wardrobe/occasions';
 import { AgentBadge } from '../agent-badge';
 import { Card } from '../card';
 import { PostForm } from '../form';
@@ -16,11 +16,12 @@ import { ideasUrl } from '../gallery/urls';
 import { t, type Translated } from '../i18n';
 import { agentName } from '../write-origin';
 import { AwayLink } from '../trips/away-link';
+import { tripUrl } from '../trips/urls';
 import { IDEA_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
 import { HangerIcon, SavedToast, StripFlags } from '../layout/parts';
 import { sheetOpener } from '../layout/sheet';
-import { OutfitCollage, outfitLabel } from '../outfits/collage';
+import { collagePieces, OutfitCollage, outfitLabel } from '../outfits/collage';
 import type { NeedsToDecide } from '../wishlist/inbox';
 import { roundWaiting } from '../wishlist/round-text';
 import type { WaitingSession, WaitingSessions } from '../wishlist/rounds';
@@ -131,6 +132,9 @@ export function TodayPage(props: {
       {model.away.map((trip) => (
         <AwayLink trip={trip} class="self-start" />
       ))}
+      {model.tripOutfits.length > 0 && (
+        <TripOutfits outfits={model.tripOutfits} />
+      )}
       <AgentBlock
         sessions={model.sessions}
         needs={model.needs}
@@ -163,6 +167,70 @@ export function TodayPage(props: {
         </div>
       )}
     </PageShell>
+  );
+}
+
+/**
+ * The outfits the trip packed for today, under its "Away" link: not on the
+ * calendar until "Wore it" (the trip's own create-and-wear route, back
+ * here), after which each is an ordinary planned card.
+ */
+function TripOutfits(props: { outfits: TodayModel['tripOutfits'] }) {
+  return (
+    <section class="flex flex-col gap-2" data-today-trip="">
+      <h2 class="px-2 text-xs font-semibold uppercase tracking-wide text-muted">
+        {t('today.TRIP_OUTFITS')}
+      </h2>
+      <div class={`flex flex-col gap-2 ${IDEA_GRID}`}>
+        {props.outfits.map((outfit, index) => (
+          <TripOutfitCard outfit={outfit} eager={index === 0} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function TripOutfitCard(props: {
+  outfit: TodayModel['tripOutfits'][number];
+  eager: boolean;
+}) {
+  const { outfit } = props;
+  const name = outfit.name || t('UNTITLED_OUTFIT');
+  const pieces = collagePieces(outfit.garments, {
+    warn: true,
+    ownerView: true,
+  });
+  return (
+    <Card
+      as="article"
+      variant="content"
+      bodyClass="p-3 gap-3"
+      data-trip-outfit={outfit.tripOutfitId}
+    >
+      <a
+        href={`/outfits/${outfit.outfitId}`}
+        aria-label={outfitLabel(name, pieces)}
+      >
+        <OutfitCollage garments={pieces} eager={props.eager} />
+      </a>
+      <div class="flex items-center gap-2">
+        <h3 class="font-semibold text-sm line-clamp-2 flex-1">{name}</h3>
+        <span class="text-xs text-muted">
+          {occasionLabel(outfit.occasion ?? DEFAULT_OCCASION)}
+        </span>
+      </div>
+      <div class="flex">
+        <WornControl
+          worn={false}
+          createUrl={tripUrl(
+            outfit.tripId,
+            `/outfits/${outfit.tripOutfitId}/wear`,
+          )}
+          size="button"
+          returnTo={TODAY_PATH}
+        />
+      </div>
+    </Card>
   );
 }
 

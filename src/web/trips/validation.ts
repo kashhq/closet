@@ -165,6 +165,14 @@ export const AddOutfitBody = Type.Object({
   occasion: Type.Optional(Type.Union([Type.Literal(''), OccasionSchema])),
 });
 
+/** "Wore it"'s post: where it goes back to (safeReturnTo), the trip page unsaid. */
+export const WearBody = Type.Union([
+  Type.Object({
+    returnTo: Type.Optional(Type.String({ maxLength: 2048 })),
+  }),
+  Type.Null(),
+]);
+
 /** `?day=&occasion=` on the add page: navigation state, lenient. */
 export const AddOutfitQuery = Type.Object({
   day: Type.Optional(Type.String()),

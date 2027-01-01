@@ -2,6 +2,7 @@ import { type AnyColumn, inArray, type SQL, sql } from 'drizzle-orm';
 import type { Db, Queryable } from '../../db/client';
 import { garmentWear, outfitCalendar, user } from '../../db/schema';
 import type { Occasion } from '../../wardrobe/occasions';
+import { tripOutfitsForDay } from '../../wardrobe/packing';
 import { ownerTransaction } from '../auth/queries';
 import type { IsoDate } from '../../calendar-date';
 import {
@@ -11,6 +12,7 @@ import {
   type WornOutfit,
 } from '../calendar/queries';
 import { pickIdea, type PickResult } from '../outfits/pick';
+import { type TripDayOutfit, tripDayOutfitsSql } from '../trips/day-outfits';
 import { BY_PERSON } from '../write-origin';
 
 /**
@@ -51,6 +53,8 @@ export type EveningDay = {
   worn: boolean;
   /** The day's entries, bare (entriesOfDaySql): what the reminder names. */
   entries: DayEntry[];
+  /** A trip's outfits for the day (tripOutfitsForDay), bare. */
+  tripOutfits: TripDayOutfit[];
 };
 
 /**
@@ -68,10 +72,16 @@ export async function eveningDays(
   const { rows } = await db.execute<{ ownerId: number } & EveningDay>(sql`
     select ${user.id} as "ownerId",
       ${somethingWornSql(user.id, day)} as worn,
-      ${entriesOfDaySql(user.id, day)} as entries
+      ${entriesOfDaySql(user.id, day)} as entries,
+      ${tripDayOutfitsSql(user.id, day)} as "tripOutfits"
     from ${user}
     where ${inArray(user.id, [...new Set(ownerIds)])}`);
-  return new Map(rows.map(({ ownerId, ...evening }) => [ownerId, evening]));
+  return new Map(
+    rows.map(({ ownerId, tripOutfits, ...evening }) => [
+      ownerId,
+      { ...evening, tripOutfits: tripOutfitsForDay(tripOutfits, day) },
+    ]),
+  );
 }
 
 /** The most garments an idea holds (the gallery's pick allows the same): Wear this, on the page and the API. */

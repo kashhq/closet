@@ -3,14 +3,19 @@ import { selectScalars } from '../../db/select-scalars';
 import type { Idea } from '../../wardrobe/generator';
 import {
   compareOccasions,
-  DAY_OCCASIONS,
   DEFAULT_OCCASION,
+  dressesDay,
   type Occasion,
 } from '../../wardrobe/occasions';
+import { tripOutfitsForDay } from '../../wardrobe/packing';
 import { type IsoDate, todayIn } from '../../calendar-date';
 import type { CalendarEntry } from '../calendar/calendar-view';
 import { entriesSql } from '../calendar/queries';
 import { type AwayTrip, awayTripsSql } from '../trips/away';
+import {
+  type TripDayOutfitView,
+  tripDayOutfitViewsSql,
+} from '../trips/day-outfits';
 import { dailySeed, ideasFor, type IdeasWeather } from '../gallery/ideas';
 import type { IdeasEmptyReason } from '../gallery/ideas';
 import {
@@ -44,8 +49,10 @@ import {
  * three never disagree about what is planned or suggested.
  *
  * - A row per occasion planned today, holding its entries (occasion order).
- * - While nothing that dresses the day is planned (DAY_OCCASIONS: all day,
- *   work, daytime), an all-day row of suggestions first: a page of
+ * - On a trip, the outfits it packed for today (tripOutfitsForDay), beside
+ *   the rows: not planned until "Wore it".
+ * - While nothing that dresses the day is planned or packed (DAY_OCCASIONS:
+ *   all day, work, daytime), an all-day row of suggestions first: a page of
  *   TODAY_IDEAS from ideasFor for today's forecast, the day's seed
  *   (dailySeed, as the gallery opens with), so a reload shows the same
  *   three and Refresh walks the pages.
@@ -123,6 +130,8 @@ export interface TodayModel {
   firstRun?: FirstRun | null;
   /** The trips today is a day of (#684): the page says "Away". */
   away: AwayTrip[];
+  /** Their outfits for today (tripOutfitsForDay); none on the first-run path. */
+  tripOutfits: TripDayOutfitView[];
 }
 
 export interface TodayOptions {
@@ -189,6 +198,7 @@ async function readDay(
         : weatherWithForecastSql(ownerId, now, deps.weather.timeZone),
     ...askedReads(ownerId, today, options),
     away: awayTripsSql(ownerId, today, today),
+    tripOutfits: tripDayOutfitViewsSql(ownerId, today),
   });
   const weather =
     ownWeather ??
@@ -199,6 +209,24 @@ async function readDay(
         now,
       )));
   return { ...read, weather };
+}
+
+/** A row per occasion, from entries already in occasion order. */
+function plannedRows(entries: readonly CalendarEntry[]): PlannedRow[] {
+  const rows: PlannedRow[] = [];
+  for (const entry of entries) {
+    const last = rows.at(-1);
+    if (last?.occasion === entry.occasion) {
+      last.entries.push(entry);
+    } else {
+      rows.push({
+        kind: 'planned',
+        occasion: entry.occasion,
+        entries: [entry],
+      });
+    }
+  }
+  return rows;
 }
 
 export async function todayFor(
@@ -218,24 +246,17 @@ export async function todayFor(
     requests,
     housekeeping,
     away,
+    tripOutfits: packed,
   } = await readDay(deps, ownerId, today, now, options);
   const firstRun = closet && firstRunOf(closet);
   // Occasion order, the calendar's; a stable sort keeps the planned first.
   entries.sort((a, b) => compareOccasions(a.occasion, b.occasion));
-  const rows: TodayRow[] = [];
-  for (const entry of entries) {
-    const last = rows.at(-1);
-    if (last?.kind === 'planned' && last.occasion === entry.occasion) {
-      last.entries.push(entry);
-    } else {
-      rows.push({
-        kind: 'planned',
-        occasion: entry.occasion,
-        entries: [entry],
-      });
-    }
-  }
-  const dressed = entries.some((e) => DAY_OCCASIONS.includes(e.occasion));
+  const rows: TodayRow[] = plannedRows(entries);
+  // The first-run page offers adding garments and nothing else.
+  const tripOutfits = firstRun ? [] : tripOutfitsForDay(packed, today);
+  const dressed = [...entries, ...tripOutfits].some((o) =>
+    dressesDay(o.occasion),
+  );
   // A closet that cannot be dressed draws no idea: the statement is saved.
   if (!dressed && !firstRun) {
     // All day sorts first among occasions, so it opens the list.
@@ -254,6 +275,7 @@ export async function todayFor(
     requests,
     housekeeping,
     away,
+    tripOutfits,
   };
 }
 

@@ -88,6 +88,7 @@ export function WornControl(props: WornControlProps) {
   if (props.createUrl !== undefined) {
     return (
       <PostForm action={props.createUrl} class={layoutClass(false, props.size)}>
+        <input type="hidden" name="returnTo" value={props.returnTo} />
         <WornBody worn={false} look={props} />
       </PostForm>
     );

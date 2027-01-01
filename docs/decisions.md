@@ -2566,3 +2566,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** a trip postponed or entered a week off lost its day-by-day plan: every day outside the new dates was treated as left out.
 **Decision:** as many days as before from another first day means the whole trip moved (`tripMovedBy`): each dated `trip_outfit.day` shifts by the same amount, the rows kept. A changed length behaves as before.
 **Consequence:** the outfit-and-day index is checked row by row, so the shift is two updates (out past both date ranges, then back), two statements only a move pays. Worn calendar entries stay where they are.
+
+## 2026-12-31 — On a trip, Today and the reminders offer the trip's outfits
+
+**Why:** on the days someone lives out of a suitcase, Today and the morning reminder offered clothes left at home and never the outfit packed for that day.
+**Decision:** they read the trip's outfits of the day beside the calendar, in the statements they already send, and write nothing until "Wore it". get_today and GET /api/v1/today carry them as `tripOutfits`, not as a new row `kind`, which clients read as a closed list.
+**Consequence:** one that dresses the day replaces the home ideas; an evening one alone keeps them. The weather line is still home's.
