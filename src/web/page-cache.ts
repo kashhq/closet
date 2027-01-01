@@ -248,6 +248,21 @@ export function servesStaleWhileRevalidate(
   );
 }
 
+/**
+ * `path` as a sign-in over another account's session must land on it when no
+ * form told the worker (the SSO callback, a redirect it never sees): a tab
+ * root gets a query, so the worker asks the server instead of opening the copy
+ * it may hold for the other account, and the answer claims the cache. Every
+ * other page is network first already.
+ */
+export function pastStaleCopy(path: string): string {
+  // `/wardrobe?` and `/wardrobe#x` open the copy too.
+  const { pathname, search, hash } = new URL(path, 'http://landing.invalid');
+  return search === '' && TAB_ROOTS.has(pathname)
+    ? `${pathname}?account=changed${hash}`
+    : path;
+}
+
 /** When a cached page was stored; 0 for a response without the stamp. */
 export function cachedAt(headers: {
   get(name: string): string | null;

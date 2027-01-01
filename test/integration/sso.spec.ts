@@ -7,6 +7,7 @@ import { breakGlassCode, user, userIdentity } from '../../src/db/schema';
 import { runBreakGlass } from '../../src/maintenance/break-glass';
 import { runSsoLink } from '../../src/maintenance/sso-link';
 import { passwordFingerprint } from '../../src/web/auth/tokens';
+import { servesStaleWhileRevalidate } from '../../src/web/page-cache';
 import { linkIdentity } from '../../src/web/sso/queries';
 import {
   createOidcProvider,
@@ -419,18 +420,38 @@ describe('SSO', () => {
 
     it("signing in again as another account over it drops the previous account's cache", async () => {
       const cookie = `access_token=${await expiredToken(true)}`;
-      const begun = await start();
+      const begun = await start('/wardrobe');
       const back = await callback(
         idp.signIn(begun.location, { subject: 'sub-jessie-0002' }),
         [sent(begun.transaction), cookie],
       );
       expect(back.headers['clear-site-data']).toBe('"cache"');
-      const same = await start();
+      // The worker never saw this sign-in and still holds the first account's
+      // /wardrobe: the landing is one it asks the server for.
+      const landing = String(back.headers.location);
+      expect(new URL(landing, SITE_URL).pathname).toBe('/wardrobe');
+      expect(
+        servesStaleWhileRevalidate(
+          { mode: 'navigate', url: `${SITE_URL}${landing}` },
+          SITE_URL,
+        ),
+      ).toBe(false);
+      const landed = await t.inject({
+        method: 'GET',
+        url: landing,
+        headers: { cookie: sessionOf(back) ?? '' },
+      });
+      expect(landed.statusCode).toBe(200);
+      expect(landed.headers['x-page-account']).toBe(
+        String(await userIdOf(t, JESSIE)),
+      );
+      const same = await start('/wardrobe');
       const again = await callback(
         idp.signIn(same.location, { subject: 'sub-aakash-0001' }),
         [sent(same.transaction), cookie],
       );
       expect(again.headers['clear-site-data']).toBeUndefined();
+      expect(again.headers.location).toBe('/wardrobe');
     });
   });
 

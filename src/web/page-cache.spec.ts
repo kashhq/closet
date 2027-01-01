@@ -17,6 +17,7 @@ import {
   PAGE_ACCOUNT_HEADER,
   pageAccount,
   parseRefreshBackoff,
+  pastStaleCopy,
   parseRefreshedRecord,
   planRefresh,
   type RefreshBackoff,
@@ -541,6 +542,27 @@ describe('revalidationOutcome', () => {
       'account-changed',
     );
   });
+});
+
+describe('pastStaleCopy', () => {
+  it.each(['/wardrobe', '/wardrobe?', '/calendar#today'])(
+    'lands on %s past the copy the worker may hold',
+    (path) => {
+      const request = { mode: 'navigate', url: `${ORIGIN}${path}` };
+      expect(servesStaleWhileRevalidate(request, ORIGIN)).toBe(true);
+      const url = `${ORIGIN}${pastStaleCopy(path)}`;
+      expect(servesStaleWhileRevalidate({ ...request, url }, ORIGIN)).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each(['/', '/wardrobe/12', '/calendar?week=2026-12-28'])(
+    'leaves %s, network first already',
+    (path) => {
+      expect(pastStaleCopy(path)).toBe(path);
+    },
+  );
 });
 
 describe('expiredSignInUrl', () => {
