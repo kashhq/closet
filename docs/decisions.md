@@ -2658,3 +2658,11 @@ The statement that reads the outfit ideas' inputs (Today, Refresh, Styling's Shu
 Every connection `connectionOptions` opens with timeouts (the pool, the CLIs, the boot's migrations, the cutout listener) now sends `options: '-c jit=off'` as a startup parameter: no extra round trip, and no change to a server other apps share. Measured on the scale persona (postgres 18.6, default settings, p50 of 12 requests in process): `GET /` 110.7 to 37.7 ms, `GET /today/ideas?page=2` 91.8 to 22.6 ms.
 
 A PgBouncer in front of the database must now list `options` in `ignore_startup_parameters` (as it must the two timeouts), or connections are refused; ignored there, JIT stays as the server has it (`docs/operations.md`).
+
+## 2027-01-01 — An `upstream-check` exemption's path may be `*`, and the blames run in parallel
+
+Exemptions were per file, so each new route or page with the Fastify type import or a plain submit button failed `make upstream-check` on main, and blocked work that had touched none of those lines.
+
+**Decision:** a path of `*` in `scripts/ci/upstream_exempt.txt` exempts a line in any file, only for a one-form line that new files keep needing (an import, a bare tag or utility row in the class sorter's order, a library idiom); a `*` entry nothing matches is stale like any other. Every other exemption stays per file. The blames run `UPSTREAM_JOBS` at a time (default half the CPUs), niced.
+
+**Consequence:** inherited text matching a `*` entry is not reported wherever it turns up, which is what "has one form" already claims of it.
