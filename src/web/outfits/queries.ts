@@ -430,7 +430,7 @@ function savedOutfitSql(): SQL {
  * calendar's plan page with the day's entries and a trip's add page with
  * the trip, each first page and each next page (their sentinels') in one
  * statement. The one list rule of the three: none filters on its own.
- * `search` is the Saved tab's (searchFilter); the pickers pass none.
+ * `search` is the three lists' `?q=` (searchFilter).
  */
 export function savedOutfitsSql(
   ownerId: number,
@@ -451,7 +451,7 @@ export function savedOutfitsSql(
 }
 
 /**
- * The one search of outfits (the Saved tab's `?q=`, listOutfitsPage's
+ * The one search of outfits (savedOutfitsSql's `?q=`, listOutfitsPage's
  * `search`): every word of `search` is in the outfit's name or notes, or
  * matches one of its garments as the closet's search does (keywordMatch),
  * each word any garment, so "grey blazer jeans" finds the outfit holding

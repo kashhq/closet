@@ -5,8 +5,9 @@ import { OUTFIT_ROW_GRID } from '../layout/columns';
 import { t } from '../i18n';
 import { PageSentinel } from '../page-sentinel';
 import { collagePieces, OutfitCollage } from './collage';
-import type { OutfitList } from './outfit-list';
 import { OutfitListTabs } from './outfit-list-tabs';
+import { type OutfitList, withOutfitList } from './outfit-list';
+import { NoOutfitMatches, OutfitSearchBox } from './outfit-search-box';
 import type { GarmentOutfit } from './queries';
 import { buyFirstNote } from './to-buy';
 
@@ -88,46 +89,87 @@ export function SavedOutfitButtons(props: {
 
 /**
  * The pickers' "Saved" section (the calendar's plan page, a trip's add
- * page): the two lists' tabs (#659: `list` is the one shown, `href` the
- * page's address without it), the first page of the owner's outfits of
- * that list as SavedOutfitButtons of one native PostForm to `action`,
- * which carries the page's hidden fields (`children`), or the line saying
- * there are none. The buttons are `OUTFIT_ROW_GRID`'s items, and a next
+ * page): the two lists' tabs (#659: `list` is the one shown, `hrefOf` the
+ * page's address without it, for a search), the search box (a GET of
+ * `searchAction` with `searchFields`, outside the picking form), and the
+ * first page of the owner's outfits of that list matching `search` as
+ * SavedOutfitButtons of one native PostForm to `action`, which carries the
+ * page's hidden fields (`children`), or the line saying there are none. The buttons are `OUTFIT_ROW_GRID`'s items, and a next
  * page's land beside them, its sentinel spanning the row.
  */
 export function SavedOutfitPicker(props: {
   heading: Child;
   action: string;
   list: OutfitList;
-  href: string;
+  search: string;
+  hrefOf: (search: string) => string;
+  searchAction: string;
+  searchFields: Child;
   outfits: GarmentOutfit[];
   noteOf: (outfit: GarmentOutfit) => string | undefined;
   /** The next page's address (SavedOutfitButtons' `more`); none on the last. */
   more: string | undefined;
   children: Child;
 }) {
+  const { search, outfits } = props;
+  const clearHref = withOutfitList(props.hrefOf(''), props.list);
   return (
     <section class="flex flex-col gap-2">
       <h2 class="text-xs font-semibold uppercase tracking-wide text-muted">
         {props.heading}
       </h2>
-      <OutfitListTabs list={props.list} href={props.href} />
-      {props.outfits.length > 0 ? (
+      <OutfitListTabs list={props.list} href={props.hrefOf(search)} />
+      {(outfits.length > 0 || search !== '') && (
+        <OutfitSearchBox
+          action={props.searchAction}
+          search={search}
+          // With no match, the line saying so holds the way back.
+          clearHref={
+            search !== '' && outfits.length > 0 ? clearHref : undefined
+          }
+        >
+          {props.searchFields}
+          {props.list !== 'kept' && (
+            <input type="hidden" name="show" value={props.list} />
+          )}
+        </OutfitSearchBox>
+      )}
+      {outfits.length > 0 ? (
         <PostForm action={props.action} class={OUTFIT_ROW_GRID}>
           {props.children}
           <SavedOutfitButtons
-            outfits={props.outfits}
+            outfits={outfits}
             noteOf={props.noteOf}
             more={props.more}
           />
         </PostForm>
       ) : (
-        <p class="text-sm text-muted">
-          {props.list === 'kept'
-            ? t('CALENDAR_PLAN_NO_OUTFITS')
-            : t('outfits.NO_ONE_OFFS')}
-        </p>
+        <NoSavedOutfits
+          list={props.list}
+          search={search}
+          clearHref={clearHref}
+        />
       )}
     </section>
+  );
+}
+
+/** Why the picker lists nothing: the search matched none, or the list is empty. */
+function NoSavedOutfits(props: {
+  list: OutfitList;
+  search: string;
+  clearHref: string;
+}) {
+  if (props.search !== '') {
+    return (
+      <NoOutfitMatches search={props.search} clearHref={props.clearHref} />
+    );
+  }
+  return (
+    <p class="text-sm text-muted">
+      {props.list === 'kept'
+        ? t('CALENDAR_PLAN_NO_OUTFITS')
+        : t('outfits.NO_ONE_OFFS')}
+    </p>
   );
 }

@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addDays } from '../../src/calendar-date';
 import { eq } from 'drizzle-orm';
-import { garment, outfit, outfitSlot } from '../../src/db/schema';
+import {
+  garment,
+  outfit,
+  outfitCalendar,
+  outfitSlot,
+} from '../../src/db/schema';
 import { OUTFIT_PAGE_SIZE } from '../../src/web/outfits/page-size';
 import { createGarment } from './garments';
 import {
@@ -209,6 +214,182 @@ describe('searching the saved outfits', () => {
     const second = await get(next);
     expect([...idsOf(first), ...idsOf(second)]).toEqual(matches);
     expect(second).not.toContain('data-saved-more');
+  });
+});
+
+const post = async (url: string, fields: Record<string, string>) => {
+  const res = await t.inject({
+    method: 'POST',
+    url,
+    payload: new URLSearchParams(fields).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  expect(res.statusCode, res.body.slice(0, 300)).toBeLessThan(400);
+  return res;
+};
+
+/** The hidden fields of the page's form to `action` (the search's or the picker's). */
+function hiddenFields(html: string, action: string): Record<string, string> {
+  const form = new RegExp(
+    `<form[^>]*action="${action}"[^>]*>([\\s\\S]*?)</form>`,
+  ).exec(html)![1];
+  return Object.fromEntries(
+    [...form.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(
+      (match) => [match[1], match[2]],
+    ),
+  );
+}
+
+const pickerEntries = (day: string) =>
+  t.db
+    .select({
+      id: outfitCalendar.id,
+      outfitId: outfitCalendar.outfitId,
+      occasion: outfitCalendar.occasion,
+    })
+    .from(outfitCalendar)
+    .where(eq(outfitCalendar.day, day));
+
+describe('searching in the calendar’s and a trip’s pickers', () => {
+  let day: string;
+  let trip: number;
+
+  beforeAll(async () => {
+    day = addDays(t.today(), 10);
+    await post('/calendar', {
+      date: day,
+      occasion: 'evening',
+      week: day,
+      outfitId: String(weekend),
+    });
+    const created = await post('/trips', {
+      name: 'Away',
+      destination: '',
+      startsOn: day,
+      endsOn: addDays(day, 2),
+    });
+    trip = Number(/^\/trips\/(\d+)/.exec(String(created.headers.location))![1]);
+  });
+
+  it('narrows both by a garment, among the owner’s outfits alone', async () => {
+    expect(idsOf(await get(`/calendar/plan?for=day:${day}&q=jcrew`))).toEqual([
+      work,
+    ]);
+    expect(idsOf(await get(`/trips/${trip}/outfits/new?q=jcrew`))).toEqual([
+      work,
+    ]);
+    // The other account's outfit is named for the office too.
+    expect(idsOf(await get(`/calendar/plan?for=day:${day}&q=office`))).toEqual([
+      work,
+    ]);
+    expect(
+      idsOf(await get(`/calendar/plan?for=day:${day}&q=blazer&show=one-offs`)),
+    ).toEqual([oneOff]);
+  });
+
+  it('a search keeps the entry being changed, and picking replaces it', async () => {
+    const [entry] = await pickerEntries(day);
+    const address = `for=day:${day}&occasion=evening&replace=${entry.id}`;
+    const opened = await get(`/calendar/plan?${address}`);
+    // The box submits the page's own address, outside the picking form.
+    const fields = hiddenFields(opened, '/calendar/plan');
+    const searched = await get(
+      `/calendar/plan?${new URLSearchParams({ ...fields, q: 'jcrew' })}`,
+    );
+    expect(idsOf(searched)).toEqual([work]);
+    expect(searched).toContain(
+      `href="/calendar/plan?${address}&q=jcrew&show=one-offs"`,
+    );
+    expect(searched).toContain(`href="/calendar/plan?${address}"`);
+
+    await post('/calendar', {
+      ...hiddenFields(searched, '/calendar'),
+      outfitId: String(work),
+    });
+    expect(await pickerEntries(day)).toEqual([{ ...entry, outfitId: work }]);
+  });
+
+  it('says why an outfit already there cannot be picked, searched or not', async () => {
+    const planned = await get(`/calendar/plan?for=day:${day}&q=jcrew`);
+    expect(planned).toMatch(
+      new RegExp(`value="${work}"[^>]*disabled[\\s\\S]*On this day`),
+    );
+    await post(`/trips/${trip}/outfits`, {
+      outfitId: String(work),
+      day: '',
+      occasion: '',
+    });
+    expect(await get(`/trips/${trip}/outfits/new?q=jcrew`)).toMatch(
+      new RegExp(`value="${work}"[^>]*disabled`),
+    );
+  });
+
+  it('keeps the search across the occasion and day chips', async () => {
+    const planned = await get(
+      `/calendar/plan?for=day:${day}&occasion=work&q=grey+jeans`,
+    );
+    expect(planned).toContain(
+      `href="/calendar/plan?for=day:${day}&occasion=evening&q=grey+jeans"`,
+    );
+    const slot = `day=${day}&occasion=work`;
+    const add = await get(`/trips/${trip}/outfits/new?${slot}&q=grey+jeans`);
+    expect(hiddenFields(add, `/trips/${trip}/outfits/new`)).toEqual({
+      day,
+      occasion: 'work',
+    });
+    for (const href of [
+      `day=${addDays(day, 1)}&occasion=work&q=grey+jeans`,
+      `day=${day}&occasion=evening&q=grey+jeans`,
+      `occasion=work&q=grey+jeans`,
+      `${slot}&q=grey+jeans&show=one-offs`,
+      slot,
+    ]) {
+      expect(add).toContain(`href="/trips/${trip}/outfits/new?${href}"`);
+    }
+  });
+
+  it('says what matched nothing; a blank search is the page without one', async () => {
+    for (const page of [
+      `/calendar/plan?for=day:${day}`,
+      `/trips/${trip}/outfits/new?day=${day}`,
+    ]) {
+      const none = await get(`${page}&q=zeppelin`);
+      expect(idsOf(none)).toEqual([]);
+      expect(none).toContain('No outfits match “zeppelin”.');
+      expect(none).toContain('role="search"');
+      expect(await get(`${page}&q=+++`)).toBe(await get(page));
+    }
+  });
+
+  it('costs the statements of the pickers without one', async () => {
+    for (const page of [
+      `/calendar/plan?for=day:${day}`,
+      `/trips/${trip}/outfits/new?day=${day}`,
+    ]) {
+      const plain = await recordQueries(() => get(page));
+      const searched = await recordQueries(() => get(`${page}&q=grey+jeans`));
+      expect(searched.statements).toBe(plain.statements);
+    }
+  });
+
+  it('keeps a next page narrowed', async () => {
+    const matches: number[] = [];
+    for (let i = 0; i < OUTFIT_PAGE_SIZE + 3; i += 1) {
+      matches.unshift(
+        await insertOutfit(t.owner.id, { name: 'Picked & found' }, [tee]),
+      );
+      await insertOutfit(t.owner.id, { name: 'Skipped' }, [tee]);
+    }
+    for (const page of [
+      `/calendar/plan?for=day:${day}`,
+      `/trips/${trip}/outfits/new?day=${day}`,
+    ]) {
+      const first = await get(`${page}&q=picked+%26`);
+      const next = /hx-get="([^"]+)"[^>]*data-picker-more/.exec(first)![1];
+      expect(next).toContain('q=picked+%26');
+      const second = await get(next);
+      expect([...idsOf(first), ...idsOf(second)]).toEqual(matches);
+    }
   });
 });
 

@@ -26,9 +26,7 @@ import { OutfitListTabs } from './outfit-list-tabs';
 import { outfitUrl, SAVED_PATH, savedTilesUrl, savedUrl } from './urls';
 import { PageSentinel } from '../page-sentinel';
 import { Icon } from '../layout/icon';
-import { MAGNIFIER_PATH } from '../layout/glyphs';
-import { needsNetwork } from '../page-contract';
-import { KEYWORD_MAX } from '../wardrobe/keyword-search';
+import { NoOutfitMatches, OutfitSearchBox } from './outfit-search-box';
 
 /** Tiles above the fold on a phone (two rows of two): their images load at once. */
 const EAGER_TILES = 4;
@@ -114,19 +112,15 @@ export function OutfitsPage(props: { ctx: ViewContext; model: SavedModel }) {
         href={savedUrl(destination ?? { kind: 'none' }, model.search)}
       />
       {(model.outfits.length > 0 || model.search !== '') && (
-        <SearchForm model={model} destination={destination} />
+        <SavedSearchBox model={model} destination={destination} />
       )}
       <SavedGrid model={model} destination={destination} />
     </PageShell>
   );
 }
 
-/**
- * The search box, the closet's look: a plain GET of the Saved tab, Enter its
- * submit, keeping the list and the day picked for. It asks the server, so
- * offline it is disabled.
- */
-function SearchForm({
+/** The Saved tab's search box, keeping the list and the day picked for. */
+function SavedSearchBox({
   model,
   destination,
 }: {
@@ -134,40 +128,21 @@ function SearchForm({
   destination: DayDestination | undefined;
 }) {
   return (
-    <form
-      method="get"
+    <OutfitSearchBox
       action={SAVED_PATH}
-      role="search"
-      class="flex items-center justify-end gap-2 px-2"
-      {...needsNetwork()}
+      search={model.search}
+      // With no match, the line saying so holds the way back.
+      clearHref={
+        model.search !== '' && model.outfits.length > 0
+          ? clearSearchUrl(model.list, destination)
+          : undefined
+      }
     >
       <DestinationFields destination={destination ?? { kind: 'none' }} />
       {model.list !== 'kept' && (
         <input type="hidden" name="show" value={model.list} />
       )}
-      {/* With no match, the line saying so holds the way back. */}
-      {model.search !== '' && model.outfits.length > 0 && (
-        <a
-          href={clearSearchUrl(model.list, destination)}
-          class="btn btn-ghost btn-sm"
-        >
-          {t('outfits.CLEAR_SEARCH')}
-        </a>
-      )}
-      <label class="input input-sm w-9 gap-1 px-2 transition-[width] duration-150 focus-within:w-full has-[input:not(:placeholder-shown)]:w-48 motion-reduce:transition-none">
-        <Icon paths={MAGNIFIER_PATH} class="size-4 shrink-0" weight="1.5" />
-        <input
-          type="search"
-          name="q"
-          value={model.search}
-          maxlength={KEYWORD_MAX}
-          placeholder={t('outfits.SEARCH_PLACEHOLDER')}
-          aria-label={t('outfits.SEARCH')}
-          enterkeyhint="search"
-          class="min-w-0 grow"
-        />
-      </label>
-    </form>
+    </OutfitSearchBox>
   );
 }
 
@@ -177,24 +152,6 @@ function clearSearchUrl(
   destination: DayDestination | undefined,
 ): string {
   return withOutfitList(savedUrl(destination ?? { kind: 'none' }), list);
-}
-
-/** The search found nothing: say for what, and the way back. */
-function NoMatches({
-  model,
-  destination,
-}: {
-  model: SavedModel;
-  destination: DayDestination | undefined;
-}) {
-  return (
-    <p class="text-sm text-muted px-2">
-      {t('outfits.NO_MATCHES', { search: model.search })}{' '}
-      <a href={clearSearchUrl(model.list, destination)} class="link">
-        {t('outfits.CLEAR_SEARCH')}
-      </a>
-    </p>
-  );
 }
 
 /** The Saved grid: none yet, the pick for a day, or the first page of tiles. */
@@ -207,7 +164,12 @@ function SavedGrid({
 }) {
   if (model.outfits.length === 0) {
     if (model.search !== '') {
-      return <NoMatches model={model} destination={destination} />;
+      return (
+        <NoOutfitMatches
+          search={model.search}
+          clearHref={clearSearchUrl(model.list, destination)}
+        />
+      );
     }
     return model.list === 'kept' ? (
       <NoOutfits destination={destination} />

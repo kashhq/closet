@@ -125,7 +125,7 @@ export async function requireTripModel(
 
 /**
  * The add page's read, one statement: the trip, a page of the actor's
- * saved outfits of `list` (#659, #660) and the trip's outfits with their
+ * saved outfits of `list` (#659, #660) matching `search` and the trip's outfits with their
  * days. The page's and its sentinel's (GET /trips/:id/outfits/new/more).
  */
 export async function requireAddOutfitPage(
@@ -134,6 +134,7 @@ export async function requireAddOutfitPage(
   id: number,
   list: OutfitList,
   page: OutfitPageAsk,
+  search: string,
 ): Promise<{
   trip: TripRow;
   outfits: OutfitPage<GarmentOutfit>;
@@ -141,7 +142,7 @@ export async function requireAddOutfitPage(
 }> {
   const found = await selectScalars(db, {
     trip: ownTripSql(id, actor.userId),
-    outfits: savedOutfitsSql(actor.userId, list, page),
+    outfits: savedOutfitsSql(actor.userId, list, page, search),
     onTrip: tripOutfitDaysSql(id, actor.userId),
   });
   if (!found.trip) throw tripNotFound();

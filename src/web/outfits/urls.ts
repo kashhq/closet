@@ -2,6 +2,7 @@ import { SECTION_HOME } from '../layout/sections';
 import { sessionUrl } from '../wardrobe/urls';
 import { destinationQuery, type OutfitDestination } from './destination';
 import { type OutfitList, withOutfitList } from './outfit-list';
+import { searchPart } from './outfit-search';
 
 /**
  * The Outfits page's addresses, built from parsed values (only the search's
@@ -15,11 +16,6 @@ export const SAVED_PATH = SECTION_HOME.outfits;
 function withQueryParts(path: string, parts: (string | false)[]): string {
   const query = parts.filter(Boolean).join('&');
   return query ? `${path}?${query}` : path;
-}
-
-/** The Saved tab's `?q=` part; false for no search. */
-function searchPart(search: string): string | false {
-  return search !== '' && new URLSearchParams({ q: search }).toString();
 }
 
 /**

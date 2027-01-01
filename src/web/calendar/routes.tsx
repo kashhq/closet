@@ -20,6 +20,7 @@ import {
   parseDestination,
 } from '../outfits/destination';
 import { OutfitListQuery, parseOutfitList } from '../outfits/outfit-list';
+import { OutfitSearchQuery, parseOutfitSearch } from '../outfits/outfit-search';
 import { OUTFIT_PAGE_SIZE } from '../outfits/page-size';
 import { FIRST_OUTFIT_PAGE } from '../outfits/queries';
 import { OutfitCursor } from '../outfits/schemas';
@@ -255,13 +256,18 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     CALENDAR_PLAN_PATH,
     {
       schema: {
-        querystring: Type.Object({ ...DestinationQuery, ...OutfitListQuery }),
+        querystring: Type.Object({
+          ...DestinationQuery,
+          ...OutfitListQuery,
+          ...OutfitSearchQuery,
+        }),
       },
     },
     async (request, reply) => {
       const ownerId = sessionUserId(request);
       const parsed = parseDestination(request.query);
       const list = parseOutfitList(request.query.show);
+      const search = parseOutfitSearch(request.query.q);
       const destination = planDestination(parsed);
       if (parsed.kind === 'none' && request.query.for !== undefined) {
         logger.debug(
@@ -274,6 +280,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         destination,
         list,
         FIRST_OUTFIT_PAGE,
+        search,
       );
       if (destination.replace !== undefined && !choice.replacing) {
         logger.debug(
@@ -289,6 +296,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             occasion: destination.occasion,
             ...page,
             list,
+            search,
             ...choice,
           }}
         />,
@@ -306,6 +314,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         querystring: Type.Object({
           ...DestinationQuery,
           ...OutfitListQuery,
+          ...OutfitSearchQuery,
           before: OutfitCursor,
         }),
       },
@@ -314,6 +323,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const ownerId = sessionUserId(request);
       const parsed = parseDestination(request.query);
       const list = parseOutfitList(request.query.show);
+      const search = parseOutfitSearch(request.query.q);
       const destination = planDestination(parsed);
       const { before } = request.query;
       const { page, choice } = await planContext(
@@ -322,6 +332,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         destination,
         list,
         { before, limit: OUTFIT_PAGE_SIZE },
+        search,
       );
       logger.debug(
         `GET ${CALENDAR_PLAN_MORE_PATH}: ${page.outfits.length} ${list} outfits of user ${ownerId} below ${before} for ${destination.day}${page.next === null ? ', the last page' : ''}`,
@@ -331,6 +342,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         <PlanOutfits
           destination={destination}
           list={list}
+          search={search}
           outfits={page.outfits}
           next={page.next}
           choice={choice}

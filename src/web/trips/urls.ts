@@ -2,6 +2,7 @@ import type { Occasion } from '../../wardrobe/occasions';
 import type { IsoDate } from '../../calendar-date';
 import { ideasUrl } from '../gallery/urls';
 import { type OutfitList, withOutfitList } from '../outfits/outfit-list';
+import { searchPart } from '../outfits/outfit-search';
 
 /**
  * Where trips live (#10): the Calendar's Trips tab (the redesign's "Calendar
@@ -19,10 +20,12 @@ export function tripUrl(id: number, suffix = ''): string {
 export function addOutfitUrl(
   tripId: number,
   slot: { day?: IsoDate; occasion?: Occasion } = {},
+  search = '',
 ): string {
   const query = [
     slot.day && `day=${slot.day}`,
     slot.occasion && `occasion=${slot.occasion}`,
+    searchPart(search),
   ].filter(Boolean);
   return tripUrl(
     tripId,
@@ -35,11 +38,13 @@ export function addOutfitMoreUrl(
   tripId: number,
   slot: { day?: IsoDate; occasion?: Occasion },
   list: OutfitList,
+  search: string,
   before: number,
 ): string {
   const query = [
     slot.day && `day=${slot.day}`,
     slot.occasion && `occasion=${slot.occasion}`,
+    searchPart(search),
     `before=${before}`,
   ].filter(Boolean);
   return withOutfitList(

@@ -1,4 +1,5 @@
 import { type Static, Type } from '@sinclair/typebox';
+import { OutfitSearchQuery } from '../outfits/outfit-search';
 import { OutfitListQuery } from '../outfits/outfit-list';
 import { OutfitCursor } from '../outfits/schemas';
 import type { FieldErrors } from '../auth/validation';
@@ -173,11 +174,12 @@ export const WearBody = Type.Union([
   Type.Null(),
 ]);
 
-/** `?day=&occasion=` on the add page: navigation state, lenient. */
+/** `?day=&occasion=&q=` on the add page: navigation state, lenient. */
 export const AddOutfitQuery = Type.Object({
   day: Type.Optional(Type.String()),
   occasion: Type.Optional(Type.String()),
   ...OutfitListQuery,
+  ...OutfitSearchQuery,
 });
 
 /** The add page's next page of saved outfits (#660): its query and the keyset cursor its sentinel names. */

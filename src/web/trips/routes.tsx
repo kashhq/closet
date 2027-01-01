@@ -61,6 +61,7 @@ import {
   wearTripOutfit,
 } from './trip-actions';
 import { parseOutfitList } from '../outfits/outfit-list';
+import { parseOutfitSearch } from '../outfits/outfit-search';
 import { OUTFIT_PAGE_SIZE } from '../outfits/page-size';
 import { FIRST_OUTFIT_PAGE, type OutfitPageAsk } from '../outfits/queries';
 import {
@@ -307,7 +308,15 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
     page: OutfitPageAsk,
   ) {
     const list = parseOutfitList(query.show);
-    const found = await requireAddOutfitPage(db, actor, tripId, list, page);
+    const search = parseOutfitSearch(query.q);
+    const found = await requireAddOutfitPage(
+      db,
+      actor,
+      tripId,
+      list,
+      page,
+      search,
+    );
     const { trip } = found;
     const days = tripDays(trip);
     const asked = parseIsoDate(query.day);
@@ -322,6 +331,7 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
       day,
       occasion,
       list,
+      search,
       ...found.outfits,
       onTrip: outfitsOnDay(found.onTrip, day ?? null),
     };
