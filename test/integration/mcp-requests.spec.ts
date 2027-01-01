@@ -53,6 +53,7 @@ const list = async (who: string) => {
         status: string;
         claimedByYou: boolean;
         subject: Record<string, unknown> | null;
+        earlier: { id: number; body: string; answer: string }[];
       }[];
     }
   ).requests;
@@ -126,6 +127,35 @@ describe('list_agent_requests', () => {
       status: 'claimed',
       claimedByYou: false,
     });
+  });
+});
+
+describe('a follow-up', () => {
+  it('reads the exchanges before it, oldest first, at most five', async () => {
+    const asks: { id: number; body: string; answer: string }[] = [];
+    let followsId: number | null = null;
+    for (let i = 1; i <= 7; i += 1) {
+      const { id } = await transitionRequest(
+        { db: t.db, logger: t.logger },
+        { userId, surface: 'page' },
+        {
+          kind: 'ask',
+          body: `Ask ${i}`,
+          subject: null,
+          followsId,
+          clientId: null,
+        },
+      );
+      const listed = (await list(agent)).find((r) => r.id === id);
+      // Nothing for the first, then all before it, the oldest dropped past five.
+      expect(listed?.earlier, `ask ${i}`).toEqual(asks.slice(-5));
+      await callTool(t, agent, 'answer_agent_request', {
+        id,
+        answer: `Answer ${i}`,
+      });
+      asks.push({ id, body: `Ask ${i}`, answer: `Answer ${i}` });
+      followsId = id;
+    }
   });
 });
 

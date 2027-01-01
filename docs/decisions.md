@@ -2682,3 +2682,11 @@ Exemptions were per file, so each new route or page with the Fastify type import
 **Why:** every reader took the latest round's questions, so an unanswered question turned read-only and stopped being counted 30 minutes after one more option.
 
 **Consequence:** a question stays counted until the owner answers it or a newer round asks its own.
+
+## 2027-01-01 — A reply to an agent's answer is a new request that follows it
+
+**Decision:** `agent_request.follows_id` links a request to the answered one it replies to. It takes that request's subject and no question link, marks its answer seen, and `list_agent_requests` gives the agent up to five earlier exchanges. There is no thread record and no new state.
+
+**Why:** agents start every conversation with no memory, so "the second one, please" reached them with no context. The machine, the claim and the push work unchanged on a new request.
+
+**Consequence:** the key has no ON DELETE action, so a single request cannot be deleted while another follows it; today only account deletion removes requests.

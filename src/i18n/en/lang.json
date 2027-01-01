@@ -406,7 +406,8 @@
       "bodyTooLong": "The request is longer than {max} characters",
       "answerBlank": "The answer is empty",
       "answerTooLong": "The answer is longer than {max} characters",
-      "answersSession": "An answer to a question is about its styling session"
+      "answersSession": "An answer to a question is about its styling session",
+      "followsSubject": "A reply takes the subject of the request it follows, so send no subject or answers"
     },
     "replay": {
       "tooOld": "Too long ago to save: add it from the calendar",

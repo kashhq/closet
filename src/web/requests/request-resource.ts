@@ -69,6 +69,9 @@ export const AgentRequestResource = Type.Object(
     status: RequestStatusSchema,
     subject: Type.Optional(AgentRequestSubject),
     answers: Type.Optional(AgentRequestAnswers),
+    followsId: Type.Optional(
+      Type.Integer({ description: 'The answered request it replies to' }),
+    ),
     claimedBy: Type.Optional(AgentResource),
     claimedAt: Type.Optional(Type.String({ format: 'date-time' })),
     answer: Type.Optional(
@@ -106,6 +109,7 @@ export function agentRequestRecord(row: AgentRequestRow) {
       roundId: row.answers.roundId,
       question: row.answers.question,
     },
+    followsId: row.followsId,
     claimedBy:
       row.status === 'claimed'
         ? (toAgentResource(row.claimedBy) ?? null)
@@ -162,6 +166,11 @@ export const NewAgentRequest = Type.Object(
         },
       ),
     ),
+    followsId: Type.Optional({
+      ...RowId,
+      description:
+        'Replies to an answered request of yours: the new one takes its subject (send no `subject` or `answers`: a 400), and the answer is marked seen. Another id is a 404; one not answered is a 409',
+    }),
     clientId: Type.Optional(
       Type.String({
         format: 'uuid',
@@ -205,6 +214,7 @@ export const SyncedAgentRequest = Type.Object(
     status: RequestStatusSchema,
     subject: Type.Optional(AgentRequestSubject),
     answers: Type.Optional(AgentRequestAnswers),
+    followsId: Type.Optional(Type.Integer()),
     claimedAt: Type.Optional(Type.String({ format: 'date-time' })),
     answer: Type.Optional(Type.String()),
     answeredAt: Type.Optional(Type.String({ format: 'date-time' })),
@@ -243,6 +253,7 @@ export function toSyncedAgentRequest(
     status: row.status,
     subject: storedSubject(row),
     answers: storedAnswers(row),
+    followsId: row.followsId,
     claimedAt: iso(row.claimedAt),
     answer: row.answer,
     answeredAt: iso(row.answeredAt),

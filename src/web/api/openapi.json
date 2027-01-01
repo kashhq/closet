@@ -10591,6 +10591,10 @@
           "answers": {
             "$ref": "#/components/schemas/AgentRequestAnswers"
           },
+          "followsId": {
+            "description": "The answered request it replies to",
+            "type": "integer"
+          },
           "claimedBy": {
             "$ref": "#/components/schemas/Agent"
           },
@@ -10701,6 +10705,12 @@
                 "type": "integer"
               }
             }
+          },
+          "followsId": {
+            "minimum": 1,
+            "maximum": 2147483647,
+            "type": "integer",
+            "description": "Replies to an answered request of yours: the new one takes its subject (send no `subject` or `answers`: a 400), and the answer is marked seen. Another id is a 404; one not answered is a 409"
           },
           "clientId": {
             "format": "uuid",
@@ -12552,6 +12562,9 @@
           },
           "answers": {
             "$ref": "#/components/schemas/AgentRequestAnswers"
+          },
+          "followsId": {
+            "type": "integer"
           },
           "claimedAt": {
             "format": "date-time",
@@ -20870,7 +20883,7 @@
         "tags": [
           "agent requests"
         ],
-        "description": "Waits `open` until one of your agent tokens connects over MCP, claims it and answers it; it is asked whether or not an agent is connected now. A `subject` you cannot see is the 404 of its kind. `answers` names the styling session question it answers. 201 with its `Location`. With a `clientId`, a retry answers the first request of that id (200, its `Location`) and creates nothing.",
+        "description": "Waits `open` until one of your agent tokens connects over MCP, claims it and answers it; it is asked whether or not an agent is connected now. A `subject` you cannot see is the 404 of its kind. `answers` names the styling session question it answers; `followsId` replies to an answered request. 201 with its `Location`. With a `clientId`, a retry answers the first request of that id (200, its `Location`) and creates nothing.",
         "requestBody": {
           "required": true,
           "content": {

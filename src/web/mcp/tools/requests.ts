@@ -1,6 +1,9 @@
 import * as z from 'zod';
 import { todayIn } from '../../../calendar-date';
-import { REQUEST_ANSWER_MAX } from '../../../wardrobe/agent-requests';
+import {
+  EARLIER_EXCHANGES_MAX,
+  REQUEST_ANSWER_MAX,
+} from '../../../wardrobe/agent-requests';
 import { project } from '../../api/resource';
 import { needsOf, type AgentRequestRow } from '../../requests/queries';
 import {
@@ -134,7 +137,7 @@ export const requestTools = [
   defineTool({
     name: 'list_agent_requests',
     title: 'List requests to my agent',
-    description: `What the owner asked of you in the app ("Ask your agent"): the open requests, the ones this token holds, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (what they asked), createdAt, status (open or claimed), claimedByYou, and subject: the garment (as search_garments answers one), trip (as list_trips), need (as list_suggestions) or styling session (as list_sessions: the owner answering its open questions) it is about, null when none; and answers, when the owner answered one of a session's questions in place: the round's id (list_sessions' latestRound.id), the question's position from 1 and its text, so you know what the body replies to (null for any other request). Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only token you can read the requests but not claim them, so ask the owner to connect a token that can make changes.`,
+    description: `What the owner asked of you in the app ("Ask your agent"): open requests, this token's, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (the ask), createdAt, status (open or claimed), claimedByYou, and subject: its garment (as search_garments), trip (list_trips), need (list_suggestions) or styling session (list_sessions: the owner answering its open questions), null when none; answers, when the body replies to one of a session's questions: roundId (list_sessions' latestRound.id), question (position from 1) and text, else null; and earlier, when the body replies to your answer: the exchanges before it ({ id, body, answer }), oldest first, at most ${EARLIER_EXCHANGES_MAX}, else empty. Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only one, ask the owner to connect such a token.`,
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {
@@ -156,6 +159,7 @@ export const requestTools = [
               ? { kind: row.subject.kind, ...subjects.get(row.id) }
               : null,
           answers: row.answers,
+          earlier: row.earlier,
           claimedByYou:
             row.status === 'claimed' && row.claimedByTokenId === ctx.tokenId,
         })),
@@ -184,7 +188,7 @@ export const requestTools = [
   defineTool({
     name: 'answer_agent_request',
     title: 'Answer a request',
-    description: `WRITES: answers a request once the work is done, in one or two sentences saying what you did (up to ${REQUEST_ANSWER_MAX} characters); the owner is told and reads it with your name. Works on a request you hold or an open one. Refused with the reason when it is already answered, another agent took it, or the owner withdrew it. A suggestion round is separate: finish_round still ends it.`,
+    description: `WRITES: answers a request once the work is done, in one or two sentences saying what you did (up to ${REQUEST_ANSWER_MAX} characters); the owner is told and reads it with your name. It may ask them something: their reply comes back as a request with earlier. Works on a request you hold or an open one. Refused with the reason when it is already answered, another agent took it, or the owner withdrew it. A suggestion round is separate: finish_round still ends it.`,
     input: z.object({
       id: rowId().describe('The request, from list_agent_requests.'),
       answer: z

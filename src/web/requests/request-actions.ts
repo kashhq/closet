@@ -20,6 +20,7 @@ import type { Actor } from '../sharing/access';
 import {
   type AgentRequestRow,
   claimableRequests,
+  type EarlierExchange,
   insertRequest,
   lockRequestState,
   type NewRequest,
@@ -108,6 +109,7 @@ async function askAgent(
     body,
     subject,
     answers = null,
+    followsId = null,
     clientId,
   }: Extract<RequestTransition, { kind: 'ask' }>,
 ): Promise<TransitionOutcome> {
@@ -115,15 +117,19 @@ async function askAgent(
     body: checkedText(body, BODY_RULE),
     subject,
     answers: checkedAnswers(subject, answers),
+    followsId: checkedFollows(followsId, subject, answers),
     clientId,
   });
-  if (typeof asked === 'string') throw askRefusal(asked, subject, answers);
+  if (typeof asked === 'string') {
+    throw askRefusal(actor, asked, { subject, answers, followsId });
+  }
   logOp(logger, actor, 'agent.request.asked', {
     requestId: asked.id,
     changed: asked.created,
     subject: subject?.kind ?? null,
     answersRoundId: answers?.roundId,
     answersQuestion: answers?.question,
+    followsId: followsId ?? undefined,
     clientId: clientId ?? undefined,
   });
   return { id: asked.id, status: asked.status, changed: asked.created };
@@ -193,14 +199,35 @@ function checkedAnswers(
   return answers;
 }
 
-/**
- * Why the insert wrote nothing: the unseen subject's 404 of its kind, the
- * unknown question's, or the 410 of a request deleted since.
- */
-function askRefusal(
-  verdict: 'unseen' | 'unasked' | 'gone',
+/** A follow-up is about what it follows: a subject or answers of its own is a 400. */
+function checkedFollows(
+  followsId: number | null,
   subject: RequestSubject | null,
   answers: RequestAnswers | null,
+): number | null {
+  if (followsId !== null && (subject !== null || answers !== null)) {
+    throw new HttpError(400, t('refusal.agentRequest.followsSubject'));
+  }
+  return followsId;
+}
+
+/**
+ * Why the insert wrote nothing: the unseen subject's 404 of its kind, the
+ * unknown question's, the followed request's 404 or its 409 while not
+ * answered, or the 410 of a request deleted since.
+ */
+function askRefusal(
+  actor: Actor,
+  verdict: Extract<Awaited<ReturnType<typeof insertRequest>>, string>,
+  {
+    subject,
+    answers,
+    followsId,
+  }: {
+    subject: RequestSubject | null;
+    answers: RequestAnswers | null;
+    followsId: number | null;
+  },
 ): HttpError {
   switch (verdict) {
     case 'unseen':
@@ -211,6 +238,12 @@ function askRefusal(
     case 'unasked':
       return new NotFound('question', {
         logDetail: `answer to ${JSON.stringify(answers)}: no question of ${subjectLabel(subject)}`,
+      });
+    case 'unfollowed':
+      return requestNotFound(actor, followsId!);
+    case 'unanswered':
+      return new HttpError(409, t(REFUSAL['not-answered']), {
+        logDetail: `follow-up of agent request ${followsId}: not answered`,
       });
     case 'gone':
       return new HttpError(410, t('REQUEST_DELETED'));
@@ -299,7 +332,7 @@ export function listClaimableRequests(
   actor: Actor,
   tokenId: number,
   limit: number,
-): Promise<AgentRequestRow[]> {
+): Promise<(AgentRequestRow & { earlier: EarlierExchange[] })[]> {
   return claimableRequests(db, actor.userId, tokenId, limit);
 }
 

@@ -5,6 +5,7 @@ import {
   agentRequest,
   agentRound,
   personalAccessToken,
+  trip,
 } from '../../src/db/schema';
 import {
   CLAIM_LEASE_MINUTES,
@@ -28,6 +29,7 @@ import { createGarment } from './garments';
 import {
   asFixture,
   createTestApp,
+  TEST_PASSWORD,
   type TestApp,
   unescapeHtml,
   userIdOf,
@@ -35,6 +37,7 @@ import {
 import { interleave } from './interleave';
 import { callTool, mintToken } from './mcp';
 import { createOptionGroup } from '../../src/web/wishlist/decisions';
+import { lockOwner } from '../../src/web/auth/queries';
 import { insertSession } from '../../src/web/wishlist/sessions';
 
 /**
@@ -113,6 +116,30 @@ async function refusalOf(
 
 const rowOf = async (id: number) =>
   (await t.db.select().from(agentRequest).where(eq(agentRequest.id, id)))[0];
+
+async function sessionWithRound(who: Asker, questions: string[]) {
+  const tokenId = await who.agent(`Stylist ${questions.length}`);
+  const started = await insertSession(t.db, who.id, {
+    title: `Office layers ${questions.length}`,
+    brief: null,
+    requestId: null,
+    capsuleId: null,
+    tokenId,
+  });
+  if (!started.ok) throw new Error('no session');
+  await createOptionGroup(t.db, who.id, {
+    name: 'A navy blazer',
+    budget: null,
+    note: null,
+    tokenId,
+    sessionId: started.id,
+  });
+  const [round] = await t.db
+    .insert(agentRound)
+    .values({ ownerId: who.id, sessionId: started.id, tokenId, questions })
+    .returning({ id: agentRound.id });
+  return { sessionId: started.id, roundId: round.id, tokenId };
+}
 
 describe('the asker', () => {
   it('asks, reads it back, withdraws once; an agent answering after is refused', async () => {
@@ -527,30 +554,6 @@ describe('the asker', () => {
 // each answer a request about the session naming its round and question.
 describe('an answer to a session question', () => {
   /** An asker's session holding a need, with a round of `questions`. */
-  async function sessionWithRound(who: Asker, questions: string[]) {
-    const tokenId = await who.agent(`Stylist ${questions.length}`);
-    const started = await insertSession(t.db, who.id, {
-      title: `Office layers ${questions.length}`,
-      brief: null,
-      requestId: null,
-      capsuleId: null,
-      tokenId,
-    });
-    if (!started.ok) throw new Error('no session');
-    await createOptionGroup(t.db, who.id, {
-      name: 'A navy blazer',
-      budget: null,
-      note: null,
-      tokenId,
-      sessionId: started.id,
-    });
-    const [round] = await t.db
-      .insert(agentRound)
-      .values({ ownerId: who.id, sessionId: started.id, tokenId, questions })
-      .returning({ id: agentRound.id });
-    return { sessionId: started.id, roundId: round.id, tokenId };
-  }
-
   it('is stored with its round and question, shown under it, and read by the agent and the API', async () => {
     const a = await asker('requests-answers@example.com');
     const questions = ['Do you wear wool?', 'Any colour to avoid?'];
@@ -833,6 +836,187 @@ describe('a replayed ask', () => {
         clientId,
       }),
     ).toEqual({ id: first.id, status: 'withdrawn', changed: false });
+  });
+});
+
+describe('a follow-up', () => {
+  const answer = async (who: Asker, id: number, tokenId: number) =>
+    transitionRequest(deps(), agentOf(who.id), {
+      kind: 'answer',
+      id,
+      tokenId,
+      answer: 'Which colour?',
+    });
+
+  const newTrip = async (who: Asker) => {
+    const res = await t.api(who.device, {
+      method: 'POST',
+      url: '/api/v1/trips',
+      payload: { name: 'Porto', startsOn: t.today(), endsOn: t.today() },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json<{ id: number }>().id;
+  };
+
+  const reply = async (who: Asker, followsId: number) => {
+    const res = await ask(who, { body: 'The second one', followsId });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json<{ id: number }>().id;
+  };
+
+  it('takes the answered request’s subject and marks its answer seen once, never on a replay', async () => {
+    const a = await asker('requests-follow@example.com');
+    const tokenId = await a.agent('Laptop');
+    const tripId = await newTrip(a);
+    const garmentId = await createGarment(t, {
+      name: 'Follow coat',
+      cookie: a.cookie,
+    });
+    for (const subject of [
+      { kind: 'trip', id: tripId },
+      { kind: 'garment', id: garmentId },
+    ]) {
+      const first = await ask(a, { body: 'Help me', subject });
+      const { id } = first.json<{ id: number }>();
+      await answer(a, id, tokenId);
+      expect((await rowOf(id)).answerSeenAt).toBeNull();
+      const clientId = randomUUID();
+      const payload = { body: 'The second one', followsId: id, clientId };
+      const created = await ask(a, payload);
+      expect(created.statusCode, created.body).toBe(201);
+      const followUp = created.json<{ id: number }>().id;
+      const read = await t.api(a.device, {
+        method: 'GET',
+        url: `/api/v1/agent-requests/${followUp}`,
+      });
+      expect(read.json()).toMatchObject({
+        followsId: id,
+        subject,
+        status: 'open',
+      });
+      const seenAt = (await rowOf(id)).answerSeenAt;
+      expect(seenAt).not.toBeNull();
+
+      const replay = await ask(a, payload);
+      expect([replay.statusCode, replay.json()]).toEqual([
+        200,
+        { id: followUp },
+      ]);
+      // Several follow-ups to one request; the answer stays seen when it was.
+      await reply(a, id);
+      expect((await rowOf(id)).answerSeenAt).toEqual(seenAt);
+    }
+  });
+
+  it('refuses another’s request, one not answered, and a subject of its own, writing nothing', async () => {
+    const a = await asker('requests-follow-refused@example.com');
+    const other = await asker('requests-follow-other@example.com');
+    const tokenId = await a.agent('Laptop');
+    const answered = await asked(a, 'Answered');
+    await answer(a, answered, tokenId);
+    const open = await asked(a, 'Open');
+    const withdrawn = await asked(a, 'Withdrawn');
+    await transitionRequest(deps(), agentOf(a.id), {
+      kind: 'withdraw',
+      id: withdrawn,
+    });
+    const count = () => t.db.$count(agentRequest);
+    const before = await count();
+
+    const theirs = await ask(other, { body: 'Mine now', followsId: answered });
+    expect(expectProblem(theirs, 404, 'not_found').detail).toBe(
+      'Request not found',
+    );
+    for (const followsId of [open, withdrawn]) {
+      const res = await ask(a, { body: 'Too soon', followsId });
+      expect(expectProblem(res, 409, 'conflict').detail).toBe(
+        'Not answered yet',
+      );
+    }
+    const about = await ask(a, {
+      body: 'About this',
+      followsId: answered,
+      subject: { kind: 'trip', id: await newTrip(a) },
+    });
+    expectProblem(about, 400, 'validation');
+    const answering = await ask(a, {
+      body: 'Yes',
+      followsId: answered,
+      answers: { roundId: 1, question: 1 },
+    });
+    expectProblem(answering, 400, 'validation');
+    expect(await count()).toBe(before);
+    expect((await rowOf(answered)).answerSeenAt).toBeNull();
+  });
+
+  it('takes a session as its subject, never the question the followed request answered', async () => {
+    const a = await asker('requests-follow-session@example.com');
+    const { sessionId, roundId, tokenId } = await sessionWithRound(a, [
+      'Wool?',
+    ]);
+    const first = await ask(a, {
+      body: 'Yes',
+      subject: { kind: 'session', id: sessionId },
+      answers: { roundId, question: 1 },
+    });
+    const { id } = first.json<{ id: number }>();
+    await answer(a, id, tokenId);
+    expect(await rowOf(await reply(a, id))).toMatchObject({
+      sessionId,
+      answersRoundId: null,
+      answersQuestion: null,
+    });
+  });
+
+  it('replies while its trip is being deleted: the reply waits, then has no subject', async () => {
+    const a = await asker('requests-follow-race@example.com');
+    const tripId = await newTrip(a);
+    const first = await ask(a, {
+      body: 'Pack me',
+      subject: { kind: 'trip', id: tripId },
+    });
+    const { id } = first.json<{ id: number }>();
+    await answer(a, id, await a.agent('Laptop'));
+    const [, followUp] = await interleave(
+      t.db,
+      async (tx) => {
+        await lockOwner(tx, a.id);
+        await tx.delete(trip).where(eq(trip.id, tripId));
+      },
+      () =>
+        transitionRequest(deps(), agentOf(a.id), {
+          kind: 'ask',
+          body: 'And shoes?',
+          subject: null,
+          followsId: id,
+          clientId: null,
+        }),
+    );
+    expect(await rowOf(followUp.id)).toMatchObject({
+      followsId: id,
+      tripId: null,
+    });
+  });
+
+  it('goes with its account, a chain of requests and all', async () => {
+    const email = 'requests-follow-delete@example.com';
+    const a = await asker(email);
+    const tokenId = await a.agent('Laptop');
+    let id = await asked(a, 'Start');
+    for (let i = 0; i < 2; i += 1) {
+      await answer(a, id, tokenId);
+      id = await reply(a, id);
+    }
+    const res = await t.inject({
+      method: 'POST',
+      url: '/auth/delete-account',
+      headers: { cookie: a.cookie },
+      payload: { email, password: TEST_PASSWORD },
+    });
+    expect(res.statusCode, res.body).toBe(302);
+    expect(
+      await t.db.$count(agentRequest, eq(agentRequest.ownerId, a.id)),
+    ).toBe(0);
   });
 });
 
