@@ -12,7 +12,8 @@
  *   claim     an agent token of the asker open; claimed: by it, or free      claimed
  *   answer    an agent token of the asker open; claimed: by it, or free      answered
  *   withdraw  the asker                   open, claimed                      withdrawn
- *   seen      the asker ("Got it")        answered, not seen yet             answered
+ *   seen      the asker ("Got it", or a   answered, not seen yet             answered
+ *             follow-up: insertRequest)
  *
  * - A claim is **free** when its lease (CLAIM_LEASE_MINUTES) has run out or
  *   its token is gone (deleted or revoked): it reads as open to the next agent, so no timer
@@ -42,6 +43,9 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
 /** How long a claim holds a request for its agent before another may take it over. */
 export const CLAIM_LEASE_MINUTES = 30;
+
+/** How far back a follow-up's earlier exchanges are read for the agent. */
+export const EARLIER_EXCHANGES_MAX = 5;
 
 /** What the asker writes, as stored (storedText; agent_request_body_check). */
 export const REQUEST_BODY_MAX = 500;

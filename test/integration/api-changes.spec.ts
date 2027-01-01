@@ -16,6 +16,8 @@ import {
 import { bumpSyncEpoch } from '../../src/db/sync-epoch';
 import { makeShareViewOnly } from '../../src/web/sharing/queries';
 import { deviceToken, expectProblem } from './api';
+import { mintToken } from './mcp';
+import { transitionRequest } from '../../src/web/requests/request-actions';
 import { jpegPhoto } from './garments';
 import {
   asFixture,
@@ -787,6 +789,39 @@ describe("the owner's own resources (#196b-2)", () => {
       }),
     ]);
     expect(dataOf(next.pages, 'agentRequest')[0]).not.toHaveProperty('answers');
+  });
+
+  it('a reply to an answer: the delta carries what it follows, and resends the followed request, marked seen', async () => {
+    const a = await account('changes-reply@example.com');
+    const asked = await api(a.other, 'POST', '/agent-requests', {
+      body: 'Find me a coat',
+    });
+    expect(asked.statusCode, asked.body).toBe(201);
+    const { id } = asked.json<{ id: number }>();
+    const minted = await mintToken(t, a.id, 'Laptop');
+    if (!minted.created) throw new Error(`no token: ${minted.reason}`);
+    await transitionRequest(
+      { db: t.db, logger: t.logger },
+      { userId: a.id, surface: 'mcp' },
+      { kind: 'answer', id, tokenId: minted.id, answer: 'Which colour?' },
+    );
+    const first = await syncAll(a.device, { limit: 100 });
+    const replied = await api(a.other, 'POST', '/agent-requests', {
+      body: 'Navy',
+      followsId: id,
+    });
+    expect(replied.statusCode, replied.body).toBe(201);
+    const reply = replied.json<{ id: number }>().id;
+    const delta = await syncAll(a.device, { cursor: first.cursor, limit: 100 });
+    expect(changeKeys(delta.pages).sort()).toEqual(
+      [`agentRequest:${id}`, `agentRequest:${reply}`].sort(),
+    );
+    expect(dataOf(delta.pages, 'agentRequest')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id, answerSeenAt: expect.any(String) }),
+        expect.objectContaining({ id: reply, followsId: id }),
+      ]),
+    );
   });
 
   it('the week template and outfit rules (#716): a write on one device is the other device’s delta, the rules in the profile', async () => {

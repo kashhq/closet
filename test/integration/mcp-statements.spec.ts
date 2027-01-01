@@ -375,6 +375,24 @@ describe('MCP statements per tool (#172)', () => {
     await ask({ kind: 'need', id: ids.need });
     ids.claimable = await ask(null);
     for (let i = 0; i < 6; i += 1) answerPool.push(await ask(null));
+    // A follow-up listed, so its earlier exchange is read in the same statement.
+    const answered = await ask(null);
+    const deps = { db: t.db, logger: t.logger };
+    const minted = await mintToken(t, ids.theo, 'Replies');
+    if (!minted.created) throw new Error(`no token: ${minted.reason}`);
+    await transitionRequest(deps, asker, {
+      kind: 'answer',
+      id: answered,
+      tokenId: minted.id,
+      answer: 'Which?',
+    });
+    await transitionRequest(deps, asker, {
+      kind: 'ask',
+      body: 'Statements reply',
+      subject: null,
+      followsId: answered,
+      clientId: null,
+    });
   }
 
   const day = (offset: number) => addDays(today, offset);

@@ -2990,6 +2990,9 @@ export const agentRequest = pgTable(
     sessionId: integer('session_id'),
     answersRoundId: integer('answers_round_id'),
     answersQuestion: smallint('answers_question'),
+    // The answered request of the same asker this one replies to (the ask's
+    // statement checks both).
+    followsId: integer('follows_id'),
     status: text('status').$type<RequestStatus>().default('open').notNull(),
     // The lease's holder and clock (CLAIM_LEASE_MINUTES): a claim free once
     // its lease ran out or its token is gone.
@@ -3050,6 +3053,14 @@ export const agentRequest = pgTable(
       .onDelete('set null'),
     index('agent_request_session_id_index').on(table.sessionId),
     sessionForeignKey('agent_request', table.sessionId),
+    index('agent_request_follows_id_index').on(table.followsId),
+    // No ON DELETE action, as session_id: requests go only with their
+    // account, and a set null would write a synced row without its lock.
+    foreignKey({
+      name: 'agent_request_follows_id_foreign',
+      columns: [table.followsId],
+      foreignColumns: [table.id],
+    }).onUpdate('cascade'),
     // The answers' foreign key's index, and a round's answers by question.
     index('agent_request_answers_round_id_answers_question_index').on(
       table.answersRoundId,

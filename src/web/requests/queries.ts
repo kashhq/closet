@@ -23,6 +23,7 @@ import {
 } from '../../db/schema';
 import {
   CLAIM_LEASE_MINUTES,
+  EARLIER_EXCHANGES_MAX,
   type RequestAnswers,
   type RequestState,
   type RequestStatus,
@@ -54,6 +55,8 @@ export interface AgentRequestRow {
   subjectOwnerId: number | null;
   /** The session's question it answers (#1396), with the question's words; null for any other. */
   answers: AnsweredQuestion | null;
+  /** The answered request it replies to; null for any other. */
+  followsId: number | null;
   /** The token holding the claim, as its owner reads it; null once the token is gone. */
   claimedBy: AgentLabel | null;
   claimedByTokenId: number | null;
@@ -125,6 +128,7 @@ const rowOf = (ownerId: number) => ({
   subjectView: subjectViewSql(ownerId),
   subjectOwnerId: garment.ownerId,
   answers: answersSql,
+  followsId: agentRequest.followsId,
   claimedBy: agentLabelSql(agentRequest.claimedByTokenId, OWNER_READS),
   claimedByTokenId: agentRequest.claimedByTokenId,
   claimedAt: agentRequest.claimedAt,
@@ -136,14 +140,51 @@ const rowOf = (ownerId: number) => ({
   createdAt: agentRequest.createdAt,
 });
 
+/** One exchange before a follow-up: what was asked and what was answered. */
+export interface EarlierExchange {
+  id: number;
+  body: string;
+  answer: string;
+}
+
+const prior = sql.identifier('prior');
+const chain = sql.identifier('chain');
+
+/**
+ * The exchanges a request follows, oldest first, at most
+ * EARLIER_EXCHANGES_MAX back along `follows_id`, as a scalar subquery of
+ * the list's statement. Only the asker's: each step asks the owner again.
+ * Raw columns of the aliases; `follows_id` of the first step is the outer
+ * row's, so the query reading it must be joined (src/db/AGENTS.md).
+ */
+const earlierSql = (ownerId: number) => sql<EarlierExchange[]>`(
+  with recursive ${chain} as (
+    select ${prior}.id, ${prior}.body, ${prior}.answer, ${prior}.follows_id, 1 as step
+    from ${agentRequest} as ${prior}
+    where ${prior}.id = ${agentRequest.followsId} and ${prior}.owner_id = ${ownerId}::int
+    union all
+    select ${prior}.id, ${prior}.body, ${prior}.answer, ${prior}.follows_id, ${chain}.step + 1
+    from ${chain}
+    join ${agentRequest} as ${prior} on ${prior}.id = ${chain}.follows_id and ${prior}.owner_id = ${ownerId}::int
+    where ${chain}.step < ${EARLIER_EXCHANGES_MAX}::int
+  )
+  select coalesce(json_agg(json_build_object('id', id, 'body', body, 'answer', answer) order by step desc), '[]')
+  from ${chain}
+)`;
+
 /**
  * The asker's requests matching `where`, the garment subject joined only
  * while they still see it. Joined, so every column keeps its table
  * (src/db/AGENTS.md).
  */
-function readRequests(db: Queryable, ownerId: number, where: SQL | undefined) {
+function readRequests<Columns extends Record<string, SQL>>(
+  db: Queryable,
+  ownerId: number,
+  where: SQL | undefined,
+  columns: Columns,
+) {
   return db
-    .select(rowOf(ownerId))
+    .select({ ...rowOf(ownerId), ...columns })
     .from(agentRequest)
     .leftJoin(
       garment,
@@ -161,7 +202,7 @@ export async function requestOf(
   ownerId: number,
   id: number,
 ): Promise<AgentRequestRow | undefined> {
-  const [row] = await readRequests(db, ownerId, eq(agentRequest.id, id));
+  const [row] = await readRequests(db, ownerId, eq(agentRequest.id, id), {});
   return row;
 }
 
@@ -169,14 +210,14 @@ export async function requestOf(
  * The requests an agent token may claim or has claimed, oldest first: the
  * open ones, those this token holds, and those whose lease ran out or
  * whose token is gone (the machine's "free" claims, lockRequestState).
- * The agent's list_agent_requests (#1287).
+ * The agent's list_agent_requests (#1287), so each with what it follows.
  */
 export function claimableRequests(
   db: Queryable,
   ownerId: number,
   tokenId: number,
   limit: number,
-): Promise<AgentRequestRow[]> {
+): Promise<(AgentRequestRow & { earlier: EarlierExchange[] })[]> {
   return readRequests(
     db,
     ownerId,
@@ -191,6 +232,7 @@ export function claimableRequests(
         ),
       ),
     ),
+    { earlier: earlierSql(ownerId) },
   )
     .orderBy(asc(agentRequest.id))
     .limit(limit);
@@ -223,6 +265,7 @@ export function requestPage(
     db,
     ownerId,
     page.before === undefined ? undefined : lt(agentRequest.id, page.before),
+    {},
   )
     .orderBy(desc(agentRequest.id))
     .limit(page.limit + 1);
@@ -247,6 +290,7 @@ export function agentRequestsByIds(db: Queryable, ids: readonly number[]) {
       sessionId: agentRequest.sessionId,
       answersRoundId: agentRequest.answersRoundId,
       answersQuestion: agentRequest.answersQuestion,
+      followsId: agentRequest.followsId,
       claimedAt: agentRequest.claimedAt,
       answer: agentRequest.answer,
       answeredAt: agentRequest.answeredAt,
@@ -267,6 +311,8 @@ export interface NewRequest {
   subject: RequestSubject | null;
   /** The subject session's round question it answers (#1396); absent for any other ask. */
   answers?: RequestAnswers | null;
+  /** The answered request it replies to: then it takes that one's subject, and sends none. */
+  followsId?: number | null;
   clientId: string | null;
 }
 
@@ -330,6 +376,14 @@ const idOf = (subject: RequestSubject | null, kind: RequestSubject['kind']) =>
  * is seen, but `answers` names no question of its round. 'gone': the id of a
  * request deleted since (none today: only the account's cascade deletes,
  * which writes no tombstone).
+ *
+ * A follow-up (`followsId`) takes the followed request's subject as stored,
+ * never its `answers_*`; reads judge whether it is still seen. The followed
+ * row is locked after the owner, so it is read as it is now (a trip deleted
+ * while this waited has set its column null). 'unfollowed': not the asker's
+ * request; 'unanswered': theirs, but not answered. Replying means the answer
+ * was read: an inserted follow-up (never a replay) also stamps the followed
+ * request's `answer_seen_at`, the machine's `seen` edge.
  */
 export async function insertRequest(
   db: Queryable,
@@ -339,19 +393,36 @@ export async function insertRequest(
   | { id: number; status: RequestStatus; created: boolean }
   | 'unseen'
   | 'unasked'
+  | 'unfollowed'
+  | 'unanswered'
   | 'gone'
 > {
   const sessionId = idOf(ask.subject, 'session');
   const answers = ask.answers ?? null;
-  let written: { seen: boolean; asked: boolean; id: number | null };
+  const followsId = ask.followsId ?? null;
+  let written: {
+    seen: boolean;
+    asked: boolean;
+    followed: RequestStatus | null;
+    id: number | null;
+  };
   try {
     const { rows } = await db.execute<{
       seen: boolean;
       asked: boolean;
+      followed: RequestStatus | null;
       id: number | null;
     }>(
       sql`
         with ${ownerLockSql(db, ownerId)},
+        followed as (
+          select ${agentRequest.status}, ${agentRequest.garmentId}, ${agentRequest.tripId},
+            ${agentRequest.optionGroupId}, ${agentRequest.sessionId}
+          from ${agentRequest}
+          where ${OWNER_LOCKED} and ${agentRequest.id} = ${followsId}::int
+            and ${agentRequest.ownerId} = ${ownerId}::int
+          for no key update
+        ),
         seen as (
           select ${OWNER_LOCKED} and ${subjectSeenSql(ownerId, ask.subject)} as ok,
             ${questionAskedSql(sessionId, answers)} as asked
@@ -359,18 +430,29 @@ export async function insertRequest(
         inserted as (
           insert into ${agentRequest}
             (owner_id, body, garment_id, trip_id, option_group_id, session_id,
-             answers_round_id, answers_question, client_id)
+             answers_round_id, answers_question, follows_id, client_id)
           select ${ownerId}::int, ${ask.body}::text,
-            ${idOf(ask.subject, 'garment')}::int, ${idOf(ask.subject, 'trip')}::int,
-            ${idOf(ask.subject, 'need')}::int, ${sessionId}::int,
+            coalesce(followed.garment_id, ${idOf(ask.subject, 'garment')}::int),
+            coalesce(followed.trip_id, ${idOf(ask.subject, 'trip')}::int),
+            coalesce(followed.option_group_id, ${idOf(ask.subject, 'need')}::int),
+            coalesce(followed.session_id, ${sessionId}::int),
             ${answers && answers.roundId}::int, ${answers && answers.question}::smallint,
-            ${ask.clientId}::uuid
-          from seen where seen.ok and seen.asked
+            ${followsId}::int, ${ask.clientId}::uuid
+          from seen left join followed on true
+          where seen.ok and seen.asked
+            and (${followsId}::int is null or followed.status = 'answered')
           on conflict (owner_id, client_id) do nothing
           returning id
+        ),
+        replied as (
+          update ${agentRequest} set answer_seen_at = now()
+          where ${agentRequest.id} = ${followsId}::int
+            and ${agentRequest.ownerId} = ${ownerId}::int
+            and ${agentRequest.answerSeenAt} is null
+            and exists (select from inserted)
         )
         select (select ok from seen) as seen, (select asked from seen) as asked,
-          (select id from inserted) as id`,
+          (select status from followed) as followed, (select id from inserted) as id`,
     );
     written = rows[0];
   } catch (error) {
@@ -386,7 +468,10 @@ export async function insertRequest(
   if (first) return { ...first, created: false };
   if (!written.seen) return 'unseen';
   if (!written.asked) return 'unasked';
-  // Seen and asked, yet nothing inserted and nothing found: the conflicting row went.
+  if (followsId !== null && written.followed !== 'answered') {
+    return written.followed === null ? 'unfollowed' : 'unanswered';
+  }
+  // Nothing refused it, yet nothing inserted and nothing found: the conflicting row went.
   return 'gone';
 }
 

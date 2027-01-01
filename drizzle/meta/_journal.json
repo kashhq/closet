@@ -673,6 +673,13 @@
       "when": 1798749610823,
       "tag": "0095_session-capsule",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798835785562,
+      "tag": "0096_request-follows",
+      "breakpoints": true
     }
   ]
 }
