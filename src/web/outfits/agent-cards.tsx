@@ -31,8 +31,9 @@ import { outfitUrl, SESSION_OUTFITS_ID, sessionOutfitsUrl } from './urls';
  * session's page since #1395, docs/plans/2026-12-15-session-review.md
  * section 5): those waiting on the owner as large cards, every piece big (a
  * tap opens the photo viewer), pieces to buy badged with their price and
- * named under the note; then those needing a replacement (a piece gone,
- * the agent's to fix), apart and out of every count; then those set aside,
+ * named under the note; then those sent back and those needing a
+ * replacement (a piece gone), the agent's to fix, apart and out of every
+ * count; then those set aside,
  * collapsed, each with Undo. One markup: a card per row on a phone, two
  * from `lg` (AGENT_GRID). The Outfits tab shows a line per session
  * (AgentSessionLines) so the owner's own outfits lead it.
@@ -45,6 +46,7 @@ export function SessionOutfits(props: {
   const { outfits, returnTo } = props;
   if (outfits.length === 0) return null;
   const waiting = outfits.filter((item) => standingOf(item) === 'waiting');
+  const sentBack = outfits.filter((item) => standingOf(item) === 'sent-back');
   const toReplace = outfits.filter((item) => standingOf(item) === 'replace');
   const setAside = outfits.filter((item) => standingOf(item) === 'set-aside');
   return (
@@ -63,6 +65,22 @@ export function SessionOutfits(props: {
             <AgentCard item={item} eager={index < 2} returnTo={returnTo} />
           ))}
         </ul>
+      )}
+      {sentBack.length > 0 && (
+        <section
+          class="flex flex-col gap-2 pt-2"
+          aria-labelledby="session-sent-back-title"
+          data-agent-sent-back=""
+        >
+          <h3 id="session-sent-back-title" class="font-semibold">
+            {t('outfits.agent.SENT_BACK_HEADING')}
+          </h3>
+          <ul class={AGENT_GRID}>
+            {sentBack.map((item) => (
+              <AgentCard item={item} eager={false} returnTo={returnTo} />
+            ))}
+          </ul>
+        </section>
       )}
       {toReplace.length > 0 && (
         <section
@@ -140,6 +158,13 @@ function lineWhat(line: AgentSessionLine): Translated {
       line.waiting === 1
         ? t('agent.review.OUTFITS_ONE')
         : t('agent.review.OUTFITS', { count: line.waiting }),
+    );
+  }
+  if (line.sentBack > 0) {
+    parts.push(
+      line.sentBack === 1
+        ? t('outfits.agent.LINE_SENT_BACK_ONE')
+        : t('outfits.agent.LINE_SENT_BACK', { count: line.sentBack }),
     );
   }
   if (line.toReplace > 0) {
@@ -223,7 +248,7 @@ function AgentCard(props: {
             {item.note}
           </p>
         )}
-        {item.reaction === 'revise' && item.ownerNote && (
+        {item.reaction !== 'declined' && item.ownerNote && (
           <p class="text-sm break-words" data-owner-note="">
             {t('outfits.agent.YOU_ASKED', { note: item.ownerNote })}
           </p>

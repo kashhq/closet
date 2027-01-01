@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 242 stories, 237 proven, 5 with no test.**
+**Count: 244 stories, 239 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -215,6 +215,8 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I cannot propose again a need the owner set aside | Wishlist | `test/integration/mcp-agent.spec.ts` | `refuses the name of a need still open, naming it, and of one set aside, with its reason` |
 | I see how an option goes with the closet | Wishlist | `test/integration/goes-with.spec.ts` | `answers what the page shows` |
 | I suggest outfits mixing the closet and my options | Wishlist | `test/integration/mcp-agent.spec.ts` | `proposes closet garments with an option, once` |
+| I change an outfit the owner sent back, in place | Wishlist | `test/integration/session-outfits.spec.ts` | `Change this makes it the agent’s turn; suggest_outfit with outfitId revises it in place` |
+| I replace the piece of an outfit that was set aside | Wishlist | `test/integration/session-outfits.spec.ts` | `revises one needing a replacement, never keeping the piece set aside` |
 | I record a piece the owner still looks for, and style with it | Wishlist | `test/integration/looking-for.spec.ts` | `records one as its own, styles with it, and reads it back in the context` |
 | I collect options under a piece the owner looks for, by its id alone | Wishlist | `test/integration/looking-for-options.spec.ts` | `opens a need by the piece alone, named and budgeted by it, and finds it again` |
 | I finish a round: the owner gets one card and one notification | Wishlist | `test/integration/agent-round.spec.ts` | `stores the round and notifies the devices that take the agent’s rounds, once, tagged` |

@@ -18,6 +18,7 @@ import {
   agentOutfit,
   agentOutfitNeedsReplacement,
   agentOutfitPending,
+  agentOutfitSentBack,
   agentOutfitWaiting,
 } from './references';
 import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
@@ -32,9 +33,10 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
  *   while complete ("Save" is Love on a complete outfit). The Saved grid,
  *   the pickers, the garment page's strip.
  * - **from the agent**, on its styling session's page (#1395): waiting on
- *   the owner (`agentOutfitWaiting`: proposed or sent back, or loved but
- *   still holding a piece to buy), or needing a replacement (a piece gone:
- *   `agentOutfitNeedsReplacement`, the agent's to fix). The Outfits tab
+ *   the owner (`agentOutfitWaiting`: proposed, or loved but still holding a
+ *   piece to buy), sent back (`agentOutfitSentBack`) or needing a
+ *   replacement (a piece gone: `agentOutfitNeedsReplacement`), the last two
+ *   the agent's to fix. The Outfits tab
  *   shows a line per session (agentSessionLinesSql).
  * - **set aside**: declined, with a reason. Collapsed on the session page, to undo.
  * Bought it moves a loved outfit from the agent's to the owner's by itself.
@@ -141,24 +143,30 @@ export function agentOutfitsSql(
 }
 
 /** Where one of the agent's outfits stands on its session's page. */
-export type AgentOutfitStanding = 'waiting' | 'replace' | 'set-aside';
+export type AgentOutfitStanding =
+  | 'waiting'
+  | 'sent-back'
+  | 'replace'
+  | 'set-aside';
 
 /**
- * agentOutfitWaiting's and agentOutfitNeedsReplacement's rule over an
- * outfit as agentOutfitsSql read it (its pieces' `setAside` is
- * holdsPieceGone's): set aside (declined), needing a replacement (a piece
- * gone: the agent's to fix), else waiting on the owner. Pure.
+ * agentOutfitWaiting's, agentOutfitSentBack's and
+ * agentOutfitNeedsReplacement's rule over an outfit as agentOutfitsSql
+ * read it (its pieces' `setAside` is holdsPieceGone's): set aside
+ * (declined), sent back, needing a replacement (a piece gone), else
+ * waiting on the owner. Pure.
  */
 export function standingOf(
   item: Pick<AgentOutfit, 'reaction' | 'pieces'>,
 ): AgentOutfitStanding {
   if (item.reaction === 'declined') return 'set-aside';
+  if (item.reaction === 'revise') return 'sent-back';
   return item.pieces.some((piece) => piece.setAside) ? 'replace' : 'waiting';
 }
 
 /**
  * A styling session's line on the Outfits tab (#1395): its outfits waiting
- * on the owner, and those needing a replacement.
+ * on the owner, those sent back and those needing a replacement.
  */
 export interface AgentSessionLine {
   id: number;
@@ -166,6 +174,7 @@ export interface AgentSessionLine {
   /** The agent that started the session: the tab's heading names it. */
   agent: AgentLabel | null;
   waiting: number;
+  sentBack: number;
   toReplace: number;
 }
 
@@ -187,11 +196,13 @@ export function agentSessionLinesSql(ownerId: number): SQL<AgentSessionLine[]> {
       'title', ${stylingSession.title},
       'agent', ${agentLabelSql(stylingSession.tokenId, OWNER_READS)},
       'waiting', pending.waiting,
+      'sentBack', pending.sent_back,
       'toReplace', pending.to_replace
     ) order by pending.newest desc, ${stylingSession.id} desc), '[]')
     from (
       select ${outfit.sessionId} as session_id,
         count(*) filter (where ${agentOutfitWaiting()})::int as waiting,
+        count(*) filter (where ${agentOutfitSentBack()})::int as sent_back,
         count(*) filter (where ${agentOutfitNeedsReplacement()})::int as to_replace,
         max(${outfit.proposedAt}) as newest
       from ${outfit}

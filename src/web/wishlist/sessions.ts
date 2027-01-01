@@ -84,8 +84,9 @@ export function openQuestionsSql(
 /**
  * Whether anything of the session waits on the owner (plan section 2.4):
  * an open need (with options wanted, or still looking), or one of its
- * outfits waiting on the owner (agentOutfitWaiting; one needing a
- * replacement waits on the agent, so it never blocks Done, #1395). A need
+ * outfits waiting on the owner (agentOutfitWaiting; one sent back or
+ * needing a replacement waits on the agent, so it never blocks Done,
+ * #1395). A need
  * chosen and not bought waits in Ready to buy, not on a decision. What
  * sessionTransition takes Set aside and Done by. `sessionId` renders
  * qualified (a parameter, or a column of the caller's).

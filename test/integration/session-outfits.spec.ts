@@ -5,6 +5,7 @@ import {
   garment,
   optionGroup,
   outfit,
+  outfitSlot,
   syncTombstone,
   user,
 } from '../../src/db/schema';
@@ -20,7 +21,7 @@ import {
   unescapeHtml,
   userIdOf,
 } from './harness';
-import { mintToken, tool } from './mcp';
+import { callTool, mintToken, tool } from './mcp';
 
 /**
  * A session's outfits on its page (#1395, docs/plans/2026-12-15-session-
@@ -436,6 +437,186 @@ describe('a session’s outfits', () => {
     });
   });
 
+  /** What a revision may write: the outfit's row and its slots. */
+  const stored = async (id: number) => ({
+    row: await outfitRow(id),
+    garments: (
+      await t.db
+        .select({ garmentId: outfitSlot.garmentId })
+        .from(outfitSlot)
+        .where(eq(outfitSlot.outfitId, id))
+        .orderBy(outfitSlot.position)
+    ).map((slot) => slot.garmentId),
+  });
+
+  const feedbackOf = async (a: Account) =>
+    (
+      await a.call<{ outfits: { outfitId: number; reaction: string }[] }>(
+        'get_suggestion_feedback',
+      )
+    ).outfits;
+
+  it('Change this makes it the agent’s turn; suggest_outfit with outfitId revises it in place', async () => {
+    const a = await account();
+    const boots = await createGarment(t, {
+      name: 'Boots',
+      category: 'footwear',
+      cookie: a.cookie,
+    });
+    const look = await a.outfit([a.tee, a.jeans, a.shoes], 'Plain');
+    await a.call('finish_round', { sessionId: a.session, summary: 'One' });
+    await a.post(`/outfits/${look}/change`, { note: 'Warmer shoes' });
+    expect((await a.post(`/outfits/${look}/share`)).statusCode).toBeLessThan(
+      400,
+    );
+    expect((await outfitRow(look)).shareableId).not.toBeNull();
+
+    // Sent back: apart, out of the counts and Today, Love and Not for me kept.
+    expect(await counts(a)).toMatchObject({ outfitsWaiting: 0, decided: 0 });
+    expect(await a.get('/')).not.toContain(`data-today-session="${a.session}"`);
+    expect(await a.get('/outfits')).toContain(
+      'Office layers: 1 sent back to your agent',
+    );
+    const before = await a.get(pageOf(a));
+    expect(before.indexOf(`data-agent-outfit="${look}"`)).toBeGreaterThan(
+      before.indexOf('data-agent-sent-back='),
+    );
+    expect(cardOf(before, look)).toContain(`/outfits/${look}/love`);
+    expect(cardOf(before, look)).toContain(`/outfits/${look}/dismiss`);
+
+    // The same garments answer nothing.
+    const same = await callTool(t, a.token, 'suggest_outfit', {
+      outfitId: look,
+      garmentIds: [a.tee, a.jeans, a.shoes],
+    });
+    expect(same.value.error).toContain('has these garments already');
+
+    const revision = {
+      outfitId: look,
+      garmentIds: [a.tee, a.jeans, boots],
+      note: 'With boots',
+    };
+    const dry = await a.call('suggest_outfit', { ...revision, dryRun: true });
+    expect(dry).toMatchObject({ wouldPropose: true, refusal: null });
+    expect((await outfitRow(look)).reaction).toBe('revise');
+    expect(await a.call('suggest_outfit', revision)).toEqual({ id: look });
+
+    expect(await stored(look)).toMatchObject({
+      row: {
+        reaction: 'proposed',
+        reactedAt: null,
+        ownerNote: 'Warmer shoes',
+        proposalNote: 'With boots',
+        name: 'Plain',
+        sessionId: a.session,
+        // The link showed the old shoes: it ends with them.
+        shareableId: null,
+      },
+      garments: [a.tee, a.jeans, boots],
+    });
+    // One outfit, waiting again; no undone decision to report.
+    expect(await counts(a)).toMatchObject({ outfitsWaiting: 1 });
+    expect(await feedbackOf(a)).toEqual([]);
+    const card = cardOf(await a.get(pageOf(a)), look);
+    expect(card).toContain('You asked: Warmer shoes');
+    expect(await a.get(`/outfits/${look}`)).toContain(
+      'You asked: Warmer shoes',
+    );
+
+    // Still proposed, the same garments change the words alone.
+    await a.call('suggest_outfit', { ...revision, name: 'Booted' });
+    expect((await outfitRow(look)).name).toBe('Booted');
+
+    await a.post(`/outfits/${look}/love`, { returnTo: pageOf(a) });
+    expect((await outfitRow(look)).reaction).toBe('loved');
+    const done = await a.post(`${pageOf(a)}/done`, { returnTo: pageOf(a) });
+    expect(done.statusCode, done.body).toBe(303);
+  });
+
+  it('revises a loved one with a piece to buy: proposed again', async () => {
+    const a = await account();
+    const coat = await a.pick(await a.need('A coat'), 'Wool coat');
+    const look = await a.outfit([a.tee, a.jeans, coat]);
+    await a.post(`/outfits/${look}/love`);
+    await a.call('suggest_outfit', {
+      outfitId: look,
+      garmentIds: [a.tee, a.shoes, coat],
+    });
+    expect((await stored(look)).row).toMatchObject({
+      reaction: 'proposed',
+      reactedAt: null,
+    });
+  });
+
+  it('revises one needing a replacement, never keeping the piece set aside', async () => {
+    const a = await account();
+    const scarves = await a.need('A scarf');
+    const scarf = await a.pick(scarves, 'Grey scarf', 'accessories');
+    const look = await a.outfit([a.tee, a.jeans, scarf], 'Cold office');
+    await a.post(`/wardrobe/${scarf}/dismiss`, { reason: 'colour' });
+    const kept = { outfitId: look, garmentIds: [a.tee, a.shoes, scarf] };
+    const before = await stored(look);
+    for (const args of [kept, { ...kept, dryRun: true }]) {
+      const answer = await callTool(t, a.token, 'suggest_outfit', args);
+      expect(JSON.stringify(answer.value)).toContain('Grey scarf');
+    }
+    expect(await stored(look)).toEqual(before);
+
+    await a.call('suggest_outfit', {
+      outfitId: look,
+      garmentIds: [a.tee, a.jeans, a.shoes],
+    });
+    expect((await stored(look)).garments).toEqual([a.tee, a.jeans, a.shoes]);
+    expect(await counts(a)).toMatchObject({ outfitsWaiting: 1 });
+    expect(await a.get(pageOf(a))).not.toContain('data-agent-replace=');
+  });
+
+  it('refuses a revision that is not the agent’s to make, writing nothing', async () => {
+    const a = await account();
+    const other = await account();
+    const theirs = await other.outfit([other.tee, other.jeans]);
+    const saved = await a.outfit([a.tee, a.jeans]);
+    await a.post(`/outfits/${saved}/love`);
+    const declined = await a.outfit([a.tee, a.shoes]);
+    await a.post(`/outfits/${declined}/dismiss`, { reason: 'style' });
+    const look = await a.outfit([a.jeans, a.shoes]);
+    const elsewhere = (
+      await a.call<{ id: number }>('start_session', { title: 'Weekend' })
+    ).id;
+
+    const refused = async (
+      outfitId: number,
+      garmentIds: number[],
+      message: string,
+      sessionId?: number,
+    ) => {
+      const before = await stored(outfitId);
+      for (const dryRun of [false, true]) {
+        const answer = await callTool(t, a.token, 'suggest_outfit', {
+          outfitId,
+          garmentIds,
+          sessionId,
+          ...(dryRun && { dryRun }),
+        });
+        expect(JSON.stringify(answer.value)).toContain(message);
+      }
+      expect(await stored(outfitId)).toEqual(before);
+    };
+    const all = [a.tee, a.jeans, a.shoes];
+    await refused(theirs, all, 'Outfit not found');
+    await refused(saved, all, 'owner’s own now');
+    await refused(declined, all, 'set aside or withdrawn');
+    await refused(look, [a.tee, a.jeans], `are outfit ${saved} already`);
+    await refused(look, [a.tee, a.shoes], 'declined these garments');
+    await refused(look, [a.tee, other.tee], 'Not saved');
+    await refused(look, all, 'another session', elsewhere);
+
+    await a.post(`/outfits/${look}/change`, { note: 'Add a top' });
+    const done = await a.post(`${pageOf(a)}/done`, { returnTo: pageOf(a) });
+    expect(done.statusCode, done.body).toBe(303);
+    await refused(look, all, 'finished this session');
+  });
+
   it('a need page says which of the session’s outfits hold each option', async () => {
     const a = await account();
     const coats = await a.need('A coat');
@@ -574,7 +755,8 @@ describe('a session’s outfits', () => {
             eq(syncTombstone.ownerId, a.userId),
             eq(syncTombstone.resource, 'outfit'),
           ),
-        );
+        )
+        .orderBy(syncTombstone.resourceId);
       const [after] = await t.db
         .select({ revision: user.revision })
         .from(user)

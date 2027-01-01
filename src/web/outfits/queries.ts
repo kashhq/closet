@@ -6,6 +6,7 @@ import {
   isNotNull,
   lt,
   lte,
+  ne,
   not,
   or,
   type SQL,
@@ -27,7 +28,9 @@ import {
 import type { AwayReason } from '../../wardrobe/availability';
 import type { Occasion } from '../../wardrobe/occasions';
 import {
+  agentRewriteEvent,
   type LookReaction,
+  lookReactionTransition,
   piecesStillWithdrawn,
 } from '../../wardrobe/look-reaction';
 import type { GarmentStatus } from '../../wardrobe/status';
@@ -39,9 +42,11 @@ import {
   OUTFIT_NO_SIGNAL_REASONS,
 } from '../../wardrobe/suggestions';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
+import type { SessionState } from '../../wardrobe/styling-sessions';
 import { ownerTransaction } from '../auth/queries';
 import type { SignablePhotoRef } from '../files/image-url';
 import { photoRefJson } from '../files/queries';
+import { setPublicShare } from '../share/queries';
 import type { IsoDate } from '../../calendar-date';
 import { type Chooser, PERSONS_CHOICE } from '../calendar/planned-by';
 import { insertEntry, type ScheduleOutcome } from '../calendar/queries';
@@ -796,7 +801,14 @@ async function insertSlots(
   outfitId: number,
   ownerId: number,
   slots: SlotInput[],
-  { replace = false }: { replace?: boolean } = {},
+  {
+    replace = false,
+    asNew = false,
+  }: {
+    replace?: boolean;
+    /** Judged as a new outfit's slots (a proposal's revision): what it held before gives no right to stay. */
+    asNew?: boolean;
+  } = {},
 ): Promise<void> {
   const trim = sql`delete from ${outfitSlot} where ${and(
     eq(outfitSlot.outfitId, outfitId),
@@ -817,7 +829,7 @@ async function insertSlots(
         eq(garment.ownerId, ownerId),
         inArray(garment.id, requested),
         slotMayNameSql({
-          outfitId,
+          outfitId: asNew ? undefined : outfitId,
           offered: offeredIntoSql(outfitId),
         }),
       ),
@@ -880,13 +892,15 @@ async function outfitHeld(tx: Queryable, outfitId: number): Promise<boolean> {
  * The owner's outfit whose chosen garments are exactly `garmentIds` (empty
  * slots aside), the oldest if several (a garment delete can leave two
  * alike: ON DELETE SET NULL empties a slot), never a one-off that lost one
- * (oneOffLostAGarment): what a save of those garments already is. A query for another statement, never run alone: createOutfit's
+ * (oneOffLostAGarment): what a save of those garments already is. `except`:
+ * an outfit left out of the match (the one a revision rewrites). A query for another statement, never run alone: createOutfit's
  * insert, and pickedGarments' read (src/web/gallery/queries.ts).
  */
 export function sameGarmentsOutfit(
   db: Queryable,
   ownerId: number,
   garmentIds: readonly number[],
+  except?: number,
 ) {
   const sorted = [...new Set(garmentIds)].sort((a, b) => a - b);
   const wanted = sql`array[${sql.join(
@@ -913,6 +927,7 @@ export function sameGarmentsOutfit(
     .where(
       and(
         eq(outfit.ownerId, ownerId),
+        except === undefined ? undefined : ne(outfit.id, except),
         isNotNull(outfitSlot.garmentId),
         not(oneOffLostAGarment()),
       ),
@@ -1170,6 +1185,35 @@ export type ProposeOutcome =
       dismissedReason: OutfitDismissReason | null;
     };
 
+/** Why the agent may not revise an outfit (reviseProposal): nothing written. */
+export type RevisionRefusal =
+  | Extract<ProposeOutcome, { ok: false }>
+  /** Not the owner's outfit, or never proposed. */
+  | { ok: false; reason: 'not-found' }
+  /** The owner's now (loved and complete); or set aside or withdrawn; or nothing changed on one sent back or loved; or the garments are another outfit already. */
+  | {
+      ok: false;
+      reason: 'saved' | 'set-aside' | 'unchanged' | 'duplicate';
+      id: number;
+    }
+  /** The session the agent named is not the outfit's own. */
+  | {
+      ok: false;
+      reason: 'wrong-session';
+      id: number;
+      sessionId: number | null;
+    };
+
+export type ReviseOutcome =
+  | { ok: true; id: number; slots: number; sessionId: number | null }
+  | RevisionRefusal;
+
+/** The proposal a revision rewrites; `sessionId`, when given, must be its own. */
+export interface RevisionTarget {
+  outfitId: number;
+  sessionId?: number;
+}
+
 /**
  * The agent's outfit (suggest_outfit, #337): createOutfit's save, once per
  * garment set, marked as a proposal waiting on the owner (outfit.proposed_at,
@@ -1290,27 +1334,37 @@ export type ProposalPreviewRow = ScalarValues<
   ReturnType<typeof proposalPreviewColumns>
 >;
 
+/** Where a proposal goes: a new one into a session, or over one it revises. */
+export type ProposalPlace =
+  | { outfitId?: undefined; sessionId: number }
+  | RevisionTarget;
+
+/** The outfit a revision rewrites, as its statement found it. */
+interface RevisedOutfit {
+  /** Null for the owner's own (never proposed). */
+  reaction: LookReaction | null;
+  /** The owner's now (ownersOutfit). */
+  saved: boolean;
+  sessionId: number | null;
+  sessionState: SessionState | null;
+  garmentIds: number[];
+}
+
 /**
- * What proposeOutfitTo would judge, as selectScalars columns, reading
- * where it would write (#1476): the garments with whether a new outfit
- * may name them (newOutfitSlots, insertSlots), the session's state
- * (namedSessionSql's, without the room: a preview fills nothing), the
- * outfit these garments already are (sameGarmentsOutfit, with the other
- * session it is filed in) and, were it declined, its cascade row. Nothing
- * locked: no owner lock, no row lock, so a write may change it before the
- * real proposal, which judges again. Keys `proposed`, `session`,
- * `existing`, `declined` are taken.
+ * The outfit these garments already are (sameGarmentsOutfit, with the
+ * session it is filed in when it is not `sessionId`) and, were it
+ * declined, its cascade row: what metProposal and declinedAgain judge.
+ * Nothing locked.
  */
-export function proposalPreviewColumns(
+function metColumns(
   db: Queryable,
   ownerId: number,
   garmentIds: readonly number[],
-  sessionId: number,
+  sessionId: SQL,
+  except?: number,
 ) {
-  const same = sameGarmentsOutfit(db, ownerId, garmentIds);
+  const same = sameGarmentsOutfit(db, ownerId, garmentIds, except);
   return {
-    proposed: proposedGarmentsSql(ownerId, garmentIds),
-    session: sessionStateSql(ownerId, sessionId),
     existing: sql<MetOutfit | null>`(
       select json_build_object(
         'id', same.id,
@@ -1319,7 +1373,7 @@ export function proposalPreviewColumns(
           select json_build_object('id', ${stylingSession.id}, 'title', ${stylingSession.title})
           from ${stylingSession}
           where ${stylingSession.id} = same.session_id
-            and ${stylingSession.id} <> ${sessionId}::int
+            and ${stylingSession.id} <> ${sessionId}
         )
       )
       from (${same}) as same
@@ -1330,23 +1384,154 @@ export function proposalPreviewColumns(
   };
 }
 
+/** What judgeRevision judges, as selectScalars columns: the outfit revised and what the new garments already are. */
+function revisionColumns(
+  db: Queryable,
+  ownerId: number,
+  outfitId: number,
+  garmentIds: readonly number[],
+) {
+  const own = and(eq(outfit.id, outfitId), eq(outfit.ownerId, ownerId));
+  return {
+    target: sql<RevisedOutfit | null>`(
+      select json_build_object(
+        'reaction', ${outfit.reaction},
+        'saved', ${ownersOutfit()},
+        'sessionId', ${outfit.sessionId},
+        'sessionState', (
+          select ${stylingSession.state} from ${stylingSession}
+          where ${stylingSession.id} = ${outfit.sessionId}
+        ),
+        'garmentIds', (
+          select coalesce(json_agg(distinct ${outfitSlot.garmentId}), '[]')
+          from ${outfitSlot}
+          where ${outfitSlot.outfitId} = ${outfit.id}
+            and ${outfitSlot.garmentId} is not null
+        )
+      )
+      from ${outfit}
+      where ${own}
+    )`,
+    ...metColumns(
+      db,
+      ownerId,
+      garmentIds,
+      sql`(select ${outfit.sessionId} from ${outfit} where ${own})`,
+      outfitId,
+    ),
+  };
+}
+
 /**
- * A proposal's dry run (#1476): what proposeOutfit would answer, or a
- * garment it would refuse (`gone`, as newOutfitSlots and insertSlots throw
- * OutfitGarmentsGone), judged in its order from proposalPreviewColumns'
- * row by the same judgements (goneOf, sessionRefused, metProposal,
- * declinedAgain, slotRefusalsOf). `proposes`: a new outfit (null) or the
- * declined one proposed again (its id).
+ * Whether the agent may rewrite `place.outfitId` to `garmentIds`, and how:
+ * `rewrite` false means the same garments, so only its words change (a
+ * still-proposed one; refused on any other, as nothing would answer the
+ * owner). reviseProposal's and its preview's one judgement.
+ */
+function judgeRevision(
+  place: RevisionTarget,
+  garmentIds: readonly number[],
+  row: ScalarValues<ReturnType<typeof revisionColumns>>,
+):
+  | {
+      ok: true;
+      reaction: LookReaction;
+      rewrite: boolean;
+      sessionId: number | null;
+    }
+  | RevisionRefusal {
+  const { target, existing } = row;
+  const id = place.outfitId;
+  if (!target || target.reaction === null) {
+    return { ok: false, reason: 'not-found' };
+  }
+  const { reaction, sessionId } = target;
+  if (target.saved) return { ok: false, reason: 'saved', id };
+  if (reaction === 'declined') return { ok: false, reason: 'set-aside', id };
+  if (place.sessionId !== undefined && place.sessionId !== sessionId) {
+    return { ok: false, reason: 'wrong-session', id, sessionId };
+  }
+  if (sessionId !== null) {
+    const session = sessionRefused({
+      sessionState: target.sessionState,
+      sessionRoom: true,
+    });
+    if (session) return session;
+  }
+  const wanted = new Set(garmentIds);
+  const rewrite =
+    wanted.size !== target.garmentIds.length ||
+    target.garmentIds.some((held) => !wanted.has(held));
+  if (!rewrite) {
+    return reaction === 'proposed'
+      ? { ok: true, reaction, rewrite, sessionId }
+      : { ok: false, reason: 'unchanged', id };
+  }
+  if (existing) {
+    const met = metProposal(existing);
+    if (met === 'declined') {
+      const again = declinedAgain(existing.id, row.declined[0]);
+      if ('reason' in again) return again;
+    } else if (!met.ok) {
+      return met;
+    }
+    return { ok: false, reason: 'duplicate', id: existing.id };
+  }
+  return { ok: true, reaction, rewrite, sessionId };
+}
+
+/**
+ * What proposeOutfitTo, or a revision, would judge, as selectScalars
+ * columns, reading where it would write (#1476): the garments with whether
+ * a new outfit may name them (newOutfitSlots, insertSlots), the session's
+ * state (namedSessionSql's, without the room: a preview fills nothing),
+ * the outfit revised (`target`, null for a new one) and the outfit these
+ * garments already are (metColumns). Nothing locked: no owner lock, no row
+ * lock, so a write may change it before the real proposal, which judges
+ * again. Keys `proposed`, `session`, `target`, `existing`, `declined` are
+ * taken.
+ */
+export function proposalPreviewColumns(
+  db: Queryable,
+  ownerId: number,
+  garmentIds: readonly number[],
+  place: ProposalPlace,
+) {
+  const proposed = proposedGarmentsSql(ownerId, garmentIds);
+  if (place.outfitId !== undefined) {
+    return {
+      proposed,
+      session: sql<SessionState | null>`null`,
+      ...revisionColumns(db, ownerId, place.outfitId, garmentIds),
+    };
+  }
+  return {
+    proposed,
+    session: sessionStateSql(ownerId, place.sessionId),
+    target: sql<RevisedOutfit | null>`null`,
+    ...metColumns(db, ownerId, garmentIds, sql`${place.sessionId}::int`),
+  };
+}
+
+/**
+ * A proposal's dry run (#1476): what proposeOutfit or reviseProposal would
+ * answer, or a garment it would refuse (`gone`, as newOutfitSlots and
+ * insertSlots throw OutfitGarmentsGone), judged in its order from
+ * proposalPreviewColumns' row by the same judgements (goneOf,
+ * sessionRefused, judgeRevision, metProposal, declinedAgain,
+ * slotRefusalsOf). `proposes`: a new outfit (null), the declined one
+ * proposed again, or the one revised (its id).
  */
 export type ProposalPreview =
   | { ok: true; proposes: number | null }
   | { ok: true; id: number; alreadyProposed: LookReaction }
-  | Exclude<ProposeOutcome, { ok: true }>
+  | RevisionRefusal
   | { ok: false; reason: 'gone'; gone: GoneGarment[] };
 
 export function previewProposal(
   garmentIds: readonly number[],
   row: ProposalPreviewRow,
+  place: ProposalPlace,
 ): ProposalPreview {
   const found = new Map(row.proposed.map((g) => [g.id, g]));
   const gone = (refused: GoneGarment[]): ProposalPreview => ({
@@ -1356,6 +1541,18 @@ export function previewProposal(
   });
   const notHeld = goneOf(found, garmentIds, 'wardrobe');
   if (notHeld.length > 0) return gone(notHeld);
+  const refused = row.proposed.filter((g) => !g.mayName).map((g) => g.id);
+  const writes = (proposes: number | null): ProposalPreview =>
+    refused.length > 0
+      ? gone(slotRefusalsOf(found, refused, false))
+      : { ok: true, proposes };
+  if (place.outfitId !== undefined) {
+    const judged = judgeRevision(place, garmentIds, row);
+    if (!judged.ok) return judged;
+    return judged.rewrite
+      ? writes(place.outfitId)
+      : { ok: true, proposes: place.outfitId };
+  }
   const session = sessionRefused({
     sessionState: row.session,
     sessionRoom: true,
@@ -1371,9 +1568,83 @@ export function previewProposal(
     }
     return { ok: true, proposes: row.existing.id };
   }
-  const refused = row.proposed.filter((g) => !g.mayName).map((g) => g.id);
-  if (refused.length > 0) return gone(slotRefusalsOf(found, refused, false));
-  return { ok: true, proposes: null };
+  return writes(null);
+}
+
+/**
+ * The agent's revision of its own proposal in place (suggest_outfit with
+ * `outfitId`): new garments, note and (if given) name on the same row, and
+ * the reaction moved by the machine (agentRewriteEvent: one sent back or
+ * loved is proposed again, its owner's note kept so they see what they
+ * asked). Proposed afresh: `proposed_at` now, so a round counts it, and no
+ * `reacted_at`, which on a proposed outfit would tell the agent of an
+ * undone decision. The same garments change only the words. The slots are
+ * judged as a new proposal's (insertSlots `asNew`). New garments end a
+ * public link the owner gave it. Under the owner lock and the outfit's own.
+ */
+export function reviseProposal(
+  db: Queryable,
+  ownerId: number,
+  place: RevisionTarget,
+  input: { name: string | null; slots: SlotInput[] },
+  mark: Omit<OutfitProposalInput, 'sessionId'>,
+): Promise<ReviseOutcome> {
+  return ownerTransaction(db, ownerId, 'reviseProposal', async (tx) => {
+    const id = place.outfitId;
+    await tx
+      .select({ id: outfit.id })
+      .from(outfit)
+      .where(and(eq(outfit.id, id), eq(outfit.ownerId, ownerId)))
+      .for('update');
+    const garmentIds = input.slots.flatMap((slot) => slot.garmentId ?? []);
+    const judged = judgeRevision(
+      place,
+      garmentIds,
+      await selectScalars(tx, revisionColumns(tx, ownerId, id, garmentIds)),
+    );
+    if (!judged.ok) return judged;
+    const words = {
+      proposalNote: mark.note,
+      ...(input.name !== null && { name: input.name }),
+    };
+    if (judged.rewrite) {
+      await insertSlots(tx, id, ownerId, input.slots, {
+        replace: true,
+        asNew: true,
+      });
+      // The owner shared the garments they saw, not the ones that replace them.
+      await setPublicShare(tx, 'outfit', id, ownerId, false);
+    }
+    await tx
+      .update(outfit)
+      .set(
+        judged.rewrite
+          ? {
+              ...words,
+              reaction: rewrittenReaction(judged.reaction),
+              proposedAt: sql`now()`,
+              addedByTokenId: mark.tokenId,
+              reactedAt: null,
+            }
+          : words,
+      )
+      .where(eq(outfit.id, id));
+    return {
+      ok: true,
+      id,
+      slots: input.slots.length,
+      sessionId: judged.sessionId,
+    };
+  });
+}
+
+/** The reaction after the agent rewrites a pending proposal (never a declined one: judgeRevision). */
+function rewrittenReaction(reaction: LookReaction): LookReaction {
+  const event = agentRewriteEvent(reaction);
+  if (event === null) return reaction;
+  const move = lookReactionTransition(reaction, event);
+  if (!move.ok) throw new Error(`No rewrite of a ${reaction} outfit`);
+  return move.to;
 }
 
 /**
