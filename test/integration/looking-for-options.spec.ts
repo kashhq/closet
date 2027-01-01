@@ -27,6 +27,13 @@ import { callTool, createAccessToken, startSession, tool } from './mcp';
 
 const BUDGET = '431.27';
 
+/**
+ * `amount` standing alone (`431`, `$431`, `431.27`), so a rounded budget is
+ * caught but a random id (`-4431-`) or a timestamp's `.431Z` is not.
+ */
+const wholeNumber = (amount: number) =>
+  new RegExp(`(?<![\\w-])${amount}(?![\\w-])`);
+
 describe('options for a piece looked for', () => {
   let t: TestApp;
   let ownerId: number;
@@ -975,8 +982,8 @@ describe('options for a piece looked for', () => {
       for (const url of pages) {
         const seen = await get(url, viewer.cookie);
         expect(seen.statusCode, url).toBe(200);
-        expect(seen.body, url).not.toContain('431');
-        expect(seen.body, url).not.toContain('377');
+        expect(seen.body, url).not.toMatch(wholeNumber(431));
+        expect(seen.body, url).not.toMatch(wholeNumber(377));
       }
       for (const url of resources) {
         const seen = await api('GET', url, undefined, viewer.token);
@@ -996,6 +1003,11 @@ describe('options for a piece looked for', () => {
         manager.cookie,
       );
       expect(managed.body).toContain(BUDGET);
+      // The checks above can fail, and a random id cannot make them.
+      expect(managed.body).toMatch(wholeNumber(431));
+      expect('shareableId=85b0c604-7767-4431-a6d1-d82209a1dd64').not.toMatch(
+        wholeNumber(431),
+      );
     });
 
     /** VIEW's reads of the Wishlist, the need and their API, none showing a budget. */
@@ -1008,8 +1020,8 @@ describe('options for a piece looked for', () => {
       ];
       for (const res of seen) {
         expect(res.statusCode).toBe(200);
-        expect(res.body).not.toContain('377');
-        expect(res.body).not.toContain('431');
+        expect(res.body).not.toMatch(wholeNumber(377));
+        expect(res.body).not.toMatch(wholeNumber(431));
       }
       return seen;
     };
@@ -1292,7 +1304,7 @@ describe('options for a piece looked for', () => {
       expect(page.statusCode).toBe(200);
       expect(page.body).toContain('data-mark="looking-for"');
       expect(page.body).not.toContain('data-mark="to-buy"');
-      expect(page.body).not.toContain('431');
+      expect(page.body).not.toMatch(wholeNumber(431));
     });
 
     it('a loved agent outfit offers its options once there are any, and nothing to choose before', async () => {
