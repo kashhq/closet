@@ -25,6 +25,7 @@ import {
   type ToolOutfit,
 } from '../../outfits/queries';
 import { OUTFIT_PAGE_SIZE } from '../../outfits/page-size';
+import { KEYWORD_MAX } from '../../wardrobe/keyword-search';
 import {
   OutfitGarmentResource,
   OutfitListItem,
@@ -102,6 +103,14 @@ export const outfitTools = [
     title: 'List my outfits',
     description: `Your own saved outfits, newest first (not the outfits your agent proposed that you have not saved), each with its garments in the order it was built, ${OUTFIT_PAGE_SIZE} a page unless \`limit\` asks: pass the answer's \`next\` (null on the last page) back as \`before\` for the next. toBuy lists the garments it holds that are not bought yet (wishlist items): an outfit with any is incomplete, and cannot be planned, added to a trip or worn until they are bought.`,
     input: z.object({
+      keyword: z
+        .string()
+        .trim()
+        .max(KEYWORD_MAX)
+        .optional()
+        .describe(
+          "Words, each matching the name, the notes or one of the garments (name, brand, colour, type, category, notes), so 'grey blazer jeans' finds the outfit holding both. `next` continues the same search only when the keyword is passed again.",
+        ),
       before: rowId()
         .optional()
         .describe("The previous page's `next`, passed back as it came."),
@@ -116,12 +125,13 @@ export const outfitTools = [
         ),
     }),
     writes: false,
-    async run({ before, limit = OUTFIT_PAGE_SIZE }, ctx) {
+    async run({ keyword, before, limit = OUTFIT_PAGE_SIZE }, ctx) {
       // GET /api/v1/outfits' reader and page size (#660), so the two page alike.
       const { outfits, next } = await listOutfitsPage(ctx.db, ctx.userId, {
         before,
         limit,
         proposed: false,
+        search: keyword,
       });
       return { outfits: outfits.map(outfitForAgent), next };
     },

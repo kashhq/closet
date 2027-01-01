@@ -331,6 +331,8 @@ export async function listOutfitsPage(
     proposed: boolean;
     /** One of the Saved tab's lists (#659, savedOutfitsSql's rule); absent, every outfit. */
     list?: OutfitList;
+    /** The Saved tab's search (searchFilter); absent or blank, no search. */
+    search?: string;
   },
 ): Promise<OutfitPage<ToolOutfit>> {
   const { outfits } = await selectScalars(db, {
@@ -340,6 +342,7 @@ export async function listOutfitsPage(
         eq(outfit.ownerId, ownerId),
         page.proposed ? agentOutfitWaiting() : ownersOutfit(),
         page.list && listFilter(page.list),
+        searchFilter(page.search),
       )!,
       page,
     ),
@@ -427,7 +430,7 @@ function savedOutfitSql(): SQL {
  * calendar's plan page with the day's entries and a trip's add page with
  * the trip, each first page and each next page (their sentinels') in one
  * statement. The one list rule of the three: none filters on its own.
- * `search` is the Saved tab's alone (searchFilter); the pickers pass none.
+ * `search` is the Saved tab's (searchFilter); the pickers pass none.
  */
 export function savedOutfitsSql(
   ownerId: number,
@@ -448,13 +451,14 @@ export function savedOutfitsSql(
 }
 
 /**
- * The Saved tab's search (`?q=`): every word of `search` is in the outfit's
- * name or notes, or matches one of its garments as the closet's search does
- * (keywordMatch), each word any garment, so "grey blazer jeans" finds the
- * outfit holding both. The garments' notes count: the outfits are the
+ * The one search of outfits (the Saved tab's `?q=`, listOutfitsPage's
+ * `search`): every word of `search` is in the outfit's name or notes, or
+ * matches one of its garments as the closet's search does (keywordMatch),
+ * each word any garment, so "grey blazer jeans" finds the outfit holding
+ * both. The garments' notes count: the outfits are the
  * owner's own. Correlated with `"outfit"."id"`, as outfitGarmentsSql is.
  */
-function searchFilter(search: string): SQL | undefined {
+function searchFilter(search: string | undefined): SQL | undefined {
   const { notes } = privateColumns('OWN');
   return and(
     ...keywordTokens(search).map((token) =>
