@@ -5,6 +5,7 @@ import { AccountShell } from '../auth/account-shell';
 import { Field, Fieldset, SubmitButton, UsernameTwin } from '../auth/form';
 import { PostForm } from '../form';
 import { loginUrl, registerUrl } from '../auth/return-to';
+import { UPDATE_NAME_PATH } from '../auth/urls';
 import { t, type StringKey } from '../i18n';
 import { PageShell } from '../layout/page-shell';
 import { BrandMark } from '../layout/brand-mark';
@@ -96,8 +97,19 @@ function PostButton(props: {
   );
 }
 
-function partyName(party: ShareParty): string {
-  return party.email ?? '';
+/**
+ * Who a share is with: their name, and always the address under it, so the
+ * owner knows exactly which account it is. Spans, so it sits in a link.
+ */
+function PartyName({ party }: { party: ShareParty }) {
+  return party.firstName ? (
+    <span class="flex flex-col min-w-0">
+      <span>{party.firstName}</span>
+      <span class="text-sm font-normal text-muted">{party.email}</span>
+    </span>
+  ) : (
+    <>{party.email}</>
+  );
 }
 
 /** A list on the Sharing page: outbound, pending or inbound shares. */
@@ -146,6 +158,13 @@ export function SharingPage(props: { ctx: ViewContext; model: SharingModel }) {
       )}
 
       <p class="text-sm text-muted">{t('SHARE_WARDROBE_DESC')}</p>
+      {/* Static, so the page reads nothing more for it. */}
+      <p class="text-sm text-muted">
+        {t('sharing.NAME_NOTE')}{' '}
+        <a href={UPDATE_NAME_PATH} class="link">
+          {t('sharing.NAME_LINK')}
+        </a>
+      </p>
       {/* A view link is one tap; an edit link asks for the password on its
           own page (#668). */}
       <div class="flex gap-2 items-center flex-wrap">
@@ -172,9 +191,11 @@ export function SharingPage(props: { ctx: ViewContext; model: SharingModel }) {
               <div class="flex flex-col gap-1 min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="font-medium break-all">
-                    {share.grantee
-                      ? partyName(share.grantee)
-                      : t('PENDING_INVITE')}
+                    {share.grantee ? (
+                      <PartyName party={share.grantee} />
+                    ) : (
+                      t('PENDING_INVITE')
+                    )}
                   </span>
                   <PermissionBadge permission={share.permission} />
                   {!share.acceptedAt && <InviteState share={share} />}
@@ -204,7 +225,7 @@ export function SharingPage(props: { ctx: ViewContext; model: SharingModel }) {
             <li class="py-3 flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <span class="font-medium break-all">
-                  {partyName(share.grantor)}
+                  <PartyName party={share.grantor} />
                 </span>
                 <PermissionBadge permission={share.permission} class="ml-2" />
                 {share.expired && <InviteState share={share} class="ml-2" />}
@@ -239,7 +260,7 @@ export function SharingPage(props: { ctx: ViewContext; model: SharingModel }) {
                   href={wardrobeUrl(share.grantor.id)}
                   class="font-medium link link-primary break-all"
                 >
-                  {partyName(share.grantor)}
+                  <PartyName party={share.grantor} />
                 </a>
                 <PermissionBadge permission={share.permission} class="ml-2" />
               </div>

@@ -8,6 +8,8 @@ import type { WebOptions } from '../plugin';
 import { renderFragment, renderPage } from '../render';
 import { ACCOUNT_LIMIT, SIGN_IN_LIMIT } from '../security/rate-limit';
 import { viewContext } from '../view-context';
+import { displayText } from '../display-text';
+import { actorOf } from '../sharing/access';
 import { sharesOf } from '../sharing/queries';
 import { findWeatherSettings } from '../weather/queries';
 import { deleteAccount } from './account';
@@ -19,7 +21,11 @@ import {
   type SignInLimits,
   signInGuards,
 } from './sign-in';
-import { PROFILE_PATH, SIGN_OUT_EVERYWHERE_PATH } from './urls';
+import {
+  PROFILE_PATH,
+  SIGN_OUT_EVERYWHERE_PATH,
+  UPDATE_NAME_PATH,
+} from './urls';
 import {
   REGISTER_PATH,
   REGISTRATION_CLOSED_PARAM,
@@ -37,10 +43,17 @@ import {
   SignOutEverywherePage,
   UPDATE_EMAIL_FIELDS,
   UpdateEmailPage,
+  UpdateNamePage,
 } from './pages';
 import { hashPassword, setPassword, verifyPassword } from './passwords';
 import { listTokens } from './personal-tokens';
-import { endOtherSessions, normalizeEmail, updateEmail } from './queries';
+import {
+  endOtherSessions,
+  findFirstName,
+  normalizeEmail,
+  updateEmail,
+  updateFirstName,
+} from './queries';
 import { sessionUserId } from './require-session';
 import { findWeekTemplate } from '../week-plan/template';
 import {
@@ -62,6 +75,8 @@ import {
   RegisterBody,
   UpdateEmailBody,
   UpdateEmailFields,
+  UpdateNameBody,
+  FIRST_NAME_MAX,
   validateEmailChange,
   validatePasswordChange,
   validateRegistration,
@@ -347,6 +362,27 @@ export const authRoutes: FastifyPluginCallbackTypebox<
           devices={tokenList.filter((token) => token.kind === 'device')}
         />,
       );
+    },
+  );
+
+  app.get(UPDATE_NAME_PATH, async (request, reply) =>
+    renderPage(
+      reply,
+      <UpdateNamePage
+        ctx={viewContext(reply)}
+        firstName={await findFirstName(db, sessionUserId(request))}
+      />,
+    ),
+  );
+
+  // No password: a name is not a credential (the step-up rule).
+  app.post(
+    UPDATE_NAME_PATH,
+    { schema: { body: UpdateNameBody } },
+    async (request, reply) => {
+      const name = displayText(request.body.firstName, FIRST_NAME_MAX);
+      await updateFirstName({ db, logger }, actorOf(request), name || null);
+      return reply.redirect(PROFILE_PATH, 302);
     },
   );
 

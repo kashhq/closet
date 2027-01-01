@@ -1,3 +1,4 @@
+import { displayText } from '../display-text';
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -19,7 +20,6 @@ import {
   checkAuthorizeQuery,
   clientIdUrl,
   type ConsentRequest,
-  displayText,
   NAME_MAX,
   redirectMatches,
   redirectWith,

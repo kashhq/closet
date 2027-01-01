@@ -17,6 +17,8 @@
   },
   "profile": {
     "ACCOUNT": "Account",
+    "NAME": "Your name",
+    "NAME_HINT": "Seen by people you share with, by anyone who opens an invite or a public link you made, and by their agents.",
     "SETTINGS": "Settings",
     "SIGNED_IN_AS": "Signed in as {email}",
     "STYLE_HINT": "Your styles, palette and budget: what your agent goes by.",
@@ -34,6 +36,8 @@
     "EXPORT_JSON": "Download JSON"
   },
   "sharing": {
+    "NAME_NOTE": "Others see your email until you set a name.",
+    "NAME_LINK": "Your name",
     "SUMMARY_NONE": "Not shared",
     "SUMMARY_SHARED": "Shared with {count}",
     "SUMMARY_INBOUND": "{count} shared with you",

@@ -13,10 +13,11 @@ import {
   USER_EMAIL_UNIQUE,
 } from '../../db/schema';
 import { OwnerLockTimeout } from '../errors';
-import { sharePermissionSql } from '../sharing/access';
+import { type Actor, sharePermissionSql } from '../sharing/access';
 import { revokeOpenInvitesStatement } from '../sharing/queries';
 import { type StoredPhoto, unkeyedPhoto } from '../files/image-variant';
 import { revokeDevicesStatement } from '../push/queries';
+import { type ActionDeps, logOp } from '../op-log';
 import { NotFound } from '../refusals';
 import { revokeTokensStatement } from './personal-tokens';
 import { passwordFingerprintSql } from './tokens';
@@ -130,8 +131,8 @@ export async function findUserByEmail(
  * names the address). A sign-up that commits the same address between that
  * check and the index is the race's unique violation, caught by the index's
  * name and answered the same; any other error is rethrown. `email` must
- * already be normalized. Registration asks for no name; the seed's personas
- * have one (the share page says "Shared by" the first name).
+ * already be normalized. Registration asks for no name (the account sets one
+ * later, updateFirstName); the seed's personas have one.
  *
  * Raw SQL: Drizzle's insert-select must select every column, the serial id
  * included, which a select list cannot default.
@@ -399,6 +400,35 @@ export async function updateEmail(
     if (isUniqueViolation(error, USER_EMAIL_UNIQUE)) return false;
     throw error;
   }
+}
+
+/** The account's own name, for the form that edits it; null when unset. */
+export async function findFirstName(
+  db: Db,
+  id: number,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ firstName: user.firstName })
+    .from(user)
+    .where(eq(user.id, id));
+  return row?.firstName ?? null;
+}
+
+/**
+ * Sets the name others see for this account, or clears it (null, never an
+ * empty string: every reader falls back on a missing name). `firstName` has
+ * already been through displayText, since public pages show it. The log line
+ * never carries the name.
+ */
+export async function updateFirstName(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  firstName: string | null,
+): Promise<void> {
+  await db.update(user).set({ firstName }).where(eq(user.id, actor.userId));
+  logOp(logger, actor, 'account.name.updated', {
+    cleared: firstName === null,
+  });
 }
 
 /**

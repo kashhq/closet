@@ -278,6 +278,7 @@ export function pageRoutes(f: PageFixture, inviteToken: string): PageRoute[] {
     form('/auth/profile/sharing'),
     form('/auth/profile/week'),
     form('/auth/devices'),
+    app('/auth/update-name'),
     app('/auth/update-email'),
     app('/auth/delete-account'),
     app('/auth/change-password'),

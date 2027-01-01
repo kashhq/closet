@@ -7,6 +7,7 @@ import {
   sizeNote,
   calendarEntry,
   OWNER_DEVICE_NAME,
+  OWNER_FIRST_NAME,
   OWNER_TOKEN_NAME,
   styleNote,
 } from './authorization-matrix';
@@ -380,6 +381,25 @@ export const ROUTES: Route[] = [
     secret: garmentName,
     vias: ['own'],
     request: () => ({ method: 'GET', url: '/wardrobe/insights/unworn' }),
+    expect: {
+      owner: 'ok',
+      manager: 'hidden',
+      viewer: 'hidden',
+      stranger: 'hidden',
+    },
+  },
+  // The account's name form: prefilled with the signed-in user's own name.
+  {
+    name: 'GET /auth/update-name',
+    kind: 'read',
+    ok: 200,
+    secret: () => OWNER_FIRST_NAME,
+    shows: true,
+    vias: ['own'],
+    request: async (f) => {
+      await f.nameOwner();
+      return { method: 'GET', url: '/auth/update-name' };
+    },
     expect: {
       owner: 'ok',
       manager: 'hidden',

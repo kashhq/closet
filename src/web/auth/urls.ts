@@ -32,6 +32,9 @@ export const DEVICES_SECTION_ID = 'devices';
 export const EXPORT_SECTION_ID = 'export';
 export const SIGN_OUT_SECTION_ID = 'sign-out';
 
+/** The account's display name (`user.first_name`): Profile and Sharing link here. */
+export const UPDATE_NAME_PATH = '/auth/update-name';
+
 /**
  * Sign out everywhere (#700): ends every other session of the account
  * behind the current password; linked from Profile › Sign out.
