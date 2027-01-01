@@ -320,7 +320,7 @@ export const outfitTools = [
     name: 'unplan_outfit',
     title: 'Take back an outfit you planned',
     description:
-      "WRITES: takes back one outfit an agent planned: a calendar entry (entryId, from get_calendar, its plannedBy agent) or a trip's outfit (tripId with tripOutfitId, from get_trip, one that names an agent). The outfit itself stays saved, except one that was made for that entry alone and is planned nowhere else (outfitRemoved: true). To move an outfit to another day, schedule_outfit it on the new day first, then take back the old entry. Refused, with nothing changed: what the owner planned or added, a worn entry or one with a selfie (the owner removes those in the app), and the week planner's (plan_week with undo). Already taken back is not found.",
+      "WRITES: takes back one outfit an agent planned: a calendar entry (entryId, from get_calendar, its plannedBy agent) or a trip's outfit (tripId with tripOutfitId, from get_trip, one that names an agent). The outfit itself stays saved, except one that was made for that entry alone and is planned nowhere else (outfitRemoved: true). To move an outfit to another day, schedule_outfit it on the new day first, then take back the old entry. Refused, with nothing changed: an entry the owner chose, a trip outfit the owner added, a worn entry or one with a selfie (the owner removes those in the app), and the week planner's (plan_week with undo). Already taken back is not found.",
     input: z.object({
       entryId: rowId().optional().describe('A calendar entry of yours.'),
       tripId: rowId()
