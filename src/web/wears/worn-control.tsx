@@ -28,12 +28,24 @@ type WornControlTarget =
    * queued offline. `label` (the outfit's name) is what the outbox's notices
    * call the mark.
    */
-  | { worn: boolean; entryId: number; label: string; createUrl?: undefined }
+  | {
+      worn: boolean;
+      entryId: number;
+      /** The outfit shown, posted with the mark (ShownOutfit). */
+      outfitId: number;
+      label: string;
+      createUrl?: undefined;
+    }
   /**
    * Not on the calendar yet (a trip's outfit): "Wore it" posts to the
    * caller's create-and-wear route, which plans it today and marks it worn.
    */
-  | { worn: false; entryId?: undefined; createUrl: string };
+  | {
+      worn: false;
+      entryId?: undefined;
+      outfitId?: undefined;
+      createUrl: string;
+    };
 
 export type WornControlProps = WornControlTarget & {
   /** `pill`: a dense row (the calendar, a trip); `button`: a hero card (Today). */
@@ -83,6 +95,7 @@ export function WornControl(props: WornControlProps) {
   const state = (worn: boolean, autofocus: boolean) => (
     <EntryWornForm
       entryId={props.entryId}
+      outfitId={props.outfitId}
       worn={worn}
       inPlace={props.inPlace === true}
       returnTo={props.returnTo}
@@ -105,6 +118,7 @@ export function WornControl(props: WornControlProps) {
 /** One state of an entry's control: it posts the other. */
 function EntryWornForm(props: {
   entryId: number;
+  outfitId: number;
   worn: boolean;
   inPlace: boolean;
   returnTo: string;
@@ -117,6 +131,11 @@ function EntryWornForm(props: {
     <>
       <input type="hidden" name="worn" value={props.worn ? '0' : '1'} />
       <input type="hidden" name="returnTo" value={props.returnTo} />
+      {/* Only the mark names it: a worn entry cannot change, so Undo has
+            nothing to check. */}
+      {!props.worn && (
+        <input type="hidden" name="outfitId" value={String(props.outfitId)} />
+      )}
       <WornBody
         worn={props.worn}
         look={props.look}

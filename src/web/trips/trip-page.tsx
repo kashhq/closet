@@ -343,6 +343,7 @@ function tripWornControl(model: TripPageModel, outfit: TripOutfitView) {
     return (
       <WornControl
         entryId={wornEntry}
+        outfitId={outfit.id}
         worn
         label={outfit.name || t('UNTITLED_OUTFIT')}
         size="pill"

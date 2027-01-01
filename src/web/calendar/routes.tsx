@@ -115,6 +115,9 @@ const WornBody = Type.Union([
     // The tap's instant (#676), posted by the outbox's replay: the wears'
     // worn_at, for a same-day wash's order (requestTap).
     at: Type.Optional(TapInstantSchema),
+    // The outfit the tapped control showed (ShownOutfit); none from a page
+    // cached, or a record queued, before controls posted it.
+    outfitId: Type.Optional(RowId),
   }),
   Type.Null(),
 ]);
@@ -471,7 +474,13 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         at: now,
         today,
         tap: requestTap(request, request.body?.at, config.timeZone),
+        shownOutfitId: request.body?.outfitId,
       });
+      if (outcome === 'outfit-changed') {
+        throw replayRefused(reply, outcome, {
+          logDetail: `calendar entry ${id} holds another outfit than the tap's`,
+        });
+      }
       if (outcome === 'future') {
         throw replayRefused(reply, 'future', {
           message: t('refusal.day.plannedNotWorn'),

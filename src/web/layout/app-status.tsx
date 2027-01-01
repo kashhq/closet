@@ -149,6 +149,7 @@ function outboxText(): Record<`data-text-outbox-${string}`, string> {
     'reason-too-old': t('outbox.reason.TOO_OLD'),
     'reason-future': t('outbox.reason.FUTURE'),
     'reason-account': t('outbox.reason.ACCOUNT'),
+    'reason-outfit-changed': t('outbox.reason.OUTFIT_CHANGED'),
     'reason-refused': t('outbox.reason.REFUSED'),
     'reason-server': t('outbox.reason.SERVER'),
   };

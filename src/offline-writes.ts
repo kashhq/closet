@@ -38,7 +38,7 @@ const SHARE_AWARE_KINDS: ReadonlySet<QueueableKind> = new Set(['wear', 'wash']);
 export const REPLAY_WINDOW_DAYS = 7;
 
 /** Why a queued write is refused, sent as `X-Closet-Outcome` with its 409. */
-export type ReplayRefusal = 'too-old' | 'future' | 'account';
+export type ReplayRefusal = 'too-old' | 'future' | 'account' | 'outfit-changed';
 
 /**
  * An explicit day on Wore today or Washed (the tap's day, not the replay's)
@@ -48,7 +48,7 @@ export type ReplayRefusal = 'too-old' | 'future' | 'account';
 export function dayRefusal(
   day: IsoDate,
   today: IsoDate,
-): Exclude<ReplayRefusal, 'account'> | undefined {
+): Extract<ReplayRefusal, 'too-old' | 'future'> | undefined {
   if (day > today) return 'future';
   if (day < addDays(today, -REPLAY_WINDOW_DAYS)) return 'too-old';
   return undefined;
@@ -398,7 +398,12 @@ const UNREACHABLE = 'unreachable';
 type RetryCause = 'server' | typeof UNREACHABLE;
 
 function isRefusal(outcome: string | null): outcome is ReplayRefusal {
-  return outcome === 'too-old' || outcome === 'future' || outcome === 'account';
+  return (
+    outcome === 'too-old' ||
+    outcome === 'future' ||
+    outcome === 'account' ||
+    outcome === 'outfit-changed'
+  );
 }
 
 const SIGNED_OUT: ReplayVerdict = { verdict: 'signed-out' };
@@ -437,6 +442,8 @@ export function reasonTextName(reason: ReplayFailure | undefined): string {
       return 'textOutboxReasonFuture';
     case 'account':
       return 'textOutboxReasonAccount';
+    case 'outfit-changed':
+      return 'textOutboxReasonOutfitChanged';
     case 'server':
       return 'textOutboxReasonServer';
     case 'refused':

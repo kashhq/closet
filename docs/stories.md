@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 234 stories, 229 proven, 5 with no test.**
+**Count: 235 stories, 230 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -147,6 +147,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | Offline, pages open from the cache, or the offline page | PWA and the service worker | `test/pwa.spec.ts` | `navigations use the preload online and the cache or offline page offline` |
 | Offline, forms are disabled with a reason; wears and washes queue and replay in order | PWA and the service worker | `test/offline-writes.spec.ts` | `offline: PostForms are guarded, and queued writes wait, save and stay ordered` |
 | A queued Wore today counts on the day I tapped it, never twice | PWA and the service worker | `test/integration/queued-writes.spec.ts` | `applies a replayed Wore today on the tap’s day, twice as once, and its undo` |
+| Wore it tapped on an older page never marks a different outfit worn | PWA and the service worker | `test/integration/queued-writes.spec.ts` | `never marks another outfit than the one the tap saw, 409 outfit-changed` |
 | The app keeps next week, my garments and outfits ready for offline | PWA and the service worker | `test/integration/offline-warm.spec.ts` | `lists the next week, every closet garment and outfit, uncacheable and owned` |
 | Today offline says what it cannot do | Today | `test/integration/today-home.spec.ts` | `says offline in the banner alone, with what Today cannot do` |
 | A new version is offered, and applied only online | PWA and the service worker | `test/sw-update.spec.ts` | `offers a new build, reloads onto it only online, and keeps the older build's pages until refreshed` |

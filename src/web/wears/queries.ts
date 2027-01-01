@@ -386,6 +386,30 @@ export type EntryWornOutcome =
   | 'future';
 
 /**
+ * The outfit the tap's control showed, on the one write that can name it
+ * (WornControl's post): marking is refused ('outfit-changed') when the
+ * entry holds another by now (a re-plan, Change or the agent swapped it
+ * under a cached page or a queued replay). Undefined checks nothing.
+ */
+export interface ShownOutfit {
+  shownOutfitId?: number;
+}
+
+/** A caller that names no shown outfit, and so is never refused for one. */
+export interface NoShownOutfit {
+  shownOutfitId?: undefined;
+}
+
+export interface EntryWornInput {
+  entryId: number;
+  ownerId: number;
+  worn: boolean | undefined;
+  at: Date;
+  today: IsoDate;
+  tap?: TapInstant | null;
+}
+
+/**
  * Marks the owner's calendar entry worn or not, and its wears with it, in
  * one transaction (the entry locked, so two taps take turns): marking
  * snapshots the outfit's garments as they are now into `garment_wear`, one
@@ -408,15 +432,16 @@ export type EntryWornOutcome =
  */
 export function setEntryWorn(
   db: Queryable,
-  input: {
-    entryId: number;
-    ownerId: number;
-    worn: boolean | undefined;
-    at: Date;
-    today: IsoDate;
-    tap?: TapInstant | null;
-  },
-): Promise<EntryWornOutcome> {
+  input: EntryWornInput & NoShownOutfit,
+): Promise<EntryWornOutcome>;
+export function setEntryWorn(
+  db: Queryable,
+  input: EntryWornInput & ShownOutfit,
+): Promise<EntryWornOutcome | 'outfit-changed'>;
+export function setEntryWorn(
+  db: Queryable,
+  input: EntryWornInput & ShownOutfit,
+): Promise<EntryWornOutcome | 'outfit-changed'> {
   return ownerTransaction(db, input.ownerId, 'setEntryWorn', async (tx) => {
     const [entry] = await tx
       .select({
@@ -446,30 +471,43 @@ export interface LockedEntry {
   wornAt: Date | null;
 }
 
+export interface WornChange {
+  ownerId: number;
+  worn: boolean | undefined;
+  /** When the mark is made: the entry's `worn_at` and the wears' `created_at`. */
+  at: Date;
+  today: IsoDate;
+  /**
+   * When the outfit was worn, for its wears' `worn_at` (#676): the tap's
+   * (requestTap: a replay's posted instant, null for a replay without
+   * one). Undefined is the mark itself, `at` on `today`.
+   */
+  tap?: TapInstant | null;
+}
+
 /**
  * setEntryWorn's change, on an entry its caller holds locked under the
  * owner lock: setEntryWorn (which locks it by id) and wearOutfitOn
  * (src/web/calendar/queries.ts, whose planning statement locks and reads
  * it, #166). The one place the worn rule is decided: idempotent, a day
- * after `today` is never marked ('future'), and the wears change with it.
+ * after `today` is never marked ('future'), nor an outfit other than the
+ * one the tap showed (ShownOutfit), and the wears change with it.
  */
+export function changeEntryWorn(
+  tx: Queryable,
+  entry: LockedEntry,
+  input: WornChange & NoShownOutfit,
+): Promise<Exclude<EntryWornOutcome, 'not-found'>>;
+export function changeEntryWorn(
+  tx: Queryable,
+  entry: LockedEntry,
+  input: WornChange & ShownOutfit,
+): Promise<Exclude<EntryWornOutcome, 'not-found'> | 'outfit-changed'>;
 export async function changeEntryWorn(
   tx: Queryable,
   entry: LockedEntry,
-  input: {
-    ownerId: number;
-    worn: boolean | undefined;
-    /** When the mark is made: the entry's `worn_at` and the wears' `created_at`. */
-    at: Date;
-    today: IsoDate;
-    /**
-     * When the outfit was worn, for its wears' `worn_at` (#676): the tap's
-     * (requestTap: a replay's posted instant, null for a replay without
-     * one). Undefined is the mark itself, `at` on `today`.
-     */
-    tap?: TapInstant | null;
-  },
-): Promise<Exclude<EntryWornOutcome, 'not-found'>> {
+  input: WornChange & ShownOutfit,
+): Promise<Exclude<EntryWornOutcome, 'not-found'> | 'outfit-changed'> {
   const { day } = entry;
   const was = entry.wornAt !== null;
   const worn = input.worn ?? !was;
@@ -477,6 +515,12 @@ export async function changeEntryWorn(
   if (!worn) {
     const wears = await unmarkWorn(tx, entry.id);
     return { worn, changed: true, wears, day };
+  }
+  if (
+    input.shownOutfitId !== undefined &&
+    input.shownOutfitId !== entry.outfitId
+  ) {
+    return 'outfit-changed';
   }
   if (day > input.today) return 'future';
   // The tap's instant is the wear's only on the entry's own day (#676): a

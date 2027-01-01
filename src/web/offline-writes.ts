@@ -61,6 +61,8 @@ function refusalMessage(refusal: ReplayRefusal): Translated {
       return t('refusal.replay.future');
     case 'account':
       return t('refusal.replay.account');
+    case 'outfit-changed':
+      return t('refusal.replay.outfitChanged');
   }
 }
 

@@ -532,6 +532,7 @@ function PlannedCard(props: {
       <div class="flex items-center gap-2">
         <WornControl
           entryId={entry.id}
+          outfitId={entry.outfit.id}
           worn={entry.worn}
           label={name}
           size="button"

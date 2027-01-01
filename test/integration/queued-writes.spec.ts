@@ -20,8 +20,10 @@ import {
   queuedTarget,
   replayVerdict,
 } from '../../src/offline-writes';
+import { replaceEntryOutfit } from '../../src/web/calendar/replace';
 import { PAGE_ACCOUNT_HEADER } from '../../src/web/page-cache';
 import { setWoreToday, wearsSinceWashSql } from '../../src/web/wears/queries';
+import { BY_PERSON } from '../../src/web/write-origin';
 import { createGarment } from './garments';
 import { interleave } from './interleave';
 import {
@@ -525,6 +527,48 @@ describe('queued writes', () => {
     expect(await wearDays(shirt)).toEqual([]);
   });
 
+  it('never marks another outfit than the one the tap saw, 409 outfit-changed', async () => {
+    const tee = await createGarment(t, { name: 'Seen tee' });
+    const chinos = await createGarment(t, { name: 'Swapped chinos' });
+    const day = t.today();
+    const seen = await newOutfit([tee]);
+    const swapped = await newOutfit([chinos]);
+    const entry = await newEntry(seen, day);
+    const url = `/calendar/${entry}/worn`;
+    const tap = { worn: '1', outfitId: String(seen) };
+    await replaceEntryOutfit(
+      { db: t.db, logger: t.logger },
+      { userId: t.owner.id, surface: 'page' },
+      { entryId: entry },
+      { outfitId: swapped },
+      BY_PERSON,
+    );
+
+    expect(outcome(await replay(url, tap))).toEqual([409, 'outfit-changed']);
+    const live = await post(url, tap);
+    expect(live.statusCode).toBe(409);
+    expect(unescapeHtml(live.body)).toContain(
+      'The outfit planned for that day changed',
+    );
+    expect(await wearDays(tee)).toEqual([]);
+    expect(await wearDays(chinos)).toEqual([]);
+    expect(
+      unescapeHtml((await t.inject({ method: 'GET', url: '/' })).body),
+    ).toContain(`name="outfitId" value="${swapped}"`);
+
+    const seenNow = { worn: '1', outfitId: String(swapped) };
+    expect(outcome(await replay(url, seenNow))).toEqual([204, 'changed']);
+    expect(await wearDays(chinos)).toEqual([day]);
+    // A worn entry cannot change: a late tap on it is a no-op, and Undo
+    // asks nothing about the outfit.
+    expect(outcome(await replay(url, tap))).toEqual([204, 'unchanged']);
+    expect(outcome(await replay(url, { ...tap, worn: '0' }))).toEqual([
+      204,
+      'changed',
+    ]);
+    expect(await wearDays(chinos)).toEqual([]);
+  });
+
   it('replays a packing tick as just its item, beside another tick', async () => {
     const tripId = await newTrip(await newOutfit([shirt, jeans]));
     const url = `/trips/${tripId}/packed`;
@@ -911,7 +955,8 @@ describe('queued writes', () => {
       expectKeysMatchPaths(laundry);
 
       // An entry: the calendar's pill (htmx) and Today's button (a PostForm).
-      const entry = await newEntry(await newOutfit([tee]), today);
+      const planned = await newOutfit([tee]);
+      const entry = await newEntry(planned, today);
       const target = queuedTarget('entry', entry);
       for (const url of [`/calendar?week=${today}`, '/']) {
         const html = await page(url);
@@ -919,6 +964,7 @@ describe('queued writes', () => {
         expect(pill.shown, url).toMatch(
           /data-offline-queue="entry"[^>]*><input type="hidden" name="worn" value="1"\/>/,
         );
+        expect(pill.shown, url).toContain(`name="outfitId" value="${planned}"`);
         expect(pill.alternate, url).toContain('✓ Worn');
         expect(pill.alternate, url).toContain('name="worn" value="0"');
         expectKeysMatchPaths(html);

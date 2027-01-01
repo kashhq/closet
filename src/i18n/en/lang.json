@@ -207,6 +207,7 @@
       "TOO_OLD": "too long ago: add it from the calendar",
       "FUTURE": "that day has not come yet",
       "ACCOUNT": "it was saved while signed in as someone else",
+      "OUTFIT_CHANGED": "the outfit planned for that day changed",
       "REFUSED": "it could not be saved",
       "SERVER": "the server kept answering with an error"
     }
@@ -386,7 +387,8 @@
     "replay": {
       "tooOld": "Too long ago to save: add it from the calendar",
       "future": "That day has not come yet",
-      "account": "Saved while signed in as someone else"
+      "account": "Saved while signed in as someone else",
+      "outfitChanged": "The outfit planned for that day changed, so nothing was marked worn"
     },
     "garment": {
       "notOwnedYet": "On the wishlist: not bought yet",

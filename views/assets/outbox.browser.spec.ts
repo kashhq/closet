@@ -397,6 +397,53 @@ describe('outbox focus after a queued tap (#1506)', () => {
   });
 });
 
+/** An entry's worn control showing `outfitId`; none is a page from before it was posted. */
+const entryPage = (outfitId?: number) => {
+  const form = (worn: '1' | '0', button: string) =>
+    `<form method="post" action="/calendar/1/worn" data-offline-queue="entry">
+      <input type="hidden" name="worn" value="${worn}">
+      ${worn === '1' && outfitId !== undefined ? `<input type="hidden" name="outfitId" value="${outfitId}">` : ''}
+      <button id="${button}" type="submit">${button}</button>
+    </form>`;
+  return `<!doctype html><html lang="en" data-connectivity="offline"><head><title>t</title></head><body>
+  <div id="app-status" data-account="1" data-time-zone="UTC"></div>
+  <div data-outbox-key="entry:1" data-outbox-path="/calendar/1/worn" data-outbox-label="Look">
+    ${form('1', 'wore')}
+    <template data-outbox-state>${form('0', 'undo')}</template>
+  </div>
+</body></html>`;
+};
+
+describe('a queued worn mark on a page drawn again', () => {
+  it.each([
+    ['shows for the same outfit', 7, 7, 'undo'],
+    ['leaves another outfit unworn', 7, 8, 'wore'],
+    ['shows for a record that names no outfit', undefined, 7, 'undo'],
+  ])('%s', async (_name, tapped, drawn, button) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    let body = entryPage(tapped);
+    await page.route(`${ORIGIN}/**`, (route) =>
+      route.fulfill({ contentType: 'text/html', body }),
+    );
+    await page.goto(`${ORIGIN}/a`);
+    await page.addScriptTag({ content: bundle });
+    await tap(page, 'wore');
+    await expect.poll(() => page.locator('#undo').count()).toBe(1);
+
+    body = entryPage(drawn);
+    await page.reload();
+    await page.addScriptTag({ content: bundle });
+    await expect
+      .poll(() => page.locator('[data-outbox="pending"]').count())
+      .toBe(1);
+    expect(
+      await page.locator('[data-outbox-key] > form button').innerText(),
+    ).toBe(button);
+    await closePage(page);
+  });
+});
+
 /**
  * A trip's packing list as the server draws it (an AutosaveForm over one
  * region per row), signed in and online, with htmx and autosave.js.
