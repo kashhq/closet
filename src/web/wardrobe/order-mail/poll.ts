@@ -23,6 +23,7 @@ import {
 } from './jmap';
 import { emailLinks, isProductLink, normalizedLink } from './links';
 import {
+  type FailingEmail,
   type FoundProduct,
   type MailboxEmail,
   parkGoneEmails,
@@ -51,12 +52,15 @@ import { judgeSender } from './trust';
  * its links were read, in one transaction with its items
  * (recordOrderEmail). One whose read fails is a `failed` row, read again
  * by the next poll (the watermark starts at it) and parked after
- * ORDER_MAIL_ATTEMPTS; the poll goes on to the next email. A failure
+ * ORDER_MAIL_ATTEMPTS; the poll goes on to the next email. A product page
+ * that is only unavailable for now (isPassingFailure) fails the read too,
+ * after listing what was found, but the last attempt settles the email
+ * instead of parking it. A failure
  * that is not the email's (JMAP unreachable, the database out of reach:
  * failureScope's `outage`) fails the run and touches no row; its own
  * message's fetch answering a 5xx or a wrong shape is a strike on its row,
- * and ORDER_MAIL_MAILBOX_STRIKES in a row spend one attempt. A link that fails to fetch is skipped (the fetcher logs
- * its host and reason).
+ * and ORDER_MAIL_MAILBOX_STRIKES in a row spend one attempt. A link refused
+ * for good is skipped (the fetcher logs its host and reason).
  */
 
 /** At most this many emails are read a poll; the rest wait for the next. */
@@ -67,6 +71,21 @@ export const MAX_ITEMS_PER_EMAIL = 10;
 const LINK_CONCURRENCY = 3;
 /** An error kind is a SQLSTATE or a name; anything longer is clipped. */
 const ERROR_KIND_MAX = 64;
+
+/**
+ * A read left product pages that may answer on a later one. The shop's
+ * trouble, not ours: never sent to the error tracker.
+ */
+export class ShopUnavailable extends Error {
+  constructor(
+    readonly pages: number,
+    /** Products this read listed all the same. */
+    readonly listed: number,
+  ) {
+    super(`${pages} product pages were unavailable`);
+    this.name = 'ShopUnavailable';
+  }
+}
 
 export interface OrderMailDeps {
   db: Db;
@@ -90,7 +109,10 @@ export interface PollSummary {
   listed: number;
   /** The account's emails still failing after the run. */
   failing: number;
-  /** Emails whose first attempt this run spent: each is captured once, here. */
+  /**
+   * Emails whose first failure of ours (not a ShopUnavailable) this run
+   * recorded: each is captured once, here.
+   */
   firstFailures: number;
   /** Emails this run parked: out of attempts, or gone from the inbox. */
   parked: number;
@@ -100,8 +122,8 @@ export interface PollSummary {
  * The scheduled run (server.ts): pollOrderMail, then a PartialFailure while
  * any email is failing, so the job is `failure` on every poll until the
  * email is decided or parked (#693). It is captured only by the run that
- * spent an email's first attempt, so one email is one event, not one a
- * poll (`reported`).
+ * recorded an email's first failure of ours, so one email is one event, not
+ * one a poll (`reported`).
  */
 export async function pollOrderMailWhole(
   deps: OrderMailDeps,
@@ -139,7 +161,8 @@ export async function pollOrderMail(deps: OrderMailDeps): Promise<PollSummary> {
     return NOTHING_POLLED;
   }
   const ids = await mailbox.inboxIds(watermark);
-  const failing = new Set(start.failing.map(({ emailId }) => emailId));
+  const earlier = new Map(start.failing.map((email) => [email.emailId, email]));
+  const failing = new Set(earlier.keys());
   // A failing email at the watermark is the query's first (its `after` is
   // inclusive): absent, it left the inbox, and would pin the watermark for
   // good. A newer one absent may only be past the query's limit.
@@ -162,22 +185,34 @@ export async function pollOrderMail(deps: OrderMailDeps): Promise<PollSummary> {
   let listed = 0;
   let firstFailures = 0;
   for (const envelope of await mailbox.envelopes(fresh)) {
+    const before = earlier.get(envelope.id);
     try {
-      listed += await readEmail(deps, mailbox, envelope, ownerId);
+      listed += await readEmail(
+        deps,
+        mailbox,
+        envelope,
+        ownerId,
+        (before?.attempts ?? 0) + 1,
+      );
       failing.delete(envelope.id);
     } catch (error) {
-      const failure = await recordFailure(deps, mailbox, envelope, error).catch(
-        (stopped: unknown) => {
-          // The run ends here; an email this run failed first is reported in
-          // the same event, or no later run would (theirs is not the first).
-          if (firstFailures === 0) throw stopped;
-          throw new PartialFailure(
-            'order_mail',
-            { failing: failing.size, 'stopped by a mailbox failure': 1 },
-            { cause: stopped },
-          );
-        },
-      );
+      if (error instanceof ShopUnavailable) listed += error.listed;
+      const failure = await recordFailure(
+        deps,
+        mailbox,
+        envelope,
+        error,
+        before,
+      ).catch((stopped: unknown) => {
+        // The run ends here; an email this run failed first is reported in
+        // the same event, or no later run would (theirs is not the first).
+        if (firstFailures === 0) throw stopped;
+        throw new PartialFailure(
+          'order_mail',
+          { failing: failing.size, 'stopped by a mailbox failure': 1 },
+          { cause: stopped },
+        );
+      });
       if (failure.first) firstFailures += 1;
       if (failure.status === 'parked') {
         parked += 1;
@@ -203,14 +238,15 @@ export async function pollOrderMail(deps: OrderMailDeps): Promise<PollSummary> {
 /**
  * Records `error`, a failed read of `envelope`, on its row and says what it
  * came to; rethrows a mailbox failure that spent no attempt, which ends the
- * run (a strike is on the row first). `first`: this read took the
- * email's attempts from 0 to 1.
+ * run (a strike is on the row first). `first`: this is the email's first
+ * failure of ours, its first attempt or the first after a shop's.
  */
 async function recordFailure(
   deps: OrderMailDeps,
   mailbox: JmapMailbox,
   envelope: EmailEnvelope,
   error: unknown,
+  before: FailingEmail | undefined,
 ): Promise<{ status: 'failed' | 'parked' | 'settled'; first: boolean }> {
   const { logger } = deps;
   const scope = failureScope(error);
@@ -245,12 +281,15 @@ async function recordFailure(
       `Order mail ${envelope.id} parked after ${read.attempts} failed attempts (${kind})`,
     );
   } else {
-    logger.error(
+    logger[error instanceof ShopUnavailable ? 'warn' : 'error'](
       { err: error },
       `Order mail ${envelope.id} failed (${kind}): attempt ${read.attempts} of ${ORDER_MAIL_ATTEMPTS}, read again next poll`,
     );
   }
-  return { status: read.status, first: read.attempts === 1 };
+  const first =
+    !(error instanceof ShopUnavailable) &&
+    (read.attempts === 1 || before?.errorKind === ShopUnavailable.name);
+  return { status: read.status, first };
 }
 
 /**
@@ -263,12 +302,13 @@ const TRANSIENT_SQLSTATES = new Set(['57014', '55P03', '40001', '40P01']);
  * Whose failure a read was; the one place the strike rule lives (see
  * OrderEmailFailureScope). A JMAP failure says (JmapError.scope). The
  * database out of reach, its pool full or a transient refusal are the
- * outage's, never an email's, or an incident would park the inbox.
- * Anything else came of the email's content (a value a column refuses, a
+ * outage's, never an email's, or an incident would park the inbox. A
+ * shop's unavailable page is the email's. Anything else came of the email's content (a value a column refuses, a
  * bug of ours on its data).
  */
 export function failureScope(error: unknown): OrderEmailFailureScope {
   if (error instanceof JmapError) return error.scope;
+  if (error instanceof ShopUnavailable) return 'email';
   const code = driverError(error)?.code;
   const transient =
     isDatabaseUnavailable(error) ||
@@ -288,16 +328,22 @@ function errorKind(error: unknown): string {
   return kind.slice(0, ERROR_KIND_MAX);
 }
 
-/** Reads and records one email; how many products it listed. */
+/**
+ * Reads and records one email; how many products it listed. Throws
+ * ShopUnavailable when pages were unavailable and `attempt` is not the last.
+ */
 async function readEmail(
   deps: OrderMailDeps,
   mailbox: JmapMailbox,
   envelope: EmailEnvelope,
   ownerId: number,
+  attempt: number,
 ): Promise<number> {
   const { db, logger } = deps;
   const record = (
-    outcome: 'imported' | 'no-products' | 'untrusted' | 'too-large',
+    result:
+      | { outcome: 'imported' | 'no-products' | 'untrusted' | 'too-large' }
+      | { unsettled: string },
     products: readonly FoundProduct[] = [],
   ) =>
     recordOrderEmail(
@@ -306,7 +352,7 @@ async function readEmail(
         accountId: mailbox.accountId,
         emailId: envelope.id,
         receivedAt: envelope.receivedAt,
-        outcome,
+        ...result,
       },
       ownerId,
       todayIn(deps.timeZone, envelope.receivedAt),
@@ -318,7 +364,7 @@ async function readEmail(
     logger.warn(
       `Order mail ${envelope.id} ignored: untrusted (${verdict.reason}, from ${verdict.domain ?? 'no domain'})`,
     );
-    await record('untrusted');
+    await record({ outcome: 'untrusted' });
     return 0;
   }
   const body = await mailbox.body(envelope.id);
@@ -331,31 +377,41 @@ async function readEmail(
   }
   if (body.kind === 'too-large') {
     logger.warn(`Order mail ${envelope.id} ignored: too large to read`);
-    await record('too-large');
+    await record({ outcome: 'too-large' });
     return 0;
   }
   const { links, skipped } = emailLinks(body.parts);
-  const products = await readProducts(deps.fetcher, links);
+  const { products, unavailable } = await readProducts(deps.fetcher, links);
+  const again = unavailable > 0 && attempt < ORDER_MAIL_ATTEMPTS;
   const listed = await record(
-    products.length > 0 ? 'imported' : 'no-products',
+    again
+      ? { unsettled: ShopUnavailable.name }
+      : { outcome: products.length > 0 ? 'imported' : 'no-products' },
     products,
   );
   logger.info(
     `Order mail ${envelope.id}: ${links.length} links read, ${skipped} skipped, ${products.length} products found, ${listed} listed for user ${ownerId}`,
   );
+  if (again) throw new ShopUnavailable(unavailable, listed);
+  if (unavailable > 0) {
+    logger.warn(
+      `Order mail ${envelope.id}: ${unavailable} pages still unavailable on the last attempt, settled with what was found`,
+    );
+  }
   return listed;
 }
 
 /**
  * The products behind `links`, LINK_CONCURRENCY fetches at a time, each
  * page once (two links that land on one page count once), in the links'
- * order, at most MAX_ITEMS_PER_EMAIL. A link refused or failing is skipped.
+ * order, at most MAX_ITEMS_PER_EMAIL. A link refused or failing is skipped;
+ * `unavailable` counts those that failed only for now.
  */
 async function readProducts(
   fetcher: OutboundFetcher,
   links: readonly string[],
-): Promise<FoundProduct[]> {
-  const found: (FoundProduct | undefined)[] = [];
+): Promise<{ products: FoundProduct[]; unavailable: number }> {
+  const found: PageRead[] = [];
   let next = 0;
   const worker = async () => {
     while (next < links.length) {
@@ -367,19 +423,46 @@ async function readProducts(
     Array.from({ length: Math.min(LINK_CONCURRENCY, links.length) }, worker),
   );
   const seen = new Set<string>();
-  return found
-    .filter((product): product is FoundProduct => {
-      if (!product || seen.has(product.productUrl)) return false;
-      seen.add(product.productUrl);
+  const products = found
+    .filter((page): page is FoundProduct => {
+      if (typeof page !== 'object' || seen.has(page.productUrl)) return false;
+      seen.add(page.productUrl);
       return true;
     })
     .slice(0, MAX_ITEMS_PER_EMAIL);
+  const unavailable = found.filter((page) => page === 'unavailable').length;
+  return { products, unavailable };
+}
+
+/** What one link came to: a product, none, or a page to ask for again. */
+type PageRead = FoundProduct | 'unavailable' | undefined;
+
+/**
+ * Whether a later fetch of the same page may well succeed. Every other
+ * refusal is the address's or the shop's settled answer.
+ */
+export function isPassingFailure({
+  reason,
+  status,
+}: OutboundFetchError): boolean {
+  switch (reason) {
+    case 'timeout':
+    case 'network':
+    case 'unresolvable':
+      return true;
+    case 'http-status':
+      return status !== undefined && status >= 500;
+    case 'blocked-by-site':
+      return status === 429;
+    default:
+      return false;
+  }
 }
 
 async function readProduct(
   fetcher: OutboundFetcher,
   link: string,
-): Promise<FoundProduct | undefined> {
+): Promise<PageRead> {
   try {
     // Every redirect must be a product link before it is requested (#698).
     const { product, url } = await readProductPage(
@@ -398,7 +481,9 @@ async function readProduct(
   } catch (error) {
     // The fetcher logged the refusal with its hosts. Anything else fails
     // the email (pollOrderMail records it), never the run.
-    if (error instanceof OutboundFetchError) return undefined;
+    if (error instanceof OutboundFetchError) {
+      return isPassingFailure(error) ? 'unavailable' : undefined;
+    }
     throw error;
   }
 }

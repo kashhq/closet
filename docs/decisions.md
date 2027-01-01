@@ -2584,3 +2584,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** any kept forecast was served at once and refreshed behind the page (#114), so a trip opened a week later, or Today in the morning, showed and dressed for an old one; nothing else refreshes a trip's destination.
 **Decision:** past 6 hours (`MAX_STALE_MS`) an ordinary ask waits for the refresh, at most 2.5 s (`STALE_WAIT_MS`), then serves the kept one. Between 1 and 6 hours it is served at once, as before. The normals never wait: they change once a year.
 **Consequence:** Today is rendered whole, so with the provider hanging, the loads made while a try is running (one try per 10 minutes, the retry pause) take up to 2.5 s longer; the limit stays small for that reason. The installed app gives a page 3 s before its cached copy answers, so on a slow network such a load can show the cached Today.
+
+## 2026-12-31 — An order email waits for a shop page that is only briefly unavailable
+
+**Why:** a 503 in the minute of the poll settled the email as having no products, so the purchase never reached the review list.
+**Decision:** a timeout, network or DNS failure, 5xx or 429 leaves the email `failed` for up to `ORDER_MAIL_ATTEMPTS` reads; the last settles it with what was found, never parks it. Each read lists what it found at once, so a page that answers once and fails later is not lost.
+**Consequence:** the job counts as `failure` until the email is settled, as for any failing email, so a shop outage shows there (at most three polls); it sends nothing to the error tracker.
