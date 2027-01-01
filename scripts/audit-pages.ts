@@ -124,9 +124,11 @@ function testPhoto(): Promise<Buffer> {
 }
 
 async function explainConnection(fixture: Fixture): Promise<Client> {
+  // The app's session settings, so a plan and its time are the app's own.
   const client = new Client(
     fixture.build.db.connectionOptions(
       fixture.build.db.dbConfig(fixture.config),
+      fixture.build.db.SERVER_TIMEOUTS,
     ),
   );
   await client.connect();

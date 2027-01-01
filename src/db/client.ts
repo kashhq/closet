@@ -152,8 +152,9 @@ export const MAINTENANCE_TIMEOUTS: DbTimeouts = {
 };
 
 /**
- * Without `timeouts` a session keeps the database's and node-postgres's
- * defaults (none): the specs' own clients, which build fixtures.
+ * The app's session settings, its timeouts among them. Without `timeouts` a
+ * session keeps the database's and node-postgres's defaults: the specs' own
+ * clients, which build fixtures.
  */
 export function connectionOptions(
   config: DbConfig,
@@ -167,6 +168,11 @@ export function connectionOptions(
     password: config.password,
     ssl: config.ssl,
     ...(timeouts && {
+      // No JIT: the app runs no long analytic query, and a large closet's
+      // ideas statement costs enough by estimate that Postgres compiled it on
+      // every run, slower than running it. Set per session, since the server
+      // may be shared.
+      options: '-c jit=off',
       statement_timeout: timeouts.statementMs,
       idle_in_transaction_session_timeout: timeouts.idleInTransactionMs,
       connectionTimeoutMillis: timeouts.connectMs,
