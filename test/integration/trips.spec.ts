@@ -342,6 +342,97 @@ describe('trips', () => {
     });
   });
 
+  describe('moving a trip to other dates', () => {
+    const rowsOf = (id: number) =>
+      t.db
+        .select()
+        .from(tripOutfit)
+        .where(eq(tripOutfit.tripId, id))
+        .orderBy(asc(tripOutfit.id));
+
+    // A five-day trip from today + 10: the same outfit on two neighbouring
+    // days (and once without a day), so a row-by-row shift would collide.
+    const planned = async () => {
+      const startsOn = addDays(t.today(), 10);
+      const endsOn = addDays(startsOn, 4);
+      const id = await newTrip({ startsOn, endsOn });
+      for (const [outfit, slot] of [
+        [dayOutfit, { day: startsOn, occasion: 'daytime' }],
+        [dayOutfit, { day: addDays(startsOn, 1) }],
+        [dinnerOutfit, { day: addDays(startsOn, 2), occasion: 'evening' }],
+        [dayOutfit, { day: endsOn }],
+        [dayOutfit, {}],
+      ] as const) {
+        expect((await addOutfit(id, outfit, slot)).statusCode).toBe(303);
+      }
+      await pack(id, [tee], [tee]);
+      return { id, startsOn, endsOn };
+    };
+
+    const shifted = (rows: Awaited<ReturnType<typeof rowsOf>>, by: number) =>
+      rows.map((row) => ({
+        ...row,
+        day: row.day === null ? null : addDays(row.day, by),
+      }));
+
+    it('keeps each outfit on its day of the trip', async () => {
+      const { id, startsOn, endsOn } = await planned();
+      const before = await rowsOf(id);
+      // From the first dates, each in turn: 5 is the trip's own length (the
+      // new dates start where the old end), 400 is past any trip.
+      let offset = 0;
+      for (const to of [7, 8, 7, 12, 7, 407, 0]) {
+        const res = await post(`/trips/${id}`, {
+          name: 'Moved',
+          destination: 'Porto',
+          startsOn: addDays(startsOn, to),
+          endsOn: addDays(endsOn, to),
+        });
+        expect(res.headers.location, `${offset} to ${to}`).toBe(
+          `/trips/${id}?moved=1`,
+        );
+        expect(await rowsOf(id)).toEqual(shifted(before, to));
+        offset = to;
+      }
+      expect(await packedOf(id)).toEqual([tee]);
+      const page = await get(`/trips/${id}?moved=1`);
+      expect(page.body).toContain('Outfits moved to the new dates');
+    });
+
+    it('says nothing of a move when no outfit had a day', async () => {
+      const id = await newTrip();
+      await addOutfit(id, dayOutfit);
+      const res = await post(`/trips/${id}`, {
+        name: 'Later',
+        startsOn: addDays(t.today(), 4),
+        endsOn: addDays(t.today(), 8),
+      });
+      expect(res.headers.location).toBe(`/trips/${id}`);
+    });
+
+    it('answers the API how many outfits moved', async () => {
+      const { id, startsOn, endsOn } = await planned();
+      const before = await rowsOf(id);
+      const bearer = (await deviceToken(t)).token;
+      const res = await t.api(bearer, {
+        method: 'PUT',
+        url: `/api/v1/trips/${id}`,
+        payload: {
+          name: 'Moved',
+          startsOn: addDays(startsOn, 30),
+          endsOn: addDays(endsOn, 30),
+        },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toEqual({
+        undated: 0,
+        moved: 4,
+        locationCleared: false,
+      });
+      expect(await rowsOf(id)).toEqual(shifted(before, 30));
+    });
+  });
+
   describe('outfits on a trip', () => {
     let id: number;
     let days: string[];
@@ -2151,6 +2242,26 @@ describe('trips', () => {
       );
       // The session, begin, the lock, the writes, commit.
       expect(edit).toMatchObject({ status: 303, statements: 5 });
+      // The same number of days on other dates: two more, the outfits'
+      // days out of the way and back (and new dates clear auto entries).
+      const moved = await count(() =>
+        post(`/trips/${id}`, {
+          name: 'Counted again',
+          destination: row.destination ?? '',
+          startsOn: addDays(row.startsOn, 1),
+          endsOn: addDays(row.endsOn, 1),
+          notes: '',
+        }),
+      );
+      expect(moved).toMatchObject({ status: 303, statements: 8 });
+      // Back, for the specs below.
+      await post(`/trips/${id}`, {
+        name: 'Counted again',
+        destination: row.destination ?? '',
+        startsOn: row.startsOn,
+        endsOn: row.endsOn,
+        notes: '',
+      });
       // A refused form asks whose trip it is only then.
       const refused = await count(() =>
         post(`/trips/${id}`, {

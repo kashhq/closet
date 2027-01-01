@@ -275,7 +275,7 @@ export async function editTrip(
   id: number,
   fields: TripFields,
   today: IsoDate,
-): Promise<{ undated: number; locationCleared: boolean }> {
+): Promise<{ undated: number; moved: number; locationCleared: boolean }> {
   const saved = await updateTrip(db, id, actor.userId, fields, today);
   if (saved === 'not-found') throw tripNotFound();
   logOp(logger, actor, 'trip.updated', {
@@ -283,10 +283,12 @@ export async function editTrip(
     startsOn: fields.startsOn,
     endsOn: fields.endsOn,
     undated: saved.undated,
+    moved: saved.moved,
     locationCleared: saved.locationCleared,
     autoEntriesRemoved: saved.away,
   });
-  return { undated: saved.undated, locationCleared: saved.locationCleared };
+  const { undated, moved, locationCleared } = saved;
+  return { undated, moved, locationCleared };
 }
 
 /** Deletes the actor's trip; its outfits stay (deleteTrip). */

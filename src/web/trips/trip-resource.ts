@@ -395,7 +395,7 @@ export const NewTrip = Type.Object(
 export const TripInput = Type.Object(tripInputFields, {
   title: 'TripInput',
   description:
-    "The trip's own fields, replaced whole (a field left out is cleared); its outfits and extras stay. Outfits on days the new dates leave out move to any day",
+    "The trip's own fields, replaced whole (a field left out is cleared); its outfits and extras stay. New dates of the same length from another first day move every dated outfit with the trip; when the length changes, outfits on days the new dates leave out move to any day",
 });
 
 /** Where each form field sits in the JSON body (refusedBody). */
@@ -423,6 +423,11 @@ export const TripUpdated = Type.Object(
     undated: Type.Integer({
       minimum: 0,
       description: 'Outfits moved to any day, their day outside the new dates',
+    }),
+    moved: Type.Integer({
+      minimum: 0,
+      description:
+        'Outfits moved to another date with the trip, each on the same day of it as before: the new dates are as many as the old, from another first day',
     }),
     locationCleared: Type.Boolean({
       description:

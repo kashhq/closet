@@ -233,6 +233,7 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
             ...model,
             created: createdNotice(request.query.created),
             picked: request.query.picked === '1',
+            moved: request.query.moved === '1',
             copied: request.query.copied,
           }}
         />,
@@ -272,8 +273,10 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
         await requireTrip(db, actor, id);
         return refuseForm(reply, form, { tripId: id });
       }
-      await editTrip(deps, actor, id, form.fields, today());
-      return backToTrip(reply, id);
+      const saved = await editTrip(deps, actor, id, form.fields, today());
+      return saved.moved
+        ? reply.redirect(tripUrl(id, '?moved=1'), 303)
+        : backToTrip(reply, id);
     },
   );
 

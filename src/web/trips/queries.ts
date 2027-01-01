@@ -21,8 +21,9 @@ import {
 } from '../../db/schema';
 import type { Occasion } from '../../wardrobe/occasions';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
+import { tripMovedBy } from '../../wardrobe/trip-move';
 import type { PickedLocation } from '../../weather/location';
-import { addDays, type IsoDate } from '../../calendar-date';
+import { addDays, daysBetween, type IsoDate } from '../../calendar-date';
 import { pickIdea, type PickResult } from '../outfits/pick';
 import { refuseUnholdable } from '../outfits/gone-garments';
 import {
@@ -380,8 +381,35 @@ async function removeAwayAutoEntries(
 }
 
 /**
+ * Every dated outfit of the trip `days` later (earlier when negative), each
+ * row keeping its id, occasion and agent stamp. How many moved. In two
+ * updates: the outfit-and-day index is checked row by row, so one would
+ * collide where an outfit is on two nearby days. The first parks the rows
+ * `clear` days on, past both the old dates and the new, for any `length`.
+ */
+async function moveTripDays(
+  tx: Queryable,
+  tripId: number,
+  days: number,
+  length: number,
+): Promise<number> {
+  const clear = Math.abs(days) + length;
+  const shift = async (by: number) => {
+    const { rowCount } = await tx
+      .update(tripOutfit)
+      .set({ day: sql`${tripOutfit.day} + ${by}::int` })
+      .where(and(eq(tripOutfit.tripId, tripId), isNotNull(tripOutfit.day)));
+    return rowCount ?? 0;
+  };
+  await shift(clear);
+  return shift(days - clear);
+}
+
+/**
  * The trip form's save. A new destination name clears the location, which
- * described the old one (the trip page offers the search again). The trip's
+ * described the old one (the trip page offers the search again). Dates that
+ * move the whole trip (tripMovedBy) move its outfits' days with it
+ * (moveTripDays: two more statements, only then). Otherwise the trip's
  * outfits on days the new dates leave out lose their day and stay on the
  * trip ("Any day"), so trip_outfit.day is always one of the trip's days;
  * one that would then be the outfit's second undated row goes, since the
@@ -390,8 +418,8 @@ async function removeAwayAutoEntries(
  * (removeAwayAutoEntries, #684: one more statement, only then). 'not-found' when the trip is not the
  * owner's.
  *
- * Two statements in its transaction (#166): the trip locked and its
- * destination and dates read, then every write to the trip in one. The writes judge the trip's
+ * Two statements in its transaction (#166), a move aside: the trip locked
+ * and its destination and dates read, then every write to the trip in one. The writes judge the trip's
  * outfits, so they read them after the lock, never in its statement
  * (lockedTripCte). They touch disjoint rows: an outfit's rows leaving the
  * dates are all deleted but its first, which loses its day unless the
@@ -405,7 +433,13 @@ export function updateTrip(
   fields: TripFields,
   today: IsoDate,
 ): Promise<
-  { undated: number; locationCleared: boolean; away: number } | 'not-found'
+  | {
+      undated: number;
+      moved: number;
+      locationCleared: boolean;
+      away: number;
+    }
+  | 'not-found'
 > {
   return db.transaction(async (tx) => {
     const lock = ownerLockCte(tx, ownerId);
@@ -423,6 +457,11 @@ export function updateTrip(
     const locationCleared = current.destination !== fields.destination;
     const { startsOn, endsOn } = fields;
     const redated = current.startsOn !== startsOn || current.endsOn !== endsOn;
+    const movedBy = tripMovedBy(current, fields);
+    // Before the writes below, which then find no day outside the dates.
+    const moved = movedBy
+      ? await moveTripDays(tx, id, movedBy, daysBetween(startsOn, endsOn) + 1)
+      : 0;
     const outside = (row: string) =>
       sql`(${sql.raw(row)}.day < ${startsOn} or ${sql.raw(row)}.day > ${endsOn})`;
     // Another row of the outfit keeps it on the trip: an undated one, or
@@ -456,7 +495,7 @@ export function updateTrip(
     const away = redated
       ? await removeAwayAutoEntries(tx, ownerId, fields, today)
       : 0;
-    return { undated: rows[0].undated, locationCleared, away };
+    return { undated: rows[0].undated, moved, locationCleared, away };
   });
 }
 

@@ -254,7 +254,7 @@ export const tripApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: ['trips'],
         summary: "Replaces a trip's name, destination, dates and notes",
         description:
-          "The trip form's save: every field is sent (one left out is cleared), judged as on create. Outfits on days the new dates leave out move to any day; a new destination forgets the located place.",
+          "The trip form's save: every field is sent (one left out is cleared), judged as on create. New dates of the same length from another first day move every dated outfit with the trip; when the length changes, outfits on days the new dates leave out move to any day. A new destination forgets the located place.",
         params: TripParams,
         body: TripInput,
         response: apiResponses({ 200: TripUpdated }),

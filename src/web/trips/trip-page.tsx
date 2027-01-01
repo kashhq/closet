@@ -67,6 +67,8 @@ export interface TripPageModel extends TripModel {
   picked: boolean;
   /** Extras copied just now (`?copied=N`). */
   copied: number | undefined;
+  /** A save just moved the trip's outfits to its new dates (`?moved=1`). */
+  moved: boolean;
 }
 
 /**
@@ -102,7 +104,7 @@ function queuedKinds(model: TripPageModel): QueueableKind[] {
   ];
 }
 
-const FLAGS = ['created', 'picked', 'copied'] as const;
+const FLAGS = ['created', 'picked', 'copied', 'moved'] as const;
 
 export function TripPage(props: { ctx: ViewContext; model: TripPageModel }) {
   const { ctx, model } = props;
@@ -144,6 +146,9 @@ export function TripPage(props: { ctx: ViewContext; model: TripPageModel }) {
               id="trip-copied"
               text={t('trips.COPIED', { count: model.copied })}
             />
+          )}
+          {model.moved && (
+            <SavedToast id="trip-moved" text={t('trips.MOVED')} />
           )}
           <StripFlags names={FLAGS} />
         </>

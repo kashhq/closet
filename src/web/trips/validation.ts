@@ -191,9 +191,10 @@ export const ItemBody = Type.Object({
 
 export const CopyItemsBody = Type.Object({ from: RowId });
 
-/** The trip page's one-shot flags: after a create, a gallery pick and a copy of extras. */
+/** The trip page's one-shot flags: after a create, a gallery pick, a copy of extras and a move. */
 export const TripPageQuery = Type.Object({
   created: Type.Optional(Type.String({ maxLength: 5 })),
   picked: Type.Optional(Type.String({ maxLength: 5 })),
   copied: Type.Optional(Type.Integer({ minimum: 0 })),
+  moved: Type.Optional(Type.String({ maxLength: 5 })),
 });

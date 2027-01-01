@@ -291,7 +291,11 @@ describe('trips', () => {
       endsOn: today,
     });
     expect(saved.statusCode, saved.body).toBe(200);
-    expect(saved.json()).toEqual({ undated: 1, locationCleared: false });
+    expect(saved.json()).toEqual({
+      undated: 1,
+      moved: 0,
+      locationCleared: false,
+    });
     expect(await tripOutfitsOf(tripId)).toMatchObject([
       { outfitId, day: null },
     ]);
