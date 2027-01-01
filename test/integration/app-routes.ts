@@ -130,6 +130,7 @@ export const ADDRESS: Fixture = {
   today: '2026-09-28',
   ownerToken: () => Promise.resolve(114),
   nameOwner: () => Promise.resolve(),
+  editShare: () => Promise.resolve(127),
   touchUpCutout: () => Promise.resolve(),
   brandSizeId: 115,
   outfitRuleId: 120,

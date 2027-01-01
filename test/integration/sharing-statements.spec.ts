@@ -30,7 +30,7 @@ import {
  * - the access check rides in the session's statement: a request whose
  *   `?ownerId=` names another user's wardrobe reads that share with the
  *   session row (shareToReadAhead), never in a statement of its own;
- * - accept, decline and remove are one write each after a read at most;
+ * - accept, decline, remove and view only are one write each after a read at most;
  * - Profile's three share lists are one statement.
  * The grants themselves are the authorization matrix's
  * (authorization-*.spec.ts) and share-lifecycle.spec.ts's.
@@ -313,6 +313,20 @@ describe('sharing: statements per request', () => {
         .where(eq(wardrobeShare.granteeId, guest.id));
       const record = await recordQueries(async () => {
         const res = await post(`/wardrobe-share/${share.id}/remove`, owner);
+        expect(res.statusCode).toBe(302);
+      });
+      expect(record.statements).toBe(2);
+    });
+
+    it('view only: the session and the update', async () => {
+      const guest = await signUp('lowered');
+      await shareWith(guest, 'MANAGE');
+      const [share] = await t.db
+        .select({ id: wardrobeShare.id })
+        .from(wardrobeShare)
+        .where(eq(wardrobeShare.granteeId, guest.id));
+      const record = await recordQueries(async () => {
+        const res = await post(`/wardrobe-share/${share.id}/view-only`, owner);
         expect(res.statusCode).toBe(302);
       });
       expect(record.statements).toBe(2);

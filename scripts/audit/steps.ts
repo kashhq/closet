@@ -289,6 +289,29 @@ async function newInvite(f: Fixture): Promise<string> {
   return token;
 }
 
+/** A share of Theo's wardrobe a new account accepted; its id. */
+async function newShare(f: Fixture): Promise<number> {
+  const token = await newInvite(f);
+  const guest = await f.newAccount();
+  await f.send(
+    post(`/wardrobe-share/invite/${token}/accept`, {}, { as: guest }),
+    302,
+  );
+  const s = f.build.schema;
+  return newestId(
+    f.closet.db
+      .select({ id: s.wardrobeShare.id })
+      .from(s.wardrobeShare)
+      .where(
+        and(
+          eq(s.wardrobeShare.grantorId, f.theo.id),
+          eq(s.wardrobeShare.granteeId, guest.id),
+        ),
+      ),
+    'share',
+  );
+}
+
 /** The body of an MCP tools/call answer, refused when the tool said so. */
 function mcpRefusal(body: string): string | undefined {
   const answer = JSON.parse(body) as {
@@ -2517,28 +2540,17 @@ const writes: Step[] = [
     name: 'Remove a share',
     kind: 'action',
     route: 'POST /wardrobe-share/:id/remove',
-    prepare: async (f) => {
-      const token = await newInvite(f);
-      const guest = await f.newAccount();
-      await f.send(
-        post(`/wardrobe-share/invite/${token}/accept`, {}, { as: guest }),
-        302,
-      );
-      const s = f.build.schema;
-      return newestId(
-        f.closet.db
-          .select({ id: s.wardrobeShare.id })
-          .from(s.wardrobeShare)
-          .where(
-            and(
-              eq(s.wardrobeShare.grantorId, f.theo.id),
-              eq(s.wardrobeShare.granteeId, guest.id),
-            ),
-          ),
-        'share',
-      );
-    },
+    prepare: newShare,
     request: (_f, id: number) => post(`/wardrobe-share/${id}/remove`),
+    expect: 302,
+  }),
+  http({
+    ...SHARING,
+    name: 'Make a share view only',
+    kind: 'action',
+    route: 'POST /wardrobe-share/:id/view-only',
+    prepare: newShare,
+    request: (_f, id: number) => post(`/wardrobe-share/${id}/view-only`),
     expect: 302,
   }),
   http({

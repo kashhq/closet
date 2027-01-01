@@ -325,6 +325,136 @@ describe('wardrobe share lifecycle', () => {
     });
   });
 
+  describe('view only (POST /wardrobe-share/:id/view-only)', () => {
+    const editor = async () => {
+      const grantee = await signUp('editor');
+      await acceptOk(await createInvite(owner, 'MANAGE'), grantee);
+      const { id } = (await shareBetween(grantee))!;
+      return { grantee, id, url: `/wardrobe-share/${id}/view-only` };
+    };
+
+    it('by the grantor: the grantee still reads, but no edits, prices or notes, until a new edit link', async () => {
+      const { grantee, id, url } = await editor();
+      const pricedId = await createGarment(t, {
+        name: 'Priced coat',
+        cookie: owner.cookie,
+        pricePaid: '271.83',
+        notes: 'Tailor owes a button',
+      });
+      const pricedPage = async () => {
+        const res = await t.inject({
+          method: 'GET',
+          url: `/wardrobe/${pricedId}?ownerId=${owner.id}`,
+          headers: { cookie: grantee.cookie },
+        });
+        expect(res.statusCode).toBe(200);
+        return res.body;
+      };
+      const before = await pricedPage();
+      expect(before).toContain('271.83');
+      expect(before).toContain('Tailor owes a button');
+
+      // The second tap finds it done: no error.
+      for (const res of [await post(url, owner), await post(url, owner)]) {
+        expect(res.statusCode).toBe(302);
+        expect(res.headers.location).toBe(SHARING);
+      }
+      const lowered = (await shareBetween(grantee))!;
+      expect(lowered).toMatchObject({ id, permission: 'VIEW' });
+      expect(lowered.acceptedAt).not.toBeNull();
+
+      expect(await readStatuses(grantee)).toEqual([200, 200]);
+      expect(await writeStatuses(grantee)).toEqual([403, 403]);
+      await expectNoWritesLanded(grantee);
+      const after = await pricedPage();
+      expect(after).toContain('Priced coat');
+      expect(after).not.toContain('271.83');
+      expect(after).not.toContain('Tailor owes a button');
+
+      await acceptOk(await createInvite(owner, 'MANAGE'), grantee);
+      expect(await shareBetween(grantee)).toMatchObject({
+        id,
+        permission: 'MANAGE',
+      });
+      expect(await pricedPage()).toContain('271.83');
+    });
+
+    it('by the grantee, a stranger or anonymously: refused, the share stays', async () => {
+      const { grantee, url } = await editor();
+      const stranger = await signUp('stranger');
+      expect((await post(url, grantee)).statusCode).toBe(404);
+      expect((await post(url, stranger)).statusCode).toBe(404);
+      expect((await post(url)).headers.location).toBe(LOGIN_PATH);
+      expect(await shareBetween(grantee)).toMatchObject({
+        permission: 'MANAGE',
+      });
+    });
+
+    it('an invite nobody accepted is a 404 and keeps its permission', async () => {
+      const token = await createInvite(owner, 'MANAGE');
+      const { id } = (await shareByToken(token))!;
+      const res = await post(`/wardrobe-share/${id}/view-only`, owner);
+      expect(res.statusCode).toBe(404);
+      expect(await shareByToken(token)).toMatchObject({ permission: 'MANAGE' });
+    });
+  });
+
+  it('Profile › Sharing asks before ending or lowering a share, naming the other person', async () => {
+    const named = async (label: string, firstName: string) => {
+      const account = await signUp(label);
+      await t.db.update(user).set({ firstName }).where(eq(user.id, account.id));
+      return account;
+    };
+    const [grantor, editor, viewer] = [
+      await named('asks-owner', 'Ada'),
+      await named('asks-editor', 'Bea'),
+      await named('asks-viewer', 'Cleo'),
+    ];
+    for (const [grantee, permission] of [
+      [editor, 'MANAGE'],
+      [viewer, 'VIEW'],
+    ] as const) {
+      await accept(await createInvite(grantor, permission), grantee);
+    }
+    await createInvite(grantor, 'VIEW');
+    const { inviteToken: expired } = await mintInvite(
+      t.db,
+      grantor.id,
+      'VIEW',
+      { now: new Date(Date.now() - INVITE_LIFETIME_MS - 60_000) },
+    );
+    /** Each form to `verb` on the page: what it asks, or undefined. */
+    const asks = async (account: Account, verb: 'remove' | 'view-only') => {
+      const page = await t.inject({
+        method: 'GET',
+        url: SHARING,
+        headers: { cookie: account.cookie },
+      });
+      const forms = unescapeHtml(page.body).match(/<form[^>]*>/g) ?? [];
+      return forms
+        .filter((form) =>
+          new RegExp(`action="/wardrobe-share/\\d+/${verb}"`).test(form),
+        )
+        .map((form) => /data-confirm="([^"]*)"/.exec(form)?.[1]);
+    };
+
+    expect(await shareByToken(expired)).not.toBeNull();
+    expect(await asks(grantor, 'remove')).toEqual([
+      expect.stringMatching(/^Revoke Bea’s access\? They lose access/),
+      expect.stringMatching(/^Revoke Cleo’s access\? They lose access/),
+      'Revoke this invite? Its link stops working.',
+      undefined,
+    ]);
+    // Only the edit share can be lowered.
+    expect(await asks(grantor, 'view-only')).toEqual([
+      expect.stringMatching(/^Make Bea’s access view only\?/),
+    ]);
+    expect(await asks(editor, 'remove')).toEqual([
+      'Leave Ada’s wardrobe? You’ll need a new invite to return.',
+    ]);
+    expect(await asks(editor, 'view-only')).toEqual([]);
+  });
+
   describe('decline (POST /wardrobe-share/invite/:token/decline)', () => {
     // declineInvite doubles as "the grantor revokes an open link"; anyone
     // else declining an open link is refused (and the refusal swallowed by

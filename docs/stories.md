@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 257 stories, 252 proven, 5 with no test.**
+**Count: 258 stories, 253 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -154,6 +154,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I share a garment by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `a new garment has no public link until Share is tapped` |
 | I share an outfit by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `an outfit starts unshared and is shared and stopped by its owner alone` |
 | I end a household member's share, and their access goes | Sharing | `test/integration/share-lifecycle.spec.ts` | `by the grantor: the MANAGE grantee loses read and write access` |
+| I lower a household member's edit access to view only | Sharing | `test/integration/share-lifecycle.spec.ts` | `by the grantor: the grantee still reads, but no edits, prices or notes, until a new edit link` |
 | I make an agent token after giving my password, and see it once with the command to connect | MCP server | `test/integration/access-tokens.spec.ts` | `shows a new token once, with the command that connects Claude Code` |
 | A token is read-only and my wardrobe only unless I ask for more | MCP server | `test/integration/access-tokens.spec.ts` | `is read-only with every wardrobe unless asked, stored as chosen, and shown on each token` |
 | I revoke an agent token | MCP server | `test/integration/access-tokens.spec.ts` | `revokes a token of one’s own` |

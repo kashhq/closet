@@ -466,6 +466,26 @@ export const ROUTES: Route[] = [
     },
   },
   {
+    // Lowering an edit share to view only: its grantor's alone, so every
+    // grantee of the wardrobe gets the 404 of an unknown id.
+    // share-lifecycle.spec.ts covers the share's own grantee.
+    name: 'POST /wardrobe-share/:id/view-only',
+    kind: 'write',
+    ok: 302,
+    secret: garmentName,
+    vias: BOTH,
+    request: async (f, q) => ({
+      method: 'POST',
+      url: `/wardrobe-share/${await f.editShare()}/view-only${q}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+  },
+  {
     // The MCP endpoint takes a bearer token and nothing else: every
     // session, the owner's included, is a 401 (mcp.spec.ts drives the tools
     // with tokens, shares included).
