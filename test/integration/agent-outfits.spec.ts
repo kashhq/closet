@@ -7,6 +7,7 @@ import {
   personalAccessToken,
 } from '../../src/db/schema';
 import { wearOutfitOn } from '../../src/web/calendar/queries';
+import { deviceToken } from './api';
 import { createGarment, createWishlistItem } from './garments';
 import {
   createTestApp,
@@ -556,6 +557,179 @@ describe('the agent’s outfits (#335)', () => {
         'This outfit is yours now: it was saved since this page was drawn.',
       );
       expect(await rowOf(id)).toEqual(before);
+    });
+  });
+
+  describe('an edit of a proposal’s rows makes it the owner’s', () => {
+    /** Styling's Save changes: the rows' garments, in place. */
+    const restyle = (
+      id: number,
+      garments: number[],
+      extra: Record<string, unknown> = {},
+    ) =>
+      t.inject({
+        method: 'POST',
+        url: '/styling',
+        payload: {
+          outfit: id,
+          role: garments.map(() => 'accessory'),
+          garmentId: garments.map(String),
+          lock: garments.map(() => ''),
+          ...extra,
+        },
+      });
+
+    const entriesOf = (id: number) =>
+      t.db
+        .select({ day: outfitCalendar.day })
+        .from(outfitCalendar)
+        .where(eq(outfitCalendar.outfitId, id));
+
+    it('a garment swapped and saved: loved, on the Outfits tab, and the page says so', async () => {
+      const [before, after] = [await belt(), await belt()];
+      const id = await proposed('Improved', [jeans, before]);
+      const res = await restyle(id, [jeans, after]);
+      expect(res.statusCode, res.body).toBe(303);
+      expect(res.headers.location).toBe(`/outfits/${id}?alreadySaved=agent`);
+      expect(await rowOf(id)).toMatchObject({
+        reaction: 'loved',
+        origin: 'person',
+      });
+      const page = unescapeHtml((await get(String(res.headers.location))).body);
+      expect(page).toContain('Saved the suggested outfit: it’s yours now');
+      expect((await get('/outfits')).body).toContain(`href="/outfits/${id}"`);
+    });
+
+    it('with a day in the same save it is planned', async () => {
+      const id = await proposed('Improved and planned', [jeans, await belt()]);
+      const res = await restyle(id, [jeans, await belt()], {
+        scheduleDate: t.today(),
+      });
+      expect(res.statusCode, res.body).toBe(303);
+      expect(await rowOf(id)).toMatchObject({ reaction: 'loved' });
+      expect(await entriesOf(id)).toEqual([{ day: t.today() }]);
+    });
+
+    it('one that still holds a piece to buy stays as it was', async () => {
+      const id = await proposed('Still to buy', [blazer, await belt()]);
+      const res = await restyle(id, [blazer, await belt()]);
+      expect(res.headers.location).toBe(`/outfits/${id}`);
+      expect(await rowOf(id)).toMatchObject({
+        reaction: 'proposed',
+        reactedAt: null,
+      });
+    });
+
+    it('the piece to buy swapped for a closet garment makes it the owner’s', async () => {
+      const extra = await belt();
+      const id = await proposed('Without the blazer', [blazer, extra]);
+      await restyle(id, [jeans, extra]);
+      expect(await rowOf(id)).toMatchObject({ reaction: 'loved' });
+    });
+
+    it.each(['revise', 'declined'] as const)(
+      'one %s is taken after all',
+      async (reaction) => {
+        const id = await proposed(
+          `Edited ${reaction}`,
+          [jeans, await belt()],
+          reaction,
+        );
+        await restyle(id, [jeans, await belt()]);
+        expect(await rowOf(id)).toMatchObject({
+          reaction: 'loved',
+          dismissedReason: null,
+        });
+      },
+    );
+
+    it('a day on one still incomplete refuses the edit whole', async () => {
+      const extra = await belt();
+      const id = await proposed('Refused whole', [blazer, extra]);
+      const res = await restyle(id, [blazer, await belt()], {
+        scheduleDate: t.today(),
+      });
+      expect(res.statusCode).toBe(409);
+      expect(await rowOf(id)).toMatchObject({
+        reaction: 'proposed',
+        name: 'Refused whole',
+      });
+      expect(await entriesOf(id)).toEqual([]);
+    });
+
+    it.each(['session_set_aside', 'withdrawn'] as const)(
+      'one set aside by the app (%s) is taken after all',
+      async (reason) => {
+        const id = await proposed(`Set aside, ${reason}`, [
+          jeans,
+          await belt(),
+        ]);
+        await asFixture(t.db, (tx) =>
+          tx
+            .update(outfit)
+            .set({
+              reaction: 'declined',
+              dismissedReason: reason,
+              setAsideFrom: 'proposed',
+            })
+            .where(eq(outfit.id, id)),
+        );
+        const res = await restyle(id, [jeans, await belt()]);
+        expect(res.statusCode, res.body).toBe(303);
+        expect(await rowOf(id)).toMatchObject({
+          reaction: 'loved',
+          dismissedReason: null,
+          setAsideFrom: null,
+        });
+      },
+    );
+
+    it('the API’s new slots adopt it too', async () => {
+      const id = await proposed('Patched', [jeans, await belt()]);
+      const { token } = await deviceToken(t);
+      const res = await t.api(token, {
+        method: 'PATCH',
+        url: `/api/v1/outfits/${id}`,
+        payload: { slots: [{ category: 'bottoms', garmentId: jeans }] },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await rowOf(id)).toMatchObject({ reaction: 'loved' });
+    });
+
+    it('a rename adopts nothing', async () => {
+      const id = await proposed('Renamed only', [jeans, await belt()]);
+      const { token } = await deviceToken(t);
+      const res = await t.api(token, {
+        method: 'PATCH',
+        url: `/api/v1/outfits/${id}`,
+        payload: { name: 'A better name' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await rowOf(id)).toMatchObject({
+        name: 'A better name',
+        reaction: 'proposed',
+        reactedAt: null,
+      });
+    });
+
+    it('an ordinary outfit’s edit asks nothing more', async () => {
+      const own = await post('/outfits', {
+        name: 'Plain',
+        notes: '',
+        category: ['bottoms', 'accessories'],
+        garmentId: [jeans, await belt()].map(String),
+      });
+      const id = Number(String(own.headers.location).split('/').pop());
+      const next = await belt();
+      const recorded = await recordQueries(() =>
+        post(`/outfits/${id}`, {
+          name: 'Plain',
+          notes: '',
+          category: ['bottoms', 'accessories'],
+          garmentId: [jeans, next].map(String),
+        }),
+      );
+      expect(recorded.statements).toBe(7);
     });
   });
 

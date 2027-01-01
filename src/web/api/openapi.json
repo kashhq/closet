@@ -15462,7 +15462,7 @@
         "tags": [
           "outfits"
         ],
-        "description": "Only what is sent: `slots` replaces every row. It may leave the outfit with the garments of another (an edit is not a save). Planning is the calendar's.",
+        "description": "Only what is sent: `slots` replaces every row. It may leave the outfit with the garments of another (an edit is not a save). New `slots` on one of the agent’s proposals not yours yet make it yours (loved) when every garment in it is owned. Planning is the calendar’s.",
         "requestBody": {
           "required": true,
           "content": {

@@ -189,6 +189,7 @@ export async function editOutfit(
     name: input.name !== undefined,
     notes: input.notes !== undefined,
     schedule: saved.schedule,
+    adoptedProposal: saved.adoptedProposal,
     entriesClaimed: saved.entriesClaimed ?? 0,
   });
   return saved;

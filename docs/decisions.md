@@ -2602,3 +2602,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** after "Change this" the agent could only propose a second outfit; the first stayed waiting on the owner, who had to turn down (and so forbid) a design they never rejected.
 **Decision:** `suggest_outfit` takes `outfitId` and rewrites that proposal, moved by the reaction machine's `repropose` with the owner's note kept. `revise` leaves `agentOutfitWaiting`: its own heading on the session page, out of every "to look at" count and of Done's gate.
 **Consequence:** `GET /api/v1/outfits?proposed=true` no longer lists one sent back. A saved outfit stays beyond the agent except its name and notes. A revision with new garments ends a public link the owner gave the proposal.
+
+## 2026-12-31 — Editing one of the agent's outfits makes it yours
+
+**Why:** a save of a new outfit with a proposal's garments adopted it, but editing the proposal and saving did not: it stayed "From your agent", off the Saved tab and the pickers, and a day on the Save sheet was refused.
+**Decision:** `updateOutfit` adopts (`adoptProposal`) when a person's write of the rows leaves a pending proposal complete, before the plan, under the same owner lock. "Pending" is a column of `lockForEdit`'s statement, so an ordinary edit costs no more. A Styling Save posts every row, so saving with the garments unchanged adopts too, as composing the same set anew would. Name or notes alone, an outfit still holding a piece to buy, and the agent's own edits change no reaction.
+**Consequence:** `SaveResult` carries `adoptedProposal` (the `outfit.updated` line too); Styling's Save without a `returnTo` lands on the outfit with the "Saved the suggested outfit" toast.
