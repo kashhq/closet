@@ -644,6 +644,11 @@ describe('the MCP endpoint', () => {
         before: `2.${newest}`,
       });
       expect(refused.isError).toBe(true);
+      // The page's sorted cursor: the tool has no sort.
+      const sorted = await callTool(t, token, 'search_garments', {
+        before: `2023-06-15.${newest}`,
+      });
+      expect(sorted.isError).toBe(true);
     });
 
     it('search_garments refuses a type without its category, or of another', async () => {

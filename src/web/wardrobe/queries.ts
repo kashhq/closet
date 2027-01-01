@@ -1,6 +1,7 @@
 import {
   and,
   arrayContains,
+  asc,
   type Column,
   desc,
   eq,
@@ -25,6 +26,7 @@ import {
   type OwnerLockCte,
 } from '../../db/owner-lock';
 import { file, garment } from '../../db/schema';
+import type { IsoDate } from '../../calendar-date';
 import type { AwayReason } from '../../wardrobe/availability';
 import type { CareLabel, CareWash } from '../../wardrobe/care';
 import type { EntryStatus, GarmentStatus } from '../../wardrobe/status';
@@ -39,10 +41,15 @@ import {
   plinthPhoto,
   STORED_PHOTO_COLUMNS,
 } from '../files/queries';
-import { dirtyCopiesSql, needsWash } from '../wears/queries';
+import { dirtyCopiesSql, lastWornDaySql, needsWash } from '../wears/queries';
 import { compareSizes } from './garment';
 import { GRID_PAGE_SIZE } from './grid-page-size';
-import type { GridCursor } from './grid-cursor';
+import type {
+  GridCursor,
+  GridSort,
+  PageCursor,
+  UnwornCursor,
+} from './grid-cursor';
 import {
   type KeywordRank,
   keywordMatch,
@@ -182,8 +189,8 @@ export interface GarmentTile {
 
 export interface GridPage {
   tiles: GarmentTile[];
-  /** Where the last tile left off when there are more (gridOrder). */
-  before: GridCursor | undefined;
+  /** Where the last tile left off when there are more (the page's order). */
+  before: PageCursor | undefined;
 }
 
 export function gridWhere(
@@ -254,25 +261,75 @@ function gridOrder(
 }
 
 /**
- * A page of gridOrder's rows (`size` of them, fetched with one more to tell
- * whether there are more): each without the `rank` selected beside it, and
- * the cursor of the last when there are more.
+ * The page's "not worn lately" order (`?sort=unworn`, the owner's alone: it
+ * reads wears): the longest-unworn first, by the last day worn, the purchase
+ * date standing in for a garment never worn and one with neither first;
+ * newest first within a day. The next page is "a later day, or the same day
+ * and an older id", the day the one the cursor carries, as gridOrder's rank.
+ * A keyword narrows the rows but does not rank them.
  */
-function keysetPage<Row extends { id: number; rank: KeywordRank }>(
-  fetched: Row[],
-  size: number,
-): {
-  rows: (Omit<Row, 'rank' | 'id'> & { id: number })[];
-  before?: GridCursor;
+function unwornOrder(before: UnwornCursor | undefined): {
+  day: SQL<IsoDate>;
+  after: SQL | undefined;
+  orderBy: SQL[];
 } {
-  const page = fetched.slice(0, size).map(({ rank, id, ...row }) => ({
-    row: { id, ...row },
-    cursor: { rank, id },
-  }));
+  const key = sql`coalesce(${lastWornDaySql()}, ${garment.acquiredOn}, date '0001-01-01')`;
+  return {
+    day: sql<IsoDate>`${key}::text`,
+    after:
+      before === undefined
+        ? undefined
+        : or(
+            sql`${key} > ${before.day}`,
+            and(sql`${key} = ${before.day}`, lt(garment.id, before.id)),
+          ),
+    orderBy: [asc(key), desc(garment.id)],
+  };
+}
+
+/** gridPage's order, with what it selects beside each row for the cursor. */
+function pageOrder(
+  role: WardrobeRole,
+  filters: GridFilters,
+  sort: GridSort,
+  before: PageCursor | undefined,
+) {
+  // readPageCursor refused a cursor of the other order.
+  if (sort === 'unworn') {
+    const unworn = unwornOrder(before && 'day' in before ? before : undefined);
+    return { ...unworn, rank: sql<KeywordRank>`0` };
+  }
+  const ranked = gridOrder(
+    role,
+    filters,
+    before && 'rank' in before ? before : undefined,
+  );
+  return { ...ranked, day: sql<IsoDate | null>`null` };
+}
+
+/**
+ * A page of an order's rows (`size` of them, fetched with one more to tell
+ * whether there are more): each as `split` leaves it, without its sort key,
+ * and the cursor of the last when there are more.
+ */
+function keysetPage<Fetched, Row, Cursor>(
+  fetched: Fetched[],
+  size: number,
+  split: (fetched: Fetched) => { row: Row; cursor: Cursor },
+): { rows: Row[]; before?: Cursor } {
+  const page = fetched.slice(0, size).map(split);
   return {
     rows: page.map(({ row }) => row),
     before: fetched.length > size ? page.at(-1)!.cursor : undefined,
   };
+}
+
+/** keysetPage's split of a row selected with gridOrder's `rank`. */
+function splitRank<Row extends { id: number; rank: KeywordRank }>({
+  rank,
+  ...row
+}: Row) {
+  return { row, cursor: { rank, id: row.id } };
 }
 
 /** The catalogue's own queues (tagging #90, the audit #1478) as conditions. */
@@ -329,9 +386,9 @@ export async function gridPage(
   db: Db,
   wardrobe: WardrobeRead,
   filters: GridFilters,
-  options: { before?: GridCursor; pick?: number } = {},
+  options: { sort?: GridSort; before?: PageCursor; pick?: number } = {},
 ): Promise<GridPage> {
-  const { before, pick } = options;
+  const { sort = '', before, pick } = options;
   const launders = can(wardrobe.role, 'launder');
   const owns = can(wardrobe.role, 'own');
   // Not computed at all for a VIEW share. Each is a correlated count of the
@@ -347,15 +404,27 @@ export async function gridPage(
   const member = sql<
     boolean | null
   >`${pick === undefined ? sql`null` : inCapsule(pick)}`;
-  const { rank, after, orderBy } = gridOrder(wardrobe.role, filters, before);
+  const { rank, day, after, orderBy } = pageOrder(
+    wardrobe.role,
+    filters,
+    sort,
+    before,
+  );
   const rows = await db
-    .select({ ...tileColumns, ...care, member, rank })
+    .select({ ...tileColumns, ...care, member, rank, day })
     .from(garment)
     .leftJoin(file, eq(file.id, garment.photoId))
     .where(and(gridWhere(wardrobe, filters), after))
     .orderBy(...orderBy)
     .limit(GRID_PAGE_SIZE + 1);
-  const { rows: page, before: next } = keysetPage(rows, GRID_PAGE_SIZE);
+  const { rows: page, before: next } = keysetPage(
+    rows,
+    GRID_PAGE_SIZE,
+    ({ rank, day, ...row }) => ({
+      row,
+      cursor: day === null ? { rank, id: row.id } : { day, id: row.id },
+    }),
+  );
   const tiles = page.map(
     ({ dirty, away, member, photo, ...row }): GarmentTile => ({
       ...row,
@@ -463,9 +532,9 @@ export async function garmentSummaries(
     .orderBy(...orderBy)
     .$dynamic();
   if (limit === undefined) {
-    return { garments: keysetPage(await query, Infinity).rows };
+    return { garments: keysetPage(await query, Infinity, splitRank).rows };
   }
-  const page = keysetPage(await query.limit(limit + 1), limit);
+  const page = keysetPage(await query.limit(limit + 1), limit, splitRank);
   return { garments: page.rows, before: page.before };
 }
 

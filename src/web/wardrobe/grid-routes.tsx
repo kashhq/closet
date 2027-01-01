@@ -1,7 +1,7 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import type { CapsuleRef } from '../capsules/ref';
 import { announce } from '../announce';
-import { readGridCursor } from './grid-cursor';
+import { type GridSort, readPageCursor } from './grid-cursor';
 import {
   capsuleNotFound,
   setCapsuleMembers,
@@ -24,7 +24,12 @@ import {
   wantsFragment,
   navigateTo,
 } from '../render';
-import { actorOf, can, type GrantedAccess } from '../sharing/access';
+import {
+  actorOf,
+  can,
+  type GrantedAccess,
+  type WardrobeRole,
+} from '../sharing/access';
 import { viewContext } from '../view-context';
 import { normalizeCategory, normalizeSize } from './garment';
 import {
@@ -73,8 +78,8 @@ import {
 } from './grid-schemas';
 import { GarmentParams, OwnerQuery, pick } from '../schemas';
 
-/** The filters as the page echoes them; `launders` whether the reader sees the wash state. */
-function gridSearch(query: GridQuery, launders: boolean): GridSearch {
+/** The filters and the order as the page echoes them, by the reader's role. */
+function gridSearch(query: GridQuery, role: WardrobeRole): GridSearch {
   const category = query.category ? normalizeCategory(query.category) : '';
   return {
     keyword: query.keyword?.trim() ?? '',
@@ -84,8 +89,19 @@ function gridSearch(query: GridQuery, launders: boolean): GridSearch {
     ...propertySearch(query, category),
     archived: query.archived === 'true' ? 'true' : '',
     capsule: query.capsule ? String(query.capsule) : '',
-    ...careSearch(query, launders),
+    ...careSearch(query, can(role, 'launder')),
+    sort: sortSearch(query, role),
   };
+}
+
+/**
+ * The order. By wears it would reveal them, so it is the owner's alone; the
+ * capsule picker has none to choose.
+ */
+function sortSearch(query: GridQuery, role: WardrobeRole): GridSort {
+  return can(role, 'own') && query.pick === undefined && query.sort === 'unworn'
+    ? 'unworn'
+    : '';
 }
 
 /**
@@ -294,7 +310,7 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     async (request, reply) => {
       const userId = sessionUserId(request);
       const { access, viewOwner } = await authorize(request, 'view');
-      const search = gridSearch(request.query, can(access.role, 'launder'));
+      const search = gridSearch(request.query, access.role);
       const filters = gridFilters(search);
       const pick = access.canManage ? request.query.pick : undefined;
       // Only someone who may write can select for a bulk edit or pick.
@@ -305,7 +321,7 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       // Two statements (and the session's): the page, and everything
       // around it that this answer renders (gridContextParts).
       const [page, context] = await Promise.all([
-        gridPage(db, access, filters, { pick }),
+        gridPage(db, access, filters, { sort: search.sort, pick }),
         gridContext(
           db,
           { userId, ownerId: access.ownerId, role: access.role, filters },
@@ -354,10 +370,11 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       // the capsule's own wardrobe (inCapsule), and the page that started
       // the scroll already refused a foreign one. Neither does the picker:
       // a capsule of another wardrobe has no members here.
-      const search = gridSearch(request.query, can(access.role, 'launder'));
+      const search = gridSearch(request.query, access.role);
       const pick = access.canManage ? request.query.pick : undefined;
       const page = await gridPage(db, access, gridFilters(search), {
-        before: readGridCursor(request.query.before),
+        sort: search.sort,
+        before: readPageCursor(request.query.before, search.sort),
         pick,
       });
       const picking = pick === undefined ? undefined : { capsuleId: pick };
@@ -388,7 +405,7 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     access: GrantedAccess,
     request: { query: GridQuery; body: SelectionBody },
   ): Promise<{ ids: number[]; all: boolean; search: GridSearch }> {
-    const search = gridSearch(request.query, can(access.role, 'launder'));
+    const search = gridSearch(request.query, access.role);
     const all = request.body.all === '1';
     const ids = all
       ? await gridIds(db, access, gridFilters(search))
