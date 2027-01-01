@@ -6,6 +6,7 @@ import {
   capsuleGarment,
   file,
   garment,
+  garmentWear,
   wardrobeShare,
 } from '../../src/db/schema';
 import { rankedIdCursor } from '../../src/web/api/resource';
@@ -438,5 +439,240 @@ describe('wardrobe grid', () => {
         expect(html).toContain('Café crème');
       },
     );
+  });
+
+  // `?sort=unworn`: by the last day worn, the purchase date for a garment
+  // never worn and before both one with neither; newest first within a day.
+  // The owner's alone, since the order would tell a partner the wears.
+  describe('sorted not worn lately', () => {
+    let owner: { id: number; cookie: string; token: string };
+    /** Ids in the expected order. */
+    let order: number[];
+    let tops: number[];
+    const TIED = GRID_PAGE_SIZE + 5;
+
+    const as = (cookie: string, url: string) =>
+      get(url, { ...HX_FRAGMENT, cookie });
+
+    /** Every tile of `url` and of the pages its sentinels lead to. */
+    const scroll = async (url: string) => {
+      const seen: number[] = [];
+      let next: string | undefined = url;
+      while (next) {
+        const { html } = await as(owner.cookie, next);
+        seen.push(...tileIds(html));
+        next = sentinelUrl(html);
+      }
+      return seen;
+    };
+
+    beforeAll(async () => {
+      const email = 'unworn@closet.invalid';
+      const cookie = await t.register(email);
+      const id = await userIdOf(t, email);
+      owner = { id, cookie, token: (await deviceToken(t, { email })).token };
+      // In the expected order but for the ties, which go newest first.
+      const plan: {
+        acquiredOn?: string;
+        worn?: string[];
+        category?: string;
+        name?: string;
+        notes?: string;
+      }[] = [
+        { category: 'tops' }, // neither worn nor dated
+        { acquiredOn: '2020-01-01' }, // never worn
+        // Worn: the last day counts, not the purchase or the first wear.
+        { acquiredOn: '2026-01-01', worn: ['2019-05-05', '2021-03-03'] },
+        // A notes-only keyword match, ahead of the named one by date.
+        { acquiredOn: '2022-01-01', notes: 'zebra', category: 'tops' },
+        ...Array.from({ length: TIED }, () => ({ worn: ['2023-06-15'] })),
+        { acquiredOn: '2024-01-01', name: 'zebra', category: 'tops' },
+        { acquiredOn: '2019-01-01', worn: ['2025-02-02'], category: 'tops' },
+      ];
+      // Inserted in reverse, so newest first is not already the answer.
+      const inserted: number[] = [];
+      for (const row of [...plan].reverse()) {
+        const [{ id: garmentId }] = await asFixture(t.db, (tx) =>
+          tx
+            .insert(garment)
+            .values({
+              shareableId: randomUUID(),
+              ownerId: id,
+              category: row.category ?? 'bottoms',
+              name: row.name,
+              notes: row.notes,
+              acquiredOn: row.acquiredOn,
+            })
+            .returning({ id: garment.id }),
+        );
+        if (row.worn) {
+          await asFixture(t.db, (tx) =>
+            tx
+              .insert(garmentWear)
+              .values(
+                row.worn!.map((day) => ({ garmentId, ownerId: id, day })),
+              ),
+          );
+        }
+        inserted.unshift(garmentId);
+      }
+      const tied = inserted.slice(4, 4 + TIED).sort((a, b) => b - a);
+      order = [...inserted.slice(0, 4), ...tied, ...inserted.slice(4 + TIED)];
+      tops = order.filter((_, i) =>
+        [0, 3, order.length - 2, order.length - 1].includes(i),
+      );
+    });
+
+    it('orders by the last wear or purchase, every garment once across pages of ties', async () => {
+      const first = await as(owner.cookie, '/wardrobe?sort=unworn');
+      expect(sentinelUrl(first.html)).toBe(
+        `/wardrobe/tiles?sort=unworn&before=2023-06-15.${order[GRID_PAGE_SIZE - 1]}`,
+      );
+      expect(await scroll('/wardrobe?sort=unworn')).toEqual(order);
+    });
+
+    // The day travels in the cursor: the last tile worn today, between two
+    // pages, moves to the end and skips nothing.
+    it('a wear between two pages skips no garment', async () => {
+      const first = await as(owner.cookie, '/wardrobe?sort=unworn');
+      const moved = order[GRID_PAGE_SIZE - 1];
+      const [wear] = await asFixture(t.db, (tx) =>
+        tx
+          .insert(garmentWear)
+          .values({ garmentId: moved, ownerId: owner.id, day: t.today() })
+          .returning({ id: garmentWear.id }),
+      );
+      try {
+        expect(await scroll(sentinelUrl(first.html)!)).toEqual([
+          ...order.slice(GRID_PAGE_SIZE),
+          moved,
+        ]);
+      } finally {
+        await asFixture(t.db, (tx) =>
+          tx.delete(garmentWear).where(eq(garmentWear.id, wear.id)),
+        );
+      }
+    });
+
+    it('select mode keeps the sort onto its next page', async () => {
+      const { html } = await as(owner.cookie, '/wardrobe?select=1&sort=unworn');
+      expect(sentinelUrl(html)).toBe(
+        `/wardrobe/tiles?sort=unworn&select=1&before=2023-06-15.${order[GRID_PAGE_SIZE - 1]}`,
+      );
+    });
+
+    it('combines with a category and with a keyword, which does not rank', async () => {
+      expect(await scroll('/wardrobe?category=tops&sort=unworn')).toEqual(tops);
+      expect(await scroll('/wardrobe?keyword=zebra&sort=unworn')).toEqual([
+        tops[1],
+        tops[2],
+      ]);
+    });
+
+    it('shows the choice and a chip that drops it, and Clear filters goes back to newest', async () => {
+      const { html } = await as(
+        owner.cookie,
+        '/wardrobe?sort=unworn&category=tops',
+      );
+      expect(html).toMatch(/name="sort" value="unworn"[^>]*checked=""/);
+      expect(html).toMatch(
+        /href="\/wardrobe\?category=tops"[^>]*>[^<]*(<!-- -->)?Not worn lately/,
+      );
+      expect(html).toContain('hx-params="not sort"');
+      expect(html).toMatch(/id="filter-clear"[^>]*hx-get="\/wardrobe"/);
+    });
+
+    it('an unknown sort is newest first', async () => {
+      const { html } = await as(owner.cookie, '/wardrobe?sort=nonsense');
+      expect(tileIds(html)).toEqual(
+        [...order].sort((a, b) => b - a).slice(0, GRID_PAGE_SIZE),
+      );
+      expect(html).not.toContain('sort=nonsense');
+    });
+
+    it('a sort alone does not make an empty closet filtered', async () => {
+      const cookie = await t.register('unworn-empty@closet.invalid');
+      const { html } = await as(cookie, '/wardrobe?sort=unworn');
+      expect(html).toContain('Your wardrobe is empty.');
+      expect(html).not.toContain('No garments match');
+    });
+
+    it.each(['VIEW', 'MANAGE'] as const)(
+      'a %s partner gets newest first and no choice',
+      async (permission) => {
+        const email = `unworn-${permission.toLowerCase()}@closet.invalid`;
+        const cookie = await t.register(email);
+        const granteeId = await userIdOf(t, email);
+        await asFixture(t.db, (tx) =>
+          tx.insert(wardrobeShare).values({
+            grantorId: owner.id,
+            granteeId,
+            permission,
+            acceptedAt: new Date(),
+            createdAt: new Date(),
+          }),
+        );
+        const { html } = await as(
+          cookie,
+          `/wardrobe?ownerId=${owner.id}&sort=unworn`,
+        );
+        const shown = [
+          ...html.matchAll(/<a href="\/wardrobe\/(\d+)\?[^>]*data-tile=""/g),
+        ].map((m) => Number(m[1]));
+        expect(shown).toEqual(
+          [...order].sort((a, b) => b - a).slice(0, GRID_PAGE_SIZE),
+        );
+        expect(html).not.toContain('name="sort"');
+        expect(html).not.toContain('Not worn lately');
+        expect(sentinelUrl(html)).not.toContain('sort');
+        // The sorted cursor does not fit the order they get.
+        const res = await t.inject({
+          method: 'GET',
+          url: `/wardrobe/tiles?ownerId=${owner.id}&sort=unworn&before=2023-06-15.${order[5]}`,
+          headers: { ...HX_FRAGMENT, cookie },
+        });
+        expect(res.statusCode).toBe(400);
+      },
+    );
+
+    it.each([
+      ['sort=unworn', '5'],
+      ['sort=unworn', '1.5'],
+      ['sort=unworn', '2023-02-30.5'],
+      ['sort=unworn', '0000-01-01.5'],
+      ['sort=unworn', '2023-06-15.2147483648'],
+      ['sort=unworn', '2023-06-15.0'],
+      ['sort=unworn', '2023-06-15'],
+      ['', '2023-06-15.5'],
+    ])('a cursor that does not fit (%s, %s) is a 400', async (sort, before) => {
+      const res = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/tiles?${sort}&before=${before}`,
+        headers: { ...HX_FRAGMENT, cookie: owner.cookie },
+      });
+      expect(res.statusCode).toBe(400);
+    });
+
+    it('the API refuses a sorted cursor', async () => {
+      const res = await t.api(owner.token, {
+        method: 'GET',
+        url: `/api/v1/garments?cursor=2023-06-15.${order[5]}`,
+      });
+      expect(res.statusCode).toBe(400);
+    });
+
+    it('costs the statements the newest order does', async () => {
+      const page = await recordQueries(() =>
+        as(owner.cookie, '/wardrobe?sort=unworn'),
+      );
+      expect(page.statements).toBe(3);
+      const next = await recordQueries(() =>
+        as(
+          owner.cookie,
+          `/wardrobe/tiles?sort=unworn&before=2023-06-15.${order[5]}`,
+        ),
+      );
+      expect(next.statements).toBe(2);
+    });
   });
 });

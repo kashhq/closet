@@ -79,6 +79,11 @@ const washLimit = sql<
  */
 const wornSinceWash = sql`(${garment.lastWashedOn} is null or ${garmentWear.day} > ${garment.lastWashedOn} or (${garmentWear.day} = ${garment.lastWashedOn} and ${garmentWear.wornAt} > ${garment.washedAt}))`;
 
+/** The last day a garment was worn, null if never; correlated to `garment`. */
+export function lastWornDaySql(): SQL<IsoDate | null> {
+  return sql<IsoDate | null>`(select max(${garmentWear.day}) from ${garmentWear} where ${garmentWear.garmentId} = ${garment.id})`;
+}
+
 /** wearsSinceWash() in SQL: distinct days worn since the wash. */
 export function wearsSinceWashSql(): SQL<number> {
   return sql<number>`(select count(distinct ${garmentWear.day})::int from ${garmentWear} where ${garmentWear.garmentId} = ${garment.id} and ${wornSinceWash})`;

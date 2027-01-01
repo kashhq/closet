@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 263 stories, 258 proven, 5 with no test.**
+**Count: 264 stories, 259 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -49,6 +49,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | The garment page leads with its facts, its wears and what I can do | Wardrobe | `test/integration/garment-page.spec.ts` | `leads with the facts line, then the wear line and the primary actions` |
 | I search my wardrobe by keyword, in any case | Wardrobe | `test/integration/garment-edit.spec.ts` | `keyword search ignores case` |
 | I filter the wardrobe by category, then by its types | Wardrobe | `test/integration/wardrobe.spec.ts` | `renders the type chips before any category is applied, revealed by the chosen category` |
+| I sort my closet by what I have not worn lately, within any filter | Wardrobe | `test/integration/wardrobe-grid.spec.ts` | `orders by the last wear or purchase, every garment once across pages of ties` |
 | I select many garments and set a property on them all | Wardrobe | `test/integration/garment-bulk.spec.ts` | `sets the property where the role has it and skips the rest` |
 | I select garments and archive them | Wardrobe | `test/integration/select-mode.spec.ts` | `archives the selection, which leaves the grid, and comes back with nothing checked` |
 | Archiving a selection asks first, and Undo brings it back | Wardrobe | `test/integration/select-mode.spec.ts` | `Undo on the archive toast restores what was archived, and no more` |

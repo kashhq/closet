@@ -48,7 +48,7 @@ import { can, type SharedWardrobe, type WardrobeRole } from '../sharing/access';
 import type { ViewContext } from '../view-context';
 import { categoryLabel } from './garment';
 import { type LabelledProperty, valueLabel } from './labels';
-import { type GridCursor, gridCursorText } from './grid-cursor';
+import { type GridSort, gridCursorText, type PageCursor } from './grid-cursor';
 import { KEYWORD_MAX } from './keyword-search';
 import type {
   FilterOptions,
@@ -106,6 +106,8 @@ export interface GridSearch {
   needsWash: string;
   /** 'true': condition not good. */
   attention: string;
+  /** The order, not a filter: the owner's own wardrobe only. */
+  sort: GridSort;
 }
 
 /** No filter at all: the whole closet (the capsule page spreads it with its id). */
@@ -123,6 +125,7 @@ export const EMPTY_SEARCH: GridSearch = {
   capsule: '',
   needsWash: '',
   attention: '',
+  sort: '',
 };
 
 /**
@@ -333,6 +336,7 @@ function wardrobeFacets(
         options={model.options}
         viewOwner={model.viewOwner}
         launders={can(model.role, 'launder')}
+        sortable={can(model.role, 'own')}
       />
     ),
   };
@@ -553,10 +557,10 @@ function isChecked(
   );
 }
 
-/** Whether anything but the capsule scope narrows the grid. */
+/** Whether anything but the capsule scope narrows the grid (`sort` does not). */
 function filtered(search: GridSearch): boolean {
   return Object.entries(searchParams(search)).some(
-    ([name, value]) => name !== 'capsule' && value !== '',
+    ([name, value]) => name !== 'capsule' && name !== 'sort' && value !== '',
   );
 }
 
@@ -692,7 +696,7 @@ export function GarmentTiles(props: {
 export function tilesUrl(
   viewOwner: number | undefined,
   search: GridSearch,
-  before: GridCursor,
+  before: PageCursor,
   mode: { selecting: boolean; picking?: Picking; selection?: Selection } = {
     selecting: false,
   },
@@ -1125,6 +1129,14 @@ function FilterChips(props: {
           label={t('ARCHIVED')}
         />
       )}
+      {search.sort && (
+        <FilterPill
+          {...pill}
+          drop="sort"
+          class="badge-neutral"
+          label={t('SORT_UNWORN')}
+        />
+      )}
     </>
   );
 }
@@ -1209,6 +1221,8 @@ function FilterSheet(props: {
   viewOwner: number | undefined;
   /** The wash filter: the owner and a MANAGE partner (#680). */
   launders: boolean;
+  /** The sort choice: the owner alone, since an order reveals wears. */
+  sortable: boolean;
 }) {
   const { search, options, viewOwner } = props;
   return (
@@ -1243,6 +1257,22 @@ function FilterSheet(props: {
         {/* The capsule is the scope row's: it rides along, kept by Clear too. */}
         {search.capsule && (
           <input type="hidden" name="capsule" value={search.capsule} />
+        )}
+        {props.sortable && (
+          <FilterGroup id="filter-sort" title={t('SORT')}>
+            <Chips
+              name="sort"
+              idPrefix="facet"
+              // 'newest' is no GridSearch value (gridSearch reads it as the
+              // default), so no link or hidden input carries it.
+              options={['newest', 'unworn']}
+              selected={search.sort || 'newest'}
+              label={(sort) =>
+                t(sort === 'unworn' ? 'SORT_UNWORN' : 'SORT_NEWEST')
+              }
+              clearable={false}
+            />
+          </FilterGroup>
         )}
         <FilterGroup id="filter-category" title={t('CATEGORY')}>
           <Chips

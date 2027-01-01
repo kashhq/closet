@@ -76,6 +76,8 @@ const GridFilters = {
   // an id, a 404 when not one of the wardrobe's capsules (the route). Empty
   // is no scope (URL state: a hand-cleared `?capsule=` is the closet).
   capsule: Type.Optional(Type.Union([Type.Literal(''), RowId])),
+  // The page's order (gridSearch): anything but 'unworn' is newest first.
+  sort: Type.Optional(Type.String()),
 };
 
 /**
