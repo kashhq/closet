@@ -689,8 +689,13 @@ describe('what chooses outfits on its own never meets an incomplete one', () => 
     );
     expect(picked.alreadySaved).toBe(false);
     expect(picked.id).not.toBe(unfinished);
-    // Saved now: the generator's duplicate rule takes the complete one
-    // (the control: the rule reads the memory this spec is about).
+    // Saved and coming: the generator's duplicate rule takes the complete
+    // one (the control: the rule reads the memory this spec is about).
+    await post('/calendar', {
+      date: t.today(),
+      outfitId: String(picked.id),
+      occasion: 'all-day',
+    });
     expect(unescapeHtml((await get('/outfits/ideas')).body)).not.toContain(
       'Canvas shoes',
     );

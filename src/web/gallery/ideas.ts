@@ -297,7 +297,7 @@ export async function ideasFrom(
   row: IdeasRow,
   now: Date,
 ): Promise<IdeasResult> {
-  const { saved, recent, avoid, rules } = readGeneratorMemory(row);
+  const { saved, resting, avoid, rules } = readGeneratorMemory(row);
   const pool = readPool(row.pool);
   const weather = await withClosetRainGear(
     deps.db,
@@ -320,7 +320,7 @@ export async function ideasFrom(
       offset: input.offset,
       limit: input.limit,
     },
-    recent,
+    resting,
   );
   return {
     ...page,

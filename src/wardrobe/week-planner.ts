@@ -19,6 +19,7 @@ import {
   generateAvoidingRecent,
   type Idea,
   type IdeaGarment,
+  type RestingOutfit,
   type SavedOutfit,
 } from './generator';
 import { ONE_OFF_ORIGINS, type OutfitOrigin } from './outfit-origin';
@@ -63,8 +64,8 @@ import { occasionsOn, type TemplateSlot } from './week';
  *   washed in between: a garment dirty today stays out all week. Wearing a
  *   garment twice on one day costs one wear.
  * - **No outfit twice in the week**: an outfit planned for one slot joins
- *   the saved outfits the generator never repeats (entries already in the
- *   week are saved outfits already).
+ *   the outfits the generator never repeats, at any step (entries already
+ *   in the week are among them).
  * - **Rotation**: a garment the week already wears counts as just worn for
  *   later slots, and the rest rest until the slot's day, so the week draws
  *   on the whole closet.
@@ -132,8 +133,8 @@ export interface WeekContext<G extends PlannerGarment> {
   rules: readonly OutfitRule[];
   /** The outfits already had (the generator's duplicate rule). */
   saved: readonly SavedOutfit[];
-  /** One-offs worn lately, repeated only when a slot has nothing else. */
-  recent: readonly SavedOutfit[];
+  /** Outfits repeated only when a slot has nothing new (generateAvoidingRecent). */
+  resting: readonly RestingOutfit[];
 }
 
 export interface WeekInput<G extends PlannerGarment> extends WeekContext<G> {
@@ -573,7 +574,7 @@ function ideaFor<G extends PlannerGarment>(
       offset: 0,
       limit: 1,
     },
-    context.recent,
+    context.resting,
   ).ideas;
   // The ideas hold the rotated copies; hand back the caller's own objects.
   return (
