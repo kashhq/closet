@@ -1423,7 +1423,11 @@ describe('the MCP endpoint', () => {
       const washed = await tool(t, token, 'mark_washed', {
         garmentIds: [garments.tee.id],
       });
-      expect(washed).toEqual({ washed: [garments.tee.id], day: today() });
+      expect(washed).toEqual({
+        washed: [garments.tee.id],
+        changed: [garments.tee.id],
+        day: today(),
+      });
       const after = await tool<{ garments: { id: number }[] }>(
         t,
         token,

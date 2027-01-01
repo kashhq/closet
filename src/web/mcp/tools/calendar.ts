@@ -2,9 +2,16 @@ import { t } from '../../i18n';
 import * as z from 'zod';
 import { selectScalars } from '../../../db/select-scalars';
 import { compareOccasions } from '../../../wardrobe/occasions';
-import { addDays, daysBetween, todayIn } from '../../../calendar-date';
+import {
+  addDays,
+  daysBetween,
+  type IsoDate,
+  todayIn,
+} from '../../../calendar-date';
+import { instantOnDay } from '../../../offline-writes';
 import { entriesSql, MAX_CALENDAR_DAYS } from '../../calendar/queries';
 import { HttpError } from '../../errors';
+import { dayOutsideWindow } from '../../offline-writes';
 import {
   rainGearForDays,
   readWeatherWithForecast,
@@ -43,6 +50,22 @@ export const CALENDAR_ENTRY_FOR_MCP = {
   selfiePhoto: 'omit',
   outfit: 'own',
 } as const satisfies Projection<CalendarEntryRecord>;
+
+/**
+ * The day a wear or wash is recorded on, today unless `date` names one of the
+ * API's window, and its instant: now on today, none on an earlier day (#676).
+ */
+function writeDay(
+  date: IsoDate | undefined,
+  timeZone: string,
+): { day: IsoDate; at: Date | null } {
+  const now = new Date();
+  const today = todayIn(timeZone, now);
+  const day = date ?? today;
+  const refusal = dayOutsideWindow(day, today);
+  if (refusal) throw refusal;
+  return { day, at: instantOnDay({ at: now, day: today }, day) };
+}
 
 export const CALENDAR_ENTRY_OUTFIT_FOR_MCP = {
   id: 'keep',
@@ -172,12 +195,21 @@ export const calendarTools = [
     name: 'mark_worn',
     title: 'Mark worn',
     description:
-      'WRITES: records a wear. With entryId: marks that calendar entry worn, which records each of its outfit’s garments as worn that day (not for a future day; your own calendar only). With garmentId: "Wore today", one garment worn today on its own, in your own wardrobe or with ownerId one shared with you to MANAGE (the wear is the owner’s).',
+      'WRITES: records a wear, or with worn false takes it back. With entryId: that calendar entry, which records each of its outfit’s garments as worn that day (not for a future day; your own calendar only); worn false removes that entry’s wears. With garmentId: one garment worn on its own, today or on `date` (up to 7 days back), in your own wardrobe or with ownerId one shared with you to MANAGE (the wear is the owner’s). There worn false removes only that day’s single wear: one from a calendar entry stays (changed false) and is undone with its entryId.',
     input: z
       .object({
         entryId: rowId().optional().describe('A calendar entry id.'),
         garmentId: rowId().optional().describe('One of your garments.'),
         ownerId: ownerIdInput,
+        date: isoDate()
+          .optional()
+          .describe(
+            'With garmentId: the day it was worn (YYYY-MM-DD), today or up to 7 days back; default today. An entry has its own day.',
+          ),
+        worn: z
+          .boolean()
+          .default(true)
+          .describe('false takes the mark back; default true.'),
       })
       .refine(
         (args) =>
@@ -185,34 +217,41 @@ export const calendarTools = [
         {
           message: 'Give either entryId or garmentId',
         },
-      ),
+      )
+      .refine((args) => args.entryId === undefined || args.date === undefined, {
+        message: 'date goes with garmentId: an entry has its own day',
+      }),
     writes: true,
     idempotent: true,
-    async run({ entryId, garmentId, ownerId }, ctx) {
-      const now = new Date();
-      const today = todayIn(ctx.timeZone, now);
+    async run({ entryId, garmentId, ownerId, date, worn }, ctx) {
+      const deps = { db: ctx.db, logger: ctx.webLogger };
       if (entryId !== undefined) {
-        const deps = { db: ctx.db, logger: ctx.webLogger };
+        const now = new Date();
         const outcome = await markEntryWorn(deps, actorOf(ctx), {
           entryId,
-          worn: true,
+          worn,
           at: now,
-          today,
+          today: todayIn(ctx.timeZone, now),
         });
         if (outcome === 'future') {
           throw new HttpError(400, t('refusal.day.futureNotWorn'));
         }
-        return { entryId, worn: true, garmentsRecorded: outcome.wears };
+        return {
+          entryId,
+          worn,
+          changed: outcome.changed,
+          garmentsRecorded: outcome.wears,
+        };
       }
+      const { day, at } = writeDay(date, ctx.timeZone);
       // As the garment page's Wore today: the owner's or a MANAGE partner's.
-      await wearGarment(
-        { db: ctx.db, logger: ctx.webLogger },
+      const { changed } = await wearGarment(
+        deps,
         actorOf(ctx),
         { id: garmentId!, ownerId, unseen: 'wardrobe' },
-        // Now is on today: today is its date.
-        { day: today, worn: true, wornAt: now },
+        { day, worn, wornAt: at },
       );
-      return { garmentId, day: today };
+      return { garmentId, day, worn, changed };
     },
   }),
 
@@ -220,24 +259,32 @@ export const calendarTools = [
     name: 'mark_washed',
     title: 'Mark washed',
     description:
-      'WRITES: marks garments washed today (every copy, like laundry day); wears today count as before the wash. Your own, or with ownerId a wardrobe shared with you to MANAGE; ids that are not that wardrobe’s garments are ignored.',
+      'WRITES: marks garments washed today or on `date`, up to 7 days back (every copy, like laundry day); wears that day count as before the wash. A wash never moves back: `changed` lists the ids whose last wash moved, out of `washed`. It cannot be undone. Your own, or with ownerId a wardrobe shared with you to MANAGE; ids that are not that wardrobe’s garments are ignored.',
     input: z.object({
       garmentIds: z.array(rowId()).min(1).max(500),
       ownerId: ownerIdInput,
+      date: isoDate()
+        .optional()
+        .describe(
+          'The day of the wash (YYYY-MM-DD), today or up to 7 days back; default today.',
+        ),
     }),
     writes: true,
     idempotent: true,
-    async run({ garmentIds, ownerId }, ctx) {
-      const now = new Date();
-      const today = todayIn(ctx.timeZone, now);
+    async run({ garmentIds, ownerId, date }, ctx) {
+      const { day, at } = writeDay(date, ctx.timeZone);
       const { washed } = await washGarments(
         { db: ctx.db, logger: ctx.webLogger },
         actorOf(ctx),
         ownerId,
         garmentIds,
-        { day: today, at: now },
+        { day, at },
       );
-      return { washed: washed.map((row) => row.id), day: today };
+      return {
+        washed: washed.map((row) => row.id),
+        changed: washed.filter((row) => row.changed).map((row) => row.id),
+        day,
+      };
     },
   }),
 ];
