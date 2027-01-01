@@ -52,6 +52,17 @@ export class CutoutTimeoutError extends Error {
 }
 
 /**
+ * The model's mask leaves no garment to show (contentBox, photos.ts): a
+ * failed job, so the photo stays as taken rather than turn invisible.
+ */
+export class EmptyCutoutError extends Error {
+  constructor() {
+    super('The model found no garment');
+    this.name = 'EmptyCutoutError';
+  }
+}
+
+/**
  * onnxruntime-node's native binding did not load in the model process (the
  * image built for another platform, whose binaries the Dockerfile deletes; a broken install).
  */

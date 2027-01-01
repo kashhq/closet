@@ -12,6 +12,7 @@ import {
   type CutoutRow,
   lockCutoutRow,
 } from '../../cutout/queries';
+import { EmptyCutoutError } from '../../cutout/runner';
 import type { CutoutEvent, CutoutStatus, Transition } from '../../cutout/state';
 import type { Db } from '../../db/client';
 import { HttpError } from '../errors';
@@ -630,7 +631,8 @@ export class Photos {
    * `maskSize` square of 0-255 alpha from the model, becomes the photo's
    * cutout, stored only while the state machine accepts `succeed` for the
    * photo version the job started for (never over an edit or a replaced
-   * photo). The outcome says which.
+   * photo). The outcome says which. Throws EmptyCutoutError, storing
+   * nothing, when the mask shows no garment.
    */
   async saveModelCutout(
     fileName: string,
@@ -638,11 +640,14 @@ export class Photos {
     maskSize: number,
     jobVersion: number,
   ): Promise<CutoutOutcome> {
-    const bytes = await this.composeCutout(fileName, mask, maskSize);
+    const files = await cutoutFiles(
+      await this.composeCutout(fileName, mask, maskSize),
+    );
+    if (!files.showsGarment) throw new EmptyCutoutError();
     return this.writeCutout(
       fileName,
       (variantKey) => ({ type: 'succeed', jobVersion, variantKey }),
-      await cutoutFiles(bytes),
+      files,
     );
   }
 
@@ -1180,7 +1185,7 @@ export class Photos {
       variantFileName(fileName, 'nobg', variantKey),
     );
     if (cutout) {
-      const thumb = await cutoutThumb(await buffer(cutout));
+      const { thumb } = await cutoutThumb(await buffer(cutout));
       await this.storage.store(thumbName, Readable.from(thumb));
     } else {
       await this.transcode(
@@ -1230,6 +1235,8 @@ interface Swap {
 interface CutoutFiles {
   nobg: Buffer;
   thumb: Buffer;
+  /** False when contentBox finds none: the thumb is then the whole frame. */
+  showsGarment: boolean;
 }
 
 /** What rederiveCutoutThumb did for one photo (the retrim-thumbs backfill). */
@@ -1250,7 +1257,7 @@ export type ThumbRederivation =
 
 /** A cutout's set: its bytes and the thumb they derive (one rule for every writer). */
 async function cutoutFiles(nobg: Buffer): Promise<CutoutFiles> {
-  return { nobg, thumb: await cutoutThumb(nobg) };
+  return { nobg, ...(await cutoutThumb(nobg)) };
 }
 
 // The stored original's size and encoding (storeImage), and an edited
@@ -1287,7 +1294,9 @@ function thumbOf(decoded: Sharp): Sharp {
  * draws it at that size anyway, and every tile then carries the same
  * resolution.
  */
-async function cutoutThumb(cutout: Buffer): Promise<Buffer> {
+async function cutoutThumb(
+  cutout: Buffer,
+): Promise<Pick<CutoutFiles, 'thumb' | 'showsGarment'>> {
   const { data, info } = await sharp(cutout, {
     limitInputPixels: MAX_INPUT_PIXELS,
   })
@@ -1296,7 +1305,10 @@ async function cutoutThumb(cutout: Buffer): Promise<Buffer> {
     .toBuffer({ resolveWithObject: true });
   const { width, height } = info;
   const box = contentBox(data, width, height);
-  if (!box) return thumbOf(rawImage(data, width, height, 4)).toBuffer();
+  if (!box) {
+    const whole = await thumbOf(rawImage(data, width, height, 4)).toBuffer();
+    return { thumb: whole, showsGarment: false };
+  }
   const { side, padding } = squarePadding(box.width, box.height);
   // Cropped and padded, then read back before the resize: within one
   // pipeline sharp resizes before it extends.
@@ -1305,10 +1317,11 @@ async function cutoutThumb(cutout: Buffer): Promise<Buffer> {
     .extend(padding)
     .raw()
     .toBuffer();
-  return rawImage(square, side, side, 4)
+  const thumb = await rawImage(square, side, side, 4)
     .resize(THUMB_MAX_PX, THUMB_MAX_PX)
     .webp({ quality: THUMB_QUALITY })
     .toBuffer();
+  return { thumb, showsGarment: true };
 }
 
 /** A rectangle of an image's pixels, as sharp's extract() takes it. */

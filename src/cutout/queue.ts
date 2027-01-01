@@ -24,7 +24,7 @@ import {
   modelUnavailableKind,
   queueTransition,
 } from './queue-state';
-import type { CutoutRunner } from './runner';
+import { type CutoutRunner, EmptyCutoutError } from './runner';
 import { MAX_CUTOUT_ATTEMPTS } from './state';
 
 // After the queue itself could not be read (the database away), look again
@@ -433,7 +433,9 @@ export class CutoutQueue {
 
   // Records `fail` for the job's photo version. A photo deleted or replaced
   // under the job (its original gone before the result was composed) is
-  // not a failure: the job is simply discarded.
+  // not a failure: the job is simply discarded. Nor is an empty mask the
+  // machine no longer wants (the photo was edited or changed meanwhile): it
+  // is a result, discarded like any other.
   private async fail(
     job: CutoutJob,
     label: string,
@@ -448,16 +450,18 @@ export class CutoutQueue {
         type: 'fail',
         jobVersion: job.jobVersion,
       });
-      if (!outcome.ok && outcome.reason === 'gone') {
-        logger.info(`Cutout discarded (gone): ${label}, ${elapsed}`);
-        return { outcome: 'discarded' };
-      }
       let recorded = '';
       if (!outcome.ok) {
         const lease =
           outcome.reason === 'stale'
             ? `; ${await this.release(job, label, worker)}`
             : '';
+        if (outcome.reason === 'gone' || error instanceof EmptyCutoutError) {
+          logger.info(
+            `Cutout discarded (${outcome.reason}): ${label}, ${elapsed}${lease}`,
+          );
+          return { outcome: 'discarded' };
+        }
         recorded = ` (not recorded: ${outcome.reason}${lease})`;
       }
       logger.error(

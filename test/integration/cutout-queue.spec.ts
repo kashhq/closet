@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { settlesWithin } from '../../src/cutout/deadline';
@@ -13,7 +14,9 @@ import {
   eventually,
   fakeRunner,
   halfMask,
+  MASK_SIZE,
   storedCutout,
+  variantPath,
 } from './cutouts';
 import {
   createGarment,
@@ -170,6 +173,34 @@ describe('cutout queue', () => {
     );
   });
 
+  it('fails a run whose mask shows no garment, and keeps the photo as taken', async () => {
+    const { fileName } = await queuedPhoto('White on white shirt');
+    const runner = fakeRunner((call) =>
+      call === 1 ? Buffer.alloc(MASK_SIZE * MASK_SIZE, 2) : halfMask(),
+    );
+
+    t.cutouts.start(runner);
+    await t.cutouts.whenIdle();
+
+    expect(await photoRow(t, fileName)).toMatchObject({
+      cutoutStatus: 'failed',
+      version: 1,
+      cutoutAttempts: 1,
+      ...NO_LEASE,
+    });
+    expect(await storedCutout(t, fileName)).toBeUndefined();
+    const thumb = await readFile(await variantPath(t, fileName, 'thumb'));
+    expect(await alphaAt(thumb, 10, 10)).toBe(255);
+
+    await retryFailedCutouts(t.db, silentLogger);
+    await t.cutouts.whenIdle();
+
+    expect(await photoRow(t, fileName)).toMatchObject({
+      cutoutStatus: 'ready',
+      version: 2,
+    });
+  });
+
   it('marks a failed run failed, and a retry runs it again', async () => {
     const { fileName } = await queuedPhoto('Failing shirt');
     const runner = fakeRunner((call) => {
@@ -228,6 +259,31 @@ describe('cutout queue', () => {
       cutoutStatus: 'ready',
       version: 3,
       cutoutAttempts: 2,
+    });
+  });
+
+  it('discards an empty mask for a photo version that changed meanwhile', async () => {
+    const { fileName } = await queuedPhoto('Changing blank shirt');
+    const runner = fakeRunner(async (call) => {
+      if (call !== 1) return halfMask();
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(file)
+          .set({ version: sql`${file.version} + 1` })
+          .where(eq(file.fileName, fileName)),
+      );
+      return Buffer.alloc(MASK_SIZE * MASK_SIZE);
+    });
+
+    t.cutouts.start(runner);
+    await t.cutouts.whenIdle();
+
+    expect(t.logs.messages('info', 'Cutout')).toContainEqual(
+      expect.stringMatching(/^Cutout discarded \(stale\): .*; lease released$/),
+    );
+    expect(await photoRow(t, fileName)).toMatchObject({
+      cutoutStatus: 'ready',
+      version: 3,
     });
   });
 
