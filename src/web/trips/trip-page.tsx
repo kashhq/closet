@@ -362,7 +362,7 @@ function tripWornControl(model: TripPageModel, outfit: TripOutfitView) {
       worn={false}
       createUrl={tripUrl(tripId, `/outfits/${outfit.id}/wear`)}
       size="pill"
-      returnTo={tripUrl(tripId)}
+      returnTo={`${tripUrl(tripId)}#${dayAnchor(outfit.day)}`}
     />
   );
 }

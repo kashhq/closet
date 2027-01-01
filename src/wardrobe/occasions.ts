@@ -158,6 +158,11 @@ export const DAY_OCCASIONS: readonly Occasion[] = [
   'daytime',
 ];
 
+/** Whether an outfit for `occasion` dresses the day; one nobody said is all day. */
+export function dressesDay(occasion: Occasion | null): boolean {
+  return DAY_OCCASIONS.includes(occasion ?? DEFAULT_OCCASION);
+}
+
 export function isOccasion(value: string): value is Occasion {
   return (OCCASIONS as readonly string[]).includes(value);
 }

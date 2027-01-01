@@ -2,7 +2,7 @@ import { CloneType, type Static, Type } from '@sinclair/typebox';
 import { agentNameOf } from '../write-origin';
 import { DEFAULT_OCCASION, OCCASIONS } from '../../wardrobe/occasions';
 import type { MatchGarment } from '../../weather/match';
-import { literals, withoutNulls } from '../api/resource';
+import { asResource, literals, withoutNulls } from '../api/resource';
 import {
   CalendarEntryResource,
   toCalendarEntryResource,
@@ -16,6 +16,10 @@ import {
   toIdeaWeather,
 } from '../gallery/idea-resource';
 import { IsoDateSchema } from '../schemas';
+import {
+  OutfitGarmentResource,
+  outfitGarmentRecord,
+} from '../outfits/outfit-resource';
 import {
   toWeatherResource,
   WeatherResource,
@@ -123,11 +127,45 @@ const TodayAgent = Type.Object(
   },
 );
 
+const TodayTripOutfit = Type.Object(
+  {
+    tripId: Type.Integer(),
+    tripOutfitId: Type.Integer(),
+    outfitId: Type.Integer(),
+    name: Type.Optional(Type.String()),
+    occasion: Type.Optional(
+      CloneType(literals(OCCASIONS), {
+        description: 'Absent when unsaid: all day',
+      }),
+    ),
+    garments: Type.Array(OutfitGarmentResource),
+  },
+  { title: 'TodayTripOutfit' },
+);
+
+/** A packed outfit, nulls kept (asResource leaves them out). */
+function tripOutfitRecord(outfit: TodayModel['tripOutfits'][number]) {
+  return {
+    tripId: outfit.tripId,
+    tripOutfitId: outfit.tripOutfitId,
+    outfitId: outfit.outfitId,
+    name: outfit.name,
+    occasion: outfit.occasion,
+    garments: outfit.garments.map(outfitGarmentRecord),
+  };
+}
+
 export const TodayResource = Type.Object(
   {
     today: IsoDateSchema,
     weather: Type.Optional(WeatherResource),
     agent: Type.Optional(TodayAgent),
+    tripOutfits: Type.Optional(
+      Type.Array(TodayTripOutfit, {
+        description:
+          'On a trip, the outfits packed for today not on the calendar yet; absent with none. Worn: POST /calendar-entries (today, its outfit and occasion), then PUT /calendar-entries/{id}/worn',
+      }),
+    ),
     rows: Type.Array(TodayRow),
   },
   {
@@ -210,6 +248,11 @@ export function toTodayResource(
       ),
     }),
     ...(agent && { agent }),
+    ...(model.tripOutfits.length > 0 && {
+      tripOutfits: model.tripOutfits.map((outfit) =>
+        asResource(TodayTripOutfit, tripOutfitRecord(outfit)),
+      ),
+    }),
     rows: model.rows.map((row) => toTodayRow(row, model)),
   };
 }

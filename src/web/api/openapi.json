@@ -4429,6 +4429,48 @@
           }
         }
       },
+      "TodayTripOutfit": {
+        "title": "TodayTripOutfit",
+        "type": "object",
+        "required": [
+          "tripId",
+          "tripOutfitId",
+          "outfitId",
+          "garments"
+        ],
+        "properties": {
+          "tripId": {
+            "type": "integer"
+          },
+          "tripOutfitId": {
+            "type": "integer"
+          },
+          "outfitId": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "occasion": {
+            "description": "Absent when unsaid: all day",
+            "type": "string",
+            "enum": [
+              "all-day",
+              "workout",
+              "work",
+              "daytime",
+              "evening",
+              "night-out"
+            ]
+          },
+          "garments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutfitGarment"
+            }
+          }
+        }
+      },
       "IdeaGarment": {
         "title": "IdeaGarment",
         "type": "object",
@@ -4652,6 +4694,13 @@
           },
           "agent": {
             "$ref": "#/components/schemas/TodayAgent"
+          },
+          "tripOutfits": {
+            "description": "On a trip, the outfits packed for today not on the calendar yet; absent with none. Worn: POST /calendar-entries (today, its outfit and occasion), then PUT /calendar-entries/{id}/worn",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodayTripOutfit"
+            }
           },
           "rows": {
             "type": "array",

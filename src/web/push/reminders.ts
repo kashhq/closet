@@ -8,9 +8,10 @@ import { occasionLabel } from '../date-labels';
 import type { DayEntry } from '../calendar/queries';
 import { ideaName } from '../gallery/ideas';
 import { t } from '../i18n';
-import { compareOccasions } from '../../wardrobe/occasions';
+import { compareOccasions, DEFAULT_OCCASION } from '../../wardrobe/occasions';
 import { type EveningDay, eveningDays } from '../today/queries';
 import { todayFor, type TodayModel } from '../today/today';
+import type { TripDayOutfit } from '../trips/day-outfits';
 import { TODAY_PATH } from '../today/urls';
 import {
   refreshForecastsFor,
@@ -547,7 +548,10 @@ async function morningPayload(
       : undefined);
   signal?.throwIfAborted();
   const model = await todayFor(deps, userId, now, { ownWeather });
-  const outfits = [...morningIdea(model), ...plannedOutfits(model)];
+  const outfits = [
+    ...morningIdea(model),
+    ...dayLines(plannedEntries(model), model.tripOutfits),
+  ];
   return {
     title: t('today.push.MORNING_TITLE'),
     body: [
@@ -573,12 +577,13 @@ async function morningPayload(
 function eveningPayload(
   // Undefined for an account deleted since the claim: an empty day, whose
   // message finds no device (they went with the account).
-  day: EveningDay = { worn: false, entries: [] },
+  day: EveningDay = { worn: false, entries: [], tripOutfits: [] },
 ): PushPayload | null {
   if (day.worn) return null;
-  const planned = [...day.entries]
-    .sort((a, b) => compareOccasions(a.occasion, b.occasion) || a.id - b.id)
-    .map(plannedLine);
+  const planned = dayLines(
+    [...day.entries].sort((a, b) => a.id - b.id),
+    day.tripOutfits,
+  );
   return {
     title: t('today.push.EVENING_TITLE'),
     body:
@@ -590,24 +595,35 @@ function eveningPayload(
   };
 }
 
-// "Work: Navy suit": a planned entry, as both reminders name it.
-function plannedLine(entry: Pick<DayEntry, 'occasion' | 'outfitName'>) {
-  return t('today.push.PLANNED', {
-    occasion: occasionLabel(entry.occasion),
-    outfit: entry.outfitName || t('UNTITLED_OUTFIT'),
-  });
+// "Work: Navy suit": a planned or packed outfit, as both reminders name it,
+// in occasion order (each list's own order kept within an occasion).
+function dayLines(
+  planned: readonly Pick<DayEntry, 'occasion' | 'outfitName'>[],
+  packed: readonly TripDayOutfit[],
+): string[] {
+  return [
+    ...planned,
+    ...packed.map((o) => ({
+      occasion: o.occasion ?? DEFAULT_OCCASION,
+      outfitName: o.name,
+    })),
+  ]
+    .sort((a, b) => compareOccasions(a.occasion, b.occasion))
+    .map((line) =>
+      t('today.push.PLANNED', {
+        occasion: occasionLabel(line.occasion),
+        outfit: line.outfitName || t('UNTITLED_OUTFIT'),
+      }),
+    );
 }
 
-// One per planned entry, in occasion order.
-function plannedOutfits(model: TodayModel): string[] {
+function plannedEntries(model: TodayModel) {
   return model.rows.flatMap((row) =>
     row.kind === 'planned'
-      ? row.entries.map((entry) =>
-          plannedLine({
-            occasion: entry.occasion,
-            outfitName: entry.outfit.name,
-          }),
-        )
+      ? row.entries.map((entry) => ({
+          occasion: entry.occasion,
+          outfitName: entry.outfit.name,
+        }))
       : [],
   );
 }

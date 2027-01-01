@@ -8,6 +8,8 @@ import {
   tripPhase,
   tripWears,
   wearableToday,
+  tripOutfitsForDay,
+  type TripOutfitCandidate,
 } from './packing';
 
 const TRIP = { startsOn: '2026-10-05', endsOn: '2026-10-09' };
@@ -255,5 +257,38 @@ describe('wearable today', () => {
     // Not while the trip is ahead or over, dated or not.
     expect(wearableToday(TRIP, null, '2026-10-04')).toBe(false);
     expect(wearableToday(TRIP, null, '2026-10-10')).toBe(false);
+  });
+});
+
+describe('tripOutfitsForDay', () => {
+  const today = '2026-10-07';
+  const candidate = (over: Partial<TripOutfitCandidate> = {}) => ({
+    day: null,
+    occasion: null,
+    onCalendar: false,
+    wornOnTrip: false,
+    ...over,
+  });
+  const work = candidate({ day: today, occasion: 'work' });
+  const evening = candidate({ day: today, occasion: 'evening' });
+  const spare = candidate();
+
+  it('offers the undated only while nothing of today dresses the day', () => {
+    expect(tripOutfitsForDay([work, spare], today)).toEqual([work]);
+    expect(tripOutfitsForDay([evening, spare], today)).toEqual([
+      evening,
+      spare,
+    ]);
+  });
+
+  it('leaves out one on the calendar today, which still dresses the day', () => {
+    const planned = candidate({ ...work, onCalendar: true });
+    expect(tripOutfitsForDay([planned, spare], today)).toEqual([]);
+  });
+
+  it('leaves out another day’s, and an undated one worn on the trip', () => {
+    const other = candidate({ day: '2026-10-08' });
+    const worn = candidate({ wornOnTrip: true });
+    expect(tripOutfitsForDay([other, worn], today)).toEqual([]);
   });
 });

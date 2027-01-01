@@ -438,6 +438,55 @@ describe('push reminders', () => {
       expect(sentTo(phone)[1].ttl).toBe(60 * 60);
     });
 
+    it('names a trip’s packed outfit, morning and evening, in place of an idea', async () => {
+      const cookie = await t.register('away@example.com');
+      const userId = await userIdOf(t, 'away@example.com');
+      const phone = await subscribe(cookie);
+      await remind(userId, phone, { morning: minute(7), evening: minute(21) });
+      // Someone at home in the same run: the batch's read is per owner.
+      const home = await t.register('home@example.com');
+      const homeUser = await userIdOf(t, 'home@example.com');
+      const homePhone = await subscribe(home);
+      await remind(homeUser, homePhone, { evening: minute(21) });
+      const garments = await Promise.all(
+        (['tops', 'bottoms', 'footwear'] as const).map((category) =>
+          createGarment(t, { name: `Packed ${category}`, category, cookie }),
+        ),
+      );
+      const post = (url: string, payload: Record<string, unknown>) =>
+        t.inject({ method: 'POST', url, payload, headers: { cookie } });
+      const outfit = await post('/outfits', {
+        name: 'Conference',
+        category: ['tops', 'bottoms', 'footwear'],
+        garmentId: garments.map(String),
+      });
+      const outfitId = /\/outfits\/(\d+)/.exec(
+        String(outfit.headers.location),
+      )![1];
+      const day = addDays(DAY, 7);
+      const trip = await post('/trips', {
+        name: 'Summit',
+        destination: '',
+        startsOn: day,
+        endsOn: addDays(day, 1),
+        notes: '',
+      });
+      const tripId = /\/trips\/(\d+)/.exec(String(trip.headers.location))![1];
+      await post(`/trips/${tripId}/outfits`, {
+        outfitId,
+        day,
+        occasion: 'work',
+      });
+
+      await sendDueReminders(deps, onTheMinute(day, 7));
+      expect(sentTo(phone)[0].payload.body).toBe('Work: Conference');
+      await sendDueReminders(deps, onTheMinute(day, 21));
+      expect(sentTo(phone)[1].payload.body).toBe(
+        'Planned: Work: Conference. Tap to mark what you wore.',
+      );
+      expect(sentTo(homePhone)[0].payload.body).not.toContain('Conference');
+    });
+
     it('skips the evening reminder once something is marked worn today', async () => {
       const cookie = await t.register('worn@example.com');
       const userId = await userIdOf(t, 'worn@example.com');

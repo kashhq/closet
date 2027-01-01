@@ -2,6 +2,7 @@ import type { IsoDate } from '../calendar-date';
 import { type AwayReason, cleanCopies, washLimit } from './availability';
 import { topToToe } from './generator';
 import type { GarmentRole } from './properties';
+import { dressesDay, type Occasion } from './occasions';
 import type { GarmentStatus } from './status';
 
 /**
@@ -124,6 +125,36 @@ export function wearableToday(
   return (
     tripPhase(trip, today) === 'current' &&
     (outfitDay === null || outfitDay === today)
+  );
+}
+
+/** A trip outfit of `today` or of no day, as tripOutfitsForDay judges it. */
+export interface TripOutfitCandidate {
+  day: IsoDate | null;
+  occasion: Occasion | null;
+  /** Its outfit has a calendar entry today. */
+  onCalendar: boolean;
+  /** Its outfit is marked worn on some day of the trip. */
+  wornOnTrip: boolean;
+}
+
+/**
+ * The trip outfits Today and the reminders offer for `today`: today's own,
+ * and, while none of those dresses the day, the ones without a day not worn
+ * on the trip yet. One already on today's calendar is left out (its entry
+ * shows it), though today's own still count as dressing the day. Order kept.
+ */
+export function tripOutfitsForDay<T extends TripOutfitCandidate>(
+  candidates: readonly T[],
+  today: IsoDate,
+): T[] {
+  const dressed = candidates.some(
+    (c) => c.day === today && dressesDay(c.occasion),
+  );
+  return candidates.filter(
+    (c) =>
+      !c.onCalendar &&
+      (c.day === today || (c.day === null && !dressed && !c.wornOnTrip)),
   );
 }
 

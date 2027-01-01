@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { and, count, eq, inArray, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from 'vitest';
 import {
   garment,
   garmentWear,
@@ -20,6 +28,7 @@ import {
 } from '../../src/web/outfits/queries';
 import { wearIdea } from '../../src/web/today/queries';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
+import { deviceToken } from './api';
 import {
   createTestApp,
   recordQueries,
@@ -746,6 +755,237 @@ describe('Today', () => {
           })
         ).statusCode,
       ).toBe(400);
+    });
+  });
+
+  describe('on a trip', () => {
+    const trips: number[] = [];
+
+    /** A trip of the signed-in user (or `headers`' one); its id. */
+    const newTrip = async (
+      startsOn: string,
+      endsOn: string,
+      headers: Record<string, string> = {},
+    ) => {
+      const body = form({
+        name: 'Conference',
+        destination: '',
+        startsOn,
+        endsOn,
+        notes: '',
+      });
+      const res = await t.inject({
+        method: 'POST',
+        url: '/trips',
+        payload: body.payload,
+        headers: { ...body.headers, ...headers },
+      });
+      expect(res.statusCode, res.body).toBe(303);
+      const id = Number(
+        /^\/trips\/(\d+)/.exec(String(res.headers.location))![1],
+      );
+      trips.push(id);
+      return id;
+    };
+
+    const pack = async (
+      tripId: number,
+      outfitId: number,
+      slot: { day?: string; occasion?: string } = {},
+    ) => {
+      const res = await t.inject({
+        method: 'POST',
+        url: `/trips/${tripId}/outfits`,
+        ...form({
+          outfitId: String(outfitId),
+          day: slot.day ?? '',
+          occasion: slot.occasion ?? '',
+        }),
+      });
+      expect(res.statusCode, res.body).toBe(303);
+    };
+
+    /** The names on the trip's cards, in page order. */
+    const packedNames = (html: string) =>
+      [...html.matchAll(/data-trip-outfit="\d+"[^]*?<h3[^>]*>([^<]*)</g)].map(
+        (m) => m[1],
+      );
+
+    const page = async () => unescapeHtml((await get('/')).body);
+
+    let work: number;
+    let dinner: number;
+    let spare: number;
+
+    beforeAll(async () => {
+      work = await saveOutfit('Trip work', [tops[3], shoes[0]]);
+      dinner = await saveOutfit('Trip dinner', [tops[3], shoes[1]]);
+      spare = await saveOutfit('Trip spare', [bottoms[2], shoes[1]]);
+    });
+
+    const leave = async () => {
+      await clearToday();
+      for (const id of trips.splice(0)) {
+        const res = await t.inject({ method: 'DELETE', url: `/trips/${id}` });
+        expect(res.statusCode).toBeLessThan(400);
+      }
+    };
+
+    beforeEach(clearToday);
+    afterEach(leave);
+
+    it('shows a dated work outfit in place of the ideas, and once, as worn, after "Wore it"', async () => {
+      const today = t.today();
+      const trip = await newTrip(addDays(today, -1), addDays(today, 2));
+      await pack(trip, work, { day: today, occasion: 'work' });
+      // Dressed by the dated one: the spare is not offered.
+      await pack(trip, spare);
+
+      expect((await recordQueries(() => get('/'))).statements).toBe(2);
+      const res = await get('/');
+      expectNativePostForms(res);
+      const html = unescapeHtml(res.body);
+      // The create-and-wear post cannot queue: disabled offline.
+      expect(html).toMatch(
+        /action="\/trips\/\d+\/outfits\/\d+\/wear"[^>]*data-needs-network|data-needs-network[^>]*action="\/trips\/\d+\/outfits/,
+      );
+      expect(rowsOf(html)).toEqual([]);
+      expect(packedNames(html)).toEqual(['Trip work']);
+      const action = new RegExp(
+        `action="(/trips/${trip}/outfits/\\d+/wear)"`,
+      ).exec(html)![1];
+      expect(html).toContain('name="returnTo" value="/"');
+
+      const wore = await t.inject({
+        method: 'POST',
+        url: action,
+        ...form({ returnTo: '/' }),
+      });
+      expect(wore.statusCode).toBe(303);
+      expect(wore.headers.location).toBe('/');
+
+      const after = await page();
+      expect(packedNames(after)).toEqual([]);
+      expect(rowsOf(after)).toEqual([['planned', 'work']]);
+      expect(after).toContain('data-worn');
+    });
+
+    it('sends "Wore it" to the trip page when the post names nowhere or elsewhere', async () => {
+      const today = t.today();
+      const trip = await newTrip(today, today);
+      await pack(trip, work, { day: today });
+      const action = /action="(\/trips\/\d+\/outfits\/\d+\/wear)"/.exec(
+        await page(),
+      )![1];
+      const posts: Fields[] = [{}, { returnTo: '//elsewhere.example' }];
+      for (const fields of posts) {
+        const res = await t.inject({
+          method: 'POST',
+          url: action,
+          ...form(fields),
+        });
+        expect(res.headers.location).toBe(`/trips/${trip}#day-${today}`);
+      }
+    });
+
+    it('keeps the ideas beside an evening outfit alone', async () => {
+      const today = t.today();
+      const trip = await newTrip(today, addDays(today, 1));
+      await pack(trip, dinner, { day: today, occasion: 'evening' });
+      const html = await page();
+      expect(packedNames(html)).toEqual(['Trip dinner']);
+      expect(rowsOf(html)).toEqual([['ideas', 'all-day']]);
+    });
+
+    it('offers an outfit without a day until it is worn on the trip', async () => {
+      const today = t.today();
+      const yesterday = addDays(today, -1);
+      const trip = await newTrip(yesterday, addDays(today, 1));
+      await pack(trip, spare);
+      await pack(trip, work);
+      expect(packedNames(await page())).toEqual(['Trip spare', 'Trip work']);
+      expect(rowsOf(await page())).toEqual([]);
+
+      // Worn yesterday: not offered again.
+      await asFixture(t.db, async (tx) => {
+        const [{ ownerId }] = await tx
+          .select({ ownerId: outfit.ownerId })
+          .from(outfit)
+          .where(eq(outfit.id, spare));
+        await tx.insert(outfitCalendar).values({
+          ownerId,
+          outfitId: spare,
+          day: yesterday,
+          occasion: 'all-day',
+          wornAt: new Date(),
+        });
+      });
+      expect(packedNames(await page())).toEqual(['Trip work']);
+      await asFixture(t.db, (tx) =>
+        tx.delete(outfitCalendar).where(eq(outfitCalendar.day, yesterday)),
+      );
+    });
+
+    it('shows nothing the day before a trip or the day after it', async () => {
+      const today = t.today();
+      for (const day of [addDays(today, 1), addDays(today, -1)]) {
+        const trip = await newTrip(day, day);
+        await pack(trip, work);
+        const html = await page();
+        expect(packedNames(html)).toEqual([]);
+        expect(rowsOf(html)).toEqual([['ideas', 'all-day']]);
+      }
+    });
+
+    it('shows both of two overlapping trips’ outfits, in the away links’ order', async () => {
+      const today = t.today();
+      // Made second, started first: the away links list it first.
+      const later = await newTrip(today, today);
+      await pack(later, work, { day: today, occasion: 'work' });
+      const earlier = await newTrip(addDays(today, -2), today);
+      await pack(earlier, dinner, { day: today, occasion: 'evening' });
+      expect(packedNames(await page())).toEqual(['Trip dinner', 'Trip work']);
+    });
+
+    it('never shows another account’s trip', async () => {
+      const cookie = await t.register('traveller-today@example.com');
+      const today = t.today();
+      const mine = await newTrip(today, today);
+      await pack(mine, work, { day: today });
+      const theirs = unescapeHtml((await get('/', { cookie })).body);
+      expect(packedNames(theirs)).toEqual([]);
+      expect(theirs).not.toContain('Trip work');
+    });
+
+    it('gives get_today and GET /api/v1/today the packed outfits, and no field with none', async () => {
+      const token = await createAccessToken(t, { name: 'Traveller' });
+      const today = t.today();
+      const device = await deviceToken(t);
+      const api = async () =>
+        (
+          await t.api(device.token, { method: 'GET', url: '/api/v1/today' })
+        ).json<Record<string, unknown>>();
+      expect(await api()).not.toHaveProperty('tripOutfits');
+      expect(await tool(t, token, 'get_today')).not.toHaveProperty(
+        'tripOutfits',
+      );
+
+      const trip = await newTrip(today, today);
+      await pack(trip, work, { day: today, occasion: 'work' });
+      const packed = {
+        tripId: trip,
+        outfitId: work,
+        name: 'Trip work',
+        occasion: 'work',
+        garments: [
+          expect.objectContaining({ id: expect.any(Number) }),
+          expect.objectContaining({ id: expect.any(Number) }),
+        ],
+      };
+      for (const read of [await api(), await tool(t, token, 'get_today')]) {
+        expect(read.tripOutfits).toEqual([expect.objectContaining(packed)]);
+        expect(read.rows).toEqual([]);
+      }
     });
   });
 

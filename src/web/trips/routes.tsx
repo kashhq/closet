@@ -70,6 +70,7 @@ import {
   PackedSummary,
   TripPage,
 } from './trip-page';
+import { safeReturnTo } from '../security/return-to';
 import { dayAnchor, TRIPS_PATH, tripUrl } from './urls';
 import {
   AddOutfitBody,
@@ -88,6 +89,7 @@ import {
   type TripForm,
   TripItemParams,
   TripOutfitParams,
+  WearBody,
   TripPageQuery,
   TripParams,
 } from './validation';
@@ -394,11 +396,12 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
     },
   );
 
-  // A trip's "Wore it" (WornControl's createUrl): wearTripOutfit, through
-  // the calendar's writers; a 409 unless the outfit is wearable today.
+  // A trip's "Wore it" (WornControl's createUrl, on the trip page and
+  // Today): wearTripOutfit, through the calendar's writers; a 409 unless
+  // the outfit is wearable today.
   app.post(
     `${TRIPS_PATH}/:id/outfits/:tripOutfitId/wear`,
-    { schema: { params: TripOutfitParams } },
+    { schema: { params: TripOutfitParams, body: WearBody } },
     async (request, reply) => {
       const { id, tripOutfitId } = request.params;
       const at = new Date();
@@ -408,7 +411,13 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
         { tripId: id, tripOutfitId },
         { at, today: todayIn(config.timeZone, at) },
       );
-      return backToTrip(reply, id, dayAnchor(wore.day));
+      return reply.redirect(
+        safeReturnTo(
+          request.body?.returnTo,
+          `${tripUrl(id)}#${dayAnchor(wore.day)}`,
+        ),
+        303,
+      );
     },
   );
 
