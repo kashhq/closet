@@ -1,6 +1,8 @@
 import { type SQL, sql } from 'drizzle-orm';
 import { trip } from '../../db/schema';
 import type { IsoDate } from '../../calendar-date';
+import type { PickedLocation } from '../../weather/location';
+import { listGarmentIdsSql } from './packed';
 
 /**
  * The one thing the home calendar knows about trips (#684): which days the
@@ -8,7 +10,8 @@ import type { IsoDate } from '../../calendar-date';
  * (AGENTS.md); this is a read, folded as a scalar subquery into the
  * statements that already read the days: the week page (weekContext), "Plan
  * my week" (planMyWeek) and the daily re-plan's claim (claimAutoEntries,
- * through awayOnSql), which skip the days it names.
+ * through awayOnSql), which skip the days it names. Today also reads where
+ * the day is and what is packed for it (dayTripSql).
  */
 
 /** A trip as the calendar names it on its days ("Away: Lisbon"). */
@@ -42,6 +45,62 @@ export function awayTripsSql(
     where ${trip.ownerId} = ${ownerId}
       and ${trip.startsOn} <= ${last}
       and ${trip.endsOn} >= ${first})`;
+}
+
+/** The trip Today's weather and ideas follow on a day away (dayTripSql). */
+export interface DayTrip {
+  id: number;
+  destination: string | null;
+  /** Null while the destination is not located. */
+  location: PickedLocation | null;
+  /** Its packing list has a garment. */
+  packs: boolean;
+}
+
+/** dayTripSql's value. */
+export interface DayTripJson extends Omit<DayTrip, 'location'> {
+  latitude: number | null;
+  longitude: number | null;
+  timeZone: string | null;
+}
+
+/**
+ * The one trip that says where the owner is on `day`, as a scalar subquery
+ * (null at home): of overlapping trips the first located one in
+ * awayTripsSql's order, else the first.
+ */
+export function dayTripSql(
+  ownerId: number,
+  day: IsoDate,
+): SQL<DayTripJson | null> {
+  return sql<DayTripJson | null>`(
+    select json_build_object(
+      'id', ${trip.id},
+      'destination', ${trip.destination},
+      'latitude', ${trip.latitude},
+      'longitude', ${trip.longitude},
+      'timeZone', ${trip.timeZone},
+      'packs', exists ${listGarmentIdsSql(trip.id)}
+    )
+    from ${trip}
+    where ${trip.ownerId} = ${ownerId}
+      and ${trip.startsOn} <= ${day}
+      and ${trip.endsOn} >= ${day}
+    order by ${trip.latitude} is null, ${trip.startsOn}, ${trip.id}
+    limit 1)`;
+}
+
+export function readDayTrip(json: DayTripJson | null): DayTrip | null {
+  if (!json) return null;
+  const { latitude, longitude, timeZone, ...rest } = json;
+  // trip_location_check keeps the two together.
+  return {
+    ...rest,
+    location:
+      latitude !== null && longitude !== null
+        ? { latitude, longitude, timeZone }
+        : null,
+  };
 }
 
 /**

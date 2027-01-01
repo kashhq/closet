@@ -256,7 +256,8 @@ export function UserWeatherLine(props: {
       active,
       settings,
       today: todayIn(props.timeZone, props.now),
-      hour: hourIn(props.timeZone, props.now),
+      // The hour where the forecast is: a trip's runs on its own clock.
+      hour: hourIn(cached.forecast.timeZone, props.now),
     });
   return line ? (
     <WeatherLine line={line} timeZone={props.timeZone} now={props.now} />

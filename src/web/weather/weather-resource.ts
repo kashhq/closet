@@ -299,9 +299,9 @@ export const WeatherResource = Type.Object(
     home: Type.Optional(KeptPlace),
     here: Type.Optional(HerePlace),
     source: Type.Optional(
-      CloneType(literals(['home', 'here'] as const), {
+      CloneType(literals(['home', 'here', 'trip'] as const), {
         description:
-          'Which location the forecast is for; absent without one (set a home with PUT /weather/home)',
+          'Which location the forecast is for; absent without one (set a home with PUT /weather/home). `trip`, in GET /today alone: the destination of the trip today is a day of',
       }),
     ),
     fetchedAt: Type.Optional(
@@ -319,7 +319,7 @@ export const WeatherResource = Type.Object(
   {
     title: 'Weather',
     description:
-      'Your weather settings and the forecast where you are: the home city, or the phone while its location is fresh',
+      'Your weather settings and the forecast where you are: the home city, or the phone while its location is fresh (in GET /today on a trip, else the destination)',
   },
 );
 type WeatherResource = Static<typeof WeatherResource>;

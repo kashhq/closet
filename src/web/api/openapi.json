@@ -4297,7 +4297,7 @@
       },
       "Weather": {
         "title": "Weather",
-        "description": "Your weather settings and the forecast where you are: the home city, or the phone while its location is fresh",
+        "description": "Your weather settings and the forecast where you are: the home city, or the phone while its location is fresh (in GET /today on a trip, else the destination)",
         "type": "object",
         "required": [
           "unit",
@@ -4326,11 +4326,12 @@
             "$ref": "#/components/schemas/WeatherHere"
           },
           "source": {
-            "description": "Which location the forecast is for; absent without one (set a home with PUT /weather/home)",
+            "description": "Which location the forecast is for; absent without one (set a home with PUT /weather/home). `trip`, in GET /today alone: the destination of the trip today is a day of",
             "type": "string",
             "enum": [
               "home",
-              "here"
+              "here",
+              "trip"
             ]
           },
           "fetchedAt": {
@@ -4671,7 +4672,7 @@
             "$ref": "#/components/schemas/IdeaWeather"
           },
           "nextCursor": {
-            "description": "`ideas`: Refresh, the next 3: GET /ideas?limit=3&cursor=<this>; absent after the last",
+            "description": "`ideas`: Refresh, the next 3: GET /ideas?limit=3&cursor=<this>; absent after the last, and on a trip",
             "type": "string"
           }
         }
@@ -21503,7 +21504,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Your weather settings and the forecast where you are: the home city, or the phone while its location is fresh",
+            "description": "Your weather settings and the forecast where you are: the home city, or the phone while its location is fresh (in GET /today on a trip, else the destination)",
             "content": {
               "application/json": {
                 "schema": {

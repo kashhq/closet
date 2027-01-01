@@ -11,7 +11,12 @@ import { tripOutfitsForDay } from '../../wardrobe/packing';
 import { type IsoDate, todayIn } from '../../calendar-date';
 import type { CalendarEntry } from '../calendar/calendar-view';
 import { entriesSql } from '../calendar/queries';
-import { type AwayTrip, awayTripsSql } from '../trips/away';
+import {
+  type AwayTrip,
+  awayTripsSql,
+  dayTripSql,
+  readDayTrip,
+} from '../trips/away';
 import {
   type TripDayOutfitView,
   tripDayOutfitViewsSql,
@@ -24,15 +29,10 @@ import {
   closetKindsSql,
   type PoolGarment,
 } from '../gallery/queries';
-import {
-  readWeatherWithForecast,
-  weatherWithForecastSql,
-} from '../weather/queries';
-import {
-  type UserWeather,
-  userWeatherFrom,
-  type WeatherService,
-} from '../weather/service';
+import { weatherWithForecastSql } from '../weather/queries';
+import type { ReadOptions } from '../weather/location-cache';
+import type { UserWeather, WeatherService } from '../weather/service';
+import { dayContext, type IdeasSource } from './day-context';
 import { somethingWornSql } from './queries';
 import { type NeedsToDecide, needsToDecideSql } from '../wishlist/inbox';
 import { sessionRoundsSql, type WaitingSessions } from '../wishlist/rounds';
@@ -56,8 +56,9 @@ import {
  *   TODAY_IDEAS from ideasFor for today's forecast, the day's seed
  *   (dailySeed, as the gallery opens with), so a reload shows the same
  *   three and Refresh walks the pages.
- * - The person's weather (settings and forecast), read once beside the
- *   entries: the page's line and the ideas' matching share it.
+ * - The day's weather (settings and forecast), read once beside the
+ *   entries: the page's line and the ideas' matching share it. On a trip it
+ *   is the destination's and the ideas draw from the suitcase (dayContext).
  *
  * Whether anything was worn today is read only when asked (`worn`, in the
  * same statement): the page never shows it (#158); get_today asks, and the
@@ -96,6 +97,8 @@ export interface IdeasRow {
   nextPage: number;
   weather: IdeasWeather | null;
   emptyReason: IdeasEmptyReason | undefined;
+  /** The trip the day is away on: these are its suitcase's ideas and weather. */
+  tripId?: number;
 }
 
 type TodayRow = PlannedRow | IdeasRow;
@@ -114,8 +117,10 @@ function firstRunOf(kinds: readonly ClosetKind[]): FirstRun | null {
 export interface TodayModel {
   today: IsoDate;
   rows: TodayRow[];
-  /** Null with WEATHER_ENABLED=false. */
+  /** The day's; null with WEATHER_ENABLED=false, and on a trip whose destination is not located. */
   weather: UserWeather | null;
+  /** The trip today's weather and ideas follow. */
+  tripId?: number;
   /** Whether anything was worn today (somethingWornSql); read only when asked (`worn`). */
   wornToday?: boolean;
   /** The agent's needs with options to choose (needsToDecideSql); null for none; read only when asked (`needs`). */
@@ -140,6 +145,8 @@ export interface TodayOptions {
    * reminders' batch refresh, refreshForecastsFor, #173); else read here.
    */
   ownWeather?: UserWeather;
+  /** How a destination's forecast is read: a job's `fresh` wait and abort signal. */
+  weatherRead?: ReadOptions;
   /** Also read whether anything was worn today (get_today; the page never shows it). */
   worn?: boolean;
   /** Also read the agent's needs and latest round waiting on the owner (the page's card). */
@@ -159,8 +166,8 @@ export interface TodayDeps {
 /**
  * The day's entries, the person's settings with their forecast row, and
  * (when asked) whether anything was worn, the agent's needs waiting on a
- * choice, the closet's kinds (the first-run gate, #666) and the requests
- * to the agent (#1286), in one
+ * choice, the closet's kinds (the first-run gate, #666), the requests
+ * to the agent (#1286) and the trip today is a day of, in one
  * statement (#172; the
  * entries and the weather were two, in parallel), so the ideas start with
  * the weather in hand. Only a forecast that must be fetched reads again
@@ -199,16 +206,19 @@ async function readDay(
     ...askedReads(ownerId, today, options),
     away: awayTripsSql(ownerId, today, today),
     tripOutfits: tripDayOutfitViewsSql(ownerId, today),
+    trip: dayTripSql(ownerId, today),
   });
-  const weather =
-    ownWeather ??
-    (deps.weather &&
-      (await userWeatherFrom(
-        deps.weather,
-        readWeatherWithForecast(read.weather ?? null, now),
-        now,
-      )));
-  return { ...read, weather };
+  const context = await dayContext(
+    deps.weather,
+    {
+      trip: readDayTrip(read.trip),
+      column: read.weather ?? null,
+      ownWeather,
+      read: options.weatherRead,
+    },
+    now,
+  );
+  return { ...read, ...context };
 }
 
 /** A row per occasion, from entries already in occasion order. */
@@ -239,6 +249,7 @@ export async function todayFor(
   const {
     entries,
     weather,
+    ideas,
     worn,
     needs,
     sessions,
@@ -260,14 +271,21 @@ export async function todayFor(
   // A closet that cannot be dressed draws no idea: the statement is saved.
   if (!dressed && !firstRun) {
     // All day sorts first among occasions, so it opens the list.
-    rows.unshift(
-      await todayIdeas(deps, ownerId, now, DEFAULT_OCCASION, 1, weather),
+    const row = await todayIdeas(
+      deps,
+      ownerId,
+      now,
+      DEFAULT_OCCASION,
+      1,
+      ideas,
     );
+    if (row) rows.unshift(row);
   }
   return {
     today,
     rows,
-    weather: weather ?? null,
+    weather,
+    tripId: ideas.tripId,
     wornToday: worn,
     needs,
     sessions,
@@ -282,8 +300,10 @@ export async function todayFor(
 /**
  * A page of today's ideas for `occasion` (Refresh's fragment asks for the
  * next). A page past the end (the closet changed since the page was drawn)
- * starts over at the first. `ownWeather`: the person's weather when the
- * caller read it already (todayFor); else ideasFor reads it.
+ * starts over at the first. `source`: where the day's ideas come from
+ * (dayContext); at home the caller may leave it out and ideasFor reads the
+ * person's weather. Null on a trip whose suitcase makes no new outfit: no
+ * row, never one from the closet left at home.
  */
 export async function todayIdeas(
   deps: TodayDeps,
@@ -291,21 +311,21 @@ export async function todayIdeas(
   now: Date,
   occasion: Occasion,
   page: number,
-  ownWeather?: UserWeather,
-): Promise<IdeasRow> {
+  source: IdeasSource = {},
+): Promise<IdeasRow | null> {
   const today = todayIn(deps.timeZone, now);
   const ask = (asked: number) =>
     ideasFor(
       { db: deps.db, weather: deps.weather },
       ownerId,
       {
+        ...source,
         today,
         day: today,
         occasion,
         seed: dailySeed(today),
         offset: (asked - 1) * TODAY_IDEAS,
         limit: TODAY_IDEAS,
-        ownWeather,
       },
       now,
     );
@@ -315,6 +335,9 @@ export async function todayIdeas(
     shown = 1;
     result = await ask(shown);
   }
+  if (result.ideas.length === 0 && source.suitcaseOf !== undefined) {
+    return null;
+  }
   return {
     kind: 'ideas',
     occasion,
@@ -323,5 +346,32 @@ export async function todayIdeas(
     nextPage: result.more && shown < MAX_TODAY_PAGE ? shown + 1 : 1,
     weather: result.weather,
     emptyReason: result.emptyReason,
+    tripId: source.tripId,
   };
+}
+
+/**
+ * Refresh on a day away: the trip and the weather read again, so the next
+ * page draws from what the first did. A day at home never pays this read
+ * (the page's Refresh says which it is).
+ */
+export async function awayIdeas(
+  deps: TodayDeps,
+  ownerId: number,
+  now: Date,
+  occasion: Occasion,
+  page: number,
+): Promise<IdeasRow | null> {
+  const read = await selectScalars(deps.db, {
+    trip: dayTripSql(ownerId, todayIn(deps.timeZone, now)),
+    weather: deps.weather
+      ? weatherWithForecastSql(ownerId, now, deps.weather.timeZone)
+      : undefined,
+  });
+  const { ideas } = await dayContext(
+    deps.weather,
+    { trip: readDayTrip(read.trip), column: read.weather ?? null },
+    now,
+  );
+  return todayIdeas(deps, ownerId, now, occasion, page, ideas);
 }

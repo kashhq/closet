@@ -94,9 +94,13 @@ export const todayApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       logger.debug(
         `Today for user ${ownerId} (${model.today}) (API): ${model.rows.length} row(s) in ${Math.round(performance.now() - started)} ms`,
       );
-      const rainGear = await rainGearForDays(deps.db, ownerId, model.weather, [
-        { day: model.today, occasion: DEFAULT_OCCASION },
-      ]);
+      const rainGear = await rainGearForDays(
+        deps.db,
+        ownerId,
+        model.weather,
+        [{ day: model.today, occasion: DEFAULT_OCCASION }],
+        model.tripId === undefined ? undefined : { tripId: model.tripId },
+      );
       return toTodayResource(model, rainGear);
     },
   );

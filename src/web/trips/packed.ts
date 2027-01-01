@@ -1,4 +1,4 @@
-import { and, eq, type SQL, sql } from 'drizzle-orm';
+import { and, type AnyColumn, eq, type SQL, sql } from 'drizzle-orm';
 import type { Queryable } from '../../db/client';
 import {
   OWNER_LOCKED,
@@ -31,10 +31,11 @@ import {
 
 /**
  * The garments on a trip's list: those in a slot of an outfit on the trip.
- * A subquery, correlated with nothing: `tripId` is a parameter. setPacked
- * and the packing list's read (tripModel, model.ts).
+ * A subquery: `tripId` is a parameter, or the outer statement's trip column
+ * (dayTripSql). setPacked, the packing list's read (tripModel, model.ts) and
+ * Today's suitcase (ideaPoolSql).
  */
-export function listGarmentIdsSql(tripId: number): SQL {
+export function listGarmentIdsSql(tripId: number | AnyColumn): SQL {
   return sql`(select ${outfitSlot.garmentId} from ${tripOutfit} inner join ${outfitSlot} on ${outfitSlot.outfitId} = ${tripOutfit.outfitId} where ${tripOutfit.tripId} = ${tripId} and ${outfitSlot.garmentId} is not null)`;
 }
 
