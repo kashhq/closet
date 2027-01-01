@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyCutoutEvent,
@@ -1010,6 +1010,151 @@ describe('Photos.storeImage', () => {
     const row = await photos.storeImage(await source(), 7, { rotate: 90 });
     const original = await sharp(await stored(row.fileName)).metadata();
     expect([original.width, original.height]).toEqual([400, 300]);
+  });
+});
+
+describe('Transparent pictures', () => {
+  const WHITE = [255, 255, 255];
+
+  /** A 400px transparent black canvas with an opaque navy block in its middle. */
+  const lifted = () =>
+    cutout(400, {
+      block: { left: 100, top: 100, width: 200, height: 200 },
+    });
+
+  const upload = (bytes: Buffer) => ({
+    stream: Readable.from(bytes),
+    mimetype: 'image/png',
+    filename: 'lifted.png',
+  });
+
+  /** An original as stored before uploads were flattened: alpha kept. */
+  const putTransparentOriginal = async () =>
+    put(
+      'a.webp',
+      await sharp(await lifted())
+        .webp({ quality: 90 })
+        .toBuffer(),
+    );
+
+  const rgbAt = async (image: Buffer, x: number, y: number) => {
+    const { data, info } = await sharp(image)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const offset = (y * info.width + x) * info.channels;
+    return [...data.subarray(offset, offset + 3)];
+  };
+
+  it.each([
+    ['RGBA', (art: Sharp) => art.png()],
+    ['palette', (art: Sharp) => art.png({ palette: true })],
+    ['greyscale', (art: Sharp) => art.toColourspace('b-w').png()],
+    ['16-bit', (art: Sharp) => art.toColourspace('rgb16').png()],
+  ])('stores a transparent %s PNG opaque, on white', async (_kind, encode) => {
+    const photos = build();
+    const png = await encode(sharp(await lifted())).toBuffer();
+
+    const row = await photos.storeImage(upload(png), 7);
+
+    const original = await stored(row.fileName);
+    expect((await sharp(original).metadata()).hasAlpha).toBe(false);
+    expect(await rgbAt(original, 5, 5)).toEqual(WHITE);
+    expect((await rgbAt(original, 200, 200))[0]).toBeLessThan(80);
+  });
+
+  it('blends partly transparent pixels to light grey', async () => {
+    const photos = build();
+    const soft = await cutout(100, { haze: 40 });
+
+    const row = await photos.storeImage(upload(soft), 7);
+
+    const [red] = await rgbAt(await stored(row.fileName), 50, 50);
+    expect(red).toBeGreaterThan(220);
+    expect(red).toBeLessThan(245);
+  });
+
+  it('gives the model a white background for an original stored with alpha', async () => {
+    const photos = build();
+    await putTransparentOriginal();
+
+    const input = await photos.cutoutInput('a.webp', 64);
+
+    expect(input.length).toBe(64 * 64 * 3);
+    expect([...input.subarray(0, 3)]).toEqual(WHITE);
+  });
+
+  it('cuts an original stored with alpha out of white, not black', async () => {
+    const photos = build();
+    await putTransparentOriginal();
+    lockMock.mockResolvedValue(cutoutRow({ status: 'pending', jobVersion: 1 }));
+    applyAsTheMachine();
+
+    // A mask that keeps everything shows the colour under the transparency.
+    await photos.saveModelCutout('a.webp', Buffer.alloc(16 * 16, 255), 16, 1);
+
+    const nobg = await stored(`a-nobg-${writtenKey()}.webp`);
+    expect(await rgbAt(nobg, 5, 5)).toEqual(WHITE);
+  });
+
+  it('turns an old transparent original onto white, its cutout still transparent', async () => {
+    const photos = build();
+    await putTransparentOriginal();
+    await put('a-nobg.webp', await lifted());
+    findKeyMock.mockResolvedValue(null);
+
+    const { row, cutoutKept } = await photos.rotateStored(
+      'a.webp',
+      90,
+      7,
+      true,
+    );
+
+    expect(cutoutKept).toBe(true);
+    expect(await rgbAt(await stored(row.fileName), 5, 5)).toEqual(WHITE);
+    const nobg = await stored(row.fileName.replace('.webp', '-nobg.webp'));
+    expect((await opaqueBox(nobg)).box.left).toBe(100);
+  });
+
+  it("keeps an edited cutout's transparency", async () => {
+    const photos = build();
+    await putTransparentOriginal();
+    lockMock.mockResolvedValue(cutoutRow());
+    applyAsTheMachine();
+
+    await photos.saveEditedCutout(Readable.from(await lifted()), 'a.webp');
+
+    const nobg = await stored(`a-nobg-${writtenKey()}.webp`);
+    expect((await opaqueBox(nobg)).box).toEqual({
+      left: 100,
+      top: 100,
+      right: 300,
+      bottom: 300,
+    });
+  });
+
+  it('previews an original stored with alpha on white, around the icon too', async () => {
+    const photos = build({ watermarkEnabled: true });
+    await put(
+      'icon.png',
+      await sharp({
+        create: { width: 64, height: 64, channels: 4, background: '#f00' },
+      })
+        .png()
+        .toBuffer(),
+    );
+    await putTransparentOriginal();
+    findByShareMock.mockResolvedValue('a.webp');
+
+    const out = await collect(await photos.watermarked('share-1'));
+
+    const { width, height } = await sharp(out).metadata();
+    expect(await rgbAt(out, 5, 5)).toEqual(WHITE);
+    // The icon's transparent margin, and the icon itself inside it.
+    expect(await rgbAt(out, 5, height - 5)).toEqual(WHITE);
+    const [red, green] = await rgbAt(out, 60, height - 60);
+    expect(red).toBeGreaterThan(240);
+    expect(green).toBeLessThan(100);
+    expect(width).toBe(1080);
   });
 });
 
