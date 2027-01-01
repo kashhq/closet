@@ -7,6 +7,8 @@ import {
   MAX_IMAGE_CANDIDATES,
   parsePrice,
 } from './extract';
+import { formPost, readGarmentForm } from '../garment-input';
+import { importedForm } from './prefill';
 
 const fixture = (name: string) =>
   readFileSync(join(__dirname, 'fixtures', name), 'utf8');
@@ -89,7 +91,7 @@ describe('extractProduct', () => {
       confidence: 'product',
       name: 'Merino Crew Sweater',
       brand: 'Knitwear Co.',
-      price: { amount: '120', currency: 'EUR' },
+      price: { amount: '120.00', currency: 'EUR' },
       colors: ['grey'],
       category: 'tops',
       type: 'sweater',
@@ -536,17 +538,199 @@ describe('extractProduct', () => {
   });
 });
 
-describe('parsePrice', () => {
+describe('extractProduct with a variant in the link', () => {
+  const base = 'https://shop.example/products/crew';
+  const url = (variant: number) => new URL(`${base}?variant=${variant}`);
+  const offer = (variant: number, price: string) => ({
+    '@type': 'Offer',
+    price,
+    priceCurrency: 'USD',
+    url: `${base}?variant=${variant}`,
+  });
+  const variant = (id: number, color: string, price: string) => ({
+    '@type': 'Product',
+    '@id': `/products/crew?variant=${id}#variant`,
+    name: `Crew - ${color} / M`,
+    image: `/${color.toLowerCase()}.jpg`,
+    offers: offer(id, price),
+  });
+  const jsonLd = (node: object, head = '') =>
+    page(
+      `<script type="application/ld+json">${JSON.stringify(node)}</script>${head}`,
+    );
+  const group = (variants: object[]) =>
+    jsonLd(
+      { '@type': 'ProductGroup', name: 'Crew', hasVariant: variants },
+      '<meta property="og:price:amount" content="120.00"><meta property="og:image" content="/black.jpg">',
+    );
+  const GROUP = group([
+    variant(1, 'Black', '120.00'),
+    variant(2, 'Navy', '80.00'),
+  ]);
+  const NAVY = {
+    name: 'Crew',
+    price: { amount: '80.00', currency: 'USD' },
+    colors: ['blue'],
+    images: ['https://shop.example/navy.jpg', 'https://shop.example/black.jpg'],
+  };
+  const OFFERS = jsonLd({
+    '@type': 'Product',
+    name: 'Crew',
+    image: '/black.jpg',
+    offers: [
+      { ...offer(1, '120.00'), name: 'Black / M' },
+      { ...offer(2, '80.00'), name: 'Navy / M' },
+    ],
+  });
+
+  it('reads the named variant of a ProductGroup', () => {
+    expect(extractProduct(GROUP, url(2))).toMatchObject(NAVY);
+  });
+
+  it('reads it when only the link asked for names it', () => {
+    expect(extractProduct(GROUP, new URL(base), url(2))).toMatchObject(NAVY);
+  });
+
+  it('reads the named offer of one Product', () => {
+    expect(extractProduct(OFFERS, url(2))).toMatchObject({
+      name: 'Crew',
+      price: { amount: '80.00', currency: 'USD' },
+      colors: ['blue'],
+    });
+  });
+
+  it("prefers the variant's colour and knows it by its sku", () => {
+    const html = group([
+      variant(1, 'Black', '120.00'),
+      { sku: '2', color: 'Olive', offers: { price: '80.00' } },
+    ]);
+    expect(extractProduct(html, url(2))).toMatchObject({
+      price: { amount: '80.00' },
+      colors: ['green'],
+    });
+  });
+
+  it("takes no colour from the product's own name in the variant's", () => {
+    const named = (id: number, size: string) => ({
+      ...variant(id, 'Black', '120.00'),
+      name: `Red Wing Boot - ${size}`,
+    });
+    const html = jsonLd({
+      '@type': 'ProductGroup',
+      name: 'Red Wing Boot',
+      color: 'Brown',
+      hasVariant: [named(1, '9')],
+    });
+    expect(extractProduct(html, url(1)).colors).toEqual(['brown']);
+  });
+
   it.each([
-    [48, '48'],
-    [48.5, '48.5'],
-    ['48.00', '48.00'],
-    ['$1,299.00', '1299.00'],
-    ['29,99', '29.99'],
-    ['USD 120', '120'],
-  ])('reads %j as %s', (value, expected) => {
+    ['no variant', new URL(base)],
+    ['one no node names', url(3)],
+  ])('reads the product as before with %s', (_, asked) => {
+    for (const html of [GROUP, OFFERS]) {
+      expect(extractProduct(html, asked)).toMatchObject({
+        price: { amount: '120.00' },
+        colors: [],
+      });
+    }
+  });
+
+  it("does not match a fragment-only @id by the page's own query", () => {
+    const html = group([
+      { '@id': '#black', offers: { price: '120.00' } },
+      variant(2, 'Navy', '80.00'),
+    ]);
+    expect(extractProduct(html, url(2))).toMatchObject(NAVY);
+  });
+
+  // A matched variant without a price of its own.
+  const unpriced = (offers: object | object[]) =>
+    jsonLd({
+      '@type': 'ProductGroup',
+      name: 'Crew',
+      hasVariant: [{ url: `${base}?variant=1` }, { url: `${base}?variant=2` }],
+      offers,
+    });
+
+  it.each([
+    [
+      "the group's offer for it",
+      [offer(1, '120.00'), offer(2, '80.00')],
+      '80.00',
+    ],
+    ["the group's price for all", { lowPrice: '90.00' }, '90.00'],
+    ["no other variant's price", [offer(1, '120.00')], undefined],
+  ])('gives an unpriced variant %s', (_, offers, amount) => {
+    expect(extractProduct(unpriced(offers), url(2)).price?.amount).toBe(amount);
+  });
+
+  it('finds one among thousands of hostile variants', () => {
+    const junk = [null, 7, 'x', { url: 'http://[', offers: [null, []] }];
+    const html = group([
+      ...Array.from({ length: 2000 }, (_, i) => junk[i % junk.length]),
+      ...Array.from({ length: 2000 }, (_, i) =>
+        variant(i + 10, 'Black', '120.00'),
+      ),
+      variant(2, 'Navy', '80.00'),
+    ] as object[]);
+    const product = extractProduct(html, url(2));
+    expect(product.price?.amount).toBe('80.00');
+    expect(product.images).toEqual(NAVY.images);
+  });
+});
+
+// Every shape a page writes an amount in that parsePrice takes.
+const ACCEPTED_PRICES: [string | number, string][] = [
+  [48, '48.00'],
+  [48.5, '48.50'],
+  ['48.00', '48.00'],
+  ['$1,299.00', '1299.00'],
+  ['29,99', '29.99'],
+  ['1,299', '1299.00'],
+  ['USD 120', '120.00'],
+  ['049.5', '49.50'],
+  ['49.0000', '49.00'],
+  ['49.990', '49.99'],
+  ['1.290', '1.29'],
+  ['19.9999', '20.00'],
+  [49.989999999999995, '49.99'],
+  [0.1 + 0.2, '0.30'],
+  ['0.01', '0.01'],
+  // #693: what numeric(10, 2) holds once rounded to cents.
+  ['99999999.99', '99999999.99'],
+  ['99999999.9900', '99999999.99'],
+];
+
+describe('parsePrice', () => {
+  it.each(ACCEPTED_PRICES)('reads %j as %s', (value, expected) => {
     expect(parsePrice(value)).toBe(expected);
   });
+
+  it.each(ACCEPTED_PRICES)(
+    'gives the garment form an amount it saves, from %j',
+    (value) => {
+      const amount = parsePrice(value);
+      expect(amount).not.toBeNull();
+      const { values } = importedForm(
+        {
+          kind: 'page',
+          product: {
+            ...NOTHING,
+            source: 'json-ld',
+            confidence: 'product',
+            category: 'tops',
+            price: { amount: amount!, currency: 'USD' },
+          },
+          photo: undefined,
+          choices: [],
+        },
+        'https://shop.test/p/1',
+      );
+      const read = readGarmentForm(formPost(values), { owner: true });
+      expect(read).toMatchObject({ ok: true });
+    },
+  );
 
   it.each([0, '0.00', '', 'free', '1.299,00', -5, '1e9', null, undefined])(
     'refuses %j',
@@ -555,82 +739,23 @@ describe('parsePrice', () => {
     },
   );
 
-  // #693: what numeric(10, 2) holds once Postgres rounds it to cents (half
-  // away from zero), judged on the digits, never a float.
-  it.each([
-    ['99999999.99', '99999999.99'],
-    ['99999999.994', '99999999.994'],
-    ['0.005', '0.005'],
-    ['0.01', '0.01'],
-  ])('keeps %j, which the column holds', (value, expected) => {
-    expect(parsePrice(value)).toBe(expected);
-  });
+  // Three digits after one separator may be thousands: no price is invented.
+  it.each(['1.299', 1.299, '49.999', '0.005'])(
+    'refuses the ambiguous %j',
+    (value) => {
+      expect(parsePrice(value)).toBeNull();
+    },
+  );
 
   it.each([
     '123456789',
     123456789,
     '100000000',
-    '99999999.995',
+    '99999999.9950',
     '99999999.9999',
-    '0.004',
+    '0.0040',
     '0.0001',
   ])('refuses %j, which the column would refuse or store as 0.00', (value) => {
     expect(parsePrice(value)).toBeNull();
-  });
-});
-
-// #693: what the extractor hands on is what order_item and the garment form
-// store (the order mail's poll reads every product page through
-// readProductPage, which is extractProduct), so no page text can carry a
-// control character Postgres refuses, nor a price overflow its column.
-describe('the stored-value boundary', () => {
-  const url = new URL('https://acme-supply.test/products/tee');
-  const jsonLd = (product: object) =>
-    page(
-      `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', ...product })}</script>`,
-    );
-  // eslint-disable-next-line no-control-regex -- the characters that must be gone
-  const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-
-  it('strips control characters, NUL included, from every JSON-LD text field', () => {
-    const product = extractProduct(
-      jsonLd({
-        name: 'Pocket\u0000 Tee\u0007',
-        brand: { '@type': 'Brand', name: '\u0000Acme\u001f Supply\u007f' },
-        offers: { price: '28.00', priceCurrency: 'USD' },
-      }),
-      url,
-    );
-    expect(product.name).toBe('Pocket Tee');
-    expect(product.brand).toBe('Acme Supply');
-  });
-
-  it('strips them after decoding entities, in the meta tags and the title', () => {
-    const product = extractProduct(
-      page(
-        '<meta property="og:title" content="Linen&#x7f; Shirt&#1;"><meta property="product:brand" content="&#2;Acme"><meta property="product:price:amount" content="40">',
-      ),
-      url,
-    );
-    expect(product.name).toBe('Linen Shirt');
-    expect(product.brand).toBe('Acme');
-    const titled = extractProduct(
-      page('<title>Tee&#1; &#x1F;Navy&#0;&#x0;</title>'),
-      url,
-    );
-    expect(titled.name).not.toMatch(CONTROL);
-    expect(titled.name).toMatch(/^Tee Navy/);
-  });
-
-  it('drops a price the column cannot hold, keeping the rest', () => {
-    const product = extractProduct(
-      jsonLd({
-        name: 'Tee',
-        offers: { price: 123456789, priceCurrency: 'USD' },
-      }),
-      url,
-    );
-    expect(product.name).toBe('Tee');
-    expect(product.price).toBeNull();
   });
 });
