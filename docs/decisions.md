@@ -2583,4 +2583,4 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 
 **Why:** any kept forecast was served at once and refreshed behind the page (#114), so a trip opened a week later, or Today in the morning, showed and dressed for an old one; nothing else refreshes a trip's destination.
 **Decision:** past 6 hours (`MAX_STALE_MS`) an ordinary ask waits for the refresh, at most 2.5 s (`STALE_WAIT_MS`), then serves the kept one. Between 1 and 6 hours it is served at once, as before. The normals never wait: they change once a year.
-**Consequence:** Today is rendered whole, so with the provider down one page load every 10 minutes (the retry pause) takes up to 2.5 s longer, and with a slow provider a first load can too; the limit stays small for that reason.
+**Consequence:** Today is rendered whole, so with the provider hanging, the loads made while a try is running (one try per 10 minutes, the retry pause) take up to 2.5 s longer; the limit stays small for that reason. The installed app gives a page 3 s before its cached copy answers, so on a slow network such a load can show the cached Today.

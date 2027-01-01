@@ -73,8 +73,9 @@ export const FRESH_FOR_MS = 60 * 60 * 1000;
 export const MAX_STALE_MS = 6 * 60 * 60 * 1000;
 /**
  * How long that ask waits before it takes the old forecast after all. Short:
- * Today is rendered whole, so with the provider down one page load every
- * RETRY_AFTER_MS takes this much longer.
+ * Today is rendered whole, so with the provider hanging, the page loads made
+ * while a try is still running take this much longer: one try every
+ * RETRY_AFTER_MS.
  */
 export const STALE_WAIT_MS = 2500;
 /**
