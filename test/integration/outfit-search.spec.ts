@@ -13,10 +13,13 @@ import {
   unescapeHtml,
   userIdOf,
 } from './harness';
+import { deviceToken } from './api';
+import { createAccessToken, tool } from './mcp';
 
 /**
- * The Saved tab's search (`?q=`, searchFilter): the outfit's name and
- * notes, and its garments by the closet's rule, a word at a time.
+ * The outfit search (searchFilter): the outfit's name and notes, and its
+ * garments by the closet's rule, a word at a time. The Saved tab's `?q=`,
+ * and the `keyword` of list_outfits and GET /api/v1/outfits.
  */
 
 const OTHER_EMAIL = 'search-other@example.com';
@@ -206,5 +209,70 @@ describe('searching the saved outfits', () => {
     const second = await get(next);
     expect([...idsOf(first), ...idsOf(second)]).toEqual(matches);
     expect(second).not.toContain('data-saved-more');
+  });
+});
+
+type Page = { ids: number[]; next: number | string | null };
+
+/** The same search through a caller of listOutfitsPage: its keyword, a page at a time. */
+type Ask = (
+  keyword: string,
+  page?: { limit: number; after?: number | string },
+) => Promise<Page>;
+
+describe.each<{ surface: string; connect: () => Promise<Ask> }>([
+  {
+    surface: 'list_outfits',
+    connect: async () => {
+      const token = await createAccessToken(t);
+      return async (keyword, page) => {
+        const { outfits, next } = await tool<{
+          outfits: { id: number }[];
+          next: number | null;
+        }>(t, token, 'list_outfits', {
+          keyword,
+          limit: page?.limit,
+          before: page?.after,
+        });
+        return { ids: outfits.map(({ id }) => id), next };
+      };
+    },
+  },
+  {
+    surface: 'GET /api/v1/outfits',
+    connect: async () => {
+      const { token } = await deviceToken(t);
+      return async (keyword, page) => {
+        const query = new URLSearchParams({ keyword });
+        if (page) query.set('limit', String(page.limit));
+        if (page?.after) query.set('cursor', String(page.after));
+        const res = await t.api(token, {
+          method: 'GET',
+          url: `/api/v1/outfits?${query}`,
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        const { data, pagination } = res.json<{
+          data: { id: number }[];
+          pagination: { nextCursor?: string };
+        }>();
+        return {
+          ids: data.map(({ id }) => id),
+          next: pagination.nextCursor ?? null,
+        };
+      };
+    },
+  },
+])('searching through $surface', ({ connect }) => {
+  it('finds the caller’s own outfits by words on two garments, a page at a time', async () => {
+    const ask = await connect();
+    expect(await ask(' grey jeans ')).toEqual({ ids: [work], next: null });
+    expect(await ask('blazer tee')).toEqual({ ids: [], next: null });
+    // The other account's outfit says brunch too.
+    expect((await ask('brunch')).ids).toEqual([weekend]);
+
+    const first = await ask('jeans', { limit: 1 });
+    expect(first.ids).toEqual([weekend]);
+    const second = await ask('jeans', { limit: 1, after: first.next! });
+    expect(second).toEqual({ ids: [work], next: null });
   });
 });

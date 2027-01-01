@@ -15338,6 +15338,16 @@
         "parameters": [
           {
             "schema": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "description": "Words, each matching the name, the notes or one of the garments (name, brand, colour, type, category, notes), so 'grey blazer jeans' finds the outfit holding both. Pass it again with `cursor`"
+          },
+          {
+            "schema": {
               "minLength": 1,
               "maxLength": 64,
               "pattern": "^[A-Za-z0-9_-]+$",

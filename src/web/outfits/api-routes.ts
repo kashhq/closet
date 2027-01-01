@@ -45,6 +45,7 @@ import { listOutfitsPage, outfitText } from './queries';
 import type { OutfitReaction } from './reactions';
 import { OUTFIT_PAGE_SIZE } from './page-size';
 import { OutfitParams } from './schemas';
+import { KEYWORD_MAX } from '../wardrobe/keyword-search';
 import { BY_PERSON } from '../write-origin';
 
 /** The reaction a `reactions` body asks for, its notes trimmed (a blank decline note is none). */
@@ -64,6 +65,13 @@ function reactionOf(body: Static<typeof OutfitReactionInput>): OutfitReaction {
 }
 
 const OutfitListQuery = Type.Object({
+  keyword: Type.Optional(
+    Type.String({
+      maxLength: KEYWORD_MAX,
+      description:
+        "Words, each matching the name, the notes or one of the garments (name, brand, colour, type, category, notes), so 'grey blazer jeans' finds the outfit holding both. Pass it again with `cursor`",
+    }),
+  ),
   cursor: Type.Optional(ListCursor),
   limit: ListLimit(OUTFIT_PAGE_SIZE),
   proposed: Type.Optional(
@@ -119,6 +127,7 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         limit = OUTFIT_PAGE_SIZE,
         proposed,
         show,
+        keyword,
       } = request.query;
       const { outfits, next } = await listOutfitsPage(
         db,
@@ -128,6 +137,7 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
           limit,
           proposed: proposed === true,
           list: show,
+          search: keyword,
         },
       );
       return {
