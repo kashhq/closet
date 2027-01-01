@@ -372,6 +372,19 @@ export async function savedGarments(
   return ids.flatMap((id) => byId.get(id) ?? []);
 }
 
+/** The owner's outfit's name; undefined when it is not theirs. */
+export async function savedOutfitName(
+  db: Db,
+  ownerId: number,
+  outfitId: number,
+): Promise<string | null | undefined> {
+  const [found] = await db
+    .select({ name: outfit.name })
+    .from(outfit)
+    .where(and(eq(outfit.id, outfitId), eq(outfit.ownerId, ownerId)));
+  return found?.name;
+}
+
 /** An outfit as Styling opens it (`?outfit=`). */
 export interface SavedOutfit {
   id: number;

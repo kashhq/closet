@@ -23,6 +23,7 @@ import {
   expectFullPage,
   expectNativePostForms,
   HX_FRAGMENT,
+  submitsOf,
 } from './pages';
 
 /**
@@ -1039,13 +1040,85 @@ describe('Styling', () => {
         expect(res.statusCode).toBe(404);
       });
 
-      it('changes in place only: a trip or an entry to replace is a 400', async () => {
+      it('changes in place only: a trip is a 400', async () => {
         const res = await save({
           outfit: String(outfitId),
           garmentId: [String(tops[0])],
           for: 'trip:1',
         });
         expect(res.statusCode).toBe(400);
+      });
+
+      it('"Save as a new outfit" leaves it alone and makes another, named for its garments', async () => {
+        const page = (await get(`/styling?outfit=${outfitId}`)).body;
+        expect(submitsOf(page)).toEqual([
+          ['Save changes', false],
+          ['Save as a new outfit', true],
+        ]);
+        const [{ name: current }] = await t.db
+          .select({ name: outfit.name })
+          .from(outfit)
+          .where(eq(outfit.id, outfitId));
+        const slots = await slotsOf(outfitId);
+        const before = await outfitCount();
+        const day = addDays(t.today(), 12);
+        const fields = {
+          outfit: String(outfitId),
+          asNew: '1',
+          garmentId: [String(tops[1]), String(bottoms[0]), String(belt)],
+          name: current!,
+          scheduleDate: day,
+          returnTo: '/outfits',
+        };
+        const res = await save(fields);
+        expect(res.statusCode).toBe(303);
+        expect(res.headers.location).toBe(`/calendar?week=${day}`);
+        expect(await outfitCount()).toBe(before + 1);
+        expect(await slotsOf(outfitId)).toEqual(slots);
+        const [made] = await t.db
+          .select({ name: outfit.name })
+          .from(outfit)
+          .innerJoin(outfitCalendar, eq(outfitCalendar.outfitId, outfit.id))
+          .where(eq(outfitCalendar.day, day));
+        expect(made.name).not.toBe(current);
+        const again = await save(fields);
+        expect(again.headers.location).toBe(
+          `/calendar?week=${day}&alreadySaved=1`,
+        );
+        expect(await outfitCount()).toBe(before + 1);
+      });
+
+      it('"Save as a new outfit" keeps a name that was typed, and refuses an archived garment', async () => {
+        const res = await save({
+          outfit: String(outfitId),
+          asNew: '1',
+          garmentId: [String(tops[0]), String(bottoms[0])],
+          name: 'Autumn, light',
+          // Include picks on: the slot write, still a new outfit.
+          picks: '1',
+        });
+        expect(res.statusCode).toBe(303);
+        const id = Number(/^\/outfits\/(\d+)$/.exec(res.headers.location!)![1]);
+        const [made] = await t.db
+          .select({ name: outfit.name })
+          .from(outfit)
+          .where(eq(outfit.id, id));
+        expect(made.name).toBe('Autumn, light');
+        // The edit may keep the archived coat; a new outfit cannot hold it.
+        const before = await outfitCount();
+        const refused = await save({
+          outfit: String(outfitId),
+          asNew: '1',
+          role: ['layer', 'top'],
+          garmentId: [String(archivedCoat), String(tops[0])],
+          lock: ['', ''],
+          name: 'Autumn',
+        });
+        expect(refused.statusCode).toBe(409);
+        expect(refused.body).toContain('data-styling-refused');
+        expect(refused.body).toContain(`name="outfit" value="${outfitId}"`);
+        expect(submitsOf(refused.body)).toHaveLength(2);
+        expect(await outfitCount()).toBe(before);
       });
     });
 

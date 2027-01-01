@@ -420,7 +420,7 @@ test.describe('Trips', () => {
     await page.goto(`/calendar?week=${today}`);
     // The calendar's chip opens the outfit in Styling (#42).
     await expect(
-      page.locator(`a[href^="/styling?outfit=${outfit}&"]`),
+      page.locator(`a[href^="/styling?"][href*="&outfit=${outfit}&"]`),
     ).toHaveCount(1);
     // The trip's days in the week say Away, under the date, linking to it.
     const away = page

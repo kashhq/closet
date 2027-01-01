@@ -22,7 +22,8 @@ import { needsNetwork } from '../page-contract';
  * it, #636); then the
  * outfit as an OutfitCollage (w-24 on a phone, #1400) with its name, a
  * kept outfit's only (#659: a one-off's name is its garments' list; tap to
- * edit it in Styling, or, once worn, to open it), its selfie (taken from the menu, #19) and the worn
+ * change it in Styling, for this day only or everywhere, or, once worn, to
+ * open it), its selfie (taken from the menu, #19) and the worn
  * pill. The one way a day's entries are drawn: the week agenda stacks them
  * in occasion order, and Today (#15) draws the same entries larger through
  * the same worn route (docs/plans/2026-09-26-redesign.md, section 5).
@@ -48,7 +49,16 @@ export function OccasionRow(props: {
   // changes, so its tap only opens the outfit.
   const href = entry.worn
     ? outfitUrl(entry.outfit.id)
-    : stylingUrl({ outfitId: entry.outfit.id, returnTo: back });
+    : stylingUrl({
+        destination: {
+          kind: 'day',
+          day: entry.day,
+          occasion: entry.occasion,
+          replace: entry.id,
+        },
+        outfitId: entry.outfit.id,
+        returnTo: back,
+      });
   // Taking a selfie is in the row's menu (#1400): the row keeps its photo,
   // once there is one, and the worn pill beside the collage.
   const takesSelfie = !future && entry.selfie === null;

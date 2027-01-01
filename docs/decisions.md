@@ -2614,3 +2614,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** the generator never offered a kept outfit, so every save or love took a combination out of Today and "Plan my week" for good: a closet of 16 combinations with all 16 saved got an empty week. #1543 had fixed this for one-offs only.
 **Decision:** kept outfits are a fallback, in steps, each only when the one before has no idea: new combinations, then kept ones not on the calendar or a trip within 28 days, then anything worn lately. Outfits still coming and the agent's untaken ones stay barred. An idea that is a kept outfit takes its accessories, so the pick reuses that outfit instead of saving a copy. `generateIdeas` and `GENERATOR_VERSION` are unchanged.
 **Consequence:** `nothing-new` means everything is planned, untaken or ruled out. A closet with new combinations gets the ideas it got before.
+
+## 2027-01-01 — A planned outfit changes for one day, or everywhere
+
+**Why:** a tap on a planned outfit opened it in Styling, whose only Save edited it in place: swapping Thursday's shoes changed the saved outfit on every other day and trip, and nothing made a variant of an outfit.
+**Decision:** one flag, `asNew`, on Styling's Save: leave `outfit` and save the rows as a new outfit is saved. An unworn calendar row's link carries the entry (`replace`), so the flag there is "Only for <day>" (`replaceEntryOutfit`, no new write) and without it "Change the outfit everywhere". A name left as the edited outfit's is dropped.
+**Consequence:** "Only for <day>" makes a kept outfit, as any Styling save does. `replace` beside `outfit` is no longer a 400; a trip still is.

@@ -321,7 +321,7 @@ export const sizeNote = () => OWNER_SIZE_NOTE;
 // pages echo the request path, which rules out the /calendar/:id URLs
 // themselves.)
 export const calendarEntry = (f: Fixture) =>
-  `/styling?outfit=${f.outfitId}&amp;returnTo=`;
+  `&amp;outfit=${f.outfitId}&amp;returnTo=`;
 export const selfieName = (f: Fixture) => f.selfieFileName;
 export const inspirationTitle = (f: Fixture) => f.inspirationTitle;
 export const inspirationPhotoName = (f: Fixture) => f.inspirationFileName;

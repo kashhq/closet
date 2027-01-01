@@ -58,11 +58,16 @@ const MONTH_NAMES: readonly CopyKey[] = MONTH_KEYS.map(([short]) => short);
 /** The month page's title. */
 const MONTH_LONG_NAMES: readonly CopyKey[] = MONTH_KEYS.map(([, long]) => long);
 
+/** "Tuesday". */
+export function weekdayLabel(date: IsoDate): Translated {
+  return t(DAY_NAMES[dayOfWeek(date)]);
+}
+
 /** "Tuesday, Sep 29". */
 export function dayLabel(date: IsoDate): Translated {
   const { month, day } = dateParts(date);
   return t('CALENDAR_PLAN_DAY', {
-    weekday: t(DAY_NAMES[dayOfWeek(date)]),
+    weekday: weekdayLabel(date),
     month: t(MONTH_NAMES[month - 1]),
     day,
   });

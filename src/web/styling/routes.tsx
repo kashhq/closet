@@ -165,6 +165,8 @@ const SaveBody = Type.Object({
   ...DestinationBody,
   name: Type.Optional(Type.String({ maxLength: OUTFIT_NAME_MAX })),
   outfit: Type.Optional(RowId),
+  // "Save as a new outfit", and "Only for <day>": leave `outfit` as it is.
+  asNew: Type.Optional(Type.Literal('1')),
   // The page's capsule: read only to show the page again when Save is refused.
   capsule: Type.Optional(RowId),
   // Include picks: a new outfit's Save is a slot write (saveWithPicks).
@@ -226,6 +228,7 @@ function stylingSave(body: SaveInput): StylingSave {
     name: body.name?.trim() || undefined,
     destination: postedDestination(body),
     outfitId: body.outfit,
+    asNew: body.asNew === '1',
     picks: body.picks === '1',
     scheduleDate: body.scheduleDate || undefined,
     scheduleOccasion: body.scheduleOccasion,

@@ -751,3 +751,13 @@ export function expectErrorPage(
     status >= 500,
   );
 }
+
+/** The Save sheet's submits: each label, and whether it posts `asNew`. */
+export function submitsOf(body: string): [string, boolean][] {
+  return [
+    ...body.matchAll(/<button([^>]*data-styling-save="[^>]*)>([^<]*)</g),
+  ].map(([, attributes, label]) => [
+    label,
+    attributes.includes('name="asNew"'),
+  ]);
+}

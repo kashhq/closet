@@ -202,7 +202,9 @@ describe.each(ZONES)('"today" in $zone', ({ zone, instants }) => {
       );
       expect(html.match(/aria-current="date"/g)).toHaveLength(1);
       const column = columns.get(today)!;
-      expect(column).toContain(`/styling?outfit=${outfitId}&returnTo=`);
+      expect(column).toContain(
+        `/styling?for=day:${today}&occasion=all-day&replace=${entry}&outfit=${outfitId}&returnTo=`,
+      );
       expect(column).toContain(`/calendar/${entry}/worn`);
     });
 
