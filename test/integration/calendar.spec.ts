@@ -1,6 +1,10 @@
 import { count, desc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { outfit as outfitTable, outfitCalendar } from '../../src/db/schema';
+import {
+  garmentWear,
+  outfit as outfitTable,
+  outfitCalendar,
+} from '../../src/db/schema';
 import { addDays, dayOfWeek, startOfWeek } from '../../src/calendar-date';
 import { createGarment, jpegPhoto, uploadPhoto } from './garments';
 import {
@@ -524,12 +528,21 @@ describe('calendar', () => {
         }),
       });
       const first = await schedule(pictured, '2029-03-14');
-      await asFixture(t.db, (tx) =>
-        tx
+      // A worn day as setEntryWorn leaves one (which refuses a day after
+      // today): marked, with its wears.
+      await asFixture(t.db, async (tx) => {
+        const [{ ownerId }] = await tx
           .update(outfitCalendar)
           .set({ wornAt: new Date() })
-          .where(eq(outfitCalendar.id, first)),
-      );
+          .where(eq(outfitCalendar.id, first))
+          .returning({ ownerId: outfitCalendar.ownerId });
+        await tx.insert(garmentWear).values({
+          garmentId: garment,
+          ownerId,
+          day: '2029-03-14',
+          outfitCalendarId: first,
+        });
+      });
 
       const html = await monthPage('?month=2029-03');
       const cell = /<div[^>]*data-month-day="2029-03-14"[\s\S]*?<\/td>/.exec(

@@ -2590,3 +2590,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** a 503 in the minute of the poll settled the email as having no products, so the purchase never reached the review list.
 **Decision:** a timeout, network or DNS failure, 5xx or 429 leaves the email `failed` for up to `ORDER_MAIL_ATTEMPTS` reads; the last settles it with what was found, never parks it. Each read lists what it found at once, so a page that answers once and fails later is not lost.
 **Consequence:** the job counts as `failure` until the email is settled, as for any failing email, so a shop outage shows there (at most three polls); it sends nothing to the error tracker.
+
+## 2026-12-31 — A worn day is read from its wears
+
+**Why:** editing an outfit rewrote what the calendar showed for every day it had been worn, against the wear log.
+**Decision:** `entriesSql` reads a worn entry's garments from its `garment_wear` rows and an unworn one's from the outfit's slots, in the same statement. A worn row opens the outfit, not Styling. Trip outfit cards stay the outfit as it is: they are the packing plan.
+**Consequence:** Undo then "Wore it" is how a worn day is corrected; it snapshots the outfit as it is then. The row's name stays the outfit's current one.
