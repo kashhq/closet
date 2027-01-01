@@ -342,6 +342,34 @@ describe('adding a garment from a link', () => {
       expect(body).toContain(`/file/thumb/${photo}?v=1`);
     });
 
+    it('to one variant prefills that variant’s price and photo', async () => {
+      const path = '/products/variants';
+      const variants = [
+        ['1', '120.00', '/img/front.jpg'],
+        ['2', '80.00', '/img/back.jpg'],
+      ].map(([id, price, image]) => ({
+        '@type': 'Product',
+        image: sites.url(image),
+        offers: { price, url: `${sites.url(path)}?variant=${id}` },
+      }));
+      sites.serve(
+        `${path}?variant=2`,
+        html(
+          `<script type="application/ld+json">${JSON.stringify({
+            '@type': 'ProductGroup',
+            name: 'Crew',
+            hasVariant: variants,
+          })}</script>`,
+        ),
+      );
+      const { cookie } = await signUp('variant-link@example.com');
+
+      const res = await importLink(`${sites.url(path)}?variant=2`, { cookie });
+
+      expect(res.body).toMatch(/name="listedPrice"[^>]*value="80.00"/);
+      expect(choicesIn(res.body)[0]).toBe(sites.url('/img/back.jpg'));
+    });
+
     it('with Open Graph only prefills its name and photo, without choices', async () => {
       const res = await importLink(sites.url('/products/crew'));
       expect(res.statusCode).toBe(200);

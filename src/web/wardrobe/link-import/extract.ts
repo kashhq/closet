@@ -22,7 +22,9 @@ import { type DocumentMetadata, plainText, scanDocument } from './html';
  * 0). Sources in order of reliability: schema.org Product JSON-LD, then
  * Open Graph and product meta tags, then `<title>`; each field comes from
  * the first source that has it. Colour, category, type, materials and
- * weight are guessed from the words (guess.ts). Pure: HTML in, prefills out.
+ * weight are guessed from the words (guess.ts). A link that names one
+ * variant (`?variant=2`) reads that variant's price, photo and colour.
+ * Pure: HTML in, prefills out.
  *
  * The page is a stranger's and may be hostile or broken: nothing here
  * throws on any input, JSON-LD that does not parse is skipped, and every
@@ -89,7 +91,7 @@ export function extractProduct(
   const domainName = registrableName(pageUrl);
   const siteNames = [ogSiteName, domainName].filter((name) => name !== null);
   const sources = [
-    findProduct(document.jsonLd),
+    findProduct(document.jsonLd, askedVariant(requestedUrl, pageUrl)),
     openGraph(document, siteNames),
     titleFields(document.title, siteNames),
   ].filter((source) => source !== null);
@@ -341,12 +343,15 @@ const MAX_NODES = 5000;
  * "Product", "@id": "#product"}` in a breadcrumb or an early block), so an
  * empty node is passed over, not taken.
  */
-function findProduct(blocks: readonly string[]): SourceFields | null {
+function findProduct(
+  blocks: readonly string[],
+  asked: AskedVariant | null,
+): SourceFields | null {
   for (const block of blocks) {
     const parsed = parseJsonLd(block);
     if (parsed === undefined) continue;
     for (const node of productNodes(parsed, { nodes: 0 }, 0)) {
-      const fields = productFields(node);
+      const fields = productFields(node, asked);
       if (saysAnything(fields)) return fields;
     }
   }
@@ -429,15 +434,111 @@ function members(value: Json): Json[] {
   return [];
 }
 
-function productFields(node: JsonObject): SourceFields {
+/** The variant a link names, and what a node's relative address resolves on. */
+interface AskedVariant {
+  id: string;
+  base: URL;
+}
+
+/** The link as asked for says which; else where it ended. */
+function askedVariant(requested: URL, page: URL): AskedVariant | null {
+  const id =
+    requested.searchParams.get('variant') || page.searchParams.get('variant');
+  if (!id) return null;
+  // Without the page's query: `#offer` must not inherit its `?variant=`.
+  const base = new URL(page);
+  base.search = '';
+  return { id, base };
+}
+
+/** The variant a node's address names; null for none. */
+function variantNamed(address: Json | undefined, base: URL): string | null {
+  return typeof address === 'string' && address.length <= MAX_URL_LENGTH
+    ? (URL.parse(address, base)?.searchParams.get('variant') ?? null)
+    : null;
+}
+
+/** What a variant or offer node's own address and its offers' name. */
+function variantsNamed(node: JsonObject, base: URL): (string | null)[] {
+  return [node, ...asArray(node.offers).filter(isObject)]
+    .flatMap((part) => [part['@id'], part.url])
+    .map((address) => variantNamed(address, base));
+}
+
+/**
+ * The first of these variant or offer nodes that is the asked variant: by
+ * its own address or an offer's, else by its sku or productID.
+ */
+function findVariant(
+  nodes: readonly JsonObject[],
+  { id, base }: AskedVariant,
+): JsonObject | undefined {
+  const candidates = nodes.slice(0, MAX_NODES);
+  return (
+    candidates.find((node) => variantsNamed(node, base).includes(id)) ??
+    candidates.find(
+      (node) =>
+        scalarText(node.sku) === id || scalarText(node.productID) === id,
+    )
+  );
+}
+
+/**
+ * A matched offer's price, or a matched variant's (its own offer first).
+ * One without a price takes the group's offer for it, or the group's offers
+ * when none of them is some variant's; never another variant's.
+ */
+function variantPrice(
+  matched: JsonObject,
+  groupOffers: readonly JsonObject[],
+  asked: AskedVariant,
+): ExtractedPrice | null {
+  const own = asArray(matched.offers).filter(isObject);
+  const offers = own.length > 0 ? own : [matched];
+  const price = offerPrice(findVariant(offers, asked) ?? offers);
+  if (price) return price;
+  const forAll = groupOffers.every((offer) =>
+    variantsNamed(offer, asked.base).every((named) => named === null),
+  );
+  return offerPrice(
+    findVariant(groupOffers, asked) ?? (forAll ? [...groupOffers] : []),
+  );
+}
+
+/**
+ * A matched variant's colour, else its name when that has colour words past
+ * the product's own name ("Crew - Navy / M").
+ */
+function variantColor(
+  matched: JsonObject,
+  productName: string | null,
+): string | null {
+  const color = text(matched.color);
+  if (color) return color;
+  const name = text(matched.name);
+  const own =
+    name && productName && name.startsWith(productName)
+      ? name.slice(productName.length)
+      : name;
+  return own && guessColors(own).length > 0 ? own : null;
+}
+
+function productFields(
+  node: JsonObject,
+  asked: AskedVariant | null,
+): SourceFields {
   // A ProductGroup (Shopify's variants) may keep offers and images on its
   // variants only.
   const variants = asArray(node.hasVariant).filter(isObject);
+  // One variant of the group, or one offer per variant on a single Product.
+  const offers = asArray(node.offers).filter(isObject);
+  const matched = asked && findVariant([...variants, ...offers], asked);
+  const name = text(node.name);
   return {
     source: 'json-ld',
-    name: text(node.name),
+    name,
     brand: text(node.brand) ?? text(node.manufacturer),
-    color: text(node.color),
+    color: (matched && variantColor(matched, name)) ?? text(node.color),
     material:
       asArray(node.material)
         .map((item) => text(item))
@@ -445,11 +546,13 @@ function productFields(node: JsonObject): SourceFields {
         .join(', ') || null,
     description: text(node.description),
     category: text(node.category),
-    price:
-      offerPrice(node.offers) ??
-      variants.map((v) => offerPrice(v.offers)).find(Boolean) ??
-      null,
+    price: matched
+      ? variantPrice(matched, offers, asked)
+      : (offerPrice(node.offers) ??
+        variants.map((v) => offerPrice(v.offers)).find(Boolean) ??
+        null),
     images: [
+      ...imageUrls(matched?.image),
       ...imageUrls(node.image),
       ...variants.flatMap((variant) => imageUrls(variant.image)),
     ],
@@ -534,26 +637,37 @@ function priceText(value: Json | undefined): string {
 const MAX_PRICE_CENTS = 10n ** 10n - 1n;
 
 /**
- * A positive amount as a plain decimal string: 29, "29.00", "$1,299.00",
- * "USD 120", "29,99" (a decimal comma). Null for anything else: 0 (a page's
- * "no price"), negatives, ranges ("10 - 20"), exponents, two numbers, and
- * what `numeric(10, 2)` (order_item.price, garment.listed_price) would refuse or
- * store as 0.00 once Postgres rounds it to cents (#693).
+ * A number as written, its thousands commas dropped and a decimal comma
+ * read as a point; null for one separator before three digits, not ending
+ * in 0, which could be either.
+ */
+function pointDecimal(written: string): string | null {
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(written)) {
+    return written.replace(/,/g, '');
+  }
+  if (/^\d+\.\d\d[1-9]$/.test(written)) return null;
+  return /^\d+,\d{1,2}$/.test(written) ? written.replace(',', '.') : written;
+}
+
+/**
+ * A positive amount as `numeric(10, 2)` stores it ("1299.00"), which is what
+ * the garment form takes: 29, "29.0000", "$1,299.00", "USD 120", "29,99" (a
+ * decimal comma), JSON's 49.989999999999995. Null for anything else: 0 (a
+ * page's "no price"), negatives, ranges ("10 - 20"), exponents, two numbers,
+ * what the column would refuse or store as 0.00 (#693), and "1.299", which
+ * may be a thousand and more.
  */
 export function parsePrice(value: Json | undefined): string | null {
   const raw = priceText(value);
   const numbers = raw.match(/[\d.,]+/g);
   if (numbers?.length !== 1 || raw.includes('-')) return null;
-  let digits = numbers[0];
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(digits)) {
-    digits = digits.replace(/,/g, '');
-  } else if (/^\d+,\d{1,2}$/.test(digits)) {
-    digits = digits.replace(',', '.');
-  }
-  const decimal = /^(\d{1,9})(?:\.(\d{1,4}))?$/.exec(digits);
+  const digits = pointDecimal(numbers[0]);
+  if (digits === null) return null;
+  const decimal = /^(\d{1,9})(?:\.(\d+))?$/.exec(digits);
   if (!decimal) return null;
   const cents = roundedCents(decimal[1], decimal[2] ?? '');
-  return cents > 0n && cents <= MAX_PRICE_CENTS ? digits : null;
+  if (cents <= 0n || cents > MAX_PRICE_CENTS) return null;
+  return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
 }
 
 /**
