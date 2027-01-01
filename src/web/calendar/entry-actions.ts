@@ -1,6 +1,5 @@
 import type { Db } from '../../db/client';
 import type { IsoDate } from '../../calendar-date';
-import type { TapInstant } from '../../offline-writes';
 import type { Occasion } from '../../wardrobe/occasions';
 import { unkeyedPhoto } from '../files/image-variant';
 import type { Photos } from '../files/photos';
@@ -8,7 +7,13 @@ import { type ActionDeps, logOp } from '../op-log';
 import { outfitNotFound } from '../outfits/outfit-actions';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
-import { type EntryWornOutcome, setEntryWorn } from '../wears/queries';
+import {
+  type EntryWornInput,
+  type EntryWornOutcome,
+  type NoShownOutfit,
+  setEntryWorn,
+  type ShownOutfit,
+} from '../wears/queries';
 import type { Chooser } from './planned-by';
 import type { CalendarEntry } from './calendar-view';
 import type { RemovedEntry } from './restore';
@@ -98,26 +103,33 @@ export async function restoreEntry(
   return scheduled;
 }
 
+type MarkInput = Omit<EntryWornInput, 'ownerId'>;
+type Marked = Exclude<EntryWornOutcome, 'not-found'>;
+
 /**
  * Marks the actor's entry worn or not (`worn` undefined toggles), its
  * wears with it (setEntryWorn); 'future' for a day still to come, which
- * each surface refuses its own way (the pill's 409, mark_worn's 400), so
- * it logs nothing here.
+ * each surface refuses its own way (the pill's 409, mark_worn's 400), and
+ * 'outfit-changed' (ShownOutfit), so it logs nothing here for either.
  */
+export function markEntryWorn(
+  deps: ActionDeps,
+  actor: Actor,
+  input: MarkInput & NoShownOutfit,
+): Promise<Marked>;
+export function markEntryWorn(
+  deps: ActionDeps,
+  actor: Actor,
+  input: MarkInput & ShownOutfit,
+): Promise<Marked | 'outfit-changed'>;
 export async function markEntryWorn(
   { db, logger }: ActionDeps,
   actor: Actor,
-  input: {
-    entryId: number;
-    worn: boolean | undefined;
-    at: Date;
-    today: IsoDate;
-    tap?: TapInstant | null;
-  },
-): Promise<Exclude<EntryWornOutcome, 'not-found'>> {
+  input: MarkInput & ShownOutfit,
+): Promise<Marked | 'outfit-changed'> {
   const outcome = await setEntryWorn(db, { ...input, ownerId: actor.userId });
   if (outcome === 'not-found') throw calendarEntryNotFound();
-  if (outcome === 'future') return outcome;
+  if (outcome === 'future' || outcome === 'outfit-changed') return outcome;
   logOp(logger, actor, 'calendar.entry.worn', {
     entryId: input.entryId,
     day: outcome.day,

@@ -382,6 +382,7 @@ describe('replayVerdict', () => {
     [409, 'too-old', { verdict: 'failed', reason: 'too-old' }],
     [409, 'future', { verdict: 'failed', reason: 'future' }],
     [409, 'account', { verdict: 'failed', reason: 'account' }],
+    [409, 'outfit-changed', { verdict: 'failed', reason: 'outfit-changed' }],
     // A wishlist item: a 409 with no reason of the contract.
     [409, null, { verdict: 'failed', reason: 'refused' }],
     [409, 'changed', { verdict: 'failed', reason: 'refused' }],
@@ -1339,6 +1340,7 @@ describe('reasonTextName', () => {
     ['too-old', 'textOutboxReasonTooOld'],
     ['future', 'textOutboxReasonFuture'],
     ['account', 'textOutboxReasonAccount'],
+    ['outfit-changed', 'textOutboxReasonOutfitChanged'],
     ['refused', 'textOutboxReasonRefused'],
     // A record the #860 client settled as failed, still in IndexedDB.
     ['server', 'textOutboxReasonServer'],

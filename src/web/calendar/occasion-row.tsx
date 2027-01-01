@@ -94,6 +94,7 @@ export function OccasionRow(props: {
         {(!future || entry.worn) && (
           <WornControl
             entryId={entry.id}
+            outfitId={entry.outfit.id}
             worn={entry.worn}
             label={name}
             size="pill"

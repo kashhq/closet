@@ -645,12 +645,24 @@ function asksFor(region: HTMLElement, record: OutboxRecord): boolean {
   const form = region.querySelector<HTMLFormElement>(':scope > form');
   if (!form) return false;
   for (const [name, value] of new FormData(form)) {
-    if (!tapsOwn(record.kind, name) && record.fields[name] !== value) {
+    if (
+      !tapsOwn(record.kind, name) &&
+      !queuedBefore(record, name) &&
+      record.fields[name] !== value
+    ) {
       return false;
     }
   }
   return true;
 }
+
+/**
+ * A field the forms gained after records could already be waiting: one
+ * without it still shows. A worn mark's outfit (ShownOutfit): a record
+ * that names one shows only on a control for that outfit.
+ */
+const queuedBefore = (record: OutboxRecord, name: string): boolean =>
+  name === 'outfitId' && record.fields.outfitId === undefined;
 
 /**
  * A field the tap fills, not what the form asks for: `returnTo`, and an
