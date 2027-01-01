@@ -106,6 +106,12 @@ export const GridQuery = Type.Object({
   bulkArchived: Type.Optional(Type.Integer({ minimum: 0 })),
   bulkWashed: Type.Optional(Type.Integer({ minimum: 0 })),
   bulkAdded: Type.Optional(Type.Integer({ minimum: 0 })),
+  bulkRestored: Type.Optional(Type.Integer({ minimum: 0 })),
+  // What Archive moved, for its toast's Undo (readIdList); left out past
+  // SELECTED_MAX_LENGTH.
+  bulkArchivedIds: Type.Optional(
+    Type.String({ maxLength: SELECTED_MAX_LENGTH }),
+  ),
   // Select mode after a batch of drafts (#200): the garments it saved,
   // checked on the first page (readIdList; navigation state).
   checked: DraftsSaved,
@@ -148,7 +154,7 @@ const Selection = {
   all: Type.Optional(Type.Literal('1')),
 };
 
-/** Select mode's Archive and Mark washed: the selection alone. */
+/** Select mode's Archive, Restore and Mark washed: the selection alone. */
 export const SelectionBody = Type.Object(Selection);
 export type SelectionBody = Static<typeof SelectionBody>;
 

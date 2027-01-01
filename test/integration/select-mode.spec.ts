@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { capsuleGarment, garment } from '../../src/db/schema';
+import {
+  capsuleGarment,
+  garment,
+  optionGroup,
+  wardrobeShare,
+} from '../../src/db/schema';
+import { markSuggestion } from '../../src/web/wishlist/decisions';
+import { createWishlistItem, garmentRow } from './garments';
 import { GRID_PAGE_SIZE } from '../../src/web/wardrobe/grid-page-size';
 import {
   asFixture,
@@ -12,6 +19,8 @@ import {
   userIdOf,
 } from './harness';
 import { expectNativePostForms, expectNoRawI18nKeys } from './pages';
+import { openSession } from './styling-session';
+import { undoFromToast } from './toast-undo';
 
 /**
  * Select mode as one selection several verbs act on (#677): every verb
@@ -268,7 +277,7 @@ describe('select mode verbs', () => {
     );
     expect(res.statusCode).toBe(303);
     expect(res.headers.location).toBe(
-      '/wardrobe?category=tops&select=1&bulkArchived=1',
+      `/wardrobe?category=tops&select=1&bulkArchived=1&bulkArchivedIds=${tops[0]}`,
     );
     // The session, then setGarmentsStatus: begin, the locked read, the update, commit.
     expect(statements).toBe(5);
@@ -377,5 +386,168 @@ describe('select mode verbs', () => {
     expect(one.body).not.toContain('1 garments');
     const washed = (await get('/wardrobe?bulkWashed=1')).body;
     expect(washed).toContain('1 garment marked washed');
+  });
+
+  const made = (status: 'closet' | 'archived', names: string[]) =>
+    asFixture(t.db, async (tx) => {
+      const inserted = await tx
+        .insert(garment)
+        .values(
+          names.map((name) => ({
+            shareableId: randomUUID(),
+            ownerId,
+            name,
+            category: 'dresses',
+            status,
+          })),
+        )
+        .returning({ id: garment.id });
+      return inserted.map((row) => row.id);
+    });
+  const statuses = async (garmentIds: number[]) =>
+    (await rows(garmentIds)).map((row) => row.status);
+
+  it('asks before Archive alone, of the verbs that share the bulk form', async () => {
+    const html = (await get('/wardrobe?select=1&archived=true')).body;
+    const asking = [
+      ...html.matchAll(/formaction="([^"]*)"[^>]*data-confirm=/g),
+    ].map((match) => match[1]);
+    expect(asking).toEqual(['/wardrobe/bulk/archive?archived=true']);
+    expect(html).not.toMatch(/<form[^>]*data-confirm/);
+    // Restore is offered only where the grid shows archived garments.
+    expect(html).toContain('/wardrobe/bulk/restore?archived=true');
+    expect((await get('/wardrobe?select=1')).body).not.toContain(
+      '/wardrobe/bulk/restore',
+    );
+  });
+
+  it('Undo on the archive toast restores what was archived, and no more', async () => {
+    const [first, second] = await made('closet', ['Slip', 'Wrap']);
+    const [shelved] = await made('archived', ['Gown']);
+    const archived = await post('/wardrobe/bulk/archive?category=dresses', {
+      ids: [first, second, shelved],
+    });
+    expect(archived.headers.location).toContain('bulkArchived=2');
+    const undo = await undoFromToast(
+      t,
+      archived.headers.location!,
+      'bulk-toast',
+    );
+    expect(undo.action).toBe('/wardrobe/bulk/restore?category=dresses');
+    expect(undo.fields).toEqual({ ids: [String(first), String(second)] });
+    expect(undo.path).toBe(
+      `/wardrobe?category=dresses&select=1&selected=${first}%2C${second}`,
+    );
+    expect(undo.said).toContain('2 garments restored');
+    expect(await statuses([first, second, shelved])).toEqual([
+      'closet',
+      'closet',
+      'archived',
+    ]);
+  });
+
+  it('offers no Undo past the ids a URL carries, and drops a hand-written list’s junk', async () => {
+    const many = await made(
+      'closet',
+      Array.from({ length: 1100 }, (_, i) => `Shift ${i}`),
+    );
+    const res = await post('/wardrobe/bulk/archive?category=dresses', {
+      all: '1',
+    });
+    expect(res.headers.location).not.toContain('bulkArchivedIds');
+    const page = await get(res.headers.location!);
+    expect(page.body).toContain('garments archived');
+    expect(page.body).not.toContain('data-undo-action');
+    const junk = await get('/wardrobe?bulkArchived=1&bulkArchivedIds=x,%3C');
+    expect(junk.statusCode).toBe(200);
+    expect(junk.body).not.toContain('data-undo-action');
+    await asFixture(t.db, (tx) =>
+      tx.delete(garment).where(inArray(garment.id, many)),
+    );
+  });
+
+  it('Restore with Select all brings back the filter’s archived and counts the rest', async () => {
+    const [kept] = await made('closet', ['Kaftan']);
+    const [a, b] = await made('archived', ['Sari', 'Toga']);
+    const res = await post(
+      '/wardrobe/bulk/restore?category=dresses&archived=true',
+      { all: '1' },
+    );
+    expect(res.statusCode).toBe(303);
+    expect(await statuses([kept, a, b])).toEqual([
+      'closet',
+      'closet',
+      'closet',
+    ]);
+    const toast = unescapeHtml((await get(res.headers.location!)).body);
+    expect(toast).toMatch(/\d+ garments restored · \d+ not archived/);
+    expect(t.logs.ops('garments.restored').at(-1)).toMatchObject({
+      ownerId,
+      all: true,
+    });
+  });
+
+  it('restores a returned garment in bulk as its own page does, its need settled', async () => {
+    const returned = async (name: string) => {
+      const [need] = await t.db
+        .insert(optionGroup)
+        .values({
+          ownerId,
+          name,
+          sessionId: await openSession(t.db, ownerId),
+        })
+        .returning({ id: optionGroup.id });
+      const id = await createWishlistItem(t, { name, category: 'footwear' });
+      await markSuggestion(t.db, ownerId, id, {
+        tokenId: null,
+        groupId: need.id,
+        note: name,
+        rank: null,
+      });
+      await post(`/wardrobe/${id}/bought`, { acquiredOn: t.today() });
+      expect((await post(`/wardrobe/${id}/returned`, {})).statusCode).toBe(200);
+      return { id, needId: need.id };
+    };
+    const single = await returned('Mule');
+    const bulk = await returned('Clog');
+    await post(`/wardrobe/${single.id}/restore`, {});
+    await post('/wardrobe/bulk/restore', { ids: [bulk.id] });
+
+    const outcome = async ({ id, needId }: { id: number; needId: number }) => {
+      const row = (await garmentRow(t, id))!;
+      const [need] = await t.db
+        .select()
+        .from(optionGroup)
+        .where(eq(optionGroup.id, needId));
+      return [row.status, row.dismissedAt, row.dismissedReason, need.status];
+    };
+    expect(await outcome(bulk)).toEqual(await outcome(single));
+    expect(await outcome(bulk)).toEqual(['closet', null, null, 'resolved']);
+    expect(t.logs.ops('garments.restored').at(-1)).toMatchObject({
+      needIds: [bulk.needId],
+    });
+  });
+
+  it('refuses Restore to a MANAGE grantee', async () => {
+    const cookie = await t.register('bulk-restore-manager@example.com');
+    const granteeId = await userIdOf(t, 'bulk-restore-manager@example.com');
+    await asFixture(t.db, (tx) =>
+      tx.insert(wardrobeShare).values({
+        grantorId: ownerId,
+        granteeId,
+        permission: 'MANAGE',
+        createdAt: new Date(),
+        acceptedAt: new Date(),
+      }),
+    );
+    const [shelved] = await made('archived', ['Muumuu']);
+    const res = await t.inject({
+      method: 'POST',
+      url: `/wardrobe/bulk/restore?ownerId=${ownerId}`,
+      payload: { ids: [shelved] },
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(await statuses([shelved])).toEqual(['archived']);
   });
 });

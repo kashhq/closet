@@ -201,7 +201,14 @@ export type BulkOutcome =
       wishlist: number;
       unseen: number;
     }
-  | { verb: 'archive' | 'capsule'; count: number };
+  | {
+      verb: 'archive';
+      count: number;
+      /** What was moved, for Undo; empty when too many to carry. */
+      ids: number[];
+    }
+  | { verb: 'restore'; count: number; /** Not archived. */ skipped: number }
+  | { verb: 'capsule'; count: number };
 
 /** The one-shot flags select mode's verbs' redirects carry (GridQuery). */
 const BULK_FLAGS = [
@@ -210,6 +217,8 @@ const BULK_FLAGS = [
   'bulkWishlist',
   'bulkUnseen',
   'bulkArchived',
+  'bulkArchivedIds',
+  'bulkRestored',
   'bulkWashed',
   'bulkAdded',
 ] as const;
@@ -414,7 +423,7 @@ function WardrobeMain({ model }: { model: WardrobeModel }) {
       </div>
       {model.selecting && !model.picking && <BulkDialog />}
       {model.selecting && !model.picking && <BulkActions model={model} />}
-      {model.bulkOutcome && <BulkToast outcome={model.bulkOutcome} />}
+      {model.bulkOutcome && <BulkToast model={model} />}
     </>
   );
 }
@@ -1692,9 +1701,20 @@ function BulkActions({ model }: { model: WardrobeModel }) {
                 type="submit"
                 form={BULK_FORM_ID}
                 formaction={verbUrl('archive')}
+                data-confirm={t('CONFIRM_ARCHIVE_SELECTED')}
                 class="btn btn-sm flex-1"
               >
                 {t('BULK_ARCHIVE')}
+              </button>
+            )}
+            {can(model.role, 'own') && search.archived === 'true' && (
+              <button
+                type="submit"
+                form={BULK_FORM_ID}
+                formaction={verbUrl('restore')}
+                class="btn btn-sm flex-1"
+              >
+                {t('BULK_RESTORE')}
               </button>
             )}
           </div>
@@ -1867,10 +1887,28 @@ function BulkDialog() {
 }
 
 /** What a select-mode verb did, once (StripFlags drops its flags from the URL). */
-function BulkToast(props: { outcome: BulkOutcome }) {
+function BulkToast({ model }: { model: WardrobeModel }) {
+  const { bulkOutcome: outcome, search, viewOwner } = model;
+  if (!outcome) return null;
   return (
     <>
-      <SavedToast id="bulk-toast" text={bulkOutcomeText(props.outcome)} />
+      <SavedToast
+        id="bulk-toast"
+        text={bulkOutcomeText(outcome)}
+        undo={
+          outcome.verb === 'archive' && outcome.ids.length > 0
+            ? {
+                label: t('UNDO'),
+                action: wardrobeUrl(
+                  viewOwner,
+                  searchParams(search),
+                  '/wardrobe/bulk/restore',
+                ),
+                fields: { ids: outcome.ids.map(String) },
+              }
+            : undefined
+        }
+      />
       <StripFlags names={BULK_FLAGS} />
     </>
   );
@@ -1878,12 +1916,17 @@ function BulkToast(props: { outcome: BulkOutcome }) {
 
 /** Each verb's toast, for one garment and for `{count}` (never "1 garments"). */
 const BULK_TOASTS: Record<
-  BulkOutcome['verb'] | 'setSkipped' | 'washSkipped',
+  BulkOutcome['verb'] | 'setSkipped' | 'washSkipped' | 'restoreSkipped',
   { one: StringKey; many: StringKey }
 > = {
   set: { one: 'BULK_RESULT_ONE', many: 'BULK_RESULT' },
   setSkipped: { one: 'BULK_RESULT_ONE_SKIPPED', many: 'BULK_RESULT_SKIPPED' },
   archive: { one: 'BULK_ARCHIVED_ONE', many: 'BULK_ARCHIVED' },
+  restore: { one: 'BULK_RESTORED_ONE', many: 'BULK_RESTORED' },
+  restoreSkipped: {
+    one: 'BULK_RESTORED_ONE_SKIPPED',
+    many: 'BULK_RESTORED_SKIPPED',
+  },
   wash: { one: 'BULK_WASHED_ONE', many: 'BULK_WASHED' },
   washSkipped: {
     one: 'BULK_WASHED_ONE_SKIPPED',
@@ -1892,13 +1935,12 @@ const BULK_TOASTS: Record<
   capsule: { one: 'BULK_ADDED_ONE', many: 'BULK_ADDED' },
 };
 
-function bulkOutcomeText(outcome: BulkOutcome): string {
+export function bulkOutcomeText(outcome: BulkOutcome): string {
   const { count } = outcome;
-  const skipped =
-    outcome.verb === 'set' || outcome.verb === 'wash' ? outcome.skipped : 0;
+  const skipped = 'skipped' in outcome ? outcome.skipped : 0;
   const keys =
     BULK_TOASTS[
-      skipped > 0 && (outcome.verb === 'set' || outcome.verb === 'wash')
+      skipped > 0 && 'skipped' in outcome
         ? (`${outcome.verb}Skipped` as const)
         : outcome.verb
     ];

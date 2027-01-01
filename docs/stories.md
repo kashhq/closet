@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 250 stories, 245 proven, 5 with no test.**
+**Count: 252 stories, 247 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -47,6 +47,8 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I filter the wardrobe by category, then by its types | Wardrobe | `test/integration/wardrobe.spec.ts` | `renders the type chips before any category is applied, revealed by the chosen category` |
 | I select many garments and set a property on them all | Wardrobe | `test/integration/garment-bulk.spec.ts` | `sets the property where the role has it and skips the rest` |
 | I select garments and archive them | Wardrobe | `test/integration/select-mode.spec.ts` | `archives the selection, which leaves the grid, and comes back with nothing checked` |
+| Archiving a selection asks first, and Undo brings it back | Wardrobe | `test/integration/select-mode.spec.ts` | `Undo on the archive toast restores what was archived, and no more` |
+| I select archived garments and restore them together | Wardrobe | `test/integration/select-mode.spec.ts` | `Restore with Select all brings back the filter’s archived and counts the rest` |
 | I select garments and add them to a capsule | Capsules | `test/integration/select-mode.spec.ts` | `adds the selection to a capsule in one write, keeping it selected` |
 | I merge a duplicate into the garment I keep, losing no wear or outfit | Wardrobe | `test/integration/garment-merge.spec.ts` | `moves every reference, fills only the kept garment’s blanks, deletes the duplicate and logs once` |
 | I fill in missing details one garment at a time | Wardrobe | `test/integration/garment-tagging.spec.ts` | `shows the newest garment that needs details first, as a full page` |

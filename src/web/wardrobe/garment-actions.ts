@@ -625,10 +625,7 @@ type MoveOutcome =
 
 /**
  * The status write of Archive and Restore, through setGarmentStatus (the
- * one status writer). Restoring a garment marked Returned undoes that too
- * (decide's `kept`: no longer returned, its need settled while it is
- * open), in the same owner transaction, the owner lock before the
- * garment's as in purchaseIn. Nothing else sends a decision's statements.
+ * one status writer); Restore's is restoreInOwnerTransaction's, for one.
  */
 async function moveGarmentStatus(
   db: Queryable,
@@ -639,18 +636,93 @@ async function moveGarmentStatus(
   if (event === 'archive') {
     return setGarmentStatus(db, garmentId, ownerId, { event });
   }
+  const restored = await restoreInOwnerTransaction(db, ownerId, [garmentId]);
+  return restored.get(garmentId) ?? { ok: false, reason: 'not-found' };
+}
+
+/**
+ * Restore, one garment or many, in one owner transaction: the owner lock
+ * before the garments' as in purchaseIn. Restoring a garment marked
+ * Returned undoes that too (decide's `kept`: no longer returned, its need
+ * settled while it is open), one after another, so a second garment of a
+ * need sees what the first settled. Nothing else sends a decision's
+ * statements. Answers as setGarmentsStatus does.
+ */
+function restoreInOwnerTransaction(
+  db: Queryable,
+  ownerId: number,
+  ids: readonly number[],
+): Promise<Map<number, MoveOutcome>> {
   return ownerTransaction(db, ownerId, 'restoreGarment', async (tx) => {
-    const restored = await setGarmentStatus(tx, garmentId, ownerId, { event });
-    if (!restored.ok || !restored.returned) return restored;
-    const kept = await decide(tx, ownerId, { kind: 'kept', garmentId });
-    // Read returned and owned under this lock: a refusal is a bug, and
-    // rolls the restore back rather than leave it half undone.
-    if (!kept.ok) {
-      throw new Error(`Garment ${garmentId} not kept: ${kept.reason}`);
+    const outcomes = new Map<number, MoveOutcome>();
+    const restored = await setGarmentsStatus(tx, ids, ownerId, {
+      event: 'restore',
+    });
+    for (const [garmentId, outcome] of restored) {
+      if (!outcome.ok || !outcome.returned) {
+        outcomes.set(garmentId, outcome);
+        continue;
+      }
+      const kept = await decide(tx, ownerId, { kind: 'kept', garmentId });
+      // Read returned and owned under this lock: a refusal is a bug, and
+      // rolls the restore back rather than leave it half undone.
+      if (!kept.ok) {
+        throw new Error(`Garment ${garmentId} not kept: ${kept.reason}`);
+      }
+      const needId = kept.settled ? (kept.groupId ?? undefined) : undefined;
+      outcomes.set(garmentId, { ...outcome, needId });
     }
-    const needId = kept.settled ? (kept.groupId ?? undefined) : undefined;
-    return { ...restored, needId };
+    return outcomes;
   });
+}
+
+export interface RestoredGarments {
+  /** Moved from the archive back to the closet. */
+  restored: number[];
+  /** In the wardrobe but not archived: left as it was. */
+  notArchived: number[];
+  /** Named but not in the wardrobe, as ArchivedGarments' `unseen`. */
+  unseen: number;
+}
+
+/**
+ * Select mode's Restore (and the archive toast's Undo) over the wardrobe
+ * `ownerId` (authorized by the caller: ownership, even for a MANAGE
+ * grantee): the archived ones among `ids` come back, the rest stay. One
+ * `garments.restored` line.
+ */
+export async function restoreGarments(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  ownerId: number,
+  ids: readonly number[],
+  { all }: { all: boolean },
+): Promise<RestoredGarments> {
+  const outcomes =
+    ids.length > 0
+      ? await restoreInOwnerTransaction(db, ownerId, ids)
+      : new Map<number, MoveOutcome>();
+  const restored: number[] = [];
+  const notArchived: number[] = [];
+  const needIds: number[] = [];
+  for (const [id, outcome] of outcomes) {
+    if (!outcome.ok) {
+      notArchived.push(id);
+      continue;
+    }
+    restored.push(id);
+    if (outcome.needId !== undefined) needIds.push(outcome.needId);
+  }
+  const unseen = new Set(ids).size - outcomes.size;
+  logOp(logger, actor, 'garments.restored', {
+    ownerId,
+    restored: restored.length,
+    notArchived: notArchived.length,
+    unseen,
+    all: all || undefined,
+    needIds: needIds.length > 0 ? needIds : undefined,
+  });
+  return { restored, notArchived, unseen };
 }
 
 /** Archive and Restore's one line, whichever surface moved it. */

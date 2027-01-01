@@ -23,7 +23,9 @@
  *   the sheet says yes;
  * - `PostForm`'s `data-confirm` (`submit`): a native post, so password
  *   saving and the no-boost rules stay; the submit is held and sent again,
- *   as it was, once confirmed;
+ *   as it was, once confirmed. A submit button's own `data-confirm` asks
+ *   for that button alone (one form with several verbs: select mode's
+ *   Archive);
  * - `confirmAction()`, for a script (the outbox's sign-out discard), which
  *   imports this module through the import map.
  *
@@ -210,12 +212,14 @@ const confirmedForms = new WeakSet();
 // which skips a submit that is already prevented.
 document.addEventListener('submit', (event) => {
   const form = event.target;
-  if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+  if (!(form instanceof HTMLFormElement)) return;
+  const submitter = event.submitter;
+  const question = submitter?.dataset.confirm || form.dataset.confirm;
+  if (!question) return;
   if (confirmedForms.delete(form)) return;
   event.preventDefault();
-  const submitter = event.submitter;
   void confirmAction({
-    question: form.dataset.confirm,
+    question,
     label: labelOf(submitter),
     trigger: submitter ?? form,
   }).then((confirmed) => {
