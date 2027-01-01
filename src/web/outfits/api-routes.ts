@@ -220,7 +220,7 @@ export const outfitApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: ['outfits'],
         summary: "Changes an outfit's name, notes or rows",
         description:
-          "Only what is sent: `slots` replaces every row. It may leave the outfit with the garments of another (an edit is not a save). Planning is the calendar's.",
+          'Only what is sent: `slots` replaces every row. It may leave the outfit with the garments of another (an edit is not a save). New `slots` on one of the agent’s proposals not yours yet make it yours (loved) when every garment in it is owned. Planning is the calendar’s.',
         params: OutfitParams,
         body: OutfitPatch,
         response: apiResponses({ 200: OutfitUpdated }),

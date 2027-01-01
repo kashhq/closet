@@ -331,6 +331,14 @@ export function staleProposal(): SQL {
 }
 
 /**
+ * outfitIsPendingProposal's rule as a column of the `outfit` row a statement
+ * already reads: what a person's save may adopt (adoptProposal).
+ */
+export function pendingProposalColumn(): SQL<boolean> {
+  return sql<boolean>`(${outfit.proposedAt} is not null and ${outfit.reaction} <> 'loved')`;
+}
+
+/**
  * One of the agent's proposals not the owner's yet (proposed, sent back, set
  * aside): never planned, packed or worn, complete or not (#335). By id, a
  * parameter.

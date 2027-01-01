@@ -11,6 +11,7 @@ import { HttpError } from '../errors';
 import { aimIdeas, type IdeasAim } from '../gallery/aim';
 import { dailySeed, ideaName, shuffledSeed } from '../gallery/ideas';
 import { pickToPath, savedOutfitPath } from '../gallery/pick';
+import { alreadySavedParam } from '../gallery/urls';
 import type { PoolGarment } from '../gallery/queries';
 import { t } from '../i18n';
 import {
@@ -446,7 +447,8 @@ function slotsOf(garments: readonly RoledGarment[]) {
  * them is updateOutfit's to judge (an archived one it holds stays, a
  * piece to buy while nothing holds the outfit, #335), and it refuses
  * whole, named, as the page answers. It changes in place, so a trip or
- * an entry to replace is a 400. Lands on `returnTo`, else the outfit.
+ * an entry to replace is a 400. Lands on `returnTo`, else the outfit,
+ * which says so when the save made the agent's proposal theirs.
  */
 async function editStyled(
   deps: ActionDeps,
@@ -467,13 +469,17 @@ async function editStyled(
       ? { day: destination.day, occasion: destination.occasion }
       : schedule;
   const garments = await ownGarments(deps.db, actor, save.garmentIds);
-  await editOutfit(deps, actor, outfitId, {
+  const saved = await editOutfit(deps, actor, outfitId, {
     name: save.name ?? ideaName(garments),
     slots: slotsOf(garments),
     plan,
     madeBy: BY_PERSON,
   });
-  return safeReturnTo(save.returnTo, `/outfits/${outfitId}`);
+  const flag = alreadySavedParam(saved);
+  return safeReturnTo(
+    save.returnTo,
+    `/outfits/${outfitId}${flag && `?${flag}`}`,
+  );
 }
 
 /**

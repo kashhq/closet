@@ -88,6 +88,8 @@ import {
   agentOutfitWaiting,
   outfitIsHeld,
   ownersOutfit,
+  outfitIsComplete,
+  pendingProposalColumn,
 } from './references';
 
 /**
@@ -186,6 +188,8 @@ export interface SaveResult {
   /** The slot rows written (none when an outfit was reused). */
   slots: number;
   schedule?: ScheduleOutcome;
+  /** The outfit was one of the agent's proposals, which this save made the owner's (#335, adoptProposal). */
+  adoptedProposal: boolean;
   /** An update: the week planner's entries of the outfit that became the person's. */
   entriesClaimed?: number;
 }
@@ -195,8 +199,6 @@ export interface CreateResult extends SaveResult {
   name: string | null;
   /** The garments were already an outfit of the owner's: it was reused, nothing was created. */
   alreadySaved: boolean;
-  /** That outfit was one of the agent's proposals, which this save made the owner's (#335, adoptProposal). */
-  adoptedProposal: boolean;
   /**
    * A person's save took over what the week planner had made of it: the
    * reused outfit (no longer the planner's to remove) or the entry on the
@@ -913,10 +915,7 @@ export function sameGarmentsOutfit(
       name: outfit.name,
       // One of the agent's proposals not the owner's yet: a save adopts it
       // (adoptProposal), read here so a plain reuse costs nothing more.
-      pending:
-        sql<boolean>`(${outfit.proposedAt} is not null and ${outfit.reaction} <> 'loved')`.as(
-          'pending',
-        ),
+      pending: pendingProposalColumn().as('pending'),
       // Null for the owner's own: what a proposal meeting it answers (proposeOutfit).
       reaction: outfit.reaction,
       // A proposal's session: one named elsewhere is refused (proposeOutfit, #1364).
@@ -1745,12 +1744,17 @@ export async function reuseOutfit(
  * slot naming a garment the owner does not own refuses the edit whole
  * (OutfitGarmentsGone, insertSlots). An edit may leave it with another
  * outfit's garments: once per garment set is createOutfit's rule for what
- * a save creates, not a key (see there).
+ * a save creates, not a key (see there). A person's slot write that leaves
+ * one of the agent's pending proposals complete adopts it (adoptProposal),
+ * as a save of its garments does, before the plan: one not theirs may not
+ * be held.
  *
  * Statements (#164): the outfit's lock with its fields and the take-over
  * (lockForEdit), the slots (insertSlots), the trips it is on, then the
- * prune (only when on one) and the plan (only when asked). An edit without
- * slots (the API's rename) leaves them, and the trips, alone.
+ * prune (only when on one) and the plan (only when asked). A person's slot
+ * write of a pending proposal also reads whether it is complete, then
+ * adoptProposal's own. An edit without slots (the API's rename) leaves
+ * them, and the trips, alone.
  */
 export function updateOutfit(
   db: Queryable,
@@ -1770,12 +1774,18 @@ export function updateOutfit(
       input.madeBy,
     );
     if (!edited) return 'not-found';
+    let adoptedProposal = false;
     if (input.slots) {
       await insertSlots(tx, id, ownerId, input.slots, { replace: true });
       // A garment the edit took out may have left a trip's packing list
       // (#10). Read after the lock: a trip that added the outfit meanwhile
       // waited on it and committed first, so it is seen.
       await prunePacked(tx, await tripsOfOutfit(tx, id));
+      adoptedProposal =
+        edited.pending &&
+        input.madeBy.agentTokenId === null &&
+        (await holdsOnlyOwned(tx, id)) &&
+        (await adoptProposal(tx, ownerId, id));
     }
     const schedule = input.plan
       ? (
@@ -1791,9 +1801,21 @@ export function updateOutfit(
       id,
       slots: input.slots?.length ?? 0,
       schedule,
+      adoptedProposal,
       entriesClaimed: edited.claimed,
     };
   });
+}
+
+/** outfitIsComplete of the outfit as its slots are now, the caller holding its lock. */
+async function holdsOnlyOwned(
+  tx: Queryable,
+  outfitId: number,
+): Promise<boolean> {
+  const { rows } = await tx.execute<{ complete: boolean }>(
+    sql`select ${outfitIsComplete(sql`${outfitId}::int`)} as complete`,
+  );
+  return rows[0].complete;
 }
 
 /**
@@ -1808,7 +1830,8 @@ export function updateOutfit(
  * nothing written. One statement (#164; three before): each write reads
  * the locked row, so neither runs ahead of the lock, and no writer of
  * outfit_calendar can slip between the lock and the claim (they all hold
- * the owner lock, which the caller holds).
+ * the owner lock, which the caller holds). `pending`: the locked outfit is
+ * one of the agent's proposals not the owner's yet.
  */
 async function lockForEdit(
   tx: Queryable,
@@ -1816,10 +1839,13 @@ async function lockForEdit(
   ownerId: number,
   fields: { name?: string | null; notes?: string | null },
   madeBy: WriteOrigin,
-): Promise<{ claimed: number } | undefined> {
+): Promise<{ claimed: number; pending: boolean } | undefined> {
   const byPerson = madeBy.agentTokenId === null;
   const locked = tx
-    .select({ id: outfit.id })
+    .select({
+      id: outfit.id,
+      pending: pendingProposalColumn().as('pending'),
+    })
     .from(outfit)
     .where(and(eq(outfit.id, id), eq(outfit.ownerId, ownerId)))
     .for('update');
@@ -1844,15 +1870,22 @@ async function lockForEdit(
     .returning({ id: outfitCalendar.id });
   // getSQL(): Drizzle wraps an embedded builder in parentheses, which
   // Postgres takes around a select but not around an update.
-  const { rows } = await tx.execute<{ found: number; claimed: number }>(sql`
+  const { rows } = await tx.execute<{
+    found: number;
+    pending: boolean | null;
+    claimed: number;
+  }>(sql`
     with locked as materialized (${locked}),
     edited as (${edited.getSQL()}),
     claimed as (${claimed.getSQL()})
     select
       (select count(*)::int from locked) as found,
+      (select pending from locked) as pending,
       (select count(*)::int from claimed) as claimed`);
   const [row] = rows;
-  return row.found > 0 ? { claimed: row.claimed } : undefined;
+  return row.found > 0
+    ? { claimed: row.claimed, pending: row.pending === true }
+    : undefined;
 }
 
 /**

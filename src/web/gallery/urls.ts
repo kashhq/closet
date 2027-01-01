@@ -26,11 +26,12 @@ export type AlreadySaved = 'saved' | 'agent';
 
 /** The flag as a query parameter (`alreadySaved=…`), '' for an outfit created now. */
 export function alreadySavedParam(result: {
-  alreadySaved: boolean;
+  /** Absent on an edit (updateOutfit), which only ever adopts. */
+  alreadySaved?: boolean;
   adoptedProposal: boolean;
 }): string {
-  if (!result.alreadySaved) return '';
-  return `${ALREADY_SAVED_FLAG}=${result.adoptedProposal ? 'agent' : '1'}`;
+  if (result.adoptedProposal) return `${ALREADY_SAVED_FLAG}=agent`;
+  return result.alreadySaved ? `${ALREADY_SAVED_FLAG}=1` : '';
 }
 
 /** The flag as the pages read it: URL state, so anything else is no toast. */
