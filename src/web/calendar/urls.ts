@@ -1,5 +1,6 @@
 import { type DayDestination, destinationQuery } from '../outfits/destination';
 import { type OutfitList, withOutfitList } from '../outfits/outfit-list';
+import { searchPart } from '../outfits/outfit-search';
 import type { IsoDate } from '../../calendar-date';
 
 /**
@@ -39,18 +40,26 @@ export function monthUrl(month: string): string {
 }
 
 /** The plan page for a day (and the entry it would change, #69). */
-export function planPageUrl(destination: DayDestination): string {
-  return `${CALENDAR_PLAN_PATH}?${destinationQuery(destination)}`;
+export function planPageUrl(destination: DayDestination, search = ''): string {
+  const query = [destinationQuery(destination), searchPart(search)]
+    .filter(Boolean)
+    .join('&');
+  return `${CALENDAR_PLAN_PATH}?${query}`;
 }
 
-/** The plan page's saved outfits of `list` below `before`, for the same day (and entry). */
+/** The plan page's saved outfits of `list` below `before`, for the same day (and entry) and search. */
 export function planMoreUrl(
   destination: DayDestination,
   list: OutfitList,
+  search: string,
   before: number,
 ): string {
-  return withOutfitList(
-    `${CALENDAR_PLAN_MORE_PATH}?${destinationQuery(destination)}&before=${before}`,
-    list,
-  );
+  const query = [
+    destinationQuery(destination),
+    searchPart(search),
+    `before=${before}`,
+  ]
+    .filter(Boolean)
+    .join('&');
+  return withOutfitList(`${CALENDAR_PLAN_MORE_PATH}?${query}`, list);
 }

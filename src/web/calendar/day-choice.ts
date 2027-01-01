@@ -32,7 +32,7 @@ export interface DayChoice {
 
 /**
  * The plan page's read, one statement (#165, #660): a page of the owner's
- * own outfits of `list`, as every picker lists them (savedOutfitsSql:
+ * own outfits of `list` matching `search` (`?q=`), as every picker lists them (savedOutfitsSql:
  * ownersOutfit, keptOutfit; the agent's proposals are the Outfits tab's own
  * section, #335, one-offs behind the segment, #659), and the day's
  * entries. GET /calendar/plan and its sentinel's GET /calendar/plan/more.
@@ -43,9 +43,10 @@ export async function planContext(
   destination: DayDestination,
   list: OutfitList,
   page: OutfitPageAsk,
+  search: string,
 ): Promise<{ page: OutfitPage<SavedOutfit>; choice: DayChoice }> {
   const row = await selectScalars(db, {
-    page: savedOutfitsSql(ownerId, list, page),
+    page: savedOutfitsSql(ownerId, list, page, search),
     entries: entriesOfDaySql(ownerId, destination.day),
   });
   return { page: row.page, choice: readDayChoice(row.entries, destination) };

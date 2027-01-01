@@ -14,8 +14,8 @@ import type { ViewContext } from '../view-context';
 import type { IsoDate } from '../../calendar-date';
 import { type DayChoice, plannedNote } from './day-choice';
 import { dayLabel, occasionLabel } from '../date-labels';
-import type { DayDestination } from '../outfits/destination';
-import { dayUrl, planMoreUrl, planPageUrl } from './urls';
+import { type DayDestination, DestinationFields } from '../outfits/destination';
+import { CALENDAR_PLAN_PATH, dayUrl, planMoreUrl, planPageUrl } from './urls';
 
 /** The day's DayChoice (what is on it, the entry `replace` names). */
 export interface PlanModel extends DayChoice {
@@ -27,6 +27,8 @@ export interface PlanModel extends DayChoice {
   next: number | null;
   /** `?show=` (#659): the kept outfits, or the one-offs. */
   list: OutfitList;
+  /** `?q=`: what the saved outfits are narrowed to; '' for none. */
+  search: string;
 }
 
 /**
@@ -71,7 +73,13 @@ export function PlanPage(props: { ctx: ViewContext; model: PlanModel }) {
       body={{ gap: 5 }}
     >
       <PageBand lead={<PlanHeading model={model} changing={changing} />}>
-        {!changing && <OccasionChips day={model.day} chosen={model.occasion} />}
+        {!changing && (
+          <OccasionChips
+            day={model.day}
+            chosen={model.occasion}
+            search={model.search}
+          />
+        )}
         <BandActions>
           <a href={ideas} class="btn btn-primary w-full" data-plan-ideas="">
             {t('gallery.PLAN_IDEAS')}
@@ -86,10 +94,13 @@ export function PlanPage(props: { ctx: ViewContext; model: PlanModel }) {
         heading={t('CALENDAR_PLAN_SAVED')}
         action="/calendar"
         list={model.list}
-        href={planPageUrl(destination)}
+        search={model.search}
+        hrefOf={(search) => planPageUrl(destination, search)}
+        searchAction={CALENDAR_PLAN_PATH}
+        searchFields={<DestinationFields destination={destination} />}
         outfits={model.outfits}
         noteOf={(outfit) => plannedNote(model, outfit.id)}
-        more={moreUrl(destination, model.list, model.next)}
+        more={moreUrl(destination, model.list, model.search, model.next)}
       >
         <input type="hidden" name="date" value={model.day} />
         <input type="hidden" name="occasion" value={model.occasion} />
@@ -110,9 +121,12 @@ export function PlanPage(props: { ctx: ViewContext; model: PlanModel }) {
 function moreUrl(
   destination: DayDestination,
   list: OutfitList,
+  search: string,
   next: number | null,
 ): string | undefined {
-  return next === null ? undefined : planMoreUrl(destination, list, next);
+  return next === null
+    ? undefined
+    : planMoreUrl(destination, list, search, next);
 }
 
 /**
@@ -122,6 +136,7 @@ function moreUrl(
 export function PlanOutfits(props: {
   destination: DayDestination;
   list: OutfitList;
+  search: string;
   outfits: GarmentOutfit[];
   next: number | null;
   choice: DayChoice;
@@ -130,7 +145,7 @@ export function PlanOutfits(props: {
     <SavedOutfitButtons
       outfits={props.outfits}
       noteOf={(outfit) => plannedNote(props.choice, outfit.id)}
-      more={moreUrl(props.destination, props.list, props.next)}
+      more={moreUrl(props.destination, props.list, props.search, props.next)}
     />
   );
 }
@@ -174,7 +189,11 @@ function outfitName(replacing: Replacing): string {
 }
 
 /** The occasion as links: the choice lives in the URL. */
-function OccasionChips(props: { day: IsoDate; chosen: Occasion }) {
+function OccasionChips(props: {
+  day: IsoDate;
+  chosen: Occasion;
+  search: string;
+}) {
   return (
     <nav aria-label={t('OCCASION')}>
       <p class="text-xs font-semibold uppercase tracking-wide text-muted mb-2">
@@ -186,7 +205,10 @@ function OccasionChips(props: { day: IsoDate; chosen: Occasion }) {
           return (
             <li>
               <a
-                href={planPageUrl({ kind: 'day', day: props.day, occasion })}
+                href={planPageUrl(
+                  { kind: 'day', day: props.day, occasion },
+                  props.search,
+                )}
                 class={`btn btn-sm rounded-full ${chosen ? 'btn-primary' : 'btn-outline'}`}
                 aria-current={chosen ? 'true' : undefined}
               >

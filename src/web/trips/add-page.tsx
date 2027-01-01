@@ -31,6 +31,8 @@ export interface AddOutfitModel {
   /** The id the next page starts below; null on the last. */
   next: number | null;
   list: OutfitList;
+  /** `?q=`: what the saved outfits are narrowed to; '' for none. */
+  search: string;
   /** Outfits already on the trip for the chosen day (or without one): adding again changes nothing. */
   onTrip: ReadonlySet<number>;
 }
@@ -48,7 +50,7 @@ export function AddOutfitPage(props: {
   model: AddOutfitModel;
 }) {
   const { ctx, model } = props;
-  const { trip, day, occasion } = model;
+  const { trip, day, occasion, search } = model;
   const back = `${tripUrl(trip.id)}#${dayAnchor(day ?? null)}`;
   const chip = (href: string, chosen: boolean, label: string) => (
     <li>
@@ -76,13 +78,13 @@ export function AddOutfitPage(props: {
         </p>
         <ul class="chip-row">
           {chip(
-            addOutfitUrl(trip.id, { occasion }),
+            addOutfitUrl(trip.id, { occasion }, search),
             day === undefined,
             t('trips.ANY_DAY'),
           )}
           {model.days.map((option) =>
             chip(
-              addOutfitUrl(trip.id, { day: option, occasion }),
+              addOutfitUrl(trip.id, { day: option, occasion }, search),
               option === day,
               shortDayLabel(option),
             ),
@@ -96,13 +98,13 @@ export function AddOutfitPage(props: {
         </p>
         <ul class="chip-row">
           {chip(
-            addOutfitUrl(trip.id, { day }),
+            addOutfitUrl(trip.id, { day }, search),
             occasion === undefined,
             t('trips.NO_OCCASION'),
           )}
           {OCCASIONS.map((option) =>
             chip(
-              addOutfitUrl(trip.id, { day, occasion: option }),
+              addOutfitUrl(trip.id, { day, occasion: option }, search),
               option === occasion,
               occasionLabel(option),
             ),
@@ -126,7 +128,17 @@ export function AddOutfitPage(props: {
         }
         action={tripUrl(trip.id, '/outfits')}
         list={model.list}
-        href={addOutfitUrl(trip.id, { day, occasion })}
+        search={search}
+        hrefOf={(q) => addOutfitUrl(trip.id, { day, occasion }, q)}
+        searchAction={addOutfitUrl(trip.id)}
+        searchFields={
+          <>
+            {day && <input type="hidden" name="day" value={day} />}
+            {occasion && (
+              <input type="hidden" name="occasion" value={occasion} />
+            )}
+          </>
+        }
         outfits={model.outfits}
         noteOf={(outfit) => onTripNote(model, outfit)}
         more={moreUrl(model)}
@@ -140,7 +152,14 @@ export function AddOutfitPage(props: {
 
 type AddOutfitsModel = Pick<
   AddOutfitModel,
-  'trip' | 'day' | 'occasion' | 'outfits' | 'next' | 'list' | 'onTrip'
+  | 'trip'
+  | 'day'
+  | 'occasion'
+  | 'outfits'
+  | 'next'
+  | 'list'
+  | 'search'
+  | 'onTrip'
 >;
 
 /** Already on the trip for the chosen day (or without one): adding again changes nothing. */
@@ -152,10 +171,10 @@ function onTripNote(
 }
 
 function moreUrl(model: AddOutfitsModel): string | undefined {
-  const { trip, day, occasion, next } = model;
+  const { trip, day, occasion, search, next } = model;
   return next === null
     ? undefined
-    : addOutfitMoreUrl(trip.id, { day, occasion }, model.list, next);
+    : addOutfitMoreUrl(trip.id, { day, occasion }, model.list, search, next);
 }
 
 /**
