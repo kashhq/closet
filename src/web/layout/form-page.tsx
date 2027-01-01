@@ -33,7 +33,12 @@ export function FormPage(props: {
   multipart?: boolean;
   submitLabel: string;
   /**
-   * The submit starts disabled, for the page's script to enable once there
+   * A second way to send the same fields, to another route (the button's
+   * `formaction`). Rendered after the submit, so Enter keeps meaning that.
+   */
+  secondarySubmit?: { label: string; formAction: string };
+  /**
+   * The submits start disabled, for the page's script to enable once there
    * is something to post (the share confirmation's photo, read on the device).
    */
   submitDisabled?: boolean;
@@ -51,7 +56,7 @@ export function FormPage(props: {
   after?: Child;
   children: Child;
 }) {
-  const { ctx, title, back, remove } = props;
+  const { ctx, title, back, remove, secondarySubmit } = props;
   const frame: PageLayout = props.aside
     ? { layout: 'split', aside: props.aside, subjectBelowLg: 'hidden' }
     : { layout: 'single', width: 'narrow' };
@@ -69,7 +74,17 @@ export function FormPage(props: {
         class="flex flex-col gap-4"
       >
         {props.children}
-        <div class="form-actions flex gap-2 mt-2 *:flex-1">
+        {/* Three don't fit a phone's row: with a second submit, the two
+            take the row and Cancel the one under it. */}
+        <div
+          class={[
+            'form-actions flex flex-wrap gap-2 mt-2 *:flex-1',
+            secondarySubmit &&
+              'max-sm:[&>a]:order-last max-sm:[&>a]:basis-full',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
           <CancelLink href={back} />
           <button
             type="submit"
@@ -78,6 +93,16 @@ export function FormPage(props: {
           >
             {props.submitLabel}
           </button>
+          {secondarySubmit && (
+            <button
+              type="submit"
+              class="btn btn-outline btn-primary"
+              formaction={secondarySubmit.formAction}
+              disabled={props.submitDisabled}
+            >
+              {secondarySubmit.label}
+            </button>
+          )}
         </div>
       </PostForm>
       {props.after}

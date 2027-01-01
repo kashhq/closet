@@ -1,6 +1,6 @@
 /**
  * Keeps a control that appears under the person's finger from taking a tap
- * meant for something else (#22d: the share confirmation's Save look, which
+ * meant for something else (#22d: the share confirmation's two submits, which
  * a page could otherwise time to the moment the shared photo shows). The
  * control opens only once it has been on a visible page for `delayMs`
  * without a break, and then refuses every click whose gesture began before
@@ -54,15 +54,15 @@ export function visibleFor(doc, delayMs) {
 }
 
 /**
- * Guards `button` (inside `form`, starting disabled): until `open()` is
- * called the form does not submit, and afterwards a click whose gesture
- * began earlier is swallowed. Answers `open`, which stamps the moment.
+ * Guards `buttons` (every submit of `form`, starting disabled): until
+ * `open()` is called the form does not submit, and afterwards a click whose
+ * gesture began earlier is swallowed. Answers `open`, which stamps the moment.
  *
  * @param {HTMLFormElement} form
- * @param {HTMLButtonElement} button
+ * @param {Iterable<HTMLButtonElement>} buttons
  * @returns {() => number}
  */
-export function gateClicks(form, button) {
+export function gateClicks(form, buttons) {
   let openedAt = Infinity;
   let pointerDownAt = -Infinity;
   // On the form, never the document: its page's mount runs again on every
@@ -75,16 +75,15 @@ export function gateClicks(form, button) {
     },
     { capture: true },
   );
-  button.addEventListener(
-    'click',
-    (event) => {
-      if (clickAllowed(event, openedAt, pointerDownAt)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      console.info('[click-gate] ignored a tap that began before Save opened');
-    },
-    { capture: true },
-  );
+  const refuseEarly = (event) => {
+    if (clickAllowed(event, openedAt, pointerDownAt)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    console.info('[click-gate] ignored a tap that began before it opened');
+  };
+  for (const button of buttons) {
+    button.addEventListener('click', refuseEarly, { capture: true });
+  }
   form.addEventListener(
     'submit',
     (event) => {

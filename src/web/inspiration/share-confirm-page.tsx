@@ -2,6 +2,7 @@ import { t } from '../i18n';
 import { FormPage } from '../layout/form-page';
 import { pageModule } from '../page-contract';
 import type { ViewContext } from '../view-context';
+import { PHOTO_ADD_PATH } from '../wardrobe/urls';
 import { INSPIRATION_TITLE_MAX } from './queries';
 import {
   SHARE_NOT_OPENED,
@@ -20,13 +21,15 @@ import { INSPIRATION_PATH } from './urls';
 
 /**
  * GET /inspiration/share/confirm (#22d): a photo shared into the app,
- * saved only by this page's Save look, a native post to POST /inspiration
- * like the add page's upload. The photo never left the device: the service
+ * saved only by one of this page's two buttons, each a native post of the
+ * same form: Save look to POST /inspiration like the add page's upload, Add
+ * to closet to PHOTO_ADD_PATH like the add sheet's, which reads the photo
+ * and skips the link and title. The photo never left the device: the service
  * worker kept it (share-target.ts) and the URL's fragment names it, so the
  * server renders the same page for every share. Its module reads the
  * stash (named here, so the worker's names are said once), puts the photo
  * in the form's file input (its link and title in the hidden fields),
- * shows it and enables Save; Cancel discards it. Every state is rendered
+ * shows it and enables both; Cancel discards it. Every state is rendered
  * hidden and shown by the module: the photo, a share that is gone (an hour
  * old, replaced, another session's, or never kept), one too large to keep,
  * and one the server's fallback saw because no worker took it.
@@ -40,6 +43,10 @@ export function ShareConfirmPage(props: { ctx: ViewContext }) {
       action={INSPIRATION_PATH}
       multipart
       submitLabel={t('inspiration.SAVE_SHARED')}
+      secondarySubmit={{
+        label: t('inspiration.SHARE_ADD_TO_CLOSET'),
+        formAction: PHOTO_ADD_PATH,
+      }}
       submitDisabled
     >
       {/* public/js/share-confirm.js, on every visit (page-mount.ts). */}

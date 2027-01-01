@@ -1,14 +1,15 @@
 /**
- * A shared photo is deleted from the device only once its look is saved
+ * A shared photo is deleted from the device only once the server has it
  * (#22d). The confirmation page (share-confirm.js) marks the stash it posts
- * in sessionStorage; the look's page, where a successful save lands
- * (src/web/inspiration/show-page.tsx), calls forgetSavedShare, which
- * deletes that stash and the mark. A save that fails (the login page, an
+ * in sessionStorage; the page a successful post lands on, the look's
+ * (src/web/inspiration/show-page.tsx) or the new garment form holding the
+ * pending photo (src/web/wardrobe/garment-form.tsx), calls
+ * forgetSavedShare, which deletes that stash and the mark. A post that fails (the login page, an
  * error page, a dropped connection) lands elsewhere, so going back still
  * finds the photo; the stash's own hour (SHARE_STASH_MAX_AGE_MS) or the
  * next share removes it otherwise.
  *
- * Its own module so the look's page loads nothing else of the share.
+ * Its own module so those pages load nothing else of the share.
  */
 
 const MARK = 'closet.share-saving';

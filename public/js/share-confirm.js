@@ -11,13 +11,14 @@
  * The URL's fragment is the stash's id, or a notice (too large, not
  * opened). A share found, and younger than its age, goes into the form's
  * file input (prepared like a chosen photo: photo-input's preparePhoto),
- * its link and title into the hidden fields; it is shown, and Save look
- * opens SAVE_DELAY_MS after the photo is decoded and on a visible page,
- * refusing a tap that began earlier (click-gate.js), so a page cannot time
- * a tap to the moment it appears. The form's own native post to
- * POST /inspiration is the only write. Cancel deletes the share; Save marks
- * it and the look's page deletes it once the save landed (share-saved.js),
- * so a failed save keeps it. One past its age is deleted when read and
+ * its link and title into the hidden fields; it is shown, and both submits
+ * (Save look, Add to closet) open SAVE_DELAY_MS after the photo is decoded
+ * and on a visible page, refusing a tap that began earlier (click-gate.js),
+ * so a page cannot time a tap to the moment they appear. The form's own
+ * native post, to the tapped button's route, is the only write. Cancel
+ * deletes the share; a submit marks it and the page the post lands on (the
+ * look's, the new garment form) deletes it (share-saved.js), so a failed
+ * upload keeps it. One past its age is deleted when read and
  * shown as gone, like one that is not there, as is one that cannot be
  * decoded.
  */
@@ -25,7 +26,7 @@ import { gateClicks, visibleFor } from 'click-gate';
 import { preparePhoto } from 'photo-input';
 import { clearSaving, markSaving } from 'share-saved';
 
-/** How long Save stays shut once the photo is on screen. */
+/** How long the submits stay shut once the photo is on screen. */
 const SAVE_DELAY_MS = 800;
 
 /** Shows the element for `state` (none for a ready share), hides the rest. */
@@ -36,7 +37,7 @@ function show(root, state) {
 }
 
 /**
- * Save look, enabled, unless the page is offline right now: then it is left
+ * A submit, enabled, unless the page is offline right now: then it is left
  * to the offline guard (views/assets/page/connectivity.ts), marked as one it
  * disabled, so it is enabled with the guard's others on reconnecting. The
  * guard skips a control already disabled, which this one was until now.
@@ -134,8 +135,8 @@ export async function confirmShare(root) {
     return;
   }
   const form = root.closest('form');
-  const button = form.querySelector('button[type=submit]');
-  const open = gateClicks(form, button);
+  const buttons = form.querySelectorAll('button[type=submit]');
+  const open = gateClicks(form, buttons);
   let share;
   let photo;
   try {
@@ -160,6 +161,6 @@ export async function confirmShare(root) {
     ?.addEventListener('click', () => void share.discard());
   await visibleFor(document, SAVE_DELAY_MS);
   open();
-  enable(button);
+  buttons.forEach(enable);
   console.info(`[share] shared photo ready to save (${photo.size} B)`);
 }
