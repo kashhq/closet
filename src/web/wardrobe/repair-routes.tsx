@@ -16,6 +16,7 @@ import {
 } from './repairs';
 import { garmentUrl } from './urls';
 import { GarmentParams, OwnerQuery } from '../schemas';
+import { openedText } from './form-edit';
 import { storedFormValues } from './garment-input';
 import { withPrivateFields } from './private-fields';
 
@@ -58,6 +59,9 @@ export const repairRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         logger.warn(
           `Repair for garment ${id} refused for user ${userId}: ${Object.keys(form.errors).join(', ')}`,
         );
+        const values = storedFormValues(withPrivateFields(garment), {
+          owner: true,
+        });
         return renderGarmentForm(
           reply,
           db,
@@ -67,13 +71,12 @@ export const repairRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
               garmentId: id,
               wishlist: false,
               suggestion: false,
+              opened: openedText(values),
             },
             subject: withShownPhoto(garment, cutouts.enabled),
             suggestionsFrom: userId,
             viewOwner: undefined,
-            values: storedFormValues(withPrivateFields(garment), {
-              owner: true,
-            }),
+            values,
             repairs: repairPanel(garment, true, today, form),
           },
           400,

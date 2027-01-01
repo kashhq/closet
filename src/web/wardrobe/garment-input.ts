@@ -92,6 +92,10 @@ export const CARE_NOTE_MAX = 200;
 // Every material's name, comma-joined, with room to spare.
 const PRESET_MATERIALS_MAX = 400;
 
+// An edit form's opened values as JSON: the two long texts, each character
+// escaped at worst (\u0000), and room for every other field.
+const OPENED_MAX = 64_000;
+
 // Room for a hostile value to reach readGarmentForm and be named in its
 // message; every real colour is a few letters.
 export const ColorValue = Type.String({ maxLength: 40 });
@@ -276,6 +280,10 @@ export const GarmentBody = Type.Object({
   // A draft's form (#200): the garments its batch saved so far, carried on
   // to the next draft and, after the last, into select mode. Never stored.
   draftsSaved: DraftsSaved,
+  // An edit form's values as it was opened, its own post as JSON
+  // (openedText, form-edit.ts): the save writes only what differs from
+  // them. A form cached before it posts none and writes every field.
+  opened: Type.Optional(Type.String({ maxLength: OPENED_MAX })),
 });
 export type GarmentBody = Static<typeof GarmentBody>;
 
@@ -594,11 +602,13 @@ export function formValues(body: GarmentBody): GarmentFormValues {
 
 /**
  * An edit's refused form (formValues(body)) with what the post never
- * carried taken from the stored garment instead: a form cached before the
- * prices (#1441) or the details (#1452) posts none of them, its save would
- * have left them as stored, and the re-render, which posts them all, must
- * not turn that into clearing them. Details and "Looking for" go with
- * their markers; each price with its own field.
+ * carried taken from `stored` instead (the garment; for a form that says
+ * what it was opened with, that): a form cached before the prices (#1441)
+ * or the details (#1452) posts none of them, and a wishlist item's, bought
+ * meanwhile, neither care nor condition. Its save would have left them as
+ * stored, and the re-render, which posts them all, must not turn that into
+ * clearing them. Each group goes with its marker; each price with its own
+ * field.
  */
 export function withStoredUnposted(
   values: GarmentFormValues,
@@ -614,6 +624,8 @@ export function withStoredUnposted(
     prices,
     details: body.details === '1' ? values.details : stored.details,
     looking: body.looking === '1' ? values.looking : stored.looking,
+    care: body.care === '1' ? values.care : stored.care,
+    replaces: body.wishlist === '1' ? values.replaces : stored.replaces,
   };
 }
 
@@ -648,6 +660,8 @@ export function formPost(values: GarmentFormValues): GarmentBody {
     length: choiceValue(LENGTHS, properties.length),
     fabricWeight: properties.fabricWeight,
     fabricWeightUnit: properties.fabricWeightUnit,
+    // The grams behind the ounces shown, or the weight moves (postedGsm).
+    presetWeight: properties.preset.weight,
     ...(properties.waterResistant && { waterResistant: 'true' }),
     careLabel: '1',
     careWash: choiceValue(CARE_WASH, properties.careWash),

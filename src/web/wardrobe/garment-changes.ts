@@ -113,7 +113,7 @@ export interface GarmentChanges extends PropertyChanges {
 }
 
 /** The changes' property names as the garment model names them. */
-const PROPERTY_OF: Record<keyof PropertyChanges, GarmentProperty> = {
+export const PROPERTY_OF: Record<keyof PropertyChanges, GarmentProperty> = {
   type: 'type',
   warmth: 'warmth',
   formality: 'formality',
@@ -345,12 +345,13 @@ function changedProperties(
 }
 
 /**
- * The read fields whose value differs from the stored garment's: the one
- * update writes these alone. The stored replaced garment is posted back as
- * it is, so it is never among them.
+ * The read fields whose value differs from `stored` (the garment, or what an
+ * edit form was opened with, form-edit.ts): the one update writes these
+ * alone. The stored replaced garment is posted back as it is, so it is never
+ * among them.
  */
-function changedFields(
-  stored: GarmentDetail,
+export function changedFields(
+  stored: Partial<GarmentFields>,
   read: GarmentFields,
 ): Partial<GarmentFields> {
   const changed: Partial<GarmentFields> = {};

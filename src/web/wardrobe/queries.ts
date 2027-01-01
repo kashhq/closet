@@ -89,6 +89,7 @@ import type {
   LookingForFields,
   ProductFields,
 } from './garment-input';
+import type { StandsOn } from './form-edit';
 import {
   type AgentLabel,
   agentLabelSql,
@@ -774,7 +775,7 @@ export async function garmentPhotoName(
 
 /** The garment in the wardrobe, as its role reads it, or undefined. */
 export async function findGarment(
-  db: Db,
+  db: Queryable,
   id: number,
   { ownerId, role }: WardrobeRead,
 ): Promise<GarmentDetail | undefined> {
@@ -1047,10 +1048,11 @@ export async function garmentIdByClientId(
  * there (another's, deleted, unknown).
  */
 async function updateOwnedGarment(
-  db: Db,
+  db: Queryable,
   id: number,
   ownerId: number,
   values: PgUpdateSetSource<typeof garment>,
+  onlyIf?: SQL,
 ): Promise<boolean> {
   const lock = ownerLockCte(db, ownerId);
   const updated = await db
@@ -1061,6 +1063,7 @@ async function updateOwnedGarment(
       and(
         eq(garment.id, id),
         eq(garment.ownerId, ownerId),
+        onlyIf,
         ownerLocked(db, lock),
       ),
     )
@@ -1069,21 +1072,28 @@ async function updateOwnedGarment(
 }
 
 /**
- * Writes the given form fields (the edit form's post: every one;
- * update_garment's: only those that changed); false when the garment is
- * not in `ownerId`'s wardrobe. At least one field.
+ * Writes the given form fields (only those that changed; every one from an
+ * edit form without its opened values); false when the garment is not in
+ * `ownerId`'s wardrobe, or no longer has the values the write `standsOn`
+ * (formWrite, form-edit.ts), judged as a writer it waited on committed them.
+ * At least one field.
  */
 export function updateGarmentFields(
-  db: Db,
+  db: Queryable,
   id: number,
   ownerId: number,
   fields: Partial<GarmentFields>,
+  standsOn: StandsOn = {},
 ): Promise<boolean> {
+  const still = (Object.keys(standsOn) as (keyof StandsOn)[]).map(
+    (key) => sql`${garment[key]} is not distinct from ${standsOn[key]}`,
+  );
   return updateOwnedGarment(
     db,
     id,
     ownerId,
     storedFields(db, ownerId, fields, { id }),
+    and(...still),
   );
 }
 

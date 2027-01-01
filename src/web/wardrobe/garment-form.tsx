@@ -92,6 +92,12 @@ export type GarmentFormMode =
       wishlist: boolean;
       /** An agent's option: a real product, never "Looking for" (#1535). */
       suggestion: boolean;
+      /**
+       * The values the form was opened with (openedText, form-edit.ts), the
+       * base its save is compared with: a refused save's goes back as it was
+       * posted, never read again. Undefined for a form that posted none.
+       */
+      opened: string | undefined;
     }
   | { kind: 'clone'; garmentId: number; wishlist: boolean };
 
@@ -276,6 +282,9 @@ export function GarmentFormPage(props: {
         </>
       }
     >
+      {mode.kind === 'edit' && mode.opened !== undefined && (
+        <input type="hidden" name="opened" value={mode.opened} />
+      )}
       {link && (
         <LinkImportSection
           link={link}
@@ -964,7 +973,8 @@ function TextArea(props: {
         maxlength={TEXT_MAX}
         placeholder={props.placeholder}
       >
-        {props.value}
+        {/* The parser drops a textarea's first line break: this one, not the text's. */}
+        {`\n${props.value}`}
       </textarea>
     </FormField>
   );
