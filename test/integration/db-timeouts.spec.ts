@@ -4,6 +4,7 @@ import {
   createDb,
   type Db,
   type DbTimeouts,
+  MAINTENANCE_TIMEOUTS,
   SERVER_TIMEOUTS,
 } from '../../src/db/client';
 import { outfit } from '../../src/db/schema';
@@ -53,6 +54,14 @@ describe('database timeouts', () => {
     );
     return rows[0].value;
   };
+
+  // src/db/client.ts: JIT cost a large closet's pages more than their queries.
+  it("opens the server's and maintenance connections with JIT off", async () => {
+    expect(await setting(t.db, 'jit')).toBe('off');
+    await withPool(MAINTENANCE_TIMEOUTS, async (db) => {
+      expect(await setting(db, 'jit')).toBe('off');
+    });
+  });
 
   it("opens the server pool's connections with its statement and idle-in-transaction timeouts", async () => {
     expect(SERVER_TIMEOUTS).toEqual({

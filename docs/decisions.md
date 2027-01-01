@@ -2650,3 +2650,11 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** four tools write plans and none removed one, so "no, I meant Friday" left the outfit on both days until the owner deleted it by hand.
 **Decision:** `unplan_outfit` removes an entry with `planned_by` `agent`, unworn and without a selfie, or a trip outfit with an agent's token, whichever agent's. It is narrow because "nothing deletes" protects what the owner made: their choice, a wear, a photo, and the planner's entries, which have their own undo. The guard is a flag on the app's own deletes (`agentsOnly`), judged on the row being deleted, so an entry the owner marks worn or takes over meanwhile is kept.
 **Consequence:** a worn entry stays out of the agent's reach even once unmarked, since both make it the person's. `destructiveHint` stays false: what goes, an agent wrote and can write again. The packed ticks that go with a trip outfit are the one trace of the owner's, as when they remove it themselves.
+
+## 2027-01-01 — The app's database sessions run with Postgres JIT off
+
+The statement that reads the outfit ideas' inputs (Today, Refresh, Styling's Shuffle, `outfit_ideas`) has an estimated cost of about 192,000 in the scale persona's closet, past Postgres's default `jit_above_cost` (100,000), so it was compiled on every execution: `EXPLAIN ANALYZE` put 47 ms of a 58 ms execution in JIT. The estimate grows with the closet, so every growing closet reaches the threshold. The app has no long analytic query for JIT to pay off on.
+
+Every connection `connectionOptions` opens with timeouts (the pool, the CLIs, the boot's migrations, the cutout listener) now sends `options: '-c jit=off'` as a startup parameter: no extra round trip, and no change to a server other apps share. Measured on the scale persona (postgres 18.6, default settings, p50 of 12 requests in process): `GET /` 110.7 to 37.7 ms, `GET /today/ideas?page=2` 91.8 to 22.6 ms.
+
+A PgBouncer in front of the database must now list `options` in `ignore_startup_parameters` (as it must the two timeouts), or connections are refused; ignored there, JIT stays as the server has it (`docs/operations.md`).
