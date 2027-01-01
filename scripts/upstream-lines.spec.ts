@@ -145,6 +145,8 @@ describe('upstream_lines.sh', () => {
       'inherited.txt': `exempt word\n${LONG_LINE}\n`,
       'with space.txt': 'exempt word\n',
     });
+    // Tracked, as in the real tree: a `*` entry must not be found as a copy of its own line.
+    git('add', '-f', 'scripts/ci/upstream_exempt.txt');
     commit(OWNER, { 'copy.txt': `  ${rewrapped}\n` });
     const used = run(base);
     expect(used.out).toContain('UPSTREAM 0 substantive');

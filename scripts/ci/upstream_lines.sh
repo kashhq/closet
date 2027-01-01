@@ -129,7 +129,9 @@ while IFS= read -r -d '' file; do
       if (text !~ /[[:alnum:]]/) next
       if (!(commit in inherited)) {
         if (!(mail in owner)) other++
-        print file "\t" total "\t" text >> owned
+        # A `*` entry of the exemption file is an inherited line behind punctuation the second pass
+        # trims off (a path entry keeps its path), so that pass would report the entry itself.
+        if (!(file == exempt_file && index(text, "*\t") == 1)) print file "\t" total "\t" text >> owned
         next
       }
       entry = exemption(file, text)
