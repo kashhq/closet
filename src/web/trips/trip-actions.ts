@@ -385,17 +385,28 @@ export async function pickIdeaForTrip(
   return outcome;
 }
 
-/** Takes an outfit off the actor's trip, its orphaned packed marks with it (removeTripOutfit). */
+/**
+ * Takes an outfit off the actor's trip, its orphaned packed marks with it
+ * (removeTripOutfit). `agentsOnly` is unplan_outfit's: one the person added
+ * is a 409, nothing written.
+ */
 export async function takeOffTrip(
   { db, logger }: ActionDeps,
   actor: Actor,
   input: { tripId: number; tripOutfitId: number },
+  { agentsOnly }: { agentsOnly?: true } = {},
 ): Promise<{ outfitId: number; unpacked: number }> {
   const removed = await removeTripOutfit(db, {
     ...input,
     ownerId: actor.userId,
+    agentsOnly,
   });
   if (removed === 'not-found') throw tripNotFound();
+  if (removed === 'not-an-agents') {
+    throw new HttpError(409, t('refusal.unplan.tripPersons'), {
+      logDetail: `trip outfit ${input.tripOutfitId} kept: the person added it`,
+    });
+  }
   logOp(logger, actor, 'trip.outfit.removed', {
     ...input,
     outfitId: removed.outfitId,

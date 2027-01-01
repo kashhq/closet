@@ -2644,3 +2644,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** `get_styling_context`, the read every round starts with, carried every suggestion ever turned down and, before a first `finish_round`, all feedback: about 2 KB a weekly round, past what an MCP client takes as one answer within months.
 **Decision:** what is standing is answered whole. Without `sessionId`, `list_suggestions` holds the newest 15 of each history list and a `get_suggestion_feedback` with no cursor the newest 30 of each list, both counting the rest in `older`. A session's read is whole, and a read from a cursor is never cut, so no new decision is lost. No summary or taste model is stored: "never again" is already the writers' refusals.
 **Consequence:** older history is read a session at a time. A lone pre-session suggestion that falls past the newest is no longer listed, and is still refused by its link.
+
+## 2027-01-01 — The agent takes back what an agent planned, and nothing else
+
+**Why:** four tools write plans and none removed one, so "no, I meant Friday" left the outfit on both days until the owner deleted it by hand.
+**Decision:** `unplan_outfit` removes an entry with `planned_by` `agent`, unworn and without a selfie, or a trip outfit with an agent's token, whichever agent's. It is narrow because "nothing deletes" protects what the owner made: their choice, a wear, a photo, and the planner's entries, which have their own undo. The guard is a flag on the app's own deletes (`agentsOnly`), judged on the row being deleted, so an entry the owner marks worn or takes over meanwhile is kept.
+**Consequence:** a worn entry stays out of the agent's reach even once unmarked, since both make it the person's. `destructiveHint` stays false: what goes, an agent wrote and can write again. The packed ticks that go with a trip outfit are the one trace of the owner's, as when they remove it themselves.

@@ -63,6 +63,12 @@ import {
 
 export type EntryMiss = 'not-found';
 
+/**
+ * Why an agent may not take an entry back (deleteEntry's `agentsOnly`):
+ * it is worn, the person's or the week planner's choice, or holds a selfie.
+ */
+export type KeptEntry = 'worn' | 'persons' | 'planners' | 'selfie';
+
 /** An agent's entry's agent (#682): planned_by says so even once its token is gone. */
 const entryAgentSql = agentLabelSql(
   outfitCalendar.plannedByTokenId,
@@ -731,6 +737,10 @@ export interface DeletedEntry {
  * created) rolls back and answers 'needs-confirmation' until the caller
  * confirmed (removeEntry).
  *
+ * `agentsOnly`: the agent's own delete (unplan_outfit). Any entry but an
+ * agent's unworn one without a selfie rolls back too and answers why it is
+ * kept (keptFromAgent).
+ *
  * Two statements inside the lock, no look-up first (#165): the selfie's
  * delete is scoped to the owner, so for another's or a missing entry it
  * finds nothing, and the entry's own delete (which locks its row) answers
@@ -743,12 +753,15 @@ export async function deleteEntry(
   db: Queryable,
   id: number,
   ownerId: number,
-  { asksFirst = false }: { asksFirst?: boolean } = {},
-): Promise<DeletedEntry | EntryMiss | 'needs-confirmation'> {
+  guard: DeleteGuard = {},
+): Promise<
+  DeletedEntry | EntryMiss | 'needs-confirmation' | { kept: KeptEntry }
+> {
   try {
-    return await deleteEntryAsking(db, id, ownerId, asksFirst);
+    return await deleteEntryGuarded(db, id, ownerId, guard);
   } catch (error) {
     if (error instanceof NeedsConfirmation) return 'needs-confirmation';
+    if (error instanceof EntryKept) return { kept: error.reason };
     throw error;
   }
 }
@@ -756,11 +769,39 @@ export async function deleteEntry(
 /** Thrown inside deleteEntry's transaction to roll the delete back: Undo could not restore this one. */
 class NeedsConfirmation extends Error {}
 
-function deleteEntryAsking(
+/** Thrown there too: the entry is not one an agent may take back. */
+class EntryKept extends Error {
+  constructor(readonly reason: KeptEntry) {
+    super(reason);
+  }
+}
+
+/** What deleteEntry refuses to delete, judged on the row it is deleting. */
+interface DeleteGuard {
+  asksFirst?: boolean;
+  agentsOnly?: boolean;
+}
+
+/**
+ * Worn is told first: marking an entry worn makes it the person's
+ * (setEntryWorn), and the wear is the better reason.
+ */
+function keptFromAgent(entry: {
+  worn: boolean;
+  plannedBy: PlannedBy;
+  hasSelfie: boolean;
+}): KeptEntry | undefined {
+  if (entry.worn) return 'worn';
+  if (entry.plannedBy === 'user') return 'persons';
+  if (entry.plannedBy === 'auto') return 'planners';
+  return entry.hasSelfie ? 'selfie' : undefined;
+}
+
+function deleteEntryGuarded(
   db: Queryable,
   id: number,
   ownerId: number,
-  asksFirst: boolean,
+  { asksFirst = false, agentsOnly = false }: DeleteGuard,
 ) {
   return ownerTransaction(db, ownerId, 'deleteEntry', async (tx) => {
     const selfies = await deleteEntrySelfie(tx, id, ownerId);
@@ -800,6 +841,14 @@ function deleteEntryAsking(
         ) from ${weekPlanEntry} as ${planner} where ${planner.entryId} = ${entry.id}) as planner,
         coalesce((select ${prunableOneOff(held)} from ${outfit} as ${held} where ${held.id} = ${entry.outfitId}), false) as one_off`);
     if (!deleted) return 'not-found';
+    if (agentsOnly) {
+      const kept = keptFromAgent({
+        worn: deleted.worn,
+        plannedBy: deleted.planned_by,
+        hasSelfie: selfies.length > 0,
+      });
+      if (kept) throw new EntryKept(kept);
+    }
     // The server, not the page the tap came from, decides whether this goes
     // without asking (#686): the row may have been worn or become a one-off
     // since. Rolled back, so nothing (not even the selfie row) is gone.

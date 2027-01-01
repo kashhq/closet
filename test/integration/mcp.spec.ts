@@ -320,7 +320,9 @@ describe('the MCP endpoint', () => {
         result: { serverInfo: { name: string }; instructions: string };
       }>();
       expect(result.serverInfo.name).toBe('Closet');
-      expect(result.instructions).toContain('nothing deletes');
+      expect(result.instructions).toContain(
+        'nothing deletes what the owner made',
+      );
       // The requests step opens (#1287); then the styling workflow (#269;
       // the agent's since #337): its context first (#1450), and the owner buys.
       expect(result.instructions).toMatch(
@@ -394,6 +396,7 @@ describe('the MCP endpoint', () => {
           'suggest_garment',
           'suggest_outfit',
           'outfit_ideas',
+          'unplan_outfit',
           'update_garment',
           'update_need',
           'wardrobe_stats',

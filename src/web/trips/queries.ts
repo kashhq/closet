@@ -740,12 +740,20 @@ export function pickForTrip(
  * statements in its transaction (#166): the trip locked and the row
  * deleted (by its id, which a stale read cannot mistake), then the prune,
  * which judges the trip's outfits and so reads them after the lock
- * (lockedTripCte).
+ * (lockedTripCte). `agentsOnly` (unplan_outfit): only a row an agent added
+ * is deleted; one the person added is 'not-an-agents', nothing written.
  */
 export function removeTripOutfit(
   db: Db,
-  input: { tripId: number; tripOutfitId: number; ownerId: number },
-): Promise<{ outfitId: number; unpacked: number } | 'not-found'> {
+  input: {
+    tripId: number;
+    tripOutfitId: number;
+    ownerId: number;
+    agentsOnly?: boolean;
+  },
+): Promise<
+  { outfitId: number; unpacked: number } | 'not-found' | 'not-an-agents'
+> {
   return db.transaction(async (tx) => {
     const { rows } = await tx.execute<{ outfitId: number }>(sql`
       with ${lockedTripCte(tx, input.tripId, input.ownerId)}
@@ -753,11 +761,16 @@ export function removeTripOutfit(
       where ${and(
         eq(tripOutfit.id, input.tripOutfitId),
         eq(tripOutfit.tripId, input.tripId),
+        input.agentsOnly ? isNotNull(tripOutfit.plannedByTokenId) : undefined,
       )}
       and exists (select 1 from locked)
       returning ${tripOutfit.outfitId} as "outfitId"`);
     const [removed] = rows;
-    if (!removed) return 'not-found';
+    if (!removed) {
+      return input.agentsOnly && (await findTripOutfit(tx, input))
+        ? 'not-an-agents'
+        : 'not-found';
+    }
     const unpacked = await prunePacked(tx, [input.tripId]);
     return { outfitId: removed.outfitId, unpacked };
   });

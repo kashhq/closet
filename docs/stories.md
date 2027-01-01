@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 261 stories, 256 proven, 5 with no test.**
+**Count: 262 stories, 257 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -243,6 +243,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I add and remove capsule members | Capsules | `test/integration/mcp.spec.ts` | `set_capsule_membership adds and removes through the one writer` |
 | I create an outfit planned on a day | Outfits | `test/integration/mcp.spec.ts` | `get_calendar shows the day; schedule_outfit adds outfits by occasion, each once a day` |
 | I read the calendar and schedule outfits by occasion | Calendar | `test/integration/mcp.spec.ts` | `get_calendar shows the day; schedule_outfit adds outfits by occasion, each once a day` |
+| I take back an outfit I planned on the wrong day or trip, and never one the owner chose | Calendar | `test/integration/mcp-unplan.spec.ts` | `takes an agent’s entry off the calendar, keeping its outfit, once` |
 | I mark an outfit worn and follow the laundry | Wears and washes | `test/integration/mcp.spec.ts` | `mark_worn records the entry’s wears; laundry_status and mark_washed follow` |
 | I tell my agent a piece is lent or at the repair shop, and it warns before dressing me in it | Wears and washes | `test/integration/mcp-garment-away.spec.ts` | `warns suggest_outfit, and stops ifFits only for today` |
 | I have my agent log yesterday’s wear or wash, and take back a wear | Wears and washes | `test/integration/mcp-wear-days.spec.ts` | `records a wear of an earlier day, with no instant, and undoes it once` |

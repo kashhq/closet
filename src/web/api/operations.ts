@@ -603,6 +603,10 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     api: 'pickOutfit',
     attribution: { stamps: ['outfit', 'calendarEntry'] },
   },
+  unplan_outfit: {
+    api: ['deleteCalendarEntry', 'removeTripOutfit'],
+    attribution: { none: 'takes back what an agent planned: no row is left' },
+  },
   mark_worn: {
     api: ['setCalendarEntryWorn', 'wearGarment', 'unwearGarment'],
     attribution: RECORDS,
