@@ -1,4 +1,5 @@
 import { BRAND_MAX } from '../../../wardrobe/brands';
+import { isOnSale } from '../../../wardrobe/money';
 import type {
   GarmentCategory,
   Material,
@@ -37,6 +38,11 @@ interface ExtractedPrice {
   amount: string;
   /** ISO 4217, upper case, when the page says. */
   currency: string | null;
+  /**
+   * The "was" price of a sale, in the same currency: above `amount`, from
+   * the same offer or tags; else null.
+   */
+  regular: string | null;
 }
 
 type ExtractionSource = 'json-ld' | 'open-graph' | 'title';
@@ -611,22 +617,103 @@ function imageUrls(value: Json | undefined, depth = 0): string[] {
 
 /** The first priced Offer (or AggregateOffer's lowPrice) with its currency. */
 function offerPrice(offers: Json | undefined): ExtractedPrice | null {
-  for (const offer of asArray(offers)) {
-    if (!isObject(offer)) continue;
-    const specification = asArray(offer.priceSpecification).find(isObject);
-    const amount = parsePrice(
-      offer.price ?? offer.lowPrice ?? specification?.price,
-    );
-    if (amount) {
-      return {
-        amount,
-        currency: parseCurrency(
-          offer.priceCurrency ?? specification?.priceCurrency,
-        ),
-      };
+  const all = asArray(offers).filter(isObject);
+  const specified = all.map((offer) => ({
+    offer,
+    specifications: asArray(offer.priceSpecification).filter(isObject),
+  }));
+  // A member's price or a unit price counts only when no offer has another.
+  for (const restrictedToo of [false, true]) {
+    for (const { offer, specifications } of specified) {
+      const price = priceOfOffer(
+        offer,
+        restrictedToo
+          ? specifications
+          : specifications.filter((spec) => !isRestricted(spec)),
+      );
+      if (price) return price;
     }
   }
   return null;
+}
+
+/**
+ * One offer's price. Its specifications say what is current and what the
+ * price was; a "was" price that is the only one is the price. An
+ * AggregateOffer's highPrice is the top of a range, never a "was" price.
+ */
+function priceOfOffer(
+  offer: JsonObject,
+  specifications: readonly JsonObject[],
+): ExtractedPrice | null {
+  const priced = (spec: JsonObject) => parsePrice(spec.price) !== null;
+  const current = specifications.filter((spec) => !isRegularPrice(spec));
+  const own = offer.price ?? offer.lowPrice ?? undefined;
+  // Without the offer's own: a current specification's, else a "was" one's.
+  const specification =
+    own === undefined
+      ? [...current, ...specifications].find(priced)
+      : (current[0] ?? specifications[0]);
+  const amount = parsePrice(own ?? specification?.price);
+  if (!amount) return null;
+  const currency = parseCurrency(
+    offer.priceCurrency ?? specification?.priceCurrency,
+  );
+  return salePrice(amount, currency, wasPrice(specifications));
+}
+
+/** The first "was" price the offer states, and its currency when named. */
+function wasPrice(specifications: readonly JsonObject[]) {
+  const was = specifications.find(
+    (spec) =>
+      isRegularPrice(spec) &&
+      !isRestricted(spec) &&
+      parsePrice(spec.price) !== null,
+  );
+  return {
+    amount: parsePrice(was?.price),
+    currency: parseCurrency(was?.priceCurrency),
+  };
+}
+
+const REGULAR_PRICE_TYPES = new Set(['listprice', 'strikethroughprice', 'srp']);
+
+/** A specification of what the price was: `ListPrice`, bare or a URL. */
+function isRegularPrice({ priceType }: JsonObject): boolean {
+  const type = isObject(priceType) ? priceType['@id'] : priceType;
+  return (
+    typeof type === 'string' &&
+    REGULAR_PRICE_TYPES.has(type.replace(/^.*[/:#]/, '').toLowerCase())
+  );
+}
+
+/** A price not everyone pays for one: a member tier's, or a unit price. */
+function isRestricted(specification: JsonObject): boolean {
+  return (
+    (specification.validForMemberTier ?? specification.referenceQuantity) !==
+    undefined
+  );
+}
+
+/**
+ * The listed price with `regular` kept only when it is a sale's: above it,
+ * and in no other currency than it.
+ */
+function salePrice(
+  amount: string,
+  currency: string | null,
+  regular: { amount: string | null; currency: string | null },
+): ExtractedPrice {
+  const sameCurrency =
+    regular.currency === null || regular.currency === currency;
+  return {
+    amount,
+    currency,
+    regular:
+      sameCurrency && regular.amount && isOnSale(amount, regular.amount)
+        ? regular.amount
+        : null,
+  };
 }
 
 function priceText(value: Json | undefined): string {
@@ -690,6 +777,32 @@ function parseCurrency(value: Json | undefined): string | null {
 }
 
 /**
+ * The product tags' price. `product:price:amount` is the regular price when
+ * `product:sale_price:amount` is below it (Meta's product tags).
+ */
+function taggedPrice(
+  all: (...keys: string[]) => string[],
+): ExtractedPrice | null {
+  const amount = parsePrice(all('product:price:amount', 'og:price:amount')[0]);
+  if (!amount) return null;
+  const currency = parseCurrency(
+    all('product:price:currency', 'og:price:currency')[0],
+  );
+  const sale = parsePrice(all('product:sale_price:amount')[0]);
+  if (sale && isOnSale(sale, amount)) {
+    const saleCurrency = parseCurrency(
+      all('product:sale_price:currency')[0] ??
+        all('product:price:currency', 'og:price:currency')[0],
+    );
+    return salePrice(sale, saleCurrency, { amount, currency });
+  }
+  return salePrice(amount, currency, {
+    amount: parsePrice(all('product:original_price:amount')[0]),
+    currency: parseCurrency(all('product:original_price:currency')[0]),
+  });
+}
+
+/**
  * Open Graph, its product: extension, and the Twitter card's image; null
  * when the page has none of the product ones (a plain description meta tag
  * alone is not a product).
@@ -704,7 +817,6 @@ function openGraph(
     const value = all(...keys)[0];
     return value === undefined ? null : cleanText(value);
   };
-  const amount = parsePrice(all('product:price:amount', 'og:price:amount')[0]);
   const fields: SourceFields = {
     source: 'open-graph',
     name:
@@ -715,14 +827,7 @@ function openGraph(
     material: null,
     description: first('og:description', 'description'),
     category: null,
-    price: amount
-      ? {
-          amount,
-          currency: parseCurrency(
-            all('product:price:currency', 'og:price:currency')[0],
-          ),
-        }
-      : null,
+    price: taggedPrice(all),
     images: all(
       'og:image:secure_url',
       'og:image',

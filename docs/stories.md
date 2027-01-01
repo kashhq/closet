@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 265 stories, 260 proven, 5 with no test.**
+**Count: 266 stories, 261 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -63,6 +63,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I record what I paid and the product link | Wardrobe | `test/integration/garment-product.spec.ts` | `stores the link and the price paid with two decimals, in the household currency` |
 | Adding a garment shows the ones I already own that look the same | Wardrobe | `test/integration/lookalikes.spec.ts` | `lists the closet garments of the same kind and colours, never archived or wishlist ones` |
 | I paste or share a shop link and the form fills itself, photos to choose from | Link import | `test/integration/link-import.spec.ts` | `with JSON-LD prefills the form and offers its photos, writing nothing` |
+| I import a product on sale and both its sale and regular price are kept | Link import | `test/integration/api-photos.spec.ts` | `keeps a sale page's regular price only with the page's own price` |
 | My forwarded order emails list what I bought, to add to the closet | Wardrobe | `test/integration/order-mail.spec.ts` | `lists the pending items, linked from the Wardrobe menu, for the order account owner` |
 | I export my wardrobe as CSV or JSON | Wardrobe | `test/integration/wardrobe-export.spec.ts` | `round-trips every garment field through the CSV, formulas defused` |
 | I keep a wishlist with prices, links and what each item replaces, and mark one bought | Wishlist | `test/integration/wishlist.spec.ts` | `lists the items with price, product link and what they replace, and "Bought it"` |

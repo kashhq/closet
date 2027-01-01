@@ -54,7 +54,7 @@ describe('importedForm', () => {
         product: product({
           name: 'Heavyweight Pocket Tee',
           brand: 'Studio Knit',
-          price: { amount: '48.00', currency: 'USD' },
+          price: { amount: '48.00', currency: 'USD', regular: null },
           colors: ['blue'],
           category: GarmentCategory.TOPS,
           type: 't-shirt',
@@ -133,12 +133,32 @@ describe('importedForm', () => {
     expect(values.properties.sleeve).toBe(expected);
   });
 
+  it('fills the regular price of a sale', () => {
+    const { values } = importedForm(
+      {
+        kind: 'page',
+        product: product({
+          price: { amount: '40.00', currency: 'USD', regular: '80.00' },
+        }),
+        photo: undefined,
+        choices: [],
+      },
+      LINK,
+    );
+    expect(values.prices).toMatchObject({
+      listedPrice: '40.00',
+      regularPrice: '80.00',
+    });
+  });
+
   it('keeps the price as the listing, in its currency (#1441)', () => {
     const priced = (currency: string | null) =>
       importedForm(
         {
           kind: 'page',
-          product: product({ price: { amount: '1299.00', currency } }),
+          product: product({
+            price: { amount: '1299.00', currency, regular: null },
+          }),
           photo: undefined,
           choices: [],
         },

@@ -43,7 +43,7 @@ describe('extractProduct', () => {
       name: 'Heavyweight Pocket Tee – Navy',
       brand: 'Acme Supply Co.',
       // On the variant only, as Shopify writes it.
-      price: { amount: '48.00', currency: 'USD' },
+      price: { amount: '48.00', currency: 'USD', regular: null },
       colors: ['blue'],
       category: 'tops',
       type: 't-shirt',
@@ -69,7 +69,7 @@ describe('extractProduct', () => {
       confidence: 'product',
       name: 'Selvedge Jeans 14 oz',
       brand: 'Iron Denim',
-      price: { amount: '1299.00', currency: 'SEK' },
+      price: { amount: '1299.00', currency: 'SEK', regular: null },
       colors: ['blue'],
       category: 'bottoms',
       type: 'jeans',
@@ -91,7 +91,7 @@ describe('extractProduct', () => {
       confidence: 'product',
       name: 'Merino Crew Sweater',
       brand: 'Knitwear Co.',
-      price: { amount: '120.00', currency: 'EUR' },
+      price: { amount: '120.00', currency: 'EUR', regular: null },
       colors: ['grey'],
       category: 'tops',
       type: 'sweater',
@@ -680,6 +680,212 @@ describe('extractProduct with a variant in the link', () => {
   });
 });
 
+// A sale: the listed price is what it costs now, `regular` what it was.
+describe('extractProduct on a sale', () => {
+  const url = new URL('https://shop.test/p/tee');
+  const jsonLd = (offers: object) =>
+    page(
+      `<script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'Tee', offers })}</script>`,
+    );
+  const tags = (properties: Record<string, string>) =>
+    page(
+      Object.entries(properties)
+        .map(([key, value]) => `<meta property="${key}" content="${value}">`)
+        .join(''),
+    );
+  const spec = (price: number, priceType?: string, rest: object = {}) => ({
+    price,
+    ...(priceType && { priceType }),
+    ...rest,
+  });
+  const usd = (amount: string, regular: string | null = null) => ({
+    amount,
+    currency: 'USD',
+    regular,
+  });
+  const OG = {
+    'product:price:amount': '80.00',
+    'product:price:currency': 'USD',
+  };
+
+  it.each([
+    [
+      "Meta's sale tags",
+      tags({ ...OG, 'product:sale_price:amount': '40.00' }),
+      usd('40.00', '80.00'),
+    ],
+    [
+      'an original price tag',
+      tags({ ...OG, 'product:original_price:amount': '100' }),
+      usd('80.00', '100.00'),
+    ],
+    [
+      'a sale price equal to the price',
+      tags({ ...OG, 'product:sale_price:amount': '80.00' }),
+      usd('80.00'),
+    ],
+    [
+      'a sale price above the price',
+      tags({ ...OG, 'product:sale_price:amount': '90' }),
+      usd('80.00'),
+    ],
+    [
+      'an original price below the price',
+      tags({ ...OG, 'product:original_price:amount': '40' }),
+      usd('80.00'),
+    ],
+    [
+      'a sale price in another currency',
+      tags({
+        ...OG,
+        'product:sale_price:amount': '40',
+        'product:sale_price:currency': 'EUR',
+      }),
+      { amount: '40.00', currency: 'EUR', regular: null },
+    ],
+    [
+      'a list price specification before the current one',
+      jsonLd({
+        priceCurrency: 'USD',
+        priceSpecification: [
+          spec(80, 'https://schema.org/ListPrice'),
+          spec(40),
+        ],
+      }),
+      usd('40.00', '80.00'),
+    ],
+    [
+      "a strikethrough price beside the offer's own",
+      jsonLd({
+        price: 40,
+        priceCurrency: 'USD',
+        priceSpecification: spec(80, 'https://schema.org/StrikethroughPrice'),
+      }),
+      usd('40.00', '80.00'),
+    ],
+    [
+      'a bare SRP in any case',
+      jsonLd({
+        price: 40,
+        priceCurrency: 'USD',
+        priceSpecification: spec(80, 'srp'),
+      }),
+      usd('40.00', '80.00'),
+    ],
+    [
+      'a list price that is the only price',
+      jsonLd({
+        priceCurrency: 'USD',
+        priceSpecification: spec(80, 'ListPrice'),
+      }),
+      usd('80.00'),
+    ],
+    [
+      'an equal list price',
+      jsonLd({
+        price: 40,
+        priceCurrency: 'USD',
+        priceSpecification: spec(40, 'ListPrice'),
+      }),
+      usd('40.00'),
+    ],
+    [
+      'a list price below the listed one',
+      jsonLd({
+        price: 40,
+        priceCurrency: 'USD',
+        priceSpecification: spec(30, 'ListPrice'),
+      }),
+      usd('40.00'),
+    ],
+    [
+      'a list price in another currency',
+      jsonLd({
+        price: 40,
+        priceCurrency: 'USD',
+        priceSpecification: spec(80, 'ListPrice', { priceCurrency: 'EUR' }),
+      }),
+      usd('40.00'),
+    ],
+    [
+      'member and unit prices beside the price',
+      jsonLd({
+        priceCurrency: 'USD',
+        priceSpecification: [
+          spec(30, undefined, { validForMemberTier: { name: 'Gold' } }),
+          spec(5, undefined, { referenceQuantity: { value: 1 } }),
+          spec(90, 'ListPrice', { validForMemberTier: { name: 'Gold' } }),
+          spec(40),
+        ],
+      }),
+      usd('40.00'),
+    ],
+    [
+      'a member price that is the only one',
+      jsonLd({
+        priceCurrency: 'USD',
+        priceSpecification: spec(30, undefined, {
+          validForMemberTier: { name: 'Gold' },
+        }),
+      }),
+      usd('30.00'),
+    ],
+    [
+      'a member list price that is the only one',
+      jsonLd({
+        priceCurrency: 'USD',
+        priceSpecification: spec(30, 'ListPrice', {
+          validForMemberTier: { name: 'Gold' },
+        }),
+      }),
+      usd('30.00'),
+    ],
+    [
+      "an AggregateOffer's range",
+      jsonLd({
+        '@type': 'AggregateOffer',
+        lowPrice: 40,
+        highPrice: 80,
+        priceCurrency: 'USD',
+      }),
+      usd('40.00'),
+    ],
+    [
+      'hostile specifications',
+      jsonLd({
+        price: 40,
+        priceCurrency: 'USD',
+        priceSpecification: [
+          null,
+          7,
+          'x',
+          [],
+          { priceType: { a: 1 }, price: {} },
+          spec(0, 'ListPrice'),
+          spec(80, 'ListPrice'),
+        ],
+      }),
+      usd('40.00', '80.00'),
+    ],
+  ])('reads %s', (_, html, price) => {
+    expect(extractProduct(html, url).price).toEqual(price);
+  });
+
+  it("keeps each variant's regular price with its own price", () => {
+    const offer = (variant: number, price: number, was?: number) => ({
+      url: `${url.href}?variant=${variant}`,
+      price,
+      priceCurrency: 'USD',
+      ...(was && { priceSpecification: spec(was, 'ListPrice') }),
+    });
+    const html = jsonLd([offer(1, 120, 150), offer(2, 40, 80), offer(3, 90)]);
+    const read = (variant: number) =>
+      extractProduct(html, new URL(`${url.href}?variant=${variant}`)).price;
+    expect(read(2)).toEqual(usd('40.00', '80.00'));
+    expect(read(3)).toEqual(usd('90.00'));
+  });
+});
+
 // Every shape a page writes an amount in that parsePrice takes.
 const ACCEPTED_PRICES: [string | number, string][] = [
   [48, '48.00'],
@@ -720,7 +926,7 @@ describe('parsePrice', () => {
             source: 'json-ld',
             confidence: 'product',
             category: 'tops',
-            price: { amount: amount!, currency: 'USD' },
+            price: { amount: amount!, currency: 'USD', regular: null },
           },
           photo: undefined,
           choices: [],
