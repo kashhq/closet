@@ -28,6 +28,7 @@ import {
 import { OutfitsPage, SavedTiles } from './list-page';
 import { OUTFIT_PAGE_SIZE } from './page-size';
 import { OutfitListQuery, parseOutfitList } from './outfit-list';
+import { OutfitSearchQuery, parseOutfitSearch } from './outfit-search';
 import {
   editOutfit,
   loveAndChooseProposal,
@@ -110,12 +111,14 @@ const BuilderLinkQuery = Type.Object({
 });
 
 // The Saved tab picking for a day (`?for=day:D&occasion=O[&replace=E]`,
-// R5) and its list (`?show=one-offs`, #659): navigation state, read by
-// parseDestination and parseOutfitList (anything malformed is the plain
-// kept grid, a trip too: trips add outfits on their own page).
+// R5), its list (`?show=one-offs`, #659) and its search (`?q=`): navigation
+// state, read by parseDestination, parseOutfitList and parseOutfitSearch
+// (anything malformed is the plain kept grid, a trip too: trips add outfits
+// on their own page).
 const SavedQuery = Type.Object({
   ...DestinationQuery,
   ...OutfitListQuery,
+  ...OutfitSearchQuery,
   [DECISION_FLAG]: ToastFlag,
   [SUBJECT_FLAG]: ToastFlag,
   // URL state (#1359): lenient, a malformed or unknown id shows every session's.
@@ -128,6 +131,7 @@ const SavedQuery = Type.Object({
 const SavedTilesQuery = Type.Object({
   ...DestinationQuery,
   ...OutfitListQuery,
+  ...OutfitSearchQuery,
   before: OutfitCursor,
 });
 
@@ -284,6 +288,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       }
       const day = destination.kind === 'day' ? destination : undefined;
       const list = parseOutfitList(request.query.show);
+      const search = parseOutfitSearch(request.query.q);
       const { page, activity, choice, agentSessions } = await savedContext(
         db,
         ownerId,
@@ -291,6 +296,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         day,
         list,
         FIRST_OUTFIT_PAGE,
+        search,
       );
       if (day?.replace !== undefined && !choice?.replacing) {
         logger.debug(
@@ -324,6 +330,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           model={{
             ...page,
             list,
+            search,
             activity,
             agentSessions,
             toast: decisionToastOf(
@@ -341,7 +348,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   );
 
   // The Saved grid's sentinel (hx-trigger="revealed", #660): the page below
-  // `before` of the same list, picking for the same day, and the next
+  // `before` of the same list and search, picking for the same day, and the next
   // sentinel. Always a fragment; one statement after the session, as the tab.
   app.get(
     SAVED_TILES_PATH,
@@ -352,6 +359,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const destination = parseDestination(request.query);
       const day = destination.kind === 'day' ? destination : undefined;
       const list = parseOutfitList(request.query.show);
+      const search = parseOutfitSearch(request.query.q);
       const { before } = request.query;
       const { page, activity, choice } = await savedContext(
         db,
@@ -360,6 +368,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         day,
         list,
         { before, limit: OUTFIT_PAGE_SIZE },
+        search,
       );
       logger.debug(
         `GET ${SAVED_TILES_PATH}: ${page.outfits.length} ${list} outfits of user ${ownerId} below ${before}${page.next === null ? ', the last page' : ''}`,
@@ -370,6 +379,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           model={{
             ...page,
             list,
+            search,
             activity,
             picking:
               day && choice

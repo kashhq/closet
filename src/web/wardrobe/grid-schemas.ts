@@ -25,6 +25,7 @@ import {
 import { CARE_WASH } from '../../wardrobe/care';
 import { choice, OwnerQuery, pick, RowId } from '../schemas';
 import { GridCursorParam } from './grid-cursor';
+import { KEYWORD_MAX } from './keyword-search';
 import {
   CATEGORY_MAX,
   ConditionValue,
@@ -42,7 +43,7 @@ import {
 // form and the filter modal. A colour outside GARMENT_COLORS is a 400: no
 // garment can hold one.
 const GridFilters = {
-  keyword: Type.Optional(Type.String({ maxLength: 200 })),
+  keyword: Type.Optional(Type.String({ maxLength: KEYWORD_MAX })),
   category: Type.Optional(Type.String({ maxLength: CATEGORY_MAX })),
   color: Type.Optional(
     Type.Union([

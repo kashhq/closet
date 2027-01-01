@@ -47,8 +47,9 @@ export interface SavedContext {
  * A page of the Saved tab's tiles of `list` (#659, #660) and their
  * activity, on the first page the sessions with the agent's outfits pending
  * (#1395), and with a day to pick for, that day's entries
- * (readDayChoice: the plan page's rule): one statement, GET /outfits' and
- * its sentinel's GET /outfits/tiles.
+ * (readDayChoice: the plan page's rule), the tiles narrowed to `search`
+ * when there is one: one statement, GET /outfits' and its sentinel's GET
+ * /outfits/tiles.
  */
 export async function savedContext(
   db: Db,
@@ -57,13 +58,15 @@ export async function savedContext(
   day: DayDestination | undefined,
   list: OutfitList,
   page: OutfitPageAsk,
+  search: string,
 ): Promise<SavedContext> {
   // Picking for a day is its own task, and the one-offs are not where
-  // the agent's proposals wait: its lines show only above the kept grid's
-  // first page.
-  const withAgent = !day && list === 'kept' && page.before === undefined;
+  // the agent's proposals wait, nor a search their place: the lines show
+  // only above the kept grid's first page.
+  const withAgent =
+    !day && !search && list === 'kept' && page.before === undefined;
   const row = await selectScalars(db, {
-    page: savedOutfitsSql(ownerId, list, page),
+    page: savedOutfitsSql(ownerId, list, page, search),
     activity: outfitActivitySql(ownerId, today),
     entries: day && entriesOfDaySql(ownerId, day.day),
     agentSessions: withAgent ? agentSessionLinesSql(ownerId) : undefined,

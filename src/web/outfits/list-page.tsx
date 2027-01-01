@@ -10,7 +10,7 @@ import { stylingUrl } from '../styling/urls';
 import type { ViewContext } from '../view-context';
 import { collagePieces, OutfitCollage } from './collage';
 import { DayDestinationLine } from './destination-views';
-import type { DayDestination } from './destination';
+import { type DayDestination, DestinationFields } from './destination';
 import { outfitTabs } from './outfit-tabs';
 import { AgentBadge } from '../agent-badge';
 import type { OutfitActivity, GarmentOutfit, SavedOutfit } from './queries';
@@ -21,11 +21,14 @@ import {
 import { AgentSessionLines } from './agent-cards';
 import type { AgentSessionLine } from './proposals';
 import { buyFirstNote, toBuyLine } from './to-buy';
-import type { OutfitList } from './outfit-list';
+import { type OutfitList, withOutfitList } from './outfit-list';
 import { OutfitListTabs } from './outfit-list-tabs';
 import { outfitUrl, SAVED_PATH, savedTilesUrl, savedUrl } from './urls';
 import { PageSentinel } from '../page-sentinel';
 import { Icon } from '../layout/icon';
+import { MAGNIFIER_PATH } from '../layout/glyphs';
+import { needsNetwork } from '../page-contract';
+import { KEYWORD_MAX } from '../wardrobe/keyword-search';
 
 /** Tiles above the fold on a phone (two rows of two): their images load at once. */
 const EAGER_TILES = 4;
@@ -37,6 +40,8 @@ export interface SavedModel {
   next: number | null;
   /** `?show=` (#659): the kept outfits, or the one-offs ("Worn and planned"). */
   list: OutfitList;
+  /** `?q=`: what the tiles are narrowed to; '' for none. */
+  search: string;
   /** Worn counts and next plans, by outfit id (absent: never planned). */
   activity: Map<number, OutfitActivity>;
   /**
@@ -58,7 +63,7 @@ export interface SavedModel {
 /** What a page of tiles needs: GET /outfits' grid, and its sentinel's GET /outfits/tiles alone. */
 export type SavedTilesModel = Pick<
   SavedModel,
-  'outfits' | 'next' | 'list' | 'activity' | 'picking'
+  'outfits' | 'next' | 'list' | 'search' | 'activity' | 'picking'
 >;
 
 /**
@@ -66,8 +71,8 @@ export type SavedTilesModel = Pick<
  * the outfits as a two-column grid of collage tiles (OutfitCollage `tile`),
  * a page at a time (#660: the sentinel fetches the next, SavedTiles), with
  * its name, how often it was worn and when it is next planned. You
- * search what you saved, so it is a grid; Ideas, one idea at a time, is a
- * strip. A tile opens the outfit, where Plan picks a day; the per-card
+ * search what you saved (`?q=`), so it is a grid; Ideas, one idea at a
+ * time, is a strip. A tile opens the outfit, where Plan picks a day; the per-card
  * calendar dropdown is gone (R5).
  *
  * With `?for=day:D&occasion=O[&replace=E]` the grid picks for that day: one
@@ -106,10 +111,89 @@ export function OutfitsPage(props: { ctx: ViewContext; model: SavedModel }) {
       {!model.picking && <AgentSessionLines lines={model.agentSessions} />}
       <OutfitListTabs
         list={model.list}
-        href={savedUrl(destination ?? { kind: 'none' })}
+        href={savedUrl(destination ?? { kind: 'none' }, model.search)}
       />
+      {(model.outfits.length > 0 || model.search !== '') && (
+        <SearchForm model={model} destination={destination} />
+      )}
       <SavedGrid model={model} destination={destination} />
     </PageShell>
+  );
+}
+
+/**
+ * The search box, the closet's look: a plain GET of the Saved tab, Enter its
+ * submit, keeping the list and the day picked for. It asks the server, so
+ * offline it is disabled.
+ */
+function SearchForm({
+  model,
+  destination,
+}: {
+  model: SavedModel;
+  destination: DayDestination | undefined;
+}) {
+  return (
+    <form
+      method="get"
+      action={SAVED_PATH}
+      role="search"
+      class="flex items-center justify-end gap-2 px-2"
+      {...needsNetwork()}
+    >
+      <DestinationFields destination={destination ?? { kind: 'none' }} />
+      {model.list !== 'kept' && (
+        <input type="hidden" name="show" value={model.list} />
+      )}
+      {/* With no match, the line saying so holds the way back. */}
+      {model.search !== '' && model.outfits.length > 0 && (
+        <a
+          href={clearSearchUrl(model.list, destination)}
+          class="btn btn-ghost btn-sm"
+        >
+          {t('outfits.CLEAR_SEARCH')}
+        </a>
+      )}
+      <label class="input input-sm w-9 gap-1 px-2 transition-[width] duration-150 focus-within:w-full has-[input:not(:placeholder-shown)]:w-48 motion-reduce:transition-none">
+        <Icon paths={MAGNIFIER_PATH} class="size-4 shrink-0" weight="1.5" />
+        <input
+          type="search"
+          name="q"
+          value={model.search}
+          maxlength={KEYWORD_MAX}
+          placeholder={t('outfits.SEARCH_PLACEHOLDER')}
+          aria-label={t('outfits.SEARCH')}
+          enterkeyhint="search"
+          class="min-w-0 grow"
+        />
+      </label>
+    </form>
+  );
+}
+
+/** The same list and day, searched for nothing. */
+function clearSearchUrl(
+  list: OutfitList,
+  destination: DayDestination | undefined,
+): string {
+  return withOutfitList(savedUrl(destination ?? { kind: 'none' }), list);
+}
+
+/** The search found nothing: say for what, and the way back. */
+function NoMatches({
+  model,
+  destination,
+}: {
+  model: SavedModel;
+  destination: DayDestination | undefined;
+}) {
+  return (
+    <p class="text-sm text-muted px-2">
+      {t('outfits.NO_MATCHES', { search: model.search })}{' '}
+      <a href={clearSearchUrl(model.list, destination)} class="link">
+        {t('outfits.CLEAR_SEARCH')}
+      </a>
+    </p>
   );
 }
 
@@ -122,6 +206,9 @@ function SavedGrid({
   destination: DayDestination | undefined;
 }) {
   if (model.outfits.length === 0) {
+    if (model.search !== '') {
+      return <NoMatches model={model} destination={destination} />;
+    }
     return model.list === 'kept' ? (
       <NoOutfits destination={destination} />
     ) : (
@@ -188,6 +275,7 @@ export function SavedTiles(props: {
           href={savedTilesUrl(
             picking?.destination ?? { kind: 'none' },
             model.list,
+            model.search,
             model.next,
           )}
           trigger="revealed"
