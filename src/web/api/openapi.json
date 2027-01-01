@@ -14660,6 +14660,71 @@
         }
       }
     },
+    "/api/v1/garments/{id}/photo/cutout/redos": {
+      "post": {
+        "operationId": "redoGarmentCutout",
+        "summary": "Removes the background again",
+        "tags": [
+          "photos"
+        ],
+        "description": "\"Remove the background again\": queues a new automatic cutout for a photo whose cutout is ready, edited (the touch-up is replaced) or none. Idempotent: a pending or failed cutout is left as it is, `requeued` false, as is every cutout while background removal is off. Your own wardrobe or a MANAGE share; a garment without a photo is a 400.",
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "description": "A wardrobe shared with you (its owner's id); absent, your own"
+          },
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the cutout is queued again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CutoutRetried"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/garments/{id}/repairs": {
       "post": {
         "operationId": "logGarmentRepair",

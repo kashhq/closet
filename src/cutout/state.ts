@@ -6,7 +6,7 @@
  * (src/cutout/queries.ts), which locks the row, asks transition() and
  * writes what it answers. Nothing else writes those columns.
  *
- *   none ──request──▶ pending ──succeed──▶ ready
+ *   none, ready, edited ──redo──▶ pending ──succeed──▶ ready
  *                      ▲  │  └──fail─────▶ failed
  *                      │  ├─start   (a job begins: attempts + 1, leased)
  *                      │  └─release (the job ended without a result: lease freed)
@@ -23,7 +23,7 @@
  * - unwanted: the photo keeps its background on purpose (an outfit selfie,
  *   #19, src/web/selfies): stored so, and never queued, retried or edited,
  *   so no job, backfill or mask can ever cut the person out of the room.
- *   (none, by contrast, still takes request.)
+ *   (none, by contrast, still takes redo.)
  * - pending: queued (the database is the queue, src/cutout/queue.ts); a
  *   running job is still pending, with cutout_job_version and its lease
  *   (cutout_worker) set by start. The lease is what keeps a second server
@@ -35,7 +35,12 @@
  *   Only failed rows are retried: a pending one is queued or running
  *   already, and requeueing it would throw away a running job's result
  *   and run the model again.
- * - edited: the user's mask; no job result ever replaces it.
+ * - edited: the user's mask; no job result ever replaces it. Only the user
+ *   asking for a redo gives it up.
+ * - redo ("Remove the background again"): a new automatic cutout for a
+ *   photo that has one, or never had one asked for. A new version with no
+ *   variant key (the row points at no cutout while pending), so the caller
+ *   deletes the set it pointed at (Photos.redoCutout).
  *
  * A job's result (succeed, fail) is accepted only while the row is pending
  * and still on the photo version the job started for: a result for a
@@ -84,8 +89,8 @@ export interface CutoutState {
 }
 
 export type CutoutEvent =
-  /** A photo was stored: ask for its cutout. */
-  | { type: 'request' }
+  /** The user asks for the automatic cutout again. */
+  | { type: 'redo' }
   /** "Try again" or the nightly retry. */
   | { type: 'retry' }
   /** The queue picked the row up: `worker` takes its lease. */
@@ -142,7 +147,7 @@ export type Transition =
 
 /** The statuses each event applies to; any other refuses it (not-allowed). */
 const ACCEPTED_FROM: Record<CutoutEventType, readonly CutoutStatus[]> = {
-  request: ['none'],
+  redo: ['none', 'ready', 'edited'],
   retry: ['failed'],
   start: ['pending'],
   release: ['pending'],
@@ -162,7 +167,7 @@ export function transition(state: CutoutState, event: CutoutEvent): Transition {
   return {
     ok: true,
     state: nextState(state, event),
-    queued: event.type === 'request' || event.type === 'retry',
+    queued: event.type === 'redo' || event.type === 'retry',
   };
 }
 
@@ -191,7 +196,17 @@ function isStale(state: CutoutState, event: CutoutEvent): boolean {
 function nextState(state: CutoutState, event: CutoutEvent): CutoutState {
   const noJob = { jobVersion: null, worker: null };
   switch (event.type) {
-    case 'request':
+    case 'redo':
+      // A new version: what the photo shows changes, and its URLs are
+      // immutable.
+      return {
+        ...state,
+        ...noJob,
+        status: 'pending',
+        attempts: 0,
+        version: state.version + 1,
+        variantKey: null,
+      };
     case 'retry':
       return { ...state, ...noJob, status: 'pending' };
     case 'start':
@@ -239,9 +254,9 @@ function nextState(state: CutoutState, event: CutoutEvent): CutoutState {
 
 /**
  * The cutout columns of a photo row about to be inserted: `status` is what
- * the new row starts as (none, or the result of `request`; a copied photo
- * takes its source's status, and a pending copy is queued in its own
- * right; a selfie is unwanted).
+ * the new row starts as (pending for an upload, none with removal off; a
+ * copied photo takes its source's status, and a pending copy is queued in
+ * its own right; a selfie is unwanted).
  */
 export interface InitialCutoutColumns {
   cutoutStatus: CutoutStatus;
@@ -257,6 +272,11 @@ export function initialCutoutState(status: CutoutStatus): InitialCutoutColumns {
     cutoutJobVersion: null,
     cutoutRequestedAt: status === 'pending' ? new Date() : null,
   };
+}
+
+/** Whether the user may ask for this cutout again (the `redo` event). */
+export function takesRedo(status: CutoutStatus): boolean {
+  return ACCEPTED_FROM.redo.includes(status);
 }
 
 /**

@@ -1,4 +1,4 @@
-import { showsCutout } from '../../cutout/state';
+import { showsCutout, takesRedo } from '../../cutout/state';
 import { imageUrl } from '../files/image-url';
 import {
   enlargeLabel,
@@ -169,6 +169,43 @@ export function GarmentPhotoView(props: {
               : undefined
           }
         />
+      )}
+    </div>
+  );
+}
+
+const REDO_CUTOUT_ID = 'garment-photo-redo';
+
+/**
+ * The photo sheet's "Remove the background again", empty where the cutout
+ * takes none. The element is always there, so the cutout fragment can
+ * replace it `outOfBand`. Giving up a touch-up is confirmed first.
+ */
+export function RedoCutout(props: {
+  garment: PhotoSubject;
+  viewOwner: number | undefined;
+  cutoutsEnabled: boolean;
+  outOfBand?: boolean;
+}) {
+  const { garment, viewOwner } = props;
+  const status = garment.photo?.cutoutStatus;
+  return (
+    <div
+      id={REDO_CUTOUT_ID}
+      class="empty:hidden"
+      hx-swap-oob={props.outOfBand ? 'true' : undefined}
+    >
+      {props.cutoutsEnabled && status && takesRedo(status) && (
+        <PostForm
+          action={garmentUrl(garment.id, viewOwner, '/cutout/redo')}
+          confirm={
+            status === 'edited' ? t('garment.CONFIRM_REDO_CUTOUT') : undefined
+          }
+        >
+          <button type="submit" class="btn btn-outline w-full">
+            {t('garment.REDO_CUTOUT')}
+          </button>
+        </PostForm>
       )}
     </div>
   );

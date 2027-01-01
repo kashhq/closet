@@ -675,6 +675,38 @@ export const ROUTES: Route[] = [
       }),
     },
   },
+  {
+    // "Remove the background again": the fixture's failed cutout takes
+    // Try again instead, so each call first makes it a touched-up one.
+    name: 'POST /wardrobe/:id/cutout/redo',
+    kind: 'write',
+    ok: 303,
+    secret: garmentName,
+    vias: BOTH,
+    request: async (f, q) => {
+      await f.touchUpCutout();
+      return {
+        method: 'POST',
+        url: `/wardrobe/${f.garmentId}/cutout/redo${q}`,
+      };
+    },
+    expect: {
+      owner: 'ok',
+      manager: ['notFound', 'ok'],
+      viewer: ['notFound', 'forbidden'],
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: async (f, q) => {
+        await f.touchUpCutout();
+        return {
+          method: 'POST',
+          url: `/api/v1/garments/${f.garmentId}/photo/cutout/redos${q}`,
+        };
+      },
+    },
+  },
   // The wishlist (#18): shared like capsules. Without ?ownerId a grantee
   // sees their own (empty) wishlist.
   {

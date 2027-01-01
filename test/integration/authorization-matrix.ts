@@ -62,6 +62,7 @@ import {
 import { jpeg, type LinkSites, startLinkSites } from './link-sites';
 import { deviceToken } from './api';
 import { failCutout } from './cutouts';
+import { recordCutoutEvent } from '../../src/cutout/queries';
 import { mintToken } from './mcp';
 import { addLook } from './inspiration';
 import { planEntry, takeSelfie } from './selfies';
@@ -255,6 +256,8 @@ export interface Fixture {
   inviteShareId: number;
   inviteToken: string;
   /** A phone photo and a cutout to upload, the file's own for every test. */
+  /** The garment's failed cutout replaced by a touched-up one. */
+  touchUpCutout: () => Promise<void>;
   photo: Buffer;
   cutout: Buffer;
   /** The link import's "internet": a shop's photo URL (link-sites.ts). */
@@ -1112,6 +1115,12 @@ export function describeMatrix(
         entryId: entry.id,
         selfieId: ownSelfie.id,
         selfieFileName: ownSelfie.fileName,
+        touchUpCutout: async () => {
+          await recordCutoutEvent(t.db, await photoFileName(t, garmentId), {
+            type: 'edit',
+            variantKey: null,
+          });
+        },
         inspirationId: look.id,
         inspirationTitle,
         inspirationFileName: look.fileName,

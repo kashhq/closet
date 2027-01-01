@@ -55,6 +55,14 @@ describe('cutouts switched off', () => {
     expect(html).toContain('id="editMaskBtn"');
     expect(html).not.toContain('Cutting out the background');
     expect(html).not.toContain(`/wardrobe/${id}/cutout?poll=`);
+
+    // "Remove the background again" is not offered, and does nothing.
+    const page = await t.inject({ method: 'GET', url: `/wardrobe/${id}` });
+    expect(page.body).not.toContain('/cutout/redo');
+    await t.inject({ method: 'POST', url: `/wardrobe/${id}/cutout/redo` });
+    expect(await photoRow(t, await photoFileName(t, id))).toMatchObject({
+      cutoutStatus: 'none',
+    });
   });
 
   // Rows from before the switch: shown as none (no spinner, poll or retry),

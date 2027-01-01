@@ -69,7 +69,7 @@ export const CUTOUT_QUEUED_CHANNEL = 'closet_cutout_queued';
  * transaction Postgres delivers it only on commit, so a listener never looks
  * before the row is visible, and a rollback sends nothing. An expression for
  * the RETURNING of the write that makes a row claimable, so the notification
- * costs no statement of its own (#162): applyCutoutEvent's update (request,
+ * costs no statement of its own (#162): applyCutoutEvent's update (redo,
  * retry, release) and insertPhotoRow's insert (a new pending photo). The
  * payload is empty so Postgres folds a transaction's repeats into one.
  */
