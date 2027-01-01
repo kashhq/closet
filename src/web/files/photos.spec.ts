@@ -12,6 +12,7 @@ import {
   lockCutoutRow,
 } from '../../cutout/queries';
 import { transition } from '../../cutout/state';
+import { EmptyCutoutError } from '../../cutout/runner';
 import type { Db } from '../../db/client';
 import { HttpError } from '../errors';
 import {
@@ -475,6 +476,31 @@ describe('Photos.saveEditedCutout', () => {
     ).rejects.toMatchObject({ statusCode: 400, message: 'Unreadable image' });
     expect(lockMock).not.toHaveBeenCalled();
     expect(stores).toEqual([]);
+  });
+});
+
+describe('Photos.saveModelCutout', () => {
+  /** A 100 px mask with an opaque square of `side` px, on a 1000 px photo. */
+  const save = async (side: number) => {
+    const photos = build();
+    await put('a.webp', await png(1000));
+    lockMock.mockResolvedValue(
+      cutoutRow({ status: 'pending', version: 1, jobVersion: 1 }),
+    );
+    applyAsTheMachine();
+    const mask = Buffer.alloc(100 * 100);
+    for (let y = 0; y < side; y++) mask.fill(255, y * 100, y * 100 + side);
+    return photos.saveModelCutout('a.webp', mask, 100, 1);
+  };
+
+  // 5% of each side is 0.25% of the frame, 9% is 0.81%.
+  it('refuses a mask with no garment in it and stores nothing', async () => {
+    await expect(save(5)).rejects.toThrow(EmptyCutoutError);
+    expect(stores).toEqual([]);
+  });
+
+  it('stores a small but real garment', async () => {
+    await expect(save(9)).resolves.toMatchObject({ ok: true });
   });
 });
 
