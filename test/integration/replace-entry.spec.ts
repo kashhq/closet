@@ -11,6 +11,7 @@ import {
 import type { Occasion } from '../../src/wardrobe/occasions';
 import { addDays, type IsoDate } from '../../src/calendar-date';
 import { deleteEntry } from '../../src/web/calendar/queries';
+import { weekdayLabel } from '../../src/web/date-labels';
 import { replaceEntryOutfit } from '../../src/web/calendar/replace';
 import { pickIdea } from '../../src/web/outfits/pick';
 import { tripModel } from '../../src/web/trips/model';
@@ -21,6 +22,7 @@ import {
 } from '../../src/web/week-plan/queries';
 import {
   createTestApp,
+  recordQueries,
   type TestApp,
   unescapeHtml,
   asFixture,
@@ -30,6 +32,7 @@ import {
   expectFullPage,
   expectNativePostForms,
   expectNoScriptNavigation,
+  submitsOf,
 } from './pages';
 import { takeSelfie } from './selfies';
 import { interleave } from './interleave';
@@ -463,6 +466,166 @@ describe('changing a planned outfit in place', () => {
       });
       expect(res.statusCode).toBe(400);
       expect(await t.db.$count(outfit)).toBe(0);
+    });
+  });
+
+  describe('from Styling, an outfit opened on its planned day', () => {
+    const day = () => addDays(t.today(), 3);
+
+    /** A saved outfit on two days; the calendar's link for the first. */
+    const planned = async () => {
+      const outfitId = await outfitOf([tops[0], bottoms[0], shoes[0]]);
+      const entryId = await plan(outfitId, day(), 'work');
+      await plan(outfitId, addDays(day(), 1), 'work');
+      const week = unescapeHtml((await get(`/calendar?week=${day()}`)).body);
+      const returnTo = `/calendar?week=${day()}#day-${day()}`;
+      const url = `/styling?for=day:${day()}&occasion=work&replace=${entryId}&outfit=${outfitId}&returnTo=${encodeURIComponent(returnTo)}`;
+      expect(week).toContain(`href="${url}"`);
+      return { outfitId, entryId, returnTo, url };
+    };
+
+    /** The sheet's post, as opened from `planned`. */
+    const save = (
+      from: Awaited<ReturnType<typeof planned>>,
+      garmentIds: number[],
+      more: Fields = {},
+    ) =>
+      post('/styling', {
+        for: `day:${day()}`,
+        occasion: 'work',
+        replace: String(from.entryId),
+        outfit: String(from.outfitId),
+        returnTo: from.returnTo,
+        role: ['top', 'bottom', 'footwear'],
+        garmentId: garmentIds.map(String),
+        lock: ['', '', ''],
+        ...more,
+      });
+
+    const held = async (d: IsoDate) =>
+      (await entriesFor(d, 'work')).map((e) => e.outfitId);
+
+    const slotsOf = async (id: number) =>
+      (await get(`/styling?outfit=${id}`)).body.match(
+        /data-preview-garment="\d+"/g,
+      );
+
+    it('names the day and offers both choices', async () => {
+      const from = await planned();
+      const res = await get(from.url);
+      expect(res.statusCode).toBe(200);
+      const body = unescapeHtml(res.body);
+      expect(submitsOf(body)).toEqual([
+        [`Only for ${weekdayLabel(day())}`, true],
+        ['Change the outfit everywhere', false],
+      ]);
+      expect(body).toContain(`name="replace" value="${from.entryId}"`);
+      expect(body).not.toContain('data-styling-picks');
+    });
+
+    it('"Only for" gives the day the other outfit and leaves the saved one, once however often it is tapped', async () => {
+      const from = await planned();
+      const before = await slotsOf(from.outfitId);
+      const [name] = await t.db
+        .select({ name: outfit.name })
+        .from(outfit)
+        .where(eq(outfit.id, from.outfitId));
+      const fields = { asNew: '1', name: name.name! };
+      const chosen = [tops[0], bottoms[0], shoes[1]];
+      const res = await save(from, chosen, fields);
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.location).toBe(from.returnTo);
+      const [swapped] = await held(day());
+      expect(swapped).not.toBe(from.outfitId);
+      expect(await held(addDays(day(), 1))).toEqual([from.outfitId]);
+      expect(await slotsOf(from.outfitId)).toEqual(before);
+      const [made] = await t.db
+        .select({ name: outfit.name })
+        .from(outfit)
+        .where(eq(outfit.id, swapped));
+      expect(made.name).toContain('Boots');
+
+      const again = await save(from, chosen, fields);
+      expect(again.headers.location).toBe(from.returnTo);
+      expect(await held(day())).toEqual([swapped]);
+      expect(await t.db.$count(outfit)).toBe(2);
+    });
+
+    it('sends a fixed number of statements for each choice', async () => {
+      const from = await planned();
+      const only = await recordQueries(() =>
+        save(from, [tops[0], bottoms[0], shoes[1]], { asNew: '1' }),
+      );
+      const everywhere = await recordQueries(() =>
+        save(from, [tops[1], bottoms[0], shoes[0]]),
+      );
+      expect([only.statements, everywhere.statements]).toEqual([11, 8]);
+    });
+
+    it('"Only for" with nothing changed changes nothing', async () => {
+      const from = await planned();
+      const res = await save(from, [tops[0], bottoms[0], shoes[0]], {
+        asNew: '1',
+      });
+      expect(res.statusCode).toBe(303);
+      expect(await held(day())).toEqual([from.outfitId]);
+      expect(await t.db.$count(outfit)).toBe(1);
+    });
+
+    it('"Only for" refuses the outfit already on that day', async () => {
+      const from = await planned();
+      const other = await outfitOf([tops[1], bottoms[0], shoes[0]]);
+      await plan(other, day(), 'evening');
+      const res = await save(from, [tops[1], bottoms[0], shoes[0]], {
+        asNew: '1',
+      });
+      expect(res.statusCode).toBe(409);
+      expect(await held(day())).toEqual([from.outfitId]);
+    });
+
+    it('a one-off made for the entry goes with the replace', async () => {
+      const auto = await planAuto([tops[0], bottoms[0]], day(), 'work');
+      const from = {
+        ...auto,
+        returnTo: `/calendar?week=${day()}#day-${day()}`,
+        url: '',
+      };
+      const chosen = [tops[2], bottoms[0], shoes[0]];
+      const fields = { asNew: '1', name: 'Typed' };
+      await save(from, chosen, fields);
+      expect(await outfitExists(auto.outfitId)).toBe(false);
+      const [swapped] = await held(day());
+      // The second tap of that post, its outfit gone: nothing changes.
+      const again = await save(from, chosen, fields);
+      expect(again.statusCode).toBe(303);
+      expect(await held(day())).toEqual([swapped]);
+      expect(await t.db.$count(outfit)).toBe(1);
+    });
+
+    it('"Change the outfit everywhere" edits it in place and plans nothing', async () => {
+      const from = await planned();
+      const entries = await t.db.$count(outfitCalendar);
+      const res = await save(from, [tops[0], bottoms[0], shoes[1]]);
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.location).toBe(from.returnTo);
+      expect(await held(day())).toEqual([from.outfitId]);
+      expect(await held(addDays(day(), 1))).toEqual([from.outfitId]);
+      expect(await t.db.$count(outfitCalendar)).toBe(entries);
+      expect(await t.db.$count(outfit)).toBe(1);
+    });
+
+    it('a refused save shows the page again with the day, the outfit and both choices', async () => {
+      const from = await planned();
+      const res = await save(from, [tops[0], bottoms[0], 999999], {
+        asNew: '1',
+      });
+      expect(res.statusCode).toBe(404);
+      const body = unescapeHtml(res.body);
+      expect(body).toContain('data-styling-refused');
+      expect(body).toContain(`name="replace" value="${from.entryId}"`);
+      expect(body).toContain(`name="outfit" value="${from.outfitId}"`);
+      expect(submitsOf(body)).toHaveLength(2);
+      expect(await held(day())).toEqual([from.outfitId]);
     });
   });
 

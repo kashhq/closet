@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 246 stories, 241 proven, 5 with no test.**
+**Count: 248 stories, 243 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -95,6 +95,8 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | My saved outfits say how often each was worn and when it is next planned | Outfits | `test/integration/saved-outfits.spec.ts` | `says how often each outfit was worn and when it is next planned` |
 | An outfit still missing a piece to buy cannot be planned | Outfits | `test/integration/incomplete-outfits.spec.ts` | `a save planned on a day is refused whole, nothing written` |
 | I style an outfit row by row: swipe, lock, shuffle, save | Styling | `test/styling.spec.ts` | `style an outfit: swipe, tap, lock, shuffle and save through the sheet` |
+| I change a planned outfit for that day only, and the saved one stays | Styling | `test/styling.spec.ts` | `style an outfit: swipe, tap, lock, shuffle and save through the sheet` |
+| I save a changed outfit as a new one | Styling | `test/integration/styling.spec.ts` | `"Save as a new outfit" leaves it alone and makes another, named for its garments` |
 | Styling tells me which of my outfit rules the locked rows break | Styling | `test/integration/styling.spec.ts` | `names the outfit rule the locked rows break` |
 | Styling can lead each row with my agent's picks | Styling | `test/integration/styling-picks.spec.ts` | `lead each role with its picks, badged, a need’s options side by side in rank, then the lone and own ones` |
 | A row scrolls through the whole wardrobe, loading more as I go | Snap strip | `test/integration/styling.spec.ts` | `windows a deep garment with a page either side, and loads the newer garments on demand` |

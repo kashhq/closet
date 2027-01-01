@@ -480,7 +480,7 @@
       "rows": "Each row needs a role, a garment id and a lock",
       "nothingChosen": "Choose at least one garment to save",
       "picksNeedNoDestination": "Include picks saves an outfit, never one for a day or a trip",
-      "editInPlace": "A saved outfit changes in place: plan it on a day only"
+      "editInPlace": "A saved outfit changes in place: it cannot be added to a trip from here"
     },
     "upload": {
       "wrongType": "Wrong filetype",
@@ -1797,6 +1797,9 @@
     "SAVE_TITLE": "Save outfit",
     "SAVE_OUTFIT": "Save outfit",
     "SAVE_CHANGES": "Save changes",
+    "SAVE_AS_NEW": "Save as a new outfit",
+    "ONLY_FOR": "Only for {day}",
+    "CHANGE_EVERYWHERE": "Change the outfit everywhere",
     "NAME_PLACEHOLDER": "Named after its garments",
     "EMPTY": "Add some garments to your wardrobe to start styling outfits.",
     "EMPTY_CAPSULE": "No garments in this capsule yet.",

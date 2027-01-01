@@ -885,7 +885,7 @@ test('demo: Theo, outfit selfies (#19)', async ({ page }) => {
   await shot(page, '59-demo-selfie');
   // The outfit's Worn strip: every day it was worn, with its looks.
   const edit = await row
-    .locator('a[href^="/styling?outfit="]')
+    .locator('a[href^="/styling?"][href*="&outfit="]')
     .getAttribute('href');
   const outfit = /[?&]outfit=(\d+)/.exec(edit ?? '')?.[1];
   await shot(page, '60-demo-outfit-worn', `/outfits/${outfit}`);

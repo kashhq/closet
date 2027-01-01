@@ -275,7 +275,7 @@ describe('calendar', () => {
       // The chip edits the outfit in Styling (#42), back to this day of
       // the week, not the top of it (selfies.spec.ts: a selfie's too).
       expect(unescapeHtml(tuesday)).toContain(
-        `/styling?outfit=${brunch}&returnTo=%2Fcalendar%3Fweek%3D2030-10-08%23day-2030-10-08"`,
+        `/styling?for=day:2030-10-08&occasion=all-day&replace=${brunchEntry}&outfit=${brunch}&returnTo=%2Fcalendar%3Fweek%3D2030-10-08%23day-2030-10-08"`,
       );
       expect(hasText(saturday, 'Untitled outfit')).toBe(true);
       expect(saturday).toContain(`hx-post="/calendar/${untitledEntry}/delete"`);
@@ -313,7 +313,7 @@ describe('calendar', () => {
       expect(hasText(thursday, '>Pictured<')).toBe(true);
       // One link edits the outfit, named for it alone (not its garments).
       expect(hasText(thursday, 'aria-label="Pictured"')).toBe(true);
-      expect(thursday.match(/href="\/styling\?outfit=/g)).toHaveLength(1);
+      expect(thursday.match(/href="\/styling\?for=/g)).toHaveLength(1);
     });
 
     it("each day's + Plan opens its sheet: the occasion, then Ideas, a saved outfit or Styling, all for that day", async () => {

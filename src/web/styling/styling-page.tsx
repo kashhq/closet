@@ -8,7 +8,7 @@ import {
 } from '../../wardrobe/occasions';
 import { PostForm } from '../form';
 import type { IsoDate } from '../../calendar-date';
-import { dayLabel, occasionLabel } from '../date-labels';
+import { dayLabel, occasionLabel, weekdayLabel } from '../date-labels';
 import type { CapsuleRef } from '../capsules/ref';
 import { type StringKey, t } from '../i18n';
 import { type PageLayout, PageShell } from '../layout/page-shell';
@@ -588,7 +588,11 @@ function DestinationLine({ model }: { model: StylingModel }) {
   if (destination.kind === 'day') {
     return (
       <div class="flex items-center gap-2" data-styling-for="day">
-        <BackLink href={`/calendar/plan?${destinationQuery(destination)}`} />
+        {/* An outfit opened from its day goes back by the app bar: the
+            plan page is for putting another one there. */}
+        {!model.outfit && (
+          <BackLink href={`/calendar/plan?${destinationQuery(destination)}`} />
+        )}
         <p class="text-sm">{destinationSummary(model, destination)}</p>
       </div>
     );
@@ -752,7 +756,6 @@ function chosenAny(rows: readonly StylingRow[]): boolean {
 /** Save's primary action, by where the outfit goes. */
 function saveLabel(model: StylingModel): string {
   const { destination } = model;
-  if (model.outfit) return t(SAVE_CHANGES_KEY);
   return destination.kind === 'none'
     ? t('styling.SAVE_OUTFIT')
     : destinationPickLabel(destination);
@@ -764,7 +767,8 @@ const SAVE_SHEET_ID = 'styling-save';
  * The Save sheet: the name (the outfit's own when changing one; blank names
  * it for its garments), then where it goes. With `?for=` that is decided
  * (the day and occasion, the entry it replaces, the trip); without, an
- * optional day and occasion, as the builder's "Add to calendar" was.
+ * optional day and occasion, as the builder's "Add to calendar" was. The
+ * buttons are SaveButtons'.
  */
 function SaveSheet({ model }: { model: StylingModel }) {
   const { destination } = model;
@@ -801,19 +805,60 @@ function SaveSheet({ model }: { model: StylingModel }) {
           {destinationSummary(model, destination)}
         </p>
       )}
-      <div class="modal-action mt-2">
+      <div class="modal-action mt-2 flex-wrap">
         <SheetCancel />
-        <button
-          type="submit"
-          form="styling-form"
-          class="btn btn-primary"
-          {...needsNetwork()}
-          data-styling-save=""
-        >
-          {saveLabel(model)}
-        </button>
+        <SaveButtons model={model} />
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * The sheet's submits. A new outfit has one. A saved outfit has two:
+ * "Save changes" and "Save as a new outfit", or, opened from its calendar
+ * entry (`replace`), "Only for <day>" and "Change the outfit everywhere".
+ * `asNew` leaves the saved outfit as it is (saveStyled). The first in the
+ * document is what Enter in the name submits, so it is the one that leads.
+ */
+function SaveButtons({ model }: { model: StylingModel }) {
+  const { destination } = model;
+  if (!model.outfit) return <SaveSubmit label={saveLabel(model)} />;
+  if (destination.kind === 'day' && destination.replace !== undefined) {
+    return (
+      <>
+        <SaveSubmit
+          label={t('styling.ONLY_FOR', { day: weekdayLabel(destination.day) })}
+          asNew
+        />
+        <SaveSubmit label={t('styling.CHANGE_EVERYWHERE')} secondary />
+      </>
+    );
+  }
+  return (
+    <>
+      <SaveSubmit label={t(SAVE_CHANGES_KEY)} />
+      <SaveSubmit label={t('styling.SAVE_AS_NEW')} asNew secondary />
+    </>
+  );
+}
+
+function SaveSubmit(props: {
+  label: string;
+  asNew?: boolean;
+  secondary?: boolean;
+}) {
+  return (
+    <button
+      type="submit"
+      form="styling-form"
+      name={props.asNew ? 'asNew' : undefined}
+      value={props.asNew ? '1' : undefined}
+      class={`btn ${emphasis(!props.secondary)}`}
+      {...needsNetwork()}
+      data-styling-save={props.asNew ? 'new' : ''}
+    >
+      {props.label}
+    </button>
   );
 }
 
@@ -829,8 +874,9 @@ function destinationSummary(
     ].filter(Boolean);
     return parts.join(' · ');
   }
+  // An edit's first line already says what is changing.
   return `${
-    destination.replace === undefined
+    destination.replace === undefined || model.outfit
       ? t('gallery.FOR_DAY', { day: dayLabel(destination.day) })
       : t('changeEntry.FOR_DAY', { day: dayLabel(destination.day) })
   } · ${occasionLabel(destination.occasion)}`;

@@ -405,6 +405,54 @@ test('style an outfit: swipe, tap, lock, shuffle and save through the sheet', as
     'Boots',
   ]);
 
+  await test.step('from a planned day: "Only for" that day, and back', async () => {
+    const saved = page.url();
+    const planned = await page.request.post('/calendar', {
+      form: {
+        date: '2030-10-10',
+        outfitId: saved.split('/').pop()!,
+        occasion: 'all-day',
+      },
+      headers: SAME_ORIGIN,
+    });
+    expect(planned.ok()).toBe(true);
+    await page.goto('/calendar?week=2030-10-10');
+    const day = page.locator('#day-2030-10-10');
+    await day.getByRole('link', { name: /Playwright look/ }).click();
+    await expect(chosen(tops)).toHaveValue(String(g.oldTee));
+    // The newer tee sits before the chosen one, off the strip's start
+    // (#1400): step back to it with the keyboard, once the page's script
+    // has enabled the steps and the strip is at rest.
+    await expect(tops.locator('[data-snap-step="-1"]')).toBeEnabled();
+    await settled(tops.locator('.styling-strip'));
+    await tops.locator('[data-snap-item][data-selected]').focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(chosen(tops)).toHaveValue(String(g.newTee));
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(sheet).toBeVisible();
+    await expect(
+      sheet.getByRole('button', { name: 'Change the outfit everywhere' }),
+    ).toBeVisible();
+    expect(
+      await sheet
+        .locator('.modal-box')
+        .evaluate((box) => box.scrollWidth - box.clientWidth),
+    ).toBe(0);
+    await sheet.getByRole('button', { name: 'Only for Thursday' }).click();
+    await page.waitForURL(/\/calendar\?week=2030-10-10#day-2030-10-10$/);
+    // The day holds the other outfit; the saved one is as it was.
+    await expect(
+      day.getByRole('link', { name: /Playwright look/ }),
+    ).toHaveCount(0);
+    await expect(day.getByRole('link', { name: /New tee/ })).toBeVisible();
+    await page.goto(saved);
+    await expect(page.locator('main a[href^="/wardrobe/"]')).toHaveText([
+      'Old tee',
+      'Jeans',
+      'Boots',
+    ]);
+  });
+
   await test.step('the bar shows the outfit and how it meets the weather (#664)', async () => {
     // A parka over a far lighter top is too cold whatever the day
     // (assessOutfit's layer spread), so the chip never moves with the date.

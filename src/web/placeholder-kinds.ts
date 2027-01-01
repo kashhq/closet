@@ -400,6 +400,7 @@ export const PLACEHOLDER_KINDS = {
   'styling.STRIP_LABEL': { role: 'copy' },
   'styling.LOCK': { role: 'copy' },
   'styling.EDITING': { name: 'data' },
+  'styling.ONLY_FOR': { day: 'copy' },
   'styling.SHARED': { name: 'data' },
   'styling.BOUGHT_IT': { name: 'data' },
   'today.push.PLANNED': { occasion: 'copy', outfit: 'data' },

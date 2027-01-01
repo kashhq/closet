@@ -46,7 +46,12 @@ import {
   wardrobeOf,
 } from './model';
 import { MAX_ROWS, type RowState, topToToe } from './rows';
-import { type RoledGarment, type SavedOutfit, savedGarments } from './queries';
+import {
+  type RoledGarment,
+  type SavedOutfit,
+  savedGarments,
+  savedOutfitName,
+} from './queries';
 import { fitReads, ideaReads, type StripsReads, stripsReads } from './reads';
 import type { SaveDraft } from './styling-page';
 
@@ -358,8 +363,10 @@ export interface StylingSave {
   garmentIds: number[];
   name: string | undefined;
   destination: OutfitDestination;
-  /** `outfit`: the saved outfit the rows edit, in place. */
+  /** `outfit`: the saved outfit the rows were opened from. */
   outfitId: number | undefined;
+  /** Leave that outfit as it is: the rows are saved as a new one is. */
+  asNew: boolean;
   /** Include picks was on: a new outfit is a slot write (saveWithPicks). */
   picks: boolean;
   /** The sheet's "Add to calendar" without a destination. */
@@ -380,23 +387,57 @@ function scheduled(save: StylingSave): Plan | undefined {
 
 /**
  * Save, answering the path it lands on (the route's 303). A saved outfit
- * (`outfitId`) is changed in place (editStyled); with Include picks on a
- * new one is a slot write (saveWithPicks; a destination is a 400); else
- * it goes where the page is going, through the gallery's pick (pickToPath:
- * planned, added to a trip, or in an entry's place, once however often it
- * is tapped), or on the sheet's day. A garment it cannot hold refuses the
- * whole save (OutfitGarmentsGone, or OutfitIncomplete for a pick planned),
- * nothing written: the route answers the page again (refusedOpening).
+ * (`outfitId`) is changed in place (editStyled), unless `asNew` asks to
+ * leave it: then the rows go as a new outfit's do (saveNew), and "Only for
+ * <day>" (a `replace` destination) also goes back to `returnTo`. A garment
+ * the write cannot hold refuses the whole save (OutfitGarmentsGone, or
+ * OutfitIncomplete for a pick planned), nothing written: the route answers
+ * the page again (refusedOpening).
  */
-export function saveStyled(
+export async function saveStyled(
+  deps: ActionDeps,
+  actor: Actor,
+  save: StylingSave,
+): Promise<string> {
+  const { outfitId, destination } = save;
+  if (outfitId === undefined) return saveNew(deps, actor, save);
+  if (!save.asNew) return editStyled(deps, actor, outfitId, save);
+  const name = await changedName(deps.db, actor, outfitId, save.name);
+  const landing = await saveNew(deps, actor, { ...save, name });
+  return destination.kind === 'day' && destination.replace !== undefined
+    ? safeReturnTo(save.returnTo, landing)
+    : landing;
+}
+
+/**
+ * The name posted for a new outfit made from `outfitId`: none while it is
+ * still that outfit's, so the new one is named for its garments instead of
+ * being a second outfit of the same name. An outfit that is gone (a second
+ * tap, its one-off removed by the first) has no name to repeat.
+ */
+async function changedName(
+  db: Db,
+  actor: Actor,
+  outfitId: number,
+  posted: string | undefined,
+): Promise<string | undefined> {
+  if (posted === undefined) return undefined;
+  const current = await savedOutfitName(db, actor.userId, outfitId);
+  return posted === current?.trim() ? undefined : posted;
+}
+
+/**
+ * A new outfit's Save: with Include picks on a slot write (saveWithPicks; a
+ * destination is a 400); else it goes where the page is going, through the
+ * gallery's pick (pickToPath: planned, added to a trip, or in an entry's
+ * place, once however often it is tapped), or on the sheet's day.
+ */
+function saveNew(
   deps: ActionDeps,
   actor: Actor,
   save: StylingSave,
 ): Promise<string> {
   const schedule = scheduled(save);
-  if (save.outfitId !== undefined) {
-    return editStyled(deps, actor, save.outfitId, save, schedule);
-  }
   const { destination } = save;
   if (save.picks) {
     if (destination.kind !== 'none') {
@@ -446,8 +487,9 @@ function slotsOf(garments: readonly RoledGarment[]) {
  * all be the requester's own (ownGarments); what the outfit may hold of
  * them is updateOutfit's to judge (an archived one it holds stays, a
  * piece to buy while nothing holds the outfit, #335), and it refuses
- * whole, named, as the page answers. It changes in place, so a trip or
- * an entry to replace is a 400. Lands on `returnTo`, else the outfit,
+ * whole, named, as the page answers. It changes in place, so a trip is a
+ * 400; with an entry to replace ("Change the outfit everywhere") the entry
+ * already holds it, so nothing is planned. Lands on `returnTo`, else the outfit,
  * which says so when the save made the agent's proposal theirs.
  */
 async function editStyled(
@@ -455,19 +497,16 @@ async function editStyled(
   actor: Actor,
   outfitId: number,
   save: StylingSave,
-  schedule: Plan | undefined,
 ): Promise<string> {
   const { destination } = save;
-  if (
-    destination.kind === 'trip' ||
-    (destination.kind === 'day' && destination.replace !== undefined)
-  ) {
+  if (destination.kind === 'trip') {
     throw new HttpError(400, t('refusal.styling.editInPlace'));
   }
-  const plan =
-    destination.kind === 'day'
-      ? { day: destination.day, occasion: destination.occasion }
-      : schedule;
+  let plan = scheduled(save);
+  if (destination.kind === 'day') {
+    const { day, occasion, replace } = destination;
+    plan = replace === undefined ? { day, occasion } : undefined;
+  }
   const garments = await ownGarments(deps.db, actor, save.garmentIds);
   const saved = await editOutfit(deps, actor, outfitId, {
     name: save.name ?? ideaName(garments),

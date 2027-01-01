@@ -768,12 +768,12 @@ describe('a worn day is the record of what was worn', () => {
       const { row, pieces } = await shown(day, id);
       expect(pieces).toEqual(['outerwear', 'tops', 'bottoms', 'footwear']);
       expect(row).toContain(`href="/outfits/${outfitId}"`);
-      expect(row).not.toContain(`/styling?outfit=${outfitId}`);
+      expect(row).not.toContain('/styling?');
     }
     expect(await listed(mcp, ahead, planned.id)).toEqual(after);
     const plan = await shown(ahead, planned.id);
     expect(plan.pieces).toEqual(['tops', 'bottoms', 'footwear']);
-    expect(plan.row).toContain(`/styling?outfit=${outfitId}`);
+    expect(plan.row).toContain(`&amp;outfit=${outfitId}&amp;`);
 
     const [first] = worn;
     const undone = await api('PUT', `/calendar-entries/${first.id}/worn`, {
@@ -782,7 +782,7 @@ describe('a worn day is the record of what was worn', () => {
     expect(undone.statusCode, undone.body).toBe(200);
     expect(await listed(mcp, first.day, first.id)).toEqual(after);
     expect((await shown(first.day, first.id)).row).toContain(
-      `/styling?outfit=${outfitId}`,
+      `&amp;outfit=${outfitId}&amp;`,
     );
   });
 });
