@@ -119,6 +119,8 @@ export interface GarmentPageModel {
   /** Archive, restore and delete: the owner only. */
   canDelete: boolean;
   justCreated: boolean;
+  /** A repeat of a new garment's post landed here: the first one saved it. */
+  justRepeatedSave: boolean;
   justSavedPhoto: boolean;
   /** A rotate landed here: the photo sheet opens again for the next turn. */
   justRotatedPhoto: boolean;
@@ -144,6 +146,7 @@ export interface GarmentPageModel {
 /** The one-shot flags the garment page's toasts read (GarmentPageQuery). */
 const GARMENT_PAGE_FLAGS = [
   'created',
+  'alreadySaved',
   'photoSaved',
   'photoRotated',
   'bought',
@@ -388,6 +391,12 @@ function Toasts({ model }: { model: GarmentPageModel }) {
     <>
       {model.justCreated && (
         <SavedToast id="garment-saved-toast" text={t('GARMENT_SAVED')} />
+      )}
+      {model.justRepeatedSave && (
+        <SavedToast
+          id="garment-already-saved-toast"
+          text={t('GARMENT_ALREADY_SAVED')}
+        />
       )}
       {model.justSavedPhoto && (
         <SavedToast id="photo-saved-toast" text={t('PHOTO_SAVED')} />

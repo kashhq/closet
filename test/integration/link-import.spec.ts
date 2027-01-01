@@ -594,15 +594,13 @@ describe('adding a garment from a link', () => {
         },
       });
 
-      // The same form again (a double tap): the photo is taken, nothing written.
+      // The same form again (a double tap): the garment it made, nothing written.
       let again!: Awaited<ReturnType<typeof save>>;
       await expectNothingWritten(async () => {
         again = await save({ name: 'Twice', linkPhoto: photo }, { cookie });
       });
-      expect(again.statusCode).toBe(400);
-      expect(again.body).toContain(text('add.PHOTO_GONE'));
-      expect(linkPhotoIn(again.body)).toBeUndefined();
-      expect(again.body).toContain('value="Twice"');
+      expect(again.statusCode).toBe(302);
+      expect(again.headers.location).toBe(`/wardrobe/${id}?alreadySaved=1`);
     });
 
     it("refuses a name that is not an unsaved link photo (someone's saved one included), and touches no bytes", async () => {

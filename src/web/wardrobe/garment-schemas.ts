@@ -45,6 +45,7 @@ export const CutoutPollQuery = Type.Object({
 export const GarmentPageQuery = Type.Object({
   ...OwnerQuery.properties,
   created: Type.Optional(Type.String()),
+  alreadySaved: Type.Optional(Type.String()),
   photoSaved: Type.Optional(Type.String()),
   photoRotated: Type.Optional(Type.String()),
   bought: Type.Optional(Type.String()),

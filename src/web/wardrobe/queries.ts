@@ -787,6 +787,20 @@ export async function findGarment(
   return row;
 }
 
+/** The garment of `ownerId`'s wardrobe whose photo is the stored `fileName`, or undefined. */
+export async function findGarmentIdByPhoto(
+  db: Queryable,
+  ownerId: number,
+  fileName: string,
+): Promise<number | undefined> {
+  const [row] = await db
+    .select({ id: garment.id })
+    .from(file)
+    .innerJoin(garment, eq(garment.photoId, file.id))
+    .where(and(eq(file.fileName, fileName), eq(garment.ownerId, ownerId)));
+  return row?.id;
+}
+
 /** A garment as the changes feed reads it (garmentsByIds). */
 export interface SyncedGarmentRow extends GarmentDetail {
   /** The agent that made it, as `viewerId` may see it (agentLabelSql). */

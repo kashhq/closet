@@ -1,5 +1,5 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { sessionUserId } from '../auth/require-session';
 import { AutosaveSaved } from '../autosave';
 import { todayIn } from '../../calendar-date';
@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import type { WebOptions } from '../plugin';
 import { actorOf } from '../sharing/access';
 import { navigateTo, renderFragment, renderPage } from '../render';
+import { NotFound } from '../refusals';
 import { viewContext } from '../view-context';
 import { type GoesWithCloset, judgeGoesWithCloset } from '../gallery/ideas';
 import { pieceNeedOf } from '../wishlist/piece-options';
@@ -28,6 +29,7 @@ import {
   cloneGarmentFor,
   setGarmentPublicShare,
   deleteOwnGarment,
+  findRepeatedSave,
   saveGarmentForm,
   setGarmentCondition,
   updateGarment,
@@ -113,8 +115,10 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   // garment bought for an agent need instead of its picks (`?forNeed=`,
   // prefilled from its best pick). `?photo=` is an add-sheet upload's
   // pending photo, shown only while it is still the
-  // requester's (the save's claim is the real check); otherwise the form
-  // says it is gone (a back navigation after saving lands here). A draft
+  // requester's (the save's claim is the real check). One a garment already
+  // has opens that garment (a back navigation after saving reloads this
+  // form, and saving it without its photo would make a second garment);
+  // otherwise the form says it is gone. A draft
   // of a batch (#200) also gets its queue (draft-queue.tsx).
   app.get(
     '/wardrobe/new',
@@ -141,6 +145,12 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
                 ownerId: access.ownerId,
               },
               sayGone: true,
+              savedUrl: () =>
+                repeatedSaveUrl(
+                  request,
+                  { ownerId: access.ownerId, viewOwner },
+                  photo,
+                ),
               carried: {
                 saved: readIdList(request.query.saved),
                 leftOut: request.query.leftOut ?? [],
@@ -175,6 +185,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   // no row yet), which is claimed here with the garment
   // (createGarmentWithPendingPhoto); a refused form keeps it. A draft of a
   // batch (#200) moves the queue on to the batch's next draft (afterDraft).
+  // A post sent again finds its photo on the garment it made (repeatedSaveUrl).
   // Statements after the session: the insert alone; with a pending photo,
   // the claim's transaction; a refused form, its one statement.
   app.post(
@@ -188,11 +199,20 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const saved = readIdList(request.body.draftsSaved);
       // An order item or an agent need is checked before anything is read or
       // stored, and written in the garment's transaction.
-      const { destination, boughtFor, withGarment } = await postedDestination(
-        db,
-        request.body,
-        access,
+      // A repeated save of either finds it settled and is refused here.
+      const wardrobe = { ownerId: access.ownerId, viewOwner };
+      const posted = await postedDestination(db, request.body, access).catch(
+        async (error: unknown) => {
+          const repeatUrl =
+            error instanceof NotFound && linkPhoto
+              ? await repeatedSaveUrl(request, wardrobe, linkPhoto)
+              : undefined;
+          if (!repeatUrl) throw error;
+          return { repeatUrl };
+        },
       );
+      if ('repeatUrl' in posted) return reply.redirect(posted.repeatUrl, 302);
+      const { destination, boughtFor, withGarment } = posted;
       const status = destination.to;
       const again = {
         mode: { kind: 'new', destination },
@@ -257,6 +277,8 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         // Why the claim found nothing: a draft of another wardrobe is a
         // 404 (#200), anything else no longer available.
         await refuseOtherWardrobesDraft(db, linkPhoto, scope);
+        const repeatUrl = await repeatedSaveUrl(request, wardrobe, linkPhoto);
+        if (repeatUrl) return reply.redirect(repeatUrl, 302);
         return refuseForm(reply, {
           ...again,
           link: pendingPhotoView(undefined),
@@ -273,6 +295,30 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         : reply.redirect(garmentUrl(id, viewOwner, '', savedFlag), 302);
     },
   );
+
+  /**
+   * Where a new garment's post sent again after its answer was lost (a weak
+   * signal, Back, Save) goes: the garment the first one saved, with nothing
+   * written. Undefined when no garment of the addressed wardrobe has the
+   * posted photo. A draft lands there too: its batch went with its pending
+   * row, and the grid's prompt resumes the queue. A URL, not the reply: an
+   * awaited reply is undefined.
+   */
+  async function repeatedSaveUrl(
+    request: FastifyRequest,
+    { ownerId, viewOwner }: { ownerId: number; viewOwner: number | undefined },
+    linkPhoto: string,
+  ): Promise<string | undefined> {
+    const id = await findRepeatedSave(
+      deps,
+      actorOf(request),
+      ownerId,
+      linkPhoto,
+    );
+    return id === undefined
+      ? undefined
+      : garmentUrl(id, viewOwner, '', { alreadySaved: 1 });
+  }
 
   /**
    * A wishlist item's "Goes with my closet" (#18b) for its page, judged
@@ -343,6 +389,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             canEdit: access.canManage,
             canDelete: access.isOwner,
             justCreated: request.query.created === '1',
+            justRepeatedSave: request.query.alreadySaved === '1',
             justSavedPhoto: request.query.photoSaved === '1',
             justRotatedPhoto: request.query.photoRotated === '1',
             justBought: request.query.bought === '1',

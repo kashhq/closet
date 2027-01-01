@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 252 stories, 247 proven, 5 with no test.**
+**Count: 253 stories, 248 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -32,6 +32,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I take the photo with the camera, and saving lands on the garment with its cutout under way | Wardrobe | `test/add-from-photo.spec.ts` | `the camera row takes a photo, the form opens with it, and saving lands on the garment with its cutout under way` |
 | A photo's location and other EXIF data are stripped before it is stored | Images | `test/integration/add-from-photo.spec.ts` | `strips the EXIF (location, names) and keeps the photo upright` |
 | An iPhone HEIC photo is taken like any other | Images | `test/integration/selfies.spec.ts` | `takes a HEIC from an iPhone through the same pipeline` |
+| Tapping Save again after a lost answer opens the garment I saved, not a second one | Wardrobe | `test/integration/add-from-photo.spec.ts` | `answers the same post sent again with the garment the first one saved, writing nothing` |
 | I pick many photos at once and step through them as drafts | Wardrobe | `test/integration/draft-batch.spec.ts` | `turns fifteen photos into fifteen drafts, evicts none, and steps through every one to select mode` |
 | The cutout appears by itself once it is made | Background removal | `test/integration/cutout-upload.spec.ts` | `swaps the cutout in once the queue has made it, and stops polling` |
 | A failed cutout offers Try again | Background removal | `test/integration/cutout-upload.spec.ts` | `shows a failed cutout with a native-post "Try again" that requeues it` |
