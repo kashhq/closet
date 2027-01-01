@@ -14,8 +14,11 @@ import type { CacheRow } from './queries';
  *   and never the fallback while the provider is down;
  * - an answer younger than `freshForMs` is served from the row;
  * - an older one is served at once and refreshed in the background (#114):
- *   the first page after the hour must not wait for Open-Meteo. Only a cold
- *   miss (no answer kept) waits, for at most the fetcher's bound. A one-shot
+ *   the first page after the hour must not wait for Open-Meteo;
+ * - past `waitWhenOlder.thanMs` (the forecast's alone) it is too old to show
+ *   unasked: the ask waits for the refresh, at most `forAtMostMs`, then
+ *   takes the kept one if the refresh has failed or is still running. Only a
+ *   cold miss (no answer kept) waits for as long as the fetcher does. A one-shot
  *   decision that is not redone when the answer changes (the daily re-plan,
  *   the morning reminder, "Plan my week") asks with `{ fresh: true }`
  *   instead: it waits for the refresh like a cold miss and falls back to the
@@ -24,8 +27,9 @@ import type { CacheRow } from './queries';
  *   the provider is asked again only `retryAfterMs` later;
  * - one refresh per location at a time in this process, and no read of the
  *   row while one runs: an ask meanwhile is served the answer the refresh
- *   started from (or joins it, on a cold miss), so an ask that read the
- *   stale row just before the refresh saved can never fetch again. The pages
+ *   started from (or joins it, where it would have waited), so an ask that
+ *   read the stale row just before the refresh saved can never fetch again.
+ *   The pages
  *   of one household ask for the same place together. Across processes a
  *   duplicate fetch is harmless;
  * - a caller may hand in the row it read itself (`known`: userWeather joins
@@ -34,8 +38,8 @@ import type { CacheRow } from './queries';
  *   process has not written the row since (`written`: a row whose
  *   attempted_at is older was read before that write); otherwise the ask is
  *   an ordinary one, so the rule above still holds.
- * A page is the same whether the refresh succeeds, fails or is still
- * running: it shows what it was served, and the next ask the new answer.
+ * An ask that does not wait is answered the same whether the refresh
+ * succeeds, fails or is still running: the next ask gets the new answer.
  *
  * Logs name the rounded location and zone (`Forecast for 40.69,-73.97
  * America/New_York: ...`), never the user: a refresh's start, then its
@@ -53,6 +57,11 @@ export interface LocationCacheOptions<T> {
   name: string;
   freshForMs: number;
   retryAfterMs: number;
+  /**
+   * The age from which even an ordinary ask waits for the refresh, and for
+   * how long at most. Left out, a kept answer of any age is served at once.
+   */
+  waitWhenOlder?: { thanMs: number; forAtMostMs: number };
   now: () => Date;
   logger: Logger;
   read(location: ZonedLocation): Promise<CacheRow<T> | undefined>;
@@ -96,7 +105,8 @@ export interface KnownRow<T> {
 export interface LocationCache<T> {
   /**
    * The location's kept answer, stale or not (a stale one starts a
-   * background refresh; `fresh` waits for it); the provider's, waited for,
+   * background refresh; `fresh` waits for it, and so, briefly, does any ask
+   * of one past `waitWhenOlder`); the provider's, waited for,
    * when none is kept; null if the provider never answered. With `known`,
    * decided from that row instead of reading it again, unless this process
    * wrote the row since it was read or a read or refresh of it is under
@@ -180,14 +190,26 @@ export function createLocationCache<T>(
     return { kept, refresh: startRefresh(location, kept).done };
   }
 
-  /** What an ask gets from a decision: the refresh when it must wait. */
+  /**
+   * What an ask gets from a decision, its own or a running refresh's: the
+   * refresh when it must wait.
+   */
   function served(
     { kept, refresh }: Decision<T>,
     fresh: boolean,
     signal: AbortSignal | undefined,
   ): Promise<Cached<T> | null> {
-    if (refresh && (fresh || !kept)) return waitUnlessAborted(refresh, signal);
-    return Promise.resolve(kept);
+    if (!refresh) return Promise.resolve(kept);
+    if (fresh || !kept) return waitUnlessAborted(refresh, signal);
+    const limit = options.waitWhenOlder;
+    if (!limit || now().getTime() - kept.fetchedAt.getTime() < limit.thanMs) {
+      return Promise.resolve(kept);
+    }
+    return withinMs(
+      waitUnlessAborted(refresh, signal),
+      limit.forAtMostMs,
+      kept,
+    );
   }
 
   /** The kept answer, unless it answers another question than today's. */
@@ -292,6 +314,15 @@ export function createLocationCache<T>(
       }
     },
   };
+}
+
+/** `promise`'s outcome, or `fallback` once `ms` passes without one. */
+function withinMs<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<T>((resolve) => {
+    timer = setTimeout(resolve, ms, fallback);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
 
 function lastGood<T>(row: CacheRow<T> | undefined): Cached<T> | null {

@@ -11,7 +11,11 @@ import {
 } from '../../src/db/schema';
 import { addDays } from '../../src/calendar-date';
 import { deleteOutfit } from '../../src/web/outfits/queries';
-import { addTripOutfit, deleteTrip } from '../../src/web/trips/queries';
+import {
+  addTripOutfit,
+  deleteTrip,
+  setTripDestination,
+} from '../../src/web/trips/queries';
 import {
   STUB_WEATHER_NOW,
   startWeatherStub,
@@ -1453,6 +1457,36 @@ describe('trips', () => {
       }
       const [kept] = await t.db.select().from(trip).where(eq(trip.id, id));
       expect(kept.latitude).toBeNull();
+    });
+
+    it('shows a trip opened again days later the new forecast at once', async () => {
+      const id = await newTrip({ endsOn: addDays(t.today(), 12) });
+      // Located by the writer, not the route, so the account's destination
+      // budget stays whole; a place of its own, since the clock moved ahead
+      // stamps its cache row, which no other spec may read.
+      await setTripDestination(t.db, id, t.owner.id, {
+        name: 'Chicago, Illinois, United States',
+        location: {
+          latitude: 41.88,
+          longitude: -87.63,
+          timeZone: 'America/Chicago',
+        },
+      });
+      const open = async () => (await get(`/trips/${id}/weather`)).body;
+      const opened = Date.now();
+      const first = await open();
+      expect(first).toContain('data-trip-weather="forecast"');
+      try {
+        // Eight days and an hour: the two 'as of' cannot read alike.
+        vi.setSystemTime(opened + (8 * 24 + 1) * 60 * 60 * 1000);
+        const again = await open();
+        expect(again).not.toContain(/as of [^<]+/.exec(first)![0]);
+        // Nothing newer is on its way: that answer was already the new one.
+        await t.weather!.settled();
+        expect(await open()).toBe(again);
+      } finally {
+        vi.setSystemTime(opened);
+      }
     });
 
     it('says from when the forecast of days past 16 days arrives, with their typical weather meanwhile and no forecast fetched', async () => {

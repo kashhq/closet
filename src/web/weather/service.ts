@@ -42,8 +42,9 @@ import {
  * served at once and refreshed in the background, one refresh per location
  * at a time, the last good answer kept, RETRY_AFTER_MS between failed
  * tries). A page (its weather fragment, Today, Ideas), the MCP tools or the
- * seed ask; only an ask with nothing cached waits, for at most one fetch
- * (the fetcher's 10 s bound), or a job's one-shot decision reading with
+ * seed ask. What waits: an ask of a forecast MAX_STALE_MS old, for at most
+ * STALE_WAIT_MS; an ask with nothing cached, for at most one fetch
+ * (the fetcher's 10 s bound); or a job's one-shot decision reading with
  * `{ fresh: true }` (the week's plan and re-plan, the morning reminder),
  * which waits for a stale answer's refresh. Built once by
  * createApp() when WEATHER_ENABLED, never otherwise, so with the flag off
@@ -64,6 +65,18 @@ export const BATCH_REFRESH_DEADLINE_MS = 12_000;
 
 /** A forecast is refreshed once it is this old: once an hour per location. */
 export const FRESH_FOR_MS = 60 * 60 * 1000;
+/**
+ * A forecast this old is not shown without asking for a new one first: it is
+ * yesterday evening's on Today in the morning, or last week's on a trip
+ * nobody has opened since, and both are what people plan and pack by.
+ */
+export const MAX_STALE_MS = 6 * 60 * 60 * 1000;
+/**
+ * How long that ask waits before it takes the old forecast after all. Short:
+ * Today is rendered whole, so with the provider down one page load every
+ * RETRY_AFTER_MS takes this much longer.
+ */
+export const STALE_WAIT_MS = 2500;
 /**
  * Normals are refreshed once they are this old. Their years change only on
  * New Year (normalYears) and the archive's newest days settle over weeks,
@@ -93,8 +106,8 @@ export interface WeatherService {
   readonly timeZone: string;
   /**
    * The location's cached forecast (refreshed in the background once
-   * stale), fetched while the ask waits only when none is cached; null if
-   * Open-Meteo never answered.
+   * stale; waited for, briefly, once MAX_STALE_MS old), fetched while the
+   * ask waits when none is cached; null if Open-Meteo never answered.
    */
   forecastFor(
     location: ZonedLocation,
@@ -146,6 +159,7 @@ export function createWeatherService(options: {
     name: 'Forecast',
     freshForMs: FRESH_FOR_MS,
     retryAfterMs: RETRY_AFTER_MS,
+    waitWhenOlder: { thanMs: MAX_STALE_MS, forAtMostMs: STALE_WAIT_MS },
     now,
     logger,
     read: (location) => findForecastRow(db, location),
