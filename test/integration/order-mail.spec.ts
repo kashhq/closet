@@ -550,25 +550,31 @@ describe('order email import', () => {
     const listedNames = async () =>
       (await items()).map((row) => row.name).filter((name) => name !== null);
 
-    /** A trusted email naming one product page of its own on the shop. */
-    const productEmail = (id: string, receivedAt: string, name: string) => {
-      const path = `/products/${id.toLowerCase()}`;
-      sites.serve(
-        path,
-        html(`<!doctype html><html><head><title>${name}</title>
+    const productPage = (name: string) =>
+      html(`<!doctype html><html><head><title>${name}</title>
 <meta property="og:type" content="product">
 <meta property="og:title" content="${name}">
 <meta property="product:price:amount" content="30.00">
-</head><body></body></html>`),
-      );
-      return variant(id, receivedAt, {
+</head><body></body></html>`);
+
+    /** A trusted email linking these paths of the shop. */
+    const linkingEmail = (id: string, receivedAt: string, paths: string[]) =>
+      variant(id, receivedAt, {
         htmlBody: [{ partId: '1', type: 'text/html' }],
         bodyValues: {
           '1': {
-            value: `<p>Your order</p><a href="${sites.secureUrl(path)}">${name}</a>`,
+            value: `<p>Your order</p>${paths
+              .map((path) => `<a href="${sites.secureUrl(path)}">Item</a>`)
+              .join(' ')}`,
           },
         },
       });
+
+    /** A trusted email naming one product page of its own on the shop. */
+    const productEmail = (id: string, receivedAt: string, name: string) => {
+      const path = `/products/${id.toLowerCase()}`;
+      sites.serve(path, productPage(name));
+      return linkingEmail(id, receivedAt, [path]);
     };
 
     it('reads past a poison email: the good one is listed, the poison failed with attempt 1', async () => {
@@ -823,6 +829,115 @@ describe('order email import', () => {
       jmap.failBodyOf('Mshape0001', undefined);
       await whole();
       expect(await emailRow('Mshape0001')).toMatchObject({ status: 'decided' });
+    });
+
+    const down = { ...html('x'), status: 503 };
+    const named = async (name: string) =>
+      (await listedNames()).filter((listed) => listed === name).length;
+
+    it('reads an email again when its shop answered 503, reporting nothing', async () => {
+      jmap.deliver(
+        productEmail('Mdown00001', '2026-09-28T18:00:00Z', 'Down Tee'),
+      );
+      sites.serve('/products/mdown00001', down);
+
+      const failure = await whole().catch((error: unknown) => error);
+
+      // Failing, but nothing for the error tracker.
+      expect(failure).toMatchObject({
+        counts: { failing: 1 },
+        reported: true,
+      });
+      expect(await emailRow('Mdown00001')).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        errorKind: 'ShopUnavailable',
+      });
+
+      sites.serve('/products/mdown00001', productPage('Down Tee'));
+      await expect(whole()).resolves.toMatchObject({ listed: 1, failing: 0 });
+      expect(await named('Down Tee')).toBe(1);
+      expect(await emailRow('Mdown00001')).toMatchObject({
+        status: 'decided',
+        outcome: 'imported',
+        items: 1,
+      });
+    });
+
+    it('lists each product once when different pages fail on different reads', async () => {
+      const [a, b] = ['/products/flap-a', '/products/flap-b'];
+      sites.serve(a, productPage('Flap A'));
+      sites.serve(b, down);
+      jmap.deliver(linkingEmail('Mflap00001', '2026-09-28T18:10:00Z', [a, b]));
+      await expect(whole()).rejects.toBeInstanceOf(PartialFailure);
+      expect(await named('Flap A')).toBe(1);
+
+      // The page already read fails now: it stays listed.
+      sites.serve(a, down);
+      sites.serve(b, productPage('Flap B'));
+      await expect(whole()).rejects.toBeInstanceOf(PartialFailure);
+
+      sites.serve(b, down);
+      await expect(whole()).resolves.toMatchObject({ failing: 0 });
+      expect(await named('Flap A')).toBe(1);
+      expect(await named('Flap B')).toBe(1);
+      expect(await emailRow('Mflap00001')).toMatchObject({
+        status: 'decided',
+        outcome: 'imported',
+        items: 2,
+      });
+    });
+
+    it('settles an email after its last attempt and never reads it a fourth time', async () => {
+      jmap.deliver(
+        productEmail('Mdead00001', '2026-09-28T18:20:00Z', 'Dead Tee'),
+      );
+      sites.serve('/products/mdead00001', down);
+      for (const attempts of [1, 2]) {
+        await expect(whole()).rejects.toBeInstanceOf(PartialFailure);
+        expect(await emailRow('Mdead00001')).toMatchObject({ attempts });
+      }
+      t.logs.clear();
+      await expect(whole()).resolves.toMatchObject({ failing: 0, parked: 0 });
+      expect(await emailRow('Mdead00001')).toMatchObject({
+        status: 'decided',
+        outcome: 'no-products',
+      });
+      expect(t.logs.messages('warn', 'OrderMail')).toEqual([
+        'Order mail Mdead00001: 1 pages still unavailable on the last attempt, settled with what was found',
+      ]);
+
+      sites.hits.length = 0;
+      await whole();
+      expect(sites.hits).toEqual([]);
+    });
+
+    it('settles an email whose page is gone (404) at once', async () => {
+      jmap.deliver(
+        productEmail('Mmissing01', '2026-09-28T18:30:00Z', 'Missing Tee'),
+      );
+      sites.serve('/products/mmissing01', { ...html('x'), status: 404 });
+      await expect(whole()).resolves.toMatchObject({ failing: 0 });
+      expect(await emailRow('Mmissing01')).toMatchObject({
+        status: 'decided',
+        outcome: 'no-products',
+        attempts: 0,
+      });
+    });
+
+    it('still reports the first failure of ours after a shop hiccup', async () => {
+      jmap.deliver(
+        productEmail('Mmixed0001', '2026-09-28T18:40:00Z', 'Mixed Tee'),
+      );
+      sites.serve('/products/mmixed0001', down);
+      await expect(whole()).rejects.toMatchObject({ reported: true });
+
+      jmap.failBodyOf('Mmixed0001', 404);
+      await expect(whole()).rejects.toMatchObject({ reported: false });
+
+      jmap.failBodyOf('Mmixed0001', undefined);
+      sites.serve('/products/mmixed0001', productPage('Mixed Tee'));
+      await expect(whole()).resolves.toMatchObject({ failing: 0, listed: 1 });
     });
   });
 

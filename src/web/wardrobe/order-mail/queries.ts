@@ -159,7 +159,16 @@ export interface PollStart {
    */
   watermark: Date | undefined;
   /** The account's failing emails (`status = 'failed'`), oldest first. */
-  failing: { emailId: string; receivedAt: Date }[];
+  failing: FailingEmail[];
+}
+
+export interface FailingEmail {
+  emailId: string;
+  receivedAt: Date;
+  /** Reads it has failed so far (ORDER_MAIL_ATTEMPTS). */
+  attempts: number;
+  /** Its last failure's kind. */
+  errorKind: string | null;
 }
 
 /**
@@ -185,9 +194,13 @@ export async function pollStart(
       )) from ${orderEmail}
       where ${orderEmail.accountId} = ${accountId}
     )`,
-    failing: sql<{ emailId: string; receivedAt: string }[]>`(
+    failing: sql<
+      (Omit<FailingEmail, 'receivedAt'> & { receivedAt: string })[]
+    >`(
       select coalesce(json_agg(
-        json_build_object('emailId', ${orderEmail.emailId}, 'receivedAt', ${orderEmail.receivedAt})
+        json_build_object(
+          'emailId', ${orderEmail.emailId}, 'receivedAt', ${orderEmail.receivedAt},
+          'attempts', ${orderEmail.attempts}, 'errorKind', ${orderEmail.errorKind})
         order by ${orderEmail.receivedAt}
       ), '[]'::json)
       from ${orderEmail}
@@ -198,9 +211,9 @@ export async function pollStart(
   return {
     ownerBound,
     watermark: newest === null ? undefined : new Date(newest),
-    failing: failing.map(({ emailId, receivedAt }) => ({
-      emailId,
-      receivedAt: new Date(receivedAt),
+    failing: failing.map((email) => ({
+      ...email,
+      receivedAt: new Date(email.receivedAt),
     })),
   };
 }
@@ -244,29 +257,36 @@ export interface MailboxEmail {
   receivedAt: Date;
 }
 
-export interface ProcessedEmail extends MailboxEmail {
-  outcome: OrderEmailOutcome;
-}
+/**
+ * A read of an email: its outcome, or `unsettled` when it is to be read
+ * again (the failure is then recorded by recordOrderEmailFailure).
+ */
+export type ProcessedEmail = MailboxEmail &
+  ({ outcome: OrderEmailOutcome } | { unsettled: string });
 
 /**
- * Records one email as processed with the products it listed for
- * `ownerId`, atomically. A product the owner has listed before (pending,
- * added or dismissed) is skipped, so a confirmation and a shipping email
- * name it once; `imported` becomes `no-products` when every product was
- * such a repeat. How many were listed; 0 too when another run settled the
- * email first (an overlapping deploy).
+ * Records one read of an email with the products it listed for `ownerId`,
+ * atomically. A product the owner has listed before (pending, added or
+ * dismissed) is skipped, so a confirmation and a shipping email name it
+ * once; `imported` becomes `no-products` when the email listed none. How
+ * many this read listed; 0 too when another run settled the email first
+ * (an overlapping deploy).
  *
  * Every outcome takes a `failed` row to `decided` through this one guarded
- * upsert (insertEmail): a failing email that succeeds on a retry, however
+ * upsert (upsertEmail): a failing email that succeeds on a retry, however
  * it ends, stops pinning the watermark. A decided or parked row is never
  * touched again.
  *
+ * An `unsettled` read (`unsettled` is its error kind) lists what it found
+ * and leaves the row `failed`, so a later read that misses one of those
+ * pages cannot lose it; the row's `items` adds up over the reads.
+ *
  * An email without products (untrusted, too large, none found) is one
- * insert. With products, one transaction of four statements (#173; it was
- * five): the email and its items in one statement (the items' insert reads
- * the email's new id from a CTE, and inserts nothing when the email was
- * recorded already), then the email's count and outcome, which only the
- * items' insert can tell.
+ * insert, and an unsettled read without any writes nothing. With products,
+ * one transaction of four statements (#173; it was five): the email and its
+ * items in one statement (the items' insert reads the email's id from a
+ * CTE, and inserts nothing when the email was settled already), then the
+ * email's count and outcome, which only the items' insert can tell.
  */
 export async function recordOrderEmail(
   db: Db,
@@ -275,29 +295,50 @@ export async function recordOrderEmail(
   orderedOn: IsoDate,
   products: readonly FoundProduct[],
 ): Promise<number> {
-  const insertEmail = (tx: Queryable, outcome: OrderEmailOutcome) =>
+  const { accountId, emailId, receivedAt } = email;
+  const outcome = 'outcome' in email ? email.outcome : undefined;
+  /** `imported` only when the row, `added` included, has items. */
+  const decided = (added: number): SQL | undefined => {
+    if (outcome === undefined) return undefined;
+    const items = sql`${orderEmail.items} + ${added}::int`;
+    const empty = outcome === 'imported' ? 'no-products' : outcome;
+    return sql`case when ${items} > 0 then 'imported' else ${empty} end`;
+  };
+  const upsertEmail = (tx: Queryable) =>
     tx
       .insert(orderEmail)
-      .values({ ...email, outcome, items: 0 })
+      .values({
+        accountId,
+        emailId,
+        receivedAt,
+        ...('outcome' in email
+          ? {
+              // A new row without products has no items to have imported.
+              outcome:
+                email.outcome === 'imported' && products.length === 0
+                  ? 'no-products'
+                  : email.outcome,
+            }
+          : { status: 'failed' as const, errorKind: email.unsettled }),
+      })
       .onConflictDoUpdate({
         target: [orderEmail.accountId, orderEmail.emailId],
         set: {
-          outcome,
-          items: 0,
-          status: 'decided',
-          errorKind: null,
-          mailboxFailures: 0,
+          ...(outcome !== undefined && {
+            outcome: decided(0),
+            status: 'decided' as const,
+            errorKind: null,
+            mailboxFailures: 0,
+          }),
           processedAt: sql`now()`,
         },
         where: eq(orderEmail.status, 'failed'),
       })
       .returning({ id: orderEmail.id });
   if (products.length === 0) {
-    // Nothing listed: an `imported` email with no products is `no-products`.
-    await insertEmail(
-      db,
-      email.outcome === 'imported' ? 'no-products' : email.outcome,
-    );
+    if (outcome === undefined) return 0;
+    // A new row has no items: an `imported` one is `no-products`.
+    await upsertEmail(db);
     return 0;
   }
   return db.transaction(async (tx) => {
@@ -309,7 +350,7 @@ export async function recordOrderEmail(
       emailId: number | null;
       listed: number;
     }>(sql`
-      with email as (${insertEmail(tx, email.outcome).getSQL()}),
+      with email as (${upsertEmail(tx).getSQL()}),
       listed as (
         insert into ${orderItem}
           (owner_id, order_email_id, product_url, name, brand, price, currency, ordered_on)
@@ -325,15 +366,13 @@ export async function recordOrderEmail(
         (select count(*)::int from listed) as listed`);
     const [{ emailId, listed }] = rows;
     if (emailId === null) return 0;
-    if (email.outcome === 'imported') {
-      await tx
-        .update(orderEmail)
-        .set({
-          items: listed,
-          outcome: listed > 0 ? 'imported' : 'no-products',
-        })
-        .where(eq(orderEmail.id, emailId));
-    }
+    await tx
+      .update(orderEmail)
+      .set({
+        items: sql`${orderEmail.items} + ${listed}::int`,
+        outcome: decided(listed),
+      })
+      .where(eq(orderEmail.id, emailId));
     return listed;
   });
 }
