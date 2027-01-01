@@ -126,6 +126,8 @@ export interface Need {
   /** Its session is open (needUndoIsOwners: a need its session's Undo kept is the owner's to undo). */
   sessionOpen: boolean;
   ownerNote: string | null;
+  /** When it was decided, set aside or withdrawn, an ISO timestamp; null while open. */
+  decidedAt: string | null;
   /** The agent, as the reader may see it (agentLabelSql: "Agent" to a grantee). */
   agent: AgentLabel | null;
   /** The agent that withdrew it (withdrawnBySql); null unless withdrawn. */
@@ -306,6 +308,7 @@ function needsSql(
         where ${stylingSession.id} = ${optionGroup.sessionId} and ${stylingSession.state} = 'open'
       ),
       'ownerNote', ${optionGroup.ownerNote},
+      'decidedAt', ${optionGroup.decidedAt},
       'agent', ${agentLabelSql(optionGroup.suggestedByTokenId, viewer)},
       'withdrawnBy', ${withdrawnBySql(optionGroup, viewer)},
       'picks', ${needPicksSql(viewer, role)},

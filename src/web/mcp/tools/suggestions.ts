@@ -21,7 +21,10 @@ import {
   proposeOutfitTo,
   reviseProposedOutfit,
 } from '../../outfits/outfit-actions';
-import { type AgentOutfit, agentOutfitsSql } from '../../outfits/proposals';
+import {
+  type AgentOutfit,
+  suggestedOutfitsColumns,
+} from '../../outfits/proposals';
 import {
   OUTFIT_GARMENTS_MAX,
   OUTFIT_NAME_MAX,
@@ -43,7 +46,10 @@ import {
   updateNeed,
   withdrawSuggestion,
 } from '../../wishlist/suggestion-actions';
-import { readSuggestionFeedback } from '../../wishlist/feedback';
+import {
+  readSuggestionFeedback,
+  type SuggestionFeedback,
+} from '../../wishlist/feedback';
 import { notifyRounds, QUIET_PERIOD_MS } from '../../wishlist/round-end';
 import { ROUND_SUMMARY_MAX } from '../../wishlist/rounds';
 import {
@@ -149,34 +155,25 @@ function inboxNeedOut(need: Need) {
  * of). Each with the reason and the owner's note. The agent's own
  * withdrawals are withdrawnOut's.
  */
-function setAsideOut(rows: readonly SetAsideRow[]) {
+function setAsideOut(
+  needs: readonly Need[],
+  options: readonly { pick: AgentPick; need: Need }[],
+) {
   return {
-    needs: rows.flatMap((row) =>
-      row.kind === 'need'
-        ? [
-            {
-              ...inboxNeedOut(row.need),
-              reason: row.need.dismissedReason,
-              ownerNote: row.need.ownerNote,
-            },
-          ]
-        : [],
-    ),
-    options: rows.flatMap((row) =>
-      row.kind === 'pick' && row.need && 'dismissedNote' in row.pick
-        ? [
-            {
-              id: row.pick.id,
-              name: row.pick.name,
-              sourceUrl: row.pick.sourceUrl,
-              needId: row.need.id,
-              sessionId: row.need.sessionId,
-              reason: row.pick.dismissedReason,
-              note: row.pick.dismissedNote,
-            },
-          ]
-        : [],
-    ),
+    needs: needs.map((need) => ({
+      ...inboxNeedOut(need),
+      reason: need.dismissedReason,
+      ownerNote: need.ownerNote,
+    })),
+    options: options.map(({ pick, need }) => ({
+      id: pick.id,
+      name: pick.name,
+      sourceUrl: pick.sourceUrl,
+      needId: need.id,
+      sessionId: need.sessionId,
+      reason: pick.dismissedReason,
+      note: pick.dismissedNote,
+    })),
   };
 }
 
@@ -185,25 +182,20 @@ function setAsideOut(rows: readonly SetAsideRow[]) {
  * options (of an open need, or none); a withdrawn need's options come back
  * with it, so they are not listed apart.
  */
-function withdrawnOut(rows: readonly SetAsideRow[]) {
+function withdrawnOut(
+  needs: readonly Need[],
+  options: readonly Extract<SetAsideRow, { kind: 'pick' }>[],
+) {
   return {
-    needs: rows.flatMap((row) =>
-      row.kind === 'need' ? [inboxNeedOut(row.need)] : [],
-    ),
-    options: rows.flatMap((row) =>
-      row.kind === 'pick'
-        ? [
-            {
-              id: row.pick.id,
-              name: row.pick.name,
-              sourceUrl: row.pick.sourceUrl,
-              needId: row.need?.id ?? null,
-              // A lone (legacy) suggestion is in no session.
-              sessionId: row.need?.sessionId ?? null,
-            },
-          ]
-        : [],
-    ),
+    needs: needs.map(inboxNeedOut),
+    options: options.map(({ pick, need }) => ({
+      id: pick.id,
+      name: pick.name,
+      sourceUrl: pick.sourceUrl,
+      needId: need?.id ?? null,
+      // A lone (legacy) suggestion is in no session.
+      sessionId: need?.sessionId ?? null,
+    })),
   };
 }
 
@@ -803,15 +795,107 @@ async function suggestOneOption(ctx: ToolContext, input: SuggestInput) {
   };
 }
 
+/** The entries an unscoped read holds of each history list, the newest. */
+export const HISTORY_SHOWN = 15;
+
+/** The entries an unscoped feedback read with no cursor holds of each list, the newest. */
+const FEEDBACK_SHOWN = 30;
+
+/**
+ * How many entries each history list left out, by the list's name: the
+ * answer's `older`, absent when none did.
+ */
+function olderOut(counts: Record<string, number>) {
+  const cut = Object.entries(counts).filter(([, count]) => count > 0);
+  return cut.length > 0 ? { older: Object.fromEntries(cut) } : {};
+}
+
+/** The `shown` rows decided last, in the order they came; of a tie, the later. */
+function newestDecided<T>(
+  rows: readonly T[],
+  shown: number,
+  decidedAt: (row: T) => string | null,
+): readonly T[] {
+  if (rows.length <= shown) return rows;
+  const time = (row: T) => Date.parse(decidedAt(row)!);
+  const kept = new Set(
+    rows
+      .toReversed()
+      .sort((a, b) => time(b) - time(a))
+      .slice(0, shown),
+  );
+  return rows.filter((row) => kept.has(row));
+}
+
+/**
+ * The inbox's history as list_suggestions answers it: what was set aside or
+ * withdrawn. An unscoped read (`shown` finite) holds each list's newest and
+ * counts the rest (`older`); what is standing is never cut.
+ */
+function historyOut(
+  inbox: Awaited<ReturnType<typeof readInbox>>,
+  shown: number,
+) {
+  const older: Record<string, number> = {};
+  const newest = <T>(
+    list: string,
+    rows: readonly T[],
+    decidedAt: (row: T) => string | null,
+  ) => {
+    const kept = newestDecided(rows, shown, decidedAt);
+    older[list] = rows.length - kept.length;
+    return kept;
+  };
+  const needs = (list: string, rows: readonly Need[]) =>
+    newest(list, rows, (need) => need.decidedAt);
+  const needRows = (rows: readonly SetAsideRow[]) =>
+    rows.flatMap((row) => (row.kind === 'need' ? [row.need] : []));
+  return {
+    setAside: setAsideOut(
+      needs('setAside.needs', needRows(inbox.setAside)),
+      newest(
+        'setAside.options',
+        inbox.setAside.flatMap((row) =>
+          row.kind === 'pick' && row.need && 'dismissedNote' in row.pick
+            ? [{ pick: row.pick, need: row.need }]
+            : [],
+        ),
+        ({ pick }) => pick.dismissedAt,
+      ),
+    ),
+    withdrawn: withdrawnOut(
+      needs('withdrawn.needs', needRows(inbox.withdrawn)),
+      newest(
+        'withdrawn.options',
+        inbox.withdrawn.flatMap((row) => (row.kind === 'pick' ? [row] : [])),
+        ({ pick }) => pick.dismissedAt,
+      ),
+    ),
+    sessionSetAside: needs('sessionSetAside', inbox.sessionSetAside).map(
+      inboxNeedOut,
+    ),
+    older,
+  };
+}
+
 /**
  * list_suggestions' answer from the inbox's read (readInbox) and the
- * Outfits tab's agent outfits (agentOutfitsSql): get_styling_context's
- * suggestions too (tools/styling-context.ts).
+ * agent's outfits (suggestedOutfitsColumns): get_styling_context's
+ * suggestions too (tools/styling-context.ts). `sessionId` is the scope
+ * both were read with: a session's answer is whole.
  */
 export function suggestionsOut(
   inbox: Awaited<ReturnType<typeof readInbox>>,
-  outfits: readonly AgentOutfit[],
+  {
+    outfits,
+    olderOutfits = 0,
+  }: { outfits: readonly AgentOutfit[]; olderOutfits?: number },
+  sessionId: number | undefined,
 ) {
+  const { older, ...history } = historyOut(
+    inbox,
+    sessionId === undefined ? HISTORY_SHOWN : Infinity,
+  );
   return {
     needs: inbox.groups.map(({ need, options, unlocks }) => ({
       ...inboxNeedOut(need),
@@ -822,9 +906,7 @@ export function suggestionsOut(
       chosen: pickOut(pick),
     })),
     stillLooking: inbox.stillLooking.map(inboxNeedOut),
-    setAside: setAsideOut(inbox.setAside),
-    withdrawn: withdrawnOut(inbox.withdrawn),
-    sessionSetAside: inbox.sessionSetAside.map(inboxNeedOut),
+    ...history,
     outfits: outfits.map((outfit) => ({
       id: outfit.id,
       sessionId: outfit.sessionId,
@@ -841,6 +923,7 @@ export function suggestionsOut(
         setAside: piece.setAside,
       })),
     })),
+    ...olderOut({ ...older, outfits: olderOutfits }),
   };
 }
 
@@ -991,6 +1074,30 @@ async function proposeIfFits(
 }
 
 /**
+ * A feedback read's lists cut to their last FEEDBACK_SHOWN, the newest (the
+ * statement orders each oldest first, `wears` by garment), with `older`.
+ */
+function newestFeedback(feedback: SuggestionFeedback) {
+  const { needs, picksSetAside, purchases, outfits, wears } = feedback;
+  const older = (rows: readonly unknown[]) => rows.length - FEEDBACK_SHOWN;
+  return {
+    ...feedback,
+    needs: needs.slice(-FEEDBACK_SHOWN),
+    picksSetAside: picksSetAside.slice(-FEEDBACK_SHOWN),
+    purchases: purchases.slice(-FEEDBACK_SHOWN),
+    outfits: outfits.slice(-FEEDBACK_SHOWN),
+    wears: wears.slice(-FEEDBACK_SHOWN),
+    ...olderOut({
+      needs: older(needs),
+      picksSetAside: older(picksSetAside),
+      purchases: older(purchases),
+      outfits: older(outfits),
+      wears: older(wears),
+    }),
+  };
+}
+
+/**
  * get_suggestion_feedback's read, a pure one: the token's cursor is only
  * read (finish_round moves it). get_styling_context reads it too. An
  * unscoped read's `until` is recorded as the token's last served
@@ -1000,12 +1107,16 @@ export async function readAgentFeedback(
   ctx: ToolContext,
   { all, sessionId }: { all: boolean; sessionId: number | null },
 ) {
-  const feedback = await readSuggestionFeedback(ctx.db, {
+  const read = await readSuggestionFeedback(ctx.db, {
     ownerId: ctx.userId,
     tokenId: ctx.tokenId,
     all,
     sessionId,
   });
+  // With no cursor it is the whole history: bounded, but a session's is
+  // whole, and a read from a cursor never loses a decision.
+  const feedback =
+    read.since === null && sessionId === null ? newestFeedback(read) : read;
   if (feedback.until !== null) ctx.feedbackServed.record(feedback.until);
   ctx.webLogger.debug(
     `Suggestion feedback read by user ${ctx.userId} (MCP, token ${ctx.tokenId}${all ? ', all' : ''}${sessionId === null ? '' : `, session ${sessionId}`}): ${feedback.needs.length} needs, ${feedback.picksSetAside.length} set aside, ${feedback.purchases.length} purchases, ${feedback.outfits.length} outfits, ${feedback.housekeeping.length} housekeeping`,
@@ -1018,7 +1129,7 @@ export const suggestionTools = [
     name: 'list_suggestions',
     title: 'List your suggestions',
     description:
-      "What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with `unlocks`, the outfits it makes with the closet), `readyToBuy` (chosen, not bought), `stillLooking` (open needs with no open option: give them options), `setAside` (turned down, with the reason and note: never propose them again), `withdrawn` (taken back by you: no signal, you may propose them again), `sessionSetAside` (set aside with their whole session: you may propose them again in another session), and your `outfits` (proposed, loved, declined with a reason, `session_set_aside` or `withdrawn`, the last two proposable again). Every item names its `sessionId`; `sessionId` given, only that session's. Needs settled by a purchase are in get_suggestion_feedback.",
+      "What you have suggested to the owner and where each stands, as their Wishlist inbox and Outfits tab show it: `needs` open with their options (each with `unlocks`, the outfits it makes with the closet), `readyToBuy` (chosen, not bought), `stillLooking` (open needs with no open option: give them options), `setAside` (turned down, with the reason and note: never propose them again), `withdrawn` (taken back by you: no signal, you may propose them again), `sessionSetAside` (set aside with their whole session: you may propose them again in another session), and your `outfits` (proposed, loved, declined with a reason, `session_set_aside` or `withdrawn`, the last two proposable again). Every item names its `sessionId`. Without `sessionId`, `setAside`, `withdrawn`, `sessionSetAside` and declined outfits hold only their newest (`older` counts the rest); with it, that session's, all of them. Needs settled by a purchase are in get_suggestion_feedback.",
     input: z.object({
       sessionId: sessionScopeInput(),
       staleAfterDays: z
@@ -1040,11 +1151,12 @@ export const suggestionTools = [
           role: 'OWN',
           sessionId,
         }),
-        selectScalars(ctx.db, {
-          outfits: agentOutfitsSql(ctx.userId, sessionId),
-        }),
+        selectScalars(
+          ctx.db,
+          suggestedOutfitsColumns(ctx.userId, sessionId, HISTORY_SHOWN),
+        ),
       ]);
-      const answer = suggestionsOut(inbox, read.outfits);
+      const answer = suggestionsOut(inbox, read, sessionId);
       if (staleAfterDays === undefined) return answer;
       return { ...answer, stale: staleOptionsOut(inbox, staleAfterDays) };
     },
@@ -1054,12 +1166,14 @@ export const suggestionTools = [
     name: 'get_suggestion_feedback',
     title: 'Get the owner’s feedback on your suggestions',
     description:
-      "What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen, bought, set aside with a reason and note), `picksSetAside` (options turned down: too_pricey, colour, style, already_have, fit_size, not_now, chose_another, returned, and their note), `purchases` (price paid; `different` when they bought something else), `outfits` (loved, declined with a reason, undone, or `reaction: revise` with an `ownerNote` saying what to change: change that outfit with suggest_outfit and its outfitId), `wears` (each bought suggestion's wear count) and `housekeeping` (your proposals confirmed, dismissed or expired; never propose a kept garment again soon). It changes nothing: it stays new until finish_round ends a round with this answer's `until`, so a lost answer is told again. Every item names its `sessionId` (an item may be told twice; its id says which); `sessionId` given, only that session's, with `until` null. `all: true` answers everything.",
+      "What the owner decided about your suggestions since your last round ended (first read: all): `needs` decided (chosen, bought, set aside with a reason and note), `picksSetAside` (options turned down: their reason and note), `purchases` (price paid; `different` when they bought something else), `outfits` (loved, declined with a reason, undone, or `reaction: revise` with an `ownerNote` saying what to change: change that outfit with suggest_outfit and its outfitId), `wears` (each bought suggestion's wear count) and `housekeeping` (your proposals confirmed, dismissed or expired; never propose a kept garment again soon). It changes nothing: it stays new until finish_round ends a round with this answer's `until`, so a lost answer is told again. Every item names its `sessionId` (an item may be told twice; its id says which). `all: true` ignores your last round. It and a first read hold only each list's newest (`older` counts the rest), unless `sessionId` is given: that session's, all of it, `until` null.",
     input: z.object({
       all: z
         .boolean()
         .optional()
-        .describe('Everything, not only what is new since your last round.'),
+        .describe(
+          'From the start, not only what is new since your last round.',
+        ),
       sessionId: sessionScopeInput(),
     }),
     // A pure read: the cursor moves only when a round ends (#337 part

@@ -268,7 +268,7 @@ describe('looking for', () => {
         t,
         agent,
         'get_closet_coverage',
-        { targets: [{ name: 'A hat', category: 'headwear' }] },
+        { targets: [{ category: 'headwear' }] },
       );
       expect(JSON.stringify(covered)).not.toContain('Felt fedora');
     });
