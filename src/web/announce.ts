@@ -19,7 +19,8 @@ export interface StatusUndo {
   /** The button's words. */
   label: string;
   action: string;
-  fields: Record<string, string>;
+  /** A list posts its field once per value (`ids`). */
+  fields: Record<string, string | string[]>;
 }
 
 /** The event's detail. */

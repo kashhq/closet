@@ -1,5 +1,6 @@
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import type { CapsuleRef } from '../capsules/ref';
+import { announce } from '../announce';
 import { readGridCursor } from './grid-cursor';
 import {
   capsuleNotFound,
@@ -17,7 +18,12 @@ import { sessionUserId } from '../auth/require-session';
 import type { WebOptions } from '../plugin';
 import { todayIn } from '../../calendar-date';
 import { postedInstant } from '../offline-writes';
-import { renderFragment, renderPage, wantsFragment } from '../render';
+import {
+  renderFragment,
+  renderPage,
+  wantsFragment,
+  navigateTo,
+} from '../render';
 import { actorOf, can, type GrantedAccess } from '../sharing/access';
 import { viewContext } from '../view-context';
 import { normalizeCategory, normalizeSize } from './garment';
@@ -28,6 +34,7 @@ import {
 } from './garment-access';
 import {
   archiveGarments,
+  restoreGarments,
   bulkSetGarments,
   tagGarment,
 } from './garment-actions';
@@ -45,6 +52,7 @@ import {
 import { idListValue, TAG_PATH, wardrobeUrl, readIdList } from './urls';
 import {
   type BulkOutcome,
+  bulkOutcomeText,
   GarmentTiles,
   type GridSearch,
   type Selection,
@@ -152,7 +160,18 @@ function bulkOutcome(query: GridQuery): BulkOutcome | undefined {
     };
   }
   if (query.bulkArchived !== undefined) {
-    return { verb: 'archive', count: query.bulkArchived };
+    return {
+      verb: 'archive',
+      count: query.bulkArchived,
+      ids: readIdList(query.bulkArchivedIds),
+    };
+  }
+  if (query.bulkRestored !== undefined) {
+    return {
+      verb: 'restore',
+      count: query.bulkRestored,
+      skipped: query.bulkSkipped ?? 0,
+    };
   }
   if (query.bulkWashed !== undefined) {
     return {
@@ -190,6 +209,20 @@ function selectionParams(selection: {
 }): Record<string, string | undefined> {
   const selected = idListValue(selection.ids);
   return { selected: selected.length <= SELECTED_MAX_LENGTH ? selected : '' };
+}
+
+/**
+ * What Archive moved, as its redirect carries it for the toast's Undo.
+ * Past SELECTED_MAX_LENGTH there is none: Restore in select mode is the
+ * way back.
+ */
+function undoParams(
+  archived: readonly number[],
+): Record<string, string | undefined> {
+  const ids = idListValue(archived);
+  return {
+    bulkArchivedIds: ids.length <= SELECTED_MAX_LENGTH ? ids : undefined,
+  };
 }
 
 /** The capsule `id` names among the wardrobe's own, or a 404 like an unknown id. */
@@ -368,7 +401,7 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     viewOwner: number | undefined,
     search: GridSearch,
     kept: { ids: readonly number[] } | undefined,
-    flags: Record<string, number>,
+    flags: Record<string, string | number | undefined>,
   ): string {
     return wardrobeUrl(viewOwner, {
       ...searchParams(search),
@@ -433,6 +466,45 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       return reply.redirect(
         backToSelection(viewOwner, selection.search, undefined, {
           bulkArchived: result.archived.length,
+          ...undoParams(result.archived),
+        }),
+        303,
+      );
+    },
+  );
+
+  // Restore: owner only, as Archive. The archived among the selection come
+  // back (restoreGarments), which stays checked: the grid that offers it
+  // shows archived and closet alike. The archive toast's Undo posts here
+  // through htmx, which takes a navigation and the words, not the flags.
+  app.post(
+    '/wardrobe/bulk/restore',
+    { schema: { querystring: GridQuery, body: SelectionBody } },
+    async (request, reply) => {
+      const { access, viewOwner } = await authorize(request, 'own');
+      const selection = await selected(access, request);
+      const result = await restoreGarments(
+        { db, logger },
+        actorOf(request),
+        access.ownerId,
+        selection.ids,
+        { all: selection.all },
+      );
+      const outcome = {
+        count: result.restored.length,
+        skipped: result.notArchived.length,
+      };
+      if (request.headers['hx-request']) {
+        announce(reply, bulkOutcomeText({ verb: 'restore', ...outcome }));
+        return navigateTo(
+          reply,
+          backToSelection(viewOwner, selection.search, selection, {}),
+        );
+      }
+      return reply.redirect(
+        backToSelection(viewOwner, selection.search, selection, {
+          bulkRestored: outcome.count,
+          bulkSkipped: outcome.skipped,
         }),
         303,
       );

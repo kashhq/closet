@@ -309,19 +309,20 @@ export const ROUTES: Route[] = [
     },
   },
   // Select mode's other verbs (#677), as POST /wardrobe/bulk: only
-  // ?ownerId. Archive is the owner's alone (the status), MANAGE included;
+  // ?ownerId. Archive and Restore are the owner's alone (the status);
   // Mark washed and Add to capsule are MANAGE's too (#680: `launder`).
-  ...(['archive', 'washed'] as const).map(
+  ...(['archive', 'restore', 'washed'] as const).map(
     (verb): Route => ({
       name: `POST /wardrobe/bulk/${verb}`,
       kind: 'write',
       ok: 303,
-      secret: garmentName,
+      // Restore needs an archived garment to change.
+      secret: verb === 'restore' ? archivedName : garmentName,
       vias: ['ownerId'],
       request: (f, q) => ({
         method: 'POST',
         url: `/wardrobe/bulk/${verb}${q}`,
-        payload: { ids: [f.garmentId] },
+        payload: { ids: [verb === 'restore' ? f.archivedId : f.garmentId] },
       }),
       expect: {
         owner: 'ok',
