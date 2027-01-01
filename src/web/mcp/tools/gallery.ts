@@ -262,7 +262,7 @@ export const galleryTools = [
           .optional()
           .describe('A wishlist item or option of yours.'),
         candidate: z
-          .object({
+          .strictObject({
             ...GarmentDetailsInput,
             category: GarmentDetailsInput.category.unwrap(),
           })

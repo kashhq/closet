@@ -251,7 +251,7 @@ const storedBudget = (budget: number | undefined) =>
  * optional fields and a one-of check (productPlacementIssues), never a
  * union, which MCP clients refuse.
  */
-const SuggestOptionFields = z.object({
+const SuggestOptionFields = z.strictObject({
   url: fetchedLinkInput(),
   groupId: rowId()
     .optional()

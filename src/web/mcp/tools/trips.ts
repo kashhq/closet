@@ -655,7 +655,7 @@ export const tripTools = [
         .optional()
         .describe('An existing trip, from list_trips. Not with newTrip.'),
       newTrip: z
-        .object({
+        .strictObject({
           name: z.string().trim().min(1).max(TRIP_NAME_MAX),
           startsOn: isoDate(),
           endsOn: isoDate().describe('At most 60 days after startsOn.'),
