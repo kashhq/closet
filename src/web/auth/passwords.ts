@@ -67,7 +67,7 @@ export async function verifyPassword(
 
 /**
  * The rules every new password meets wherever it is set: registration, the
- * change-password form and `npm run user:set-password`. Each problem is the
+ * change-password form, `npm run user:add` and `npm run user:set-password`. Each problem is the
  * t() key of the message shown under the field.
  */
 export function passwordProblems(password: string): CopyKey[] {

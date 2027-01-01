@@ -39,6 +39,7 @@
     "maintenance:after-restore": "node dist/maintenance/after-restore.cli.js",
     "maintenance:repoint-cutout": "node dist/maintenance/repoint-cutout.cli.js",
     "maintenance:delete-stale-proposals": "node dist/maintenance/delete-stale-proposals.cli.js",
+    "user:add": "node dist/maintenance/add-user.cli.js",
     "user:set-password": "node dist/maintenance/set-password.cli.js",
     "user:break-glass": "node dist/maintenance/break-glass.cli.js",
     "user:sso": "node dist/maintenance/sso-link.cli.js",

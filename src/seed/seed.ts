@@ -10,7 +10,7 @@ import { OCCASION_HINTS } from '../wardrobe/occasions';
 import {
   readSecretLine,
   type TerminalInput,
-} from '../maintenance/set-password';
+} from '../maintenance/password-input';
 import { deleteAccount } from '../web/auth/account';
 import { hashPassword, passwordProblems } from '../web/auth/passwords';
 import { createToken, FULL_SCOPE } from '../web/auth/personal-tokens';

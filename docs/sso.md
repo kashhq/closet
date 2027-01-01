@@ -121,14 +121,22 @@ On the host, in the container (`docker exec closet npm run --silent ...`):
 | Unlink (ends sessions and device tokens) | `user:sso -- unlink <email>` |
 | List | `user:sso -- list` |
 | Break-glass | `user:break-glass -- <email>` |
+| Add an account | `user:add -- <email>` (`docker exec -it`: it asks for a password) |
 | Set a password (locked out) | `user:set-password -- <email>` |
 
 The subject is the provider's opaque identifier for the person (Authelia:
 `authelia storage user identifiers export`).
 
-**Add a person.** closet creates accounts only by registration: set `REGISTRATION=open` while
-they sign up with a password, then back to `closed`, redeploy, and link their subject. Signing up
-through SSO itself (`SSO_SIGNUP`, #1487) is proposed, not merged.
+**Add a person.** Create the account, then link their subject; an identity linked to no account
+is refused and never creates one:
+
+```
+docker exec -it closet npm run --silent user:add -- partner@example.com
+docker exec closet npm run --silent user:sso -- link partner@example.com <subject>
+```
+
+Or set `REGISTRATION=open` while they sign up with a password, then back to `closed`, redeploy,
+and link. Signing up through SSO itself (`SSO_SIGNUP`, #1487) is proposed, not merged.
 
 ## Troubleshooting
 

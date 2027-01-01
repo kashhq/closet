@@ -198,7 +198,7 @@ make ci-quick                 # guards (docs-check among them), secrets, lint, t
 make ci-unit | ci-db | ci-e2e # the plan's jobs
 ```
 
-The CLIs (`maintenance:reconcile`, `user:set-password`, `push:revoke-all`, `order-mail:bind-owner`, `seed`, `cutout:fetch-model`) run from `dist/` and never migrate; Builds, test suites, and `npm ci` go through a `build:build-runner` subagent, never inline.
+The CLIs (`maintenance:reconcile`, `user:add`, `user:set-password`, `push:revoke-all`, `order-mail:bind-owner`, `seed`, `cutout:fetch-model`) run from `dist/` and never migrate; Builds, test suites, and `npm ci` go through a `build:build-runner` subagent, never inline.
 
 ## Deliberate exceptions
 

@@ -131,7 +131,8 @@ else
       docs_fail "$closet_row: a row needs four cells: Story, Area, Spec, Test"
       continue
     fi
-    printf '%s\n' "$closet_area_names" | grep -qxF -- "$closet_area" ||
+    # A here-string: under pipefail, grep -q's early exit can SIGPIPE a printf.
+    grep -qxF -- "$closet_area" <<<"$closet_area_names" ||
       docs_fail "$closet_row: area \"$closet_area\" is not in AGENTS.md's area index"
     if [ "$closet_spec" = none ] && [ "$closet_test" = none ]; then
       closet_untested=$((closet_untested + 1))
@@ -169,7 +170,7 @@ else
     ' "$closet_spec"; then
       closet_proven=$((closet_proven + 1))
     else
-      docs_fail "$closet_row: $closet_spec has no live test titled \"$closet_test\" (whole or up to a `;`, in an it/test call; skip and fixme do not count)"
+      docs_fail "$closet_row: $closet_spec has no live test titled \"$closet_test\" (whole or up to a \`;\`, in an it/test call; skip and fixme do not count)"
     fi
   done < <(awk '
     function cell(s) { gsub(/^ +| +$/, "", s); gsub(/^`|`$/, "", s); return s }

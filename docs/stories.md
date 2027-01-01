@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 256 stories, 251 proven, 5 with no test.**
+**Count: 257 stories, 252 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -279,6 +279,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | The migrations leave exactly the schema the code declares | Database | `test/integration/migrations.spec.ts` | `leaves no difference between src/db/schema.ts and the migrated schema` |
 | Reconciliation deletes orphaned photo files and reports lost originals | Maintenance | `test/integration/reconcile.spec.ts` | `deletes stale orphans only, reports lost originals, and a dry run changes nothing` |
 | After a restore every session and token ends | Maintenance | `test/integration/after-restore.spec.ts` | `after-restore ends every session and revokes every agent and device token (#908)` |
+| I add a household member from the command line, with registration closed | Auth | `test/integration/add-user.spec.ts` | `adds an account that can sign in with registration closed` |
 | I set a user's password from the command line, ending their sessions | Auth | `test/integration/set-password.spec.ts` | `sets the password, signs out every session, and logs no secret` |
 | I revoke every push device after rotating the token secret | Web Push | `test/integration/push-revocation.spec.ts` | `removes every account's devices and logs the count per user, never an endpoint` |
 | Rotating ACCESS_TOKEN_SECRET ends every session | Auth | `test/integration/session-revocation.spec.ts` | `a rotated ACCESS_TOKEN_SECRET ends a session signed with the old one` |

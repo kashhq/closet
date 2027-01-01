@@ -100,8 +100,13 @@ export function hasErrors(errors: FieldErrors<string>): boolean {
 // is a login name here, never mailed.
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Whether registration takes `email` as an address; `user:add` asks the same. */
+export function isEmailAddress(email: string): boolean {
+  return EMAIL_SHAPE.test(email.trim());
+}
+
 function emailErrors(email: string): Translated[] {
-  return EMAIL_SHAPE.test(email.trim()) ? [] : [t('validation.IS_EMAIL')];
+  return isEmailAddress(email) ? [] : [t('validation.IS_EMAIL')];
 }
 
 function newPasswordErrors(password: string): Translated[] {
