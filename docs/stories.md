@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 241 stories, 236 proven, 5 with no test.**
+**Count: 242 stories, 237 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -77,6 +77,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I make a capsule | Capsules | `test/integration/capsules.spec.ts` | `creates a capsule from the form, trimmed, and says so once` |
 | Deleting a capsule keeps its garments | Capsules | `test/integration/capsules.spec.ts` | `deletes it with its membership, never its garments` |
 | I mark an outfit worn and each of its garments gets the wear | Wears and washes | `test/integration/wears.spec.ts` | `snapshots the outfit’s garments when the entry is marked worn; an outfit edit never changes them` |
+| A worn day keeps showing what was worn after I edit the outfit | Calendar | `test/integration/api-calendar.spec.ts` | `keeps its garments when the outfit is edited; a planned day and an undone one follow the outfit` |
 | I tap Wore today on a garment, and can undo it | Wears and washes | `test/integration/garment-page.spec.ts` | `Wore today and its undo: the write, then the wear line it answers` |
 | I mark worn, wash, log a wear alone and do the laundry, in the browser | Wears and washes | `test/wears.spec.ts` | `mark an outfit worn, wash it, log a wear alone, and do the laundry` |
 | I lend a garment with a note and bring it back | Wears and washes | `test/integration/wears.spec.ts` | `lends a garment with a note, takes it off the available list, and brings it back` |

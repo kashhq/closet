@@ -9,8 +9,10 @@ import {
 } from '../../src/db/schema';
 import { t as text } from '../../src/web/i18n';
 import { deviceToken, expectProblem } from './api';
+import { dayColumns } from './calendar-page';
 import { createGarment, jpegPhoto } from './garments';
 import { createTestApp, multipart, type TestApp } from './harness';
+import { createAccessToken, tool } from './mcp';
 
 /**
  * The calendar, Today's Wear this, outfit selfies and the week plan on
@@ -663,5 +665,124 @@ describe('the week plan', () => {
       1,
     );
     expect((await undo()).json()).toMatchObject({ entriesRemoved: 0 });
+  });
+});
+
+describe('a worn day is the record of what was worn', () => {
+  const names = (garments: { name: string | null }[]) =>
+    garments.map((g) => g.name);
+
+  /** The entry's garments as the API and as get_calendar list them. */
+  const listed = async (mcp: string, day: IsoDate, id: number) => {
+    type Listed = {
+      id: number;
+      outfit: { garments: { name: string | null }[] };
+    }[];
+    const res = await api('GET', `/calendar-entries?from=${day}&to=${day}`);
+    expect(res.statusCode, res.body).toBe(200);
+    const agent = await tool<{ entries: Listed }>(t, mcp, 'get_calendar', {
+      from: day,
+      to: day,
+    });
+    const [fromApi, fromAgent] = [
+      res.json<{ data: Listed }>().data,
+      agent.entries,
+    ].map((entries) =>
+      names(entries.find((entry) => entry.id === id)!.outfit.garments),
+    );
+    expect(fromAgent).toEqual(fromApi);
+    return fromApi;
+  };
+
+  /** The entry's row on the week page: its markup and its collage's pieces. */
+  const shown = async (day: IsoDate, id: number) => {
+    const res = await t.inject({ url: `/calendar?week=${day}` });
+    const row = dayColumns(res.body)
+      .get(day)!
+      .split('data-occasion="')
+      .find((part) => part.includes(`data-entry-menu="${id}"`))!;
+    return {
+      row,
+      pieces: [...row.matchAll(/data-collage-piece="([^"]*)"/g)].map(
+        (match) => match[1],
+      ),
+    };
+  };
+
+  it('keeps its garments when the outfit is edited; a planned day and an undone one follow the outfit', async () => {
+    const piece = (name: string, category: string) =>
+      createGarment(t, { name: `Record ${name}`, category });
+    const jacket = await piece('jacket', 'outerwear');
+    const shirt = await piece('shirt', 'tops');
+    const chinos = await piece('chinos', 'bottoms');
+    const loafers = await piece('loafers', 'footwear');
+    const sneakers = await piece('sneakers', 'footwear');
+    const made = await api('POST', '/outfits', {
+      name: 'Record',
+      slots: [jacket, shirt, chinos, loafers].map((garmentId) => ({
+        category: 'shirt',
+        garmentId,
+      })),
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const outfitId = made.json<{ id: number }>().id;
+
+    const days = [addDays(t.today(), -9), addDays(t.today(), -2)];
+    const worn: { id: number; day: IsoDate }[] = [];
+    for (const day of days) {
+      const { id } = await schedule(outfitId, day);
+      const marked = await api('PUT', `/calendar-entries/${id}/worn`, {
+        worn: true,
+      });
+      expect(marked.statusCode, marked.body).toBe(200);
+      worn.push({ id, day });
+    }
+    const ahead = addDays(t.today(), 1);
+    const planned = await schedule(outfitId, ahead);
+
+    // The jacket out (a piece no longer held still sits where it is worn),
+    // the loafers swapped for sneakers.
+    const body = new URLSearchParams({ outfit: String(outfitId) });
+    for (const id of [shirt, chinos, sneakers]) {
+      body.append('role', 'top');
+      body.append('garmentId', String(id));
+    }
+    const saved = await t.inject({
+      method: 'POST',
+      url: '/styling',
+      payload: body.toString(),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(saved.statusCode, saved.body).toBe(303);
+
+    const mcp = await createAccessToken(t);
+    const named = (...pieces: string[]) =>
+      pieces.map((name) => `Record ${name}`);
+    const after = named('shirt', 'chinos', 'sneakers');
+    for (const { id, day } of worn) {
+      // Pieces still held in slot order, then those taken out by id.
+      expect(await listed(mcp, day, id)).toEqual(
+        named('shirt', 'chinos', 'jacket', 'loafers'),
+      );
+      // The collage puts them back top to toe.
+      const { row, pieces } = await shown(day, id);
+      expect(pieces).toEqual(['outerwear', 'tops', 'bottoms', 'footwear']);
+      expect(row).toContain(`href="/outfits/${outfitId}"`);
+      expect(row).not.toContain(`/styling?outfit=${outfitId}`);
+    }
+    expect(await listed(mcp, ahead, planned.id)).toEqual(after);
+    const plan = await shown(ahead, planned.id);
+    expect(plan.pieces).toEqual(['tops', 'bottoms', 'footwear']);
+    expect(plan.row).toContain(`/styling?outfit=${outfitId}`);
+
+    const [first] = worn;
+    const undone = await api('PUT', `/calendar-entries/${first.id}/worn`, {
+      worn: false,
+    });
+    expect(undone.statusCode, undone.body).toBe(200);
+    expect(await listed(mcp, first.day, first.id)).toEqual(after);
+    expect((await shown(first.day, first.id)).row).toContain(
+      `/styling?outfit=${outfitId}`,
+    );
   });
 });

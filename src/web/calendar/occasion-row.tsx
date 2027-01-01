@@ -3,6 +3,7 @@ import { AgentBadge } from '../agent-badge';
 import { t } from '../i18n';
 import { WEEK_CARD } from '../layout/calendar-grid';
 import { OutfitCollage, outfitLabel } from '../outfits/collage';
+import { outfitUrl } from '../outfits/urls';
 import { EntrySelfie, SelfieMenuForm, SelfieMenuItems } from '../selfies/views';
 import { WornControl } from '../wears/worn-control';
 import { stylingUrl } from '../styling/urls';
@@ -21,7 +22,7 @@ import { needsNetwork } from '../page-contract';
  * it, #636); then the
  * outfit as an OutfitCollage (w-24 on a phone, #1400) with its name, a
  * kept outfit's only (#659: a one-off's name is its garments' list; tap to
- * edit it in Styling), its selfie (taken from the menu, #19) and the worn
+ * edit it in Styling, or, once worn, to open it), its selfie (taken from the menu, #19) and the worn
  * pill. The one way a day's entries are drawn: the week agenda stacks them
  * in occasion order, and Today (#15) draws the same entries larger through
  * the same worn route (docs/plans/2026-09-26-redesign.md, section 5).
@@ -43,7 +44,11 @@ export function OccasionRow(props: {
   // Back from Styling (#42) and from a selfie lands on this entry's day
   // (`#day-D`), not the top of its week: a later day is a long scroll down.
   const back = dayUrl(entry.day);
-  const editUrl = stylingUrl({ outfitId: entry.outfit.id, returnTo: back });
+  // A worn day shows what was worn, which an edit of the outfit no longer
+  // changes, so its tap only opens the outfit.
+  const href = entry.worn
+    ? outfitUrl(entry.outfit.id)
+    : stylingUrl({ outfitId: entry.outfit.id, returnTo: back });
   // Taking a selfie is in the row's menu (#1400): the row keeps its photo,
   // once there is one, and the worn pill beside the collage.
   const takesSelfie = !future && entry.selfie === null;
@@ -68,7 +73,7 @@ export function OccasionRow(props: {
       </div>
       <div class={`flex items-center gap-2 ${WEEK_CARD.body}`}>
         <a
-          href={editUrl}
+          href={href}
           class={`flex items-center gap-3 min-w-0 flex-1 ${WEEK_CARD.link}`}
           aria-label={outfitLabel(name, entry.pieces)}
         >

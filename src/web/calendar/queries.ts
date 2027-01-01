@@ -4,6 +4,7 @@ import type { Db, Queryable } from '../../db/client';
 import {
   file,
   garment,
+  garmentWear,
   outfit,
   outfitCalendar,
   outfitSlot,
@@ -70,9 +71,30 @@ const entryAgentSql = agentLabelSql(
 );
 
 /**
+ * Inside entriesSql, per entry: the (garment_id, position) it shows. Unworn,
+ * its outfit's slots. Worn, its wears (what setEntryWorn snapshotted), so a
+ * later edit of the outfit never rewrites the day. A worn piece takes its
+ * slot's position while the outfit still holds it, else null; min() because
+ * two slots may hold one garment, which has one wear.
+ */
+const entryPiecesSql = sql`
+  select ${outfitSlot.garmentId} as garment_id, ${outfitSlot.position} as position
+  from ${outfitSlot}
+  where ${outfitSlot.outfitId} = ${outfit.id} and ${outfitCalendar.wornAt} is null
+  union all
+  select ${garmentWear.garmentId}, (
+    select min(${outfitSlot.position}) from ${outfitSlot}
+    where ${outfitSlot.outfitId} = ${outfit.id}
+      and ${outfitSlot.garmentId} = ${garmentWear.garmentId}
+  )
+  from ${garmentWear}
+  where ${garmentWear.outfitCalendarId} = ${outfitCalendar.id}`;
+
+/**
  * The owner's entries from `first` to `last` (inclusive), by day then id,
- * each with its selfie and its outfit's garments for the collage (in the
- * order the outfit was built; empty slots have nothing to show); the pages
+ * each with its selfie and its garments for the collage (entryPiecesSql: the
+ * outfit's, in the order it was built, or once worn the ones worn; empty
+ * slots have nothing to show); the pages
  * put a day's entries in occasion order (buildCalendarView, Today's
  * todayFor). A scalar subquery (a JSON list), so the week page reads it in
  * one statement with the rest of what it shows (weekContext); findEntries
@@ -125,11 +147,10 @@ export function entriesSql(
             'status', ${garment.status},
             'away', ${garment.away},
             'needsWash', ${washDue}
-          ) order by ${outfitSlot.position}), '[]')
-          from ${outfitSlot}
-          inner join ${garment} on ${garment.id} = ${outfitSlot.garmentId}
+          ) order by piece.position nulls last, ${garment.id}), '[]')
+          from (${entryPiecesSql}) as piece
+          inner join ${garment} on ${garment.id} = piece.garment_id
           left join ${file} on ${file.id} = ${garment.photoId}
-          where ${outfitSlot.outfitId} = ${outfit.id}
         )
       )
     ) order by ${outfitCalendar.day}, ${outfitCalendar.id}), '[]')

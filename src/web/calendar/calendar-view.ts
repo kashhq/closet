@@ -3,6 +3,7 @@ import {
   type Occasion,
   OCCASIONS,
 } from '../../wardrobe/occasions';
+import { inOutfitOrderByCategory } from '../../wardrobe/generator';
 import { FORECAST_DAYS } from '../../weather/forecast';
 import type { PlannedBy, TemplateSlot } from '../../wardrobe/week';
 import { emptySlots } from '../../wardrobe/week-planner';
@@ -73,7 +74,10 @@ export interface CalendarEntry {
      * the entry prunes it too: part of removalAsksFirst's input.
      */
     createdOneOff: boolean;
-    /** In slot order, for its OutfitCollage (entryPieces). */
+    /**
+     * For its OutfitCollage (entryPieces): the outfit's in slot order, or,
+     * once worn, the ones worn that day, those since taken out last.
+     */
     garments: EntryGarment[];
   };
 }
@@ -93,7 +97,11 @@ export function entryPieces(
   // ISO dates compare correctly as strings.
   const ahead = !entry.worn && entry.day >= today;
   return collagePieces(
-    entry.outfit.garments,
+    // A worn day's pieces no longer in the outfit come last from the read:
+    // top to toe puts them back where they are worn.
+    entry.worn
+      ? inOutfitOrderByCategory(entry.outfit.garments)
+      : entry.outfit.garments,
     ahead ? { warn: true, ownerView: true } : { warn: false },
   );
 }
