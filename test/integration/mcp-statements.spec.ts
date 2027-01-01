@@ -107,6 +107,8 @@ describe('MCP statements per tool (#172)', () => {
     withdrawable: [] as number[],
     /** Open sessions withdraw_session takes, one a call. */
     withdrawableSessions: [] as number[],
+    /** An agent's entries unplan_outfit takes, one a call. */
+    unplannable: [] as number[],
     look: 0,
     claimable: 0,
   };
@@ -288,6 +290,22 @@ describe('MCP statements per tool (#172)', () => {
       .orderBy(desc(worn), asc(outfit.id))
       .limit(1);
     ids.outfit = favourite.id;
+    const agents = await asFixture(t.db, (tx) =>
+      tx
+        .insert(outfitCalendar)
+        .values(
+          [300, 301].map((ahead) => ({
+            ownerId: ids.theo,
+            outfitId: ids.outfit,
+            day: day(ahead),
+            occasion: 'all-day' as const,
+            plannedBy: 'agent' as const,
+            plannedByTokenId: token.id,
+          })),
+        )
+        .returning({ id: outfitCalendar.id }),
+    );
+    ids.unplannable.push(...agents.map((row) => row.id));
     const slots = await t.db
       .select({ garmentId: outfitSlot.garmentId })
       .from(outfitSlot)
@@ -387,6 +405,7 @@ describe('MCP statements per tool (#172)', () => {
   let needs = 0;
   let withdrawals = 0;
   let sessionWithdrawals = 0;
+  let unplans = 0;
   let products = 0;
   let warmths = 0;
   /** A product page of its own: suggest_garment refuses a link twice. */
@@ -524,6 +543,8 @@ describe('MCP statements per tool (#172)', () => {
       }),
       7,
     ],
+    // begin, owner lock, the selfie's delete, the entry's, commit.
+    ['unplan_outfit', () => ({ entryId: ids.unplannable[unplans++] }), 6],
     ['get_calendar', () => ({ from: day(-7), to: day(7) }), 2], // 3
     ['laundry_status', () => ({}), 2],
     ['mark_worn', () => ({ garmentId: ids.garment }), 2],

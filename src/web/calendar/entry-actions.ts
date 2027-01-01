@@ -3,6 +3,8 @@ import type { IsoDate } from '../../calendar-date';
 import type { Occasion } from '../../wardrobe/occasions';
 import { unkeyedPhoto } from '../files/image-variant';
 import type { Photos } from '../files/photos';
+import { HttpError } from '../errors';
+import { t, type StringKey } from '../i18n';
 import { type ActionDeps, logOp } from '../op-log';
 import { outfitNotFound } from '../outfits/outfit-actions';
 import { NotFound } from '../refusals';
@@ -22,6 +24,7 @@ import {
   deleteEntry,
   type DeletedEntry,
   findEntry,
+  type KeptEntry,
   type ScheduledEntry,
   scheduleOutfit,
 } from './queries';
@@ -156,6 +159,14 @@ export async function requireEntry(
   return found;
 }
 
+/** What an agent is told of an entry it may not take back. */
+const KEPT_REFUSAL = {
+  worn: 'refusal.unplan.worn',
+  persons: 'refusal.unplan.persons',
+  planners: 'refusal.unplan.planners',
+  selfie: 'refusal.unplan.selfie',
+} as const satisfies Record<KeptEntry, StringKey>;
+
 /**
  * POST /calendar/:id/delete: deletes the actor's entry with its wears,
  * its selfie's row and, for a planner's entry, the outfit "Plan my week"
@@ -164,20 +175,45 @@ export async function requireEntry(
  * which no transaction holds (AGENTS.md Gotchas, "The DB cascade deletes
  * rows, never bytes"). Answers what was removed: the page route's Undo
  * restores from it, or 'needs-confirmation' (nothing deleted) when `asksFirst`
- * and Undo could not restore it.
+ * and Undo could not restore it. `agentsOnly` is unplan_outfit's: an entry
+ * that is not an agent's to take back is a 409 saying why, nothing deleted,
+ * the selfie's row and bytes included.
  */
+export function removeEntry(
+  deps: ActionDeps & { photos: Photos },
+  actor: Actor,
+  id: number,
+  guard?: { agentsOnly: true },
+): Promise<DeletedEntry>;
+export function removeEntry(
+  deps: ActionDeps & { photos: Photos },
+  actor: Actor,
+  id: number,
+  guard: { asksFirst: boolean },
+): Promise<DeletedEntry | 'needs-confirmation'>;
 export async function removeEntry(
   { db, photos, logger }: ActionDeps & { photos: Photos },
   actor: Actor,
   id: number,
-  { asksFirst = false }: { asksFirst?: boolean } = {},
+  {
+    asksFirst = false,
+    agentsOnly,
+  }: { asksFirst?: boolean; agentsOnly?: true } = {},
 ): Promise<DeletedEntry | 'needs-confirmation'> {
-  const outcome = await deleteEntry(db, id, actor.userId, { asksFirst });
+  const outcome = await deleteEntry(db, id, actor.userId, {
+    asksFirst,
+    agentsOnly,
+  });
   if (outcome === 'not-found') throw calendarEntryNotFound();
   if (outcome === 'needs-confirmation') {
     // Worn, an agent's or taking a one-off outfit: the sheet asks first.
     // A refusal writes no op line (docs/conventions.md#logging).
     return outcome;
+  }
+  if ('kept' in outcome) {
+    throw new HttpError(409, t(KEPT_REFUSAL[outcome.kept]), {
+      logDetail: `calendar entry ${id} kept: ${outcome.kept}`,
+    });
   }
   // Only after commit: an unlink cannot be rolled back.
   for (const fileName of outcome.selfies) {

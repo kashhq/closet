@@ -280,6 +280,12 @@ describe('agent writes carry their token (#682)', () => {
     async add_garment_copy() {
       await tool(t, token, 'add_garment_copy', { id: g.top2 });
     },
+    async unplan_outfit() {
+      const outfitId = await ownOutfit([g.top3, g.bottom3]);
+      await tool(t, token, 'schedule_outfit', { outfitId, date: day(8) });
+      const { id: entryId } = await entryOf(outfitId);
+      await tool(t, token, 'unplan_outfit', { entryId });
+    },
     async mark_worn() {
       await tool(t, token, 'mark_worn', { garmentId: g.top3 });
     },

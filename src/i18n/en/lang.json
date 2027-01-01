@@ -518,6 +518,14 @@
       "placeOfNewTrip": "A new trip's place goes in newTrip: place beside tripId locates an existing trip",
       "nothingToDo": "Nothing to plan: give an outfit (outfitId or garmentIds), extras or a place"
     },
+    "unplan": {
+      "oneForm": "Give either entryId, or tripId with tripOutfitId",
+      "worn": "Marked worn: it is the record of that day, and only the owner removes it, in the app",
+      "persons": "The owner's own choice: only they take it off the calendar, in the app",
+      "planners": "The week planner chose this one: plan_week with undo takes back a whole plan, and the owner removes one entry in the app",
+      "selfie": "It has the owner's selfie, which would go with it: only they remove it, in the app",
+      "tripPersons": "The owner put this outfit on the trip: only they take it off, in the app"
+    },
     "rateLimit": {
       "linkImport": "Too many link imports: try again in a minute",
       "abandoned": "The call was abandoned: the client disconnected while it waited for the link-import window"

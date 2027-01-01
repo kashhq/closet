@@ -2,7 +2,7 @@ import { buffer } from 'node:stream/consumers';
 import * as z from 'zod';
 import { LIST_LIMIT_MAX, type Projection, project } from '../../api/resource';
 import { DEFAULT_OCCASION } from '../../../wardrobe/occasions';
-import { planOutfit } from '../../calendar/entry-actions';
+import { planOutfit, removeEntry } from '../../calendar/entry-actions';
 import { replaceEntryOutfit } from '../../calendar/replace';
 import { newOutfitSlots } from '../../outfits/gone-garments';
 import {
@@ -32,6 +32,7 @@ import {
   type OutfitGarmentRecord,
   type OutfitListRecord,
 } from '../../outfits/outfit-resource';
+import { takeOffTrip } from '../../trips/trip-actions';
 import { HttpError } from '../../errors';
 import { t } from '../../i18n';
 import { actorOf, defineTool, ImageAnswer, originOf } from '../tool';
@@ -312,6 +313,64 @@ export const outfitTools = [
       // Already there: the occasion it kept.
       const { outcome, occasion: kept } = scheduled;
       return { outcome, date, occasion: kept };
+    },
+  }),
+
+  defineTool({
+    name: 'unplan_outfit',
+    title: 'Take back an outfit you planned',
+    description:
+      "WRITES: takes back one outfit an agent planned: a calendar entry (entryId, from get_calendar, its plannedBy agent) or a trip's outfit (tripId with tripOutfitId, from get_trip, one that names an agent). The outfit itself stays saved, except one that was made for that entry alone and is planned nowhere else (outfitRemoved: true). To move an outfit to another day, schedule_outfit it on the new day first, then take back the old entry. Refused, with nothing changed: what the owner planned or added, a worn entry or one with a selfie (the owner removes those in the app), and the week planner's (plan_week with undo). Already taken back is not found.",
+    input: z.object({
+      entryId: rowId().optional().describe('A calendar entry of yours.'),
+      tripId: rowId()
+        .optional()
+        .describe('The trip, from list_trips. With tripOutfitId.'),
+      tripOutfitId: rowId()
+        .optional()
+        .describe("The outfit's tripOutfitId on that trip, from get_trip."),
+    }),
+    writes: true,
+    idempotent: true,
+    async run({ entryId, tripId, tripOutfitId }, ctx) {
+      const deps = {
+        db: ctx.db,
+        photos: ctx.photos,
+        logger: ctx.webLogger,
+      };
+      const agentsOnly = { agentsOnly: true } as const;
+      if (
+        entryId !== undefined &&
+        tripId === undefined &&
+        tripOutfitId === undefined
+      ) {
+        const { entry, oneOffRemoved } = await removeEntry(
+          deps,
+          actorOf(ctx),
+          entryId,
+          agentsOnly,
+        );
+        return {
+          entryId,
+          date: entry.day,
+          outfitId: entry.outfitId,
+          outfitRemoved: oneOffRemoved !== null,
+        };
+      }
+      if (
+        entryId === undefined &&
+        tripId !== undefined &&
+        tripOutfitId !== undefined
+      ) {
+        const { outfitId, unpacked } = await takeOffTrip(
+          deps,
+          actorOf(ctx),
+          { tripId, tripOutfitId },
+          agentsOnly,
+        );
+        return { tripId, tripOutfitId, outfitId, unpacked };
+      }
+      throw new HttpError(400, t('refusal.unplan.oneForm'));
     },
   }),
 ];

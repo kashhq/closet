@@ -114,7 +114,9 @@ export interface ClosetTool<Input extends z.ZodObject> {
   description: string;
   input: Input;
   /**
-   * Changes stored data. Nothing deletes: there is no destructive tool.
+   * Changes stored data. Nothing deletes what the owner made, so there is
+   * no destructive tool: what one takes back (unplan_outfit, plan_week's
+   * undo, a withdrawal) an agent or the planner wrote, and can write again.
    * Also the read-only scope's boundary (scopedTools): a tool marked false
    * must write nothing a person would see (mcp-statements.spec runs every
    * one through a read-only token against a row diff), and MCP_WRITES
