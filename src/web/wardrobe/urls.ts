@@ -84,6 +84,9 @@ export const WISHLIST_PATH = '/wardrobe/wishlist';
  */
 export const LAUNDRY_PATH = '/laundry';
 
+/** Undo of a wash (wears/routes.tsx), which its toast posts. */
+export const LAUNDRY_RESTORE_PATH = '/laundry/restore';
+
 /** The laundry of a wardrobe (`viewOwner` undefined: one's own), with the page's flags. */
 export function laundryUrl(
   viewOwner: number | undefined,

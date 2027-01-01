@@ -44,6 +44,7 @@ import {
   tagGarment,
 } from './garment-actions';
 import { washGarments } from '../wears/wear-actions';
+import { holdWashUndo, type WashUndoStore } from '../wears/wash-undo';
 import { type GridFilters, gridIds, gridPage, nextToTag } from './queries';
 import { type GridContextPart, gridContext } from './grid-context';
 import type { GarmentScope } from './status';
@@ -196,6 +197,7 @@ function bulkOutcome(query: GridQuery): BulkOutcome | undefined {
       skipped: query.bulkSkipped ?? 0,
       wishlist: query.bulkWishlist ?? 0,
       unseen: query.bulkUnseen ?? 0,
+      undo: query.bulkUndo,
     };
   }
   if (query.bulkAdded !== undefined) {
@@ -280,12 +282,10 @@ function gridContextParts(answer: {
  * its "load more" tiles, select mode's verbs and tagging mode. Every
  * route takes `?ownerId=` for a shared wardrobe (garmentGuard).
  */
-export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
-  app,
-  options,
-  done,
-) => {
-  const { db, logger, config } = options;
+export const gridRoutes: FastifyPluginCallbackTypebox<
+  WebOptions & { washUndo: WashUndoStore }
+> = (app, options, done) => {
+  const { db, logger, config, washUndo } = options;
   const authorize = garmentGuard(db);
 
   /** The tagging card for the garment after `before` (the first without). */
@@ -543,7 +543,7 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const { access, viewOwner } = await authorize(request, 'launder');
       const selection = await selected(access, request);
       const day = todayIn(config.timeZone, new Date());
-      const { washed, skipped } = await washGarments(
+      const { washed, moved, skipped } = await washGarments(
         { db, logger },
         actorOf(request),
         access.ownerId,
@@ -554,6 +554,12 @@ export const gridRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       return reply.redirect(
         backToSelection(viewOwner, selection.search, selection, {
           bulkWashed: washed.length,
+          bulkUndo: holdWashUndo(
+            washUndo,
+            sessionUserId(request),
+            access.ownerId,
+            moved,
+          ),
           bulkSkipped: skipped.archived,
           // Only when there are any: a hand-built post's, or a tab's stale selection.
           ...(skipped.wishlist > 0 && { bulkWishlist: skipped.wishlist }),
