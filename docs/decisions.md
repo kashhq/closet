@@ -2674,3 +2674,11 @@ Exemptions were per file, so each new route or page with the Fastify type import
 **Why:** the laundry page opens with everything due ticked, so one tap marked the whole hamper clean for good, and dirty clothes were then suggested, planned and packed as clean.
 
 **Consequence:** a restart or the 30 s loses the Undo; no wash history is kept.
+
+## 2027-01-01 — A session asks the questions of its newest round that asked any
+
+**Decision:** a later round without questions (the quiet close's, or a `finish_round` after one more option) leaves the earlier questions open on the session page, the inbox card and Today; a round with its own questions replaces them. `latestRound` in `list_sessions` and the API is unchanged.
+
+**Why:** every reader took the latest round's questions, so an unanswered question turned read-only and stopped being counted 30 minutes after one more option.
+
+**Consequence:** a question stays counted until the owner answers it or a newer round asks its own.

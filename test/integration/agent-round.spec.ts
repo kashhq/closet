@@ -321,6 +321,30 @@ describe('a round of the agent’s', () => {
   });
 
   describe('Today’s card', () => {
+    // The shared session's questions stand until answered, whatever rounds
+    // came since; these scenarios watch the items alone.
+    beforeAll(async () => {
+      const [asked] = await t.db
+        .select({ id: agentRound.id })
+        .from(agentRound)
+        .where(
+          and(
+            eq(agentRound.sessionId, session),
+            sql`cardinality(${agentRound.questions}) > 0`,
+          ),
+        );
+      for (const question of ['1', '2']) {
+        const res = await post('/requests', {
+          body: 'Wool',
+          subjectKind: 'session',
+          subjectId: String(session),
+          answersRound: String(asked.id),
+          answersQuestion: question,
+        });
+        expect(res.statusCode).toBe(303);
+      }
+    });
+
     it('shows the session’s latest round while it waits, in the same three statements, then the needs’ card once it is decided', async () => {
       const picks = await suggest(2);
       const outfit = await tool<{ id: number }>(t, token, 'suggest_outfit', {

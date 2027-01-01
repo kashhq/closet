@@ -11,8 +11,20 @@ import { SessionAsk } from './session-parts';
 import type { SessionDetail, SessionRound } from './sessions';
 
 /**
+ * The round whose questions the session asks: the newest that asked any,
+ * by openQuestionsSql's rule (sessions.ts). `rounds` is newest first
+ * (sessionDetailSql).
+ */
+export function askingRound(
+  rounds: readonly SessionRound[],
+): SessionRound | undefined {
+  return rounds.find((round) => (round.questions?.length ?? 0) > 0);
+}
+
+/**
  * A session page's questions (#1396; docs/plans/2026-12-15-session-
- * review.md section 6): its latest round's, open, each answered in place.
+ * review.md section 6): those of its asking round (askingRound), open,
+ * each answered in place.
  * For the owner, a question takes a short answer and Send: an ask about
  * the session that names the round and the question (`answersRound`,
  * `answersQuestion`), queued offline as any ask (the outbox's `request`
@@ -31,7 +43,7 @@ export function SessionQuestionList(props: {
   isOwner: boolean;
 }) {
   const { session, isOwner } = props;
-  const round = session.latestRound;
+  const round = askingRound(session.rounds);
   const questions = round?.questions ?? [];
   if (questions.length === 0 && !isOwner) return null;
   return (
@@ -93,10 +105,11 @@ export function SessionQuestionList(props: {
 /**
  * An earlier round's questions under its summary in the session's history
  * (#1419): each keeps its anchor, so an answer's "Your agent asked:" link
- * (the request's page) still lands on it once a newer round took the top,
- * with the owner's answers read-only: only the latest round takes one here
- * (a follow-up to an older question is a new ask). The latest round is
- * SessionQuestionList's, never repeated (its ids would be there twice).
+ * (the request's page) still lands on it once a newer round's questions
+ * took the top, with the owner's answers read-only: only the asking round
+ * takes one here (a follow-up to an older question is a new ask). The
+ * asking round is SessionQuestionList's, never repeated (its ids would be
+ * there twice).
  */
 export function PastRoundQuestions(props: {
   round: SessionRound;

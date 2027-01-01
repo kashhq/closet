@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 271 stories, 266 proven, 5 with no test.**
+**Count: 272 stories, 267 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -154,6 +154,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I restore what I marked returned, and it is mine again, its need settled | Wishlist | `test/integration/suggestions.spec.ts` | `settles its own need alone: one of the same name stays open` |
 | I set a whole session aside, and Undo opens it again | Wishlist | `test/integration/agent-inbox.spec.ts` | `Set aside lands with a toast whose Undo, an htmx post, opens the session again` |
 | I answer the agent's questions, offline too | Wishlist | `test/session-review.spec.ts` | `a phone answers one question, then another offline that syncs on reconnect` |
+| A question I have not answered stays answerable after the agent's later rounds | Wishlist | `test/integration/agent-round-close.spec.ts` | `keeps the session’s questions answerable after rounds that ask none, until a newer round asks its own` |
 | The agent's latest round waits on Today until I have decided | Wishlist | `test/integration/agent-round.spec.ts` | `shows the session’s latest round while it waits, in the same three statements, then the needs’ card once it is decided` |
 | The agent's outfits come first in Outfits, and Save makes one mine | Outfits | `test/integration/agent-outfits.spec.ts` | `Save on a complete outfit makes it the owner’s at once` |
 | I improve the agent's outfit in Styling, and saving it makes it mine | Outfits | `test/integration/agent-outfits.spec.ts` | `a garment swapped and saved: loved, on the Outfits tab, and the page says so` |

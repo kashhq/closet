@@ -38,7 +38,7 @@ export interface RoundCounts {
   outfits: number;
   /** Its options of needs still open, still wanted (OPEN_PICKS). */
   pieces: number;
-  /** Its questions with no answer standing (openQuestionsSql). */
+  /** Its questions with no answer standing. */
   questions: number;
 }
 
@@ -51,7 +51,11 @@ function roundWaitsSql(counted: SQL): SQL<boolean> {
   return sql<boolean>`(${counted}.outfits + ${counted}.pieces + ${counted}.questions > 0)`;
 }
 
-/** A session whose latest round still waits, as a row of Today's card shows it. */
+/**
+ * A session with something waiting, as a row of Today's card shows it: its
+ * latest round's items, and the questions it asks (openQuestionsSql), an
+ * older round's among them.
+ */
 export interface WaitingSession extends RoundCounts {
   /** Its latest round's id. */
   roundId: number;
@@ -112,12 +116,13 @@ const waiting = sql.identifier('waiting');
 const counted = sql.identifier('counted');
 
 /**
- * The owner's styling sessions whose latest round still has something
- * waiting (plan section 7), as a scalar subquery: Today reads it beside
+ * The owner's styling sessions with something waiting (plan section 7):
+ * items of the latest round or a question, as a scalar subquery: Today reads it beside
  * the day in one statement (todayFor's `needs`, src/web/today/today.ts),
  * null when none waits. Each session's latest round counts its session's
- * rows and its unanswered questions live, so a row shrinks as the owner
- * decides and answers and goes at zero; a newer round takes its
+ * rows, and its session the unanswered questions (openQuestionsSql), live,
+ * so a row shrinks as the owner decides and answers and goes at zero; a
+ * newer round takes its
  * session's row, as its push replaces the older's (one of questions alone
  * carries the older's window on, so its items still count: finishRound);
  * newest round first, the first TODAY_SESSIONS of them, and the count
@@ -156,12 +161,12 @@ export function sessionRoundsSql(ownerId: number): SQL<WaitingSessions | null> {
           ${agentLabelSql(sql`${latest}.token_id`, OWNER_READS)} as agent,
           ${counts.outfits} as outfits,
           ${counts.pieces} as pieces,
-          ${openQuestionsSql(ownerId, sql`${latest}.questions`, sql`${latest}.id`)} as questions
+          ${openQuestionsSql(ownerId, sql`${latest}.session_id`)} as questions
         from (
           select distinct on (${agentRound.sessionId}) ${agentRound.id} as id,
             ${agentRound.sessionId} as session_id, ${agentRound.tokenId} as token_id,
             ${agentRound.since} as since, ${agentRound.finishedAt} as finished_at,
-            ${agentRound.summary} as summary, ${agentRound.questions} as questions
+            ${agentRound.summary} as summary
           from ${agentRound}
           where ${agentRound.ownerId} = ${ownerId} and ${isNotNull(agentRound.sessionId)}
           order by ${agentRound.sessionId}, ${agentRound.finishedAt} desc, ${agentRound.id} desc

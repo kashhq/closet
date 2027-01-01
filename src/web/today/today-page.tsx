@@ -364,8 +364,8 @@ function agentPart(props: Pick<TodayModel, 'sessions' | 'needs'>) {
 }
 
 /**
- * The styling sessions whose latest round still waits (#337, #1359's plan
- * section 7): a row each, its title over "3 outfits, 7 pieces to
+ * The styling sessions with something waiting (#337, #1359's plan section
+ * 7; sessionRoundsSql): a row each, its title over "3 outfits, 7 pieces to
  * consider" (no taller than its Review button), and Review to the
  * session's page (the review list, #1393); newest round first, at most
  * TODAY_SESSIONS, then "N more" to the inbox. Counted live, so a row

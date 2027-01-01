@@ -59,26 +59,32 @@ function sessionHolds(sessionId: SQL): SQL<boolean> {
 }
 
 /**
- * How many of a round's questions have no answer standing from the owner:
- * its questions less those a request of `ownerId` answers and that is not
- * withdrawn (a withdrawn answer gives the question back; two answers to
- * one question count once). `questions` and `roundId` are the round's
- * columns as the caller's FROM names them. The one rule of "N questions
- * for you": the inbox's card (inboxSessionsSql), Today's row
- * (sessionRoundsSql); the session page reads the answers themselves by
- * the same rule (sessionAnswersSql). Questions never block Done.
+ * How many questions session `sessionId` still asks the owner. It asks
+ * those of its newest round that asked any: a later round without
+ * questions (the quiet close's, a finish_round after one more option)
+ * leaves them standing, one with its own replaces them; the session page
+ * picks the same round (askingRound, session-questions.tsx). Each counts
+ * until a request of `ownerId` answers it and is not withdrawn (a
+ * withdrawn answer gives the question back; two answers to one question
+ * count once); the page reads those answers by the same rule
+ * (sessionAnswersSql). The one rule of "N questions for you": the inbox's
+ * card (inboxSessionsSql), Today's row (sessionRoundsSql). `sessionId`
+ * renders qualified (a column of the caller's). Questions never block Done.
  */
-export function openQuestionsSql(
-  ownerId: number,
-  questions: SQL,
-  roundId: SQL,
-): SQL<number> {
-  return sql<number>`(coalesce(cardinality(${questions}), 0) - (
-    select count(distinct ${agentRequest.answersQuestion})::int from ${agentRequest}
-    where ${agentRequest.ownerId} = ${ownerId}::int
-      and ${agentRequest.answersRoundId} = ${roundId}
-      and ${agentRequest.status} <> 'withdrawn'
-  ))`;
+export function openQuestionsSql(ownerId: number, sessionId: SQL): SQL<number> {
+  return sql<number>`coalesce((
+    select cardinality(${agentRound.questions}) - (
+      select count(distinct ${agentRequest.answersQuestion})::int from ${agentRequest}
+      where ${agentRequest.ownerId} = ${ownerId}::int
+        and ${agentRequest.answersRoundId} = ${agentRound.id}
+        and ${agentRequest.status} <> 'withdrawn'
+    )
+    from ${agentRound}
+    where ${agentRound.sessionId} = ${sessionId}
+      and cardinality(${agentRound.questions}) > 0
+    order by ${agentRound.finishedAt} desc, ${agentRound.id} desc
+    limit 1
+  ), 0)`;
 }
 
 /**
@@ -771,8 +777,8 @@ async function sessionsPage<T extends { id: number }>(
  * A session as the inbox's card says it (#1397; docs/plans/2026-12-15-
  * session-review.md section 4.4): the session, how far its review has come
  * ("3 of 12 needs decided", the session page's ReviewProgress over the
- * same rule: review.ts's reviewList) and how many of its latest round's
- * questions still have no answer from the owner.
+ * same rule: review.ts's reviewList) and how many of its questions still
+ * have no answer from the owner.
  */
 export interface InboxSession {
   session: SessionSummary;
@@ -780,7 +786,7 @@ export interface InboxSession {
   needs: number;
   /** Of them, settled by the owner's word: chosen, bought or set aside one by one. */
   needsDecided: number;
-  /** Its latest round's questions with no answer standing; 0 for a grantee (an answer is its asker's). */
+  /** openQuestionsSql; 0 for a grantee (an answer is its asker's). */
   openQuestions: number;
 }
 
@@ -802,13 +808,7 @@ export function inboxSessionsSql(
   const needs = (where: SQL) =>
     sql`(select count(*)::int from ${optionGroup} where ${optionGroup.sessionId} = ${sessionId} and ${where})`;
   const openQuestions = ownerReads
-    ? sql`coalesce((
-        select ${openQuestionsSql(ownerId, sql`${agentRound.questions}`, sql`${agentRound.id}`)}
-        from ${agentRound}
-        where ${agentRound.sessionId} = ${sessionId}
-        order by ${agentRound.finishedAt} desc, ${agentRound.id} desc
-        limit 1
-      ), 0)`
+    ? openQuestionsSql(ownerId, sessionId)
     : sql`0`;
   return sql<InboxSession[]>`(
     select coalesce(json_agg(json_build_object(

@@ -249,6 +249,86 @@ describe('a round its agent left open', () => {
     );
   });
 
+  it('keeps the session’s questions answerable after rounds that ask none, until a newer round asks its own', async () => {
+    const asking = await startSession(t, token, 'Wool first');
+    const finish = (args: Record<string, unknown> = {}) =>
+      tool<{ round: { id: number } }>(t, token, 'finish_round', {
+        sessionId: asking,
+        ...args,
+      });
+    const asked = (await finish({ questions: ['Wool or cotton?'] })).round.id;
+    // One round the quiet close stores, then one the agent ends itself.
+    const quiet = await suggest(1, asking);
+    expect(await tickLater()).toBe(1);
+    const ended = await suggest(1, asking);
+    await finish();
+
+    const get = async (url: string) =>
+      (await t.inject({ method: 'GET', url })).body;
+    const page = () => get(`/wardrobe/wishlist/sessions/${asking}`);
+    const occurrences = (html: string, part: string) =>
+      html.split(part).length - 1;
+    const badge = async () =>
+      new RegExp(
+        `data-session="${asking}"(?:(?!data-session=)[\\s\\S])*?data-open-questions="(\\d+)"`,
+      ).exec(await get('/wardrobe/wishlist'))?.[1];
+    const todayRow = async () =>
+      new RegExp(`<li[^>]*data-today-session="${asking}"[\\s\\S]*?</li>`).exec(
+        await get('/'),
+      )?.[0];
+    const answer = async (roundId: number) =>
+      expect(
+        (
+          await t.inject({
+            method: 'POST',
+            url: '/requests',
+            payload: {
+              body: 'Merino, please',
+              subjectKind: 'session',
+              subjectId: String(asking),
+              answersRound: String(roundId),
+              answersQuestion: '1',
+            },
+          })
+        ).statusCode,
+      ).toBe(303);
+
+    const waiting = await page();
+    expect(waiting).toContain(`name="answersRound" value="${asked}"`);
+    expect(occurrences(waiting, `id="question-${asked}-1"`)).toBe(1);
+    expect(waiting).not.toContain('data-past-question');
+    expect(await badge()).toBe('1');
+    // The pieces decided, the question alone keeps Today's row.
+    for (const garmentId of [...quiet, ...ended]) {
+      await decide(t.db, t.owner.id, {
+        kind: 'dismiss-pick',
+        garmentId,
+        reason: 'style',
+        note: null,
+      });
+    }
+    expect(await todayRow()).toContain('1 question for you');
+
+    await answer(asked);
+    expect(await badge()).toBeUndefined();
+    expect(await todayRow()).toBeUndefined();
+    expect(await page()).toContain('data-answer-status="open"');
+
+    // A round with its own question takes the older one's place, which
+    // moves to the history.
+    const newer = (await finish({ questions: ['Any colour to avoid?'] })).round
+      .id;
+    await suggest(1, asking);
+    await finish();
+    const replaced = await page();
+    expect(replaced).toContain(`name="answersRound" value="${newer}"`);
+    expect(replaced).toContain(`data-round-questions="${asked}"`);
+    expect(replaced).not.toContain(`data-round-questions="${newer}"`);
+    expect(occurrences(replaced, `id="question-${newer}-1"`)).toBe(1);
+    expect(occurrences(replaced, `id="question-${asked}-1"`)).toBe(1);
+    expect(await badge()).toBe('1');
+  });
+
   it('closes it once: a second tick finds nothing', async () => {
     const count = (await rounds()).length;
     expect(await tickLater()).toBe(0);
