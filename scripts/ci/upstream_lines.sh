@@ -55,7 +55,7 @@ EXEMPT_AWK='
     while ((getline line < exempt_file) > 0)
       if (line !~ /^#/ && index(line, "\t")) allowed[line] = 1
   }
-  # The entry that exempts this text in this file, the file'\''s own before a `*` one; "" for none.
+  # The entry that exempts this text in this file, a per-file one before a * one; "" for none.
   function exemption(file, text) {
     if ((file "\t" text) in allowed) return file "\t" text
     if (("*\t" text) in allowed) return "*\t" text
