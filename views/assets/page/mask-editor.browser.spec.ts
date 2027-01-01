@@ -1,6 +1,10 @@
 import { type Browser, chromium, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EDIT_MASK_ID, MASK_EDITOR_IDS } from '../../../src/web/page-contract';
+import {
+  EDIT_MASK_ID,
+  MASK_EDITOR_IDS,
+  maskEditorTexts,
+} from '../../../src/web/page-contract';
 import {
   bundlePageModule,
   closePage,
@@ -11,17 +15,20 @@ import {
 /**
  * The mask editor in a real Chromium page (run by `npm run test:audit-browser`,
  * make ci-e2e): every way out of the dialog (Skip, the backdrop, Escape) must
- * enable the pencil again, an Accept whose canvas cannot encode is a failure,
- * never a silent close, and the brush paints the pixels it should (#1228) from
+ * enable the pencil again and asks first once something changed, a save that
+ * fails keeps the dialog and its strokes, Undo and Show whole photo change the
+ * pixels they should, and the brush paints the pixels it should (#1228) from
  * one finger at a time (#1227). The module is bundled from source as the page
- * build does; the markup is the shape of garment-page.tsx's MaskEditorDialog
- * and garment-photo.tsx's pencil; the stored photos and the save are routed.
+ * build does; the markup is the shape of garment-page.tsx's MaskEditorDialog,
+ * the confirmation sheet and garment-photo.tsx's pencil; the stored photos,
+ * the save and the photo's fragment are routed.
  */
 
 const ORIGIN = 'https://closet.test';
 const SAVE_URL = `${ORIGIN}/wardrobe/1/nobg`;
 const ORIGINAL_URL = `${ORIGIN}/file/original`;
 const CUTOUT_URL = `${ORIGIN}/file/nobg`;
+const FRAGMENT_URL = `${ORIGIN}/wardrobe/1/cutout?ownerId=2`;
 
 /** A stored photo the fake server draws: solid `fill`, or transparent without one. */
 interface FakePhoto {
@@ -30,20 +37,46 @@ interface FakePhoto {
   fill?: string;
 }
 
+/** What one save meets: a status, no connection, or the saved photo. */
+type SaveAnswer = number | 'offline' | 'saved';
+
+declare global {
+  interface Window {
+    /** The next saves' answers in turn; 'saved' once used up. */
+    saveAnswers: SaveAnswer[];
+    saveCount: number;
+    /** Set by a spec to hold the next save until it calls it. */
+    holdSaves: boolean;
+    releaseSave: () => void;
+  }
+}
+
 /**
  * Runs in the page: the stored photos are drawn as `photos` says (one black
- * pixel for any other URL) and the save answers the new URLs, so no server is
- * needed (a function, so the browser gets it serialised; it closes over nothing).
+ * pixel for any other URL) and the save answers as `saveAnswers` says, so no
+ * server is needed (a function, so the browser gets it serialised; it closes
+ * over nothing).
  */
 function fakeServer(fake: {
   saveUrl: string;
   saved: unknown;
   photos: Record<string, FakePhoto>;
 }) {
+  window.saveAnswers = [];
+  window.saveCount = 0;
+  window.holdSaves = false;
   window.fetch = async (input, init) => {
     const url = String(input);
     if (url === fake.saveUrl && init?.method === 'POST') {
-      return Response.json(fake.saved);
+      window.saveCount += 1;
+      if (window.holdSaves) {
+        await new Promise<void>((resolve) => (window.releaseSave = resolve));
+      }
+      const answer = window.saveAnswers.shift() ?? 'saved';
+      if (answer === 'offline') throw new TypeError('Failed to fetch');
+      return answer === 'saved'
+        ? Response.json(fake.saved)
+        : new Response('', { status: answer });
     }
     const photo = fake.photos[url] ?? { width: 1, height: 1, fill: 'black' };
     const canvas = new OffscreenCanvas(photo.width, photo.height);
@@ -61,21 +94,46 @@ const ids = MASK_EDITOR_IDS;
 // The canvas is shown at half its pixels (40 px for an 80 px cutout), so a
 // screen offset is half a canvas one; touch-action none is the page's touch-none.
 const CANVAS_STYLE = 'display:block;width:40px;height:40px;touch-action:none';
-const MARKUP = `
-  <div id="garment-photo-slot"><figure>
+const TEXTS = {
+  failed: 'Not saved, try again',
+  gone: 'The photo was changed',
+  notSaved: 'Your changes were not saved',
+  notOpened: 'The editor could not open',
+  discardQuestion: 'Discard?',
+  discard: 'Discard',
+};
+const textAttributes = Object.entries(maskEditorTexts(TEXTS))
+  .map(([name, value]) => `${name}="${value}"`)
+  .join(' ');
+
+/** The photo's view, as the page draws it and as the fragment answers it. */
+const photoView = (cutoutUrl: string, mark: string) => `
+  <div id="garment-photo" data-view="${mark}"><figure>
     <img alt="">
     <button id="${EDIT_MASK_ID}" type="button"
-      data-original-url="${ORIGINAL_URL}" data-nobg-url="${CUTOUT_URL}"
-      data-save-url="${SAVE_URL}">Edit</button>
-  </figure></div>
+      data-original-url="${ORIGINAL_URL}" data-nobg-url="${cutoutUrl}"
+      data-save-url="${SAVE_URL}" data-refresh-url="${FRAGMENT_URL}">Edit</button>
+  </figure></div>`;
+
+const MARKUP = `
+  <div id="garment-photo-slot">${photoView(CUTOUT_URL, 'first')}</div>
+  <div id="toast-host"></div>
+  <dialog id="confirm-sheet" aria-label="Confirm">
+    <p data-confirm-question></p>
+    <button type="button" data-confirm-cancel autofocus>Cancel</button>
+    <button type="button" data-confirm-accept>Confirm</button>
+  </dialog>
   <dialog id="${ids.dialog}" data-sheet="dialog" aria-label="Edit cutout">
     <div class="modal-box">
       <button id="${ids.erase}" type="button" aria-pressed="true">Erase</button>
       <button id="${ids.restore}" type="button" aria-pressed="false">Restore</button>
       <input id="${ids.size}" type="range" min="4" max="80" value="10">
+      <button id="${ids.undo}" type="button" disabled>Undo</button>
+      <button id="${ids.showWhole}" type="button">Show whole photo</button>
       <canvas id="${ids.canvas}" style="${CANVAS_STYLE}"></canvas>
+      <p id="${ids.error}" role="alert" ${textAttributes}></p>
       <button id="${ids.skip}" type="button">Skip</button>
-      <button id="${ids.accept}" type="button">Accept</button>
+      <button id="${ids.accept}" type="button"><span id="${ids.busy}" hidden>…</span>Accept</button>
     </div>
     <form method="dialog" class="modal-backdrop"><button id="backdrop">Close</button></form>
   </dialog>`;
@@ -86,6 +144,7 @@ let bundle: string;
 beforeAll(async () => {
   bundle = await bundlePageModule(
     "import { bindMaskEditor } from './views/assets/page/mask-editor.ts'; bindMaskEditor(document.getElementById('garment-photo-slot'));",
+    { toast: 'public/js/toast.js' },
   );
   browser = await chromium.launch();
 });
@@ -93,23 +152,54 @@ afterAll(async () => {
   await browser.close();
 });
 
+/** What the photo's fragment answers; its requests' URLs. */
+interface Fragment {
+  status: number;
+  asked: string[];
+}
+
 function mounted(
   photos: Record<string, FakePhoto> = {},
   hasTouch = false,
+  fragment: Fragment = { status: 200, asked: [] },
 ): Promise<MountedPage> {
   return mountPage(browser, {
     markup: MARKUP,
     bundle,
     hasTouch,
-    prepare: (page) =>
-      page.evaluate(fakeServer, {
+    // htmx reads the fragment by XHR, which only a page of this origin may.
+    prepare: async (page) => {
+      await page.route(`${ORIGIN}/**`, (route) => {
+        const url = route.request().url();
+        if (!url.startsWith(FRAGMENT_URL)) {
+          return route.fulfill({
+            contentType: 'text/html',
+            body: '<!doctype html>',
+          });
+        }
+        fragment.asked.push(url);
+        return route.fulfill({
+          status: fragment.status,
+          contentType: 'text/html',
+          body: photoView(`${ORIGIN}/file/nobg2`, 'refreshed'),
+        });
+      });
+      await page.goto(`${ORIGIN}/`);
+      await page.setContent(
+        `<!doctype html><html lang="en"><head><title>t</title></head><body>${MARKUP}</body></html>`,
+      );
+      await page.addScriptTag({
+        path: 'node_modules/htmx.org/dist/htmx.min.js',
+      });
+      await page.evaluate(fakeServer, {
         saveUrl: SAVE_URL,
         saved: {
           originalUrl: `${ORIGIN}/file/original2`,
           nobgUrl: `${ORIGIN}/file/nobg2`,
         },
         photos,
-      }),
+      });
+    },
   });
 }
 
@@ -126,8 +216,12 @@ async function pencilEnabled(page: Page) {
 }
 
 /** The editor open over `photos`, and where its canvas sits on screen. */
-async function openOver(photos: Record<string, FakePhoto>, hasTouch = false) {
-  const mount = await mounted(photos, hasTouch);
+async function openOver(
+  photos: Record<string, FakePhoto>,
+  hasTouch = false,
+  fragment?: Fragment,
+) {
+  const mount = await mounted(photos, hasTouch, fragment);
   await openEditor(mount.page);
   const box = await mount.page.locator(`#${ids.canvas}`).boundingBox();
   if (!box) throw new Error('the canvas has no box');
@@ -147,6 +241,29 @@ function pixelsAt(page: Page, points: [number, number][]) {
     },
     { id: ids.canvas, points },
   );
+}
+
+const isOpen = (page: Page, id: string) =>
+  page.evaluate(
+    (dialog) => document.getElementById(dialog)!.hasAttribute('open'),
+    id,
+  );
+
+const nextFrame = (page: Page) =>
+  page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+
+async function isClosed(page: Page) {
+  await expect.poll(() => isOpen(page, ids.dialog)).toBe(false);
+}
+
+async function errorSays(page: Page, text: string) {
+  await expect
+    .poll(() => page.textContent(`#${ids.error}`), { timeout: 5000 })
+    .toBe(text);
+}
+
+async function toastSays(page: Page, text: string) {
+  await page.waitForSelector(`#toast-host :text("${text}")`);
 }
 
 const alphas = (pixels: number[][]) => pixels.map((pixel) => pixel[3]);
@@ -183,20 +300,6 @@ describe('the mask editor', () => {
     },
   );
 
-  it('saves on Accept and enables the pencil with the new URLs', async () => {
-    const { page } = await mounted();
-    try {
-      await openEditor(page);
-      await page.click(`#${ids.accept}`);
-      await pencilEnabled(page);
-      expect(await page.getAttribute(`#${EDIT_MASK_ID}`, 'data-nobg-url')).toBe(
-        `${ORIGIN}/file/nobg2`,
-      );
-    } finally {
-      await closePage(page);
-    }
-  });
-
   it('takes the failure path, not a silent close, when Accept cannot encode', async () => {
     const { page, warnings } = await mounted();
     try {
@@ -205,11 +308,279 @@ describe('the mask editor', () => {
       });
       await openEditor(page);
       await page.click(`#${ids.accept}`);
+      await errorSays(page, TEXTS.failed);
+      expect(warnings.some((w) => w.includes('the save failed'))).toBe(true);
+      expect(await isOpen(page, ids.dialog)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('says so when the photos cannot be loaded', async () => {
+    const { page } = await mounted();
+    try {
+      await page.evaluate(() => {
+        window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+      });
+      await page.click(`#${EDIT_MASK_ID}`);
+      await toastSays(page, TEXTS.notOpened);
       await pencilEnabled(page);
-      expect(warnings.some((w) => w.includes('the edit failed'))).toBe(true);
+      expect(await isOpen(page, ids.dialog)).toBe(false);
+    } finally {
+      await closePage(page);
+    }
+  });
+});
+
+/** One stroke at the canvas's screen point (dx, dy). */
+async function tap(
+  page: Page,
+  box: { x: number; y: number },
+  dx: number,
+  dy: number,
+) {
+  await page.mouse.move(box.x + dx, box.y + dy);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
+describe('saving', () => {
+  it.each([
+    ['no connection', 'offline' as const, TEXTS.failed],
+    ['a server error', 500, TEXTS.failed],
+    ['a changed photo', 409, TEXTS.gone],
+    ['a removed photo', 404, TEXTS.gone],
+  ])(
+    'keeps the dialog and its pixels after %s, and saves on a second try',
+    async (_, answer, text) => {
+      const { page, box } = await openOver(GREEN_CUTOUT);
+      try {
+        await tap(page, box, 20, 20);
+        await page.evaluate((next) => (window.saveAnswers = [next]), answer);
+        await page.click(`#${ids.accept}`);
+        await errorSays(page, text);
+        expect(await isOpen(page, ids.dialog)).toBe(true);
+        expect(alphas(await pixelsAt(page, [[40, 40]]))).toEqual([0]);
+        expect(await page.isEnabled(`#${ids.accept}`)).toBe(true);
+
+        await page.click(`#${ids.accept}`);
+        await pencilEnabled(page);
+        expect(await isOpen(page, ids.dialog)).toBe(false);
+        expect(await page.evaluate(() => window.saveCount)).toBe(2);
+      } finally {
+        await closePage(page);
+      }
+    },
+  );
+
+  it('shows busy while saving, and takes neither a second Save nor a stroke', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      await page.evaluate(() => (window.holdSaves = true));
+      await page.click(`#${ids.accept}`);
+      await page.waitForFunction(() => window.saveCount === 1);
+      expect(await page.isVisible(`#${ids.busy}`)).toBe(true);
+      for (const id of [
+        ids.accept,
+        ids.erase,
+        ids.restore,
+        ids.showWhole,
+        ids.undo,
+        ids.size,
+      ]) {
+        expect(await page.isDisabled(`#${id}`)).toBe(true);
+      }
+      await page.click(`#${ids.accept}`, { force: true });
+      await tap(page, box, 20, 20);
+      expect(alphas(await pixelsAt(page, [[40, 40]]))).toEqual([255]);
+      await page.evaluate(() => window.releaseSave());
+      await pencilEnabled(page);
+      expect(await page.evaluate(() => window.saveCount)).toBe(1);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it("swaps in the server's view of the photo, keeping ownerId, and the pencil works again", async () => {
+    const fragment = { status: 200, asked: [] as string[] };
+    const { page } = await openOver({}, false, fragment);
+    try {
+      await page.click(`#${ids.accept}`);
+      await page.waitForSelector('[data-view="refreshed"]');
+      expect(fragment.asked).toHaveLength(1);
+      expect(new URL(fragment.asked[0]).searchParams.get('ownerId')).toBe('2');
+      await pencilEnabled(page);
+      await openEditor(page);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('points the pencil and the photo at the saved URLs when the view cannot be had', async () => {
+    const { page } = await openOver({}, false, { status: 500, asked: [] });
+    try {
+      await page.click(`#${ids.accept}`);
+      await pencilEnabled(page);
       expect(await page.getAttribute(`#${EDIT_MASK_ID}`, 'data-nobg-url')).toBe(
-        `${ORIGIN}/file/nobg`,
+        `${ORIGIN}/file/nobg2`,
       );
+      expect(await page.getAttribute('#garment-photo img', 'src')).toBe(
+        `${ORIGIN}/file/nobg2`,
+      );
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('still shows the new photo when left during a save that succeeds', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      await tap(page, box, 20, 20);
+      await page.evaluate(() => (window.holdSaves = true));
+      await page.click(`#${ids.accept}`);
+      await page.waitForFunction(() => window.saveCount === 1);
+      await page.click(`#${ids.skip}`);
+      await page.click('[data-confirm-accept]');
+      await isClosed(page);
+      expect(await page.isDisabled(`#${EDIT_MASK_ID}`)).toBe(true);
+      await page.evaluate(() => window.releaseSave());
+      await page.waitForSelector('[data-view="refreshed"]');
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('says so when left during a save that fails', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      await tap(page, box, 20, 20);
+      await page.evaluate(() => {
+        window.holdSaves = true;
+        window.saveAnswers = ['offline'];
+      });
+      await page.click(`#${ids.accept}`);
+      await page.waitForFunction(() => window.saveCount === 1);
+      await page.click(`#${ids.skip}`);
+      await page.click('[data-confirm-accept]');
+      await isClosed(page);
+      await page.evaluate(() => window.releaseSave());
+      await toastSays(page, TEXTS.notSaved);
+      await pencilEnabled(page);
+    } finally {
+      await closePage(page);
+    }
+  });
+});
+
+describe('leaving with unsaved strokes', () => {
+  const ways: [string, (page: Page) => Promise<void>][] = [
+    ['Keep as is', (page) => page.click(`#${ids.skip}`)],
+    ['the backdrop', (page) => page.click('#backdrop')],
+    ['Escape', (page) => page.keyboard.press('Escape')],
+  ];
+
+  it.each(ways)('asks first on %s', async (_, leave) => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      await tap(page, box, 20, 20);
+      await leave(page);
+      await page.waitForSelector('#confirm-sheet[open]');
+      await page.click('[data-confirm-cancel]');
+      expect(await isOpen(page, ids.dialog)).toBe(true);
+      expect(alphas(await pixelsAt(page, [[40, 40]]))).toEqual([0]);
+      // Chromium sends a dialog's `close` with the next frame: a second ask
+      // before it would find the first still open.
+      await nextFrame(page);
+      await leave(page);
+      await page.click('[data-confirm-accept]');
+      await pencilEnabled(page);
+      expect(await isOpen(page, ids.dialog)).toBe(false);
+      expect(await page.evaluate(() => window.saveCount)).toBe(0);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('holds through repeated Escapes', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      await tap(page, box, 20, 20);
+      for (let press = 0; press < 6; press += 1) {
+        await page.keyboard.press('Escape');
+      }
+      expect(await isOpen(page, ids.dialog)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('does not ask once every change is undone', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      await tap(page, box, 20, 20);
+      await page.click(`#${ids.undo}`);
+      await page.click(`#${ids.skip}`);
+      await pencilEnabled(page);
+      expect(await isOpen(page, ids.dialog)).toBe(false);
+    } finally {
+      await closePage(page);
+    }
+  });
+});
+
+describe('undo and show whole photo', () => {
+  it('undoes the last stroke only, one at a time', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+      await tap(page, box, 10, 10);
+      await tap(page, box, 30, 30);
+      const both: [number, number][] = [
+        [20, 20],
+        [60, 60],
+      ];
+      expect(alphas(await pixelsAt(page, both))).toEqual([0, 0]);
+      await page.click(`#${ids.undo}`);
+      expect(alphas(await pixelsAt(page, both))).toEqual([0, 255]);
+      await page.click(`#${ids.undo}`);
+      expect(alphas(await pixelsAt(page, both))).toEqual([255, 255]);
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('keeps eight steps, and still asks when older changes remain', async () => {
+    const { page, box } = await openOver(GREEN_CUTOUT);
+    try {
+      for (let step = 0; step < 10; step += 1) await tap(page, box, 20, 20);
+      for (let step = 0; step < 8; step += 1) {
+        await page.click(`#${ids.undo}`);
+      }
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+      await page.click(`#${ids.skip}`);
+      await page.waitForSelector('#confirm-sheet[open]');
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('paints the whole original where it lies, as one step', async () => {
+    const { page } = await openOver({
+      [CUTOUT_URL]: { width: 80, height: 80 },
+      [ORIGINAL_URL]: { width: 40, height: 20, fill: 'rgb(255, 0, 0)' },
+    });
+    try {
+      const points: [number, number][] = [
+        [1, 21],
+        [78, 58],
+        [40, 10],
+        [40, 70],
+      ];
+      await page.click(`#${ids.showWhole}`);
+      expect(alphas(await pixelsAt(page, points))).toEqual([255, 255, 0, 0]);
+      await page.click(`#${ids.undo}`);
+      expect(alphas(await pixelsAt(page, points))).toEqual([0, 0, 0, 0]);
     } finally {
       await closePage(page);
     }
