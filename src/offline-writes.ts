@@ -427,6 +427,21 @@ const VERDICT_OF_STATUS: Readonly<Partial<Record<number, ReplayVerdict>>> = {
 };
 
 /**
+ * What the person typed that only this record holds, so dismissing or
+ * discarding it loses it: an ask's text, or an answer's to a session's
+ * question (both kind `request`). Undefined for every other write.
+ */
+export function typedText(
+  kind: QueueableKind,
+  fields: Record<string, string | string[]>,
+): string | undefined {
+  const { body } = fields;
+  return kind === 'request' && typeof body === 'string' && body !== ''
+    ? body
+    : undefined;
+}
+
+/**
  * The notice's `data-text-outbox-*` name for a failure's reason. `server` is
  * legacy: the #860 client settled a record as failed with it (it is no
  * longer produced, a 5xx makes a record stuck), and such records are still

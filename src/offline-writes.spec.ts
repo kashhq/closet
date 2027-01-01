@@ -28,6 +28,7 @@ import {
   type ReplayVerdict,
   STUCK_AFTER_SERVER_ERRORS,
   STUCK_RETRY_FIRST_MS,
+  typedText,
   STUCK_RETRY_MS,
   stuckRetryMs,
   actionBusyAttributes,
@@ -1347,5 +1348,18 @@ describe('reasonTextName', () => {
     [undefined, 'textOutboxReasonRefused'],
   ] as const)('names %s', (reason, name) => {
     expect(reasonTextName(reason)).toBe(name);
+  });
+});
+
+describe('typedText', () => {
+  it.each([
+    ['an ask or an answer', 'request', { body: 'Hem\nthese?' }, 'Hem\nthese?'],
+    ['an ask without a body', 'request', { clientId: 'c' }, undefined],
+    ['an empty body', 'request', { body: '' }, undefined],
+    ['a repeated body', 'request', { body: ['a', 'b'] }, undefined],
+    ['a wear', 'wear', { body: 'x' }, undefined],
+    ['a tick', 'packed', { packed: ['1'] }, undefined],
+  ] as const)('of %s', (_, kind, fields, expected) => {
+    expect(typedText(kind, fields as never)).toBe(expected);
   });
 });

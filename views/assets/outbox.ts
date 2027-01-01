@@ -109,6 +109,7 @@ import {
   settledRecord,
   type SignOutDiscardStore,
   type StuckActionStore,
+  typedText,
 } from '../../src/offline-writes';
 import {
   CONNECTIVITY,
@@ -734,30 +735,81 @@ function renderNotice(unsaved: OutboxRecord[]): void {
   const notice = document.getElementById('outbox-notice');
   const list = notice?.querySelector('[data-role="list"]');
   if (!notice || !list) return;
-  list.replaceChildren(
-    ...unsaved.map((record) => {
-      const item = document.createElement('li');
-      item.className = 'flex flex-wrap items-center gap-x-2';
-      const line = document.createElement('span');
-      line.textContent = noticeText(record);
-      item.append(line);
-      if (isStuck(record)) {
-        item.append(
-          noticeButton('data-outbox-retry', record.id, 'textOutboxTryAgain'),
-          noticeButton(
-            'data-outbox-discard',
-            record.id,
-            'textOutboxDiscardWrite',
-          ),
-        );
-      }
-      return item;
-    }),
-  );
+  reconcile(list, unsaved.map(noticeItem));
   notice
     .querySelector('[data-outbox-dismiss]')
     ?.classList.toggle('hidden', !unsaved.some((r) => !isPending(r)));
   notice.classList.toggle('hidden', unsaved.length === 0);
+}
+
+function noticeItem(record: OutboxRecord): HTMLLIElement {
+  const item = document.createElement('li');
+  item.className = 'flex flex-wrap items-center gap-x-2';
+  item.dataset.record = record.id;
+  const line = document.createElement('span');
+  line.textContent = noticeText(record);
+  item.append(line);
+  if (isStuck(record)) {
+    item.append(
+      noticeButton('data-outbox-retry', record.id, 'textOutboxTryAgain'),
+      noticeButton('data-outbox-discard', record.id, 'textOutboxDiscardWrite'),
+    );
+  }
+  const typed = typedText(record.kind, record.fields);
+  if (typed !== undefined) item.append(keptText(typed));
+  return item;
+}
+
+/**
+ * The text a person typed, to read and copy before Dismiss or Discard
+ * deletes its record. Only ever `textContent`. No Copy button without the
+ * clipboard (a secure context's): the text is still selectable.
+ */
+function keptText(typed: string): HTMLDivElement {
+  const block = document.createElement('div');
+  block.className = 'flex basis-full min-w-0 flex-col items-start gap-2.5 mt-1';
+  const body = document.createElement('p');
+  body.className =
+    'w-full max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere select-text rounded-field bg-base-100 p-2 text-base-content';
+  // A scroller the keyboard can reach.
+  body.tabIndex = 0;
+  body.setAttribute('data-outbox-text', '');
+  body.textContent = typed;
+  block.append(body);
+  if (navigator.clipboard) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'btn btn-ghost btn-xs pointer-coarse:mb-2';
+    copy.setAttribute('data-outbox-copy', '');
+    copy.textContent = text('textOutboxCopy');
+    block.append(copy);
+  }
+  return block;
+}
+
+/**
+ * Makes the list's children `items`, keeping each shown one that reads the
+ * same and never moving it: a redraw of what has not changed leaves the
+ * person's selection, focus and scroll where they are.
+ */
+function reconcile(list: Element, items: readonly HTMLLIElement[]): void {
+  const shown = new Map(
+    Array.from(list.querySelectorAll<HTMLLIElement>(':scope > li'), (item) => [
+      item.dataset.record,
+      item,
+    ]),
+  );
+  const next = items.map((item) => {
+    const old = shown.get(item.dataset.record);
+    return old?.isEqualNode(item) ? old : item;
+  });
+  for (const old of shown.values()) {
+    if (!next.includes(old)) old.remove();
+  }
+  next.forEach((item, index) => {
+    const at = list.children[index];
+    if (at !== item) list.insertBefore(item, at ?? null);
+  });
 }
 
 /** Notice buttons whose action waits for the drain's turn: shown busy across re-renders. */
@@ -1743,6 +1795,27 @@ const actionStore: StuckActionStore<OutboxRecord> = {
   settle,
   discard: (record) => settle(record, discarding(Date.now())),
 };
+
+// The kept text's Copy. A refusal selects it instead, to copy by hand.
+document.addEventListener('click', (event) => {
+  if (!(event.target instanceof Element)) return;
+  const body = event.target
+    .closest('[data-outbox-copy]')
+    ?.parentElement?.querySelector('[data-outbox-text]');
+  if (!body) return;
+  navigator.clipboard.writeText(body.textContent ?? '').then(
+    () =>
+      showToast({
+        text: text('textOutboxCopied'),
+        kind: 'success',
+        ttlMs: SAVED_TOAST_MS,
+      }),
+    (error: unknown) => {
+      console.warn('[outbox] the copy was refused', error);
+      window.getSelection()?.selectAllChildren(body);
+    },
+  );
+});
 
 // A stuck write's notice: Try again clears its count and drains; Discard
 // leaves its tombstone, and every tab's next read puts its regions back to

@@ -214,6 +214,8 @@
     "STUCK": "{label}, {action}: not saved yet, the server keeps answering with an error.",
     "TRY_AGAIN": "Try again",
     "DISCARD_WRITE": "Discard",
+    "COPY_TEXT": "Copy",
+    "TEXT_COPIED": "Text copied",
     "TRIED_AGAIN": "{label}, {action}: trying again.",
     "DISCARDED": "{label}, {action}: discarded.",
     "action": {

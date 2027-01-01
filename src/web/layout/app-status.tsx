@@ -135,6 +135,8 @@ function outboxText(): Record<`data-text-outbox-${string}`, string> {
     }),
     'try-again': t('outbox.TRY_AGAIN'),
     'discard-write': t('outbox.DISCARD_WRITE'),
+    copy: t('outbox.COPY_TEXT'),
+    copied: t('outbox.TEXT_COPIED'),
     'tried-again': t('outbox.TRIED_AGAIN', {
       label: '{label}',
       action: '{action}',
@@ -184,7 +186,13 @@ function OutboxStatus() {
         class="hidden"
       >
         <div class="alert alert-error alert-soft py-2 text-sm shadow-sm items-start">
-          <ul {...role('list')} class="flex flex-col gap-1 flex-1 min-w-0"></ul>
+          {/* Scrolls: the stack is fixed, so a taller one would put Dismiss
+              and a stuck write's buttons out of reach. The padding keeps
+              their touch areas unclipped. */}
+          <ul
+            {...role('list')}
+            class="flex flex-col gap-1 flex-1 min-w-0 max-h-[50dvh] overflow-y-auto pointer-coarse:py-2.5"
+          ></ul>
           <button
             type="button"
             class="btn btn-ghost btn-sm"
