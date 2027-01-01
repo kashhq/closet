@@ -108,6 +108,7 @@ export function TodayPage(props: {
       width="wide"
       body={{ gap: 4 }}
       offlineNote={t('today.OFFLINE')}
+      swapsOnResume
       overlays={
         <>
           {firstRun && (

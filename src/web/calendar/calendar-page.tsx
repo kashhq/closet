@@ -73,6 +73,7 @@ export function CalendarPage(props: {
       title={t('CALENDAR_PAGE_TITLE')}
       bar={{ title: t('CALENDAR'), tabs: calendarTabs('week') }}
       width="agenda"
+      swapsOnResume
       overlays={
         <>
           <AlreadySavedToast kind={props.alreadySaved} />

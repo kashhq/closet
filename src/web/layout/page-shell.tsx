@@ -1,6 +1,7 @@
 import type { Child } from 'hono/jsx';
 import type { ViewContext } from '../view-context';
 import type { Translated } from '../i18n';
+import { swapsOnResume } from '../page-contract';
 import { ActionBar, type ActionBarProps } from './action-bar';
 import { AppBar, type AppBarProps } from './app-bar';
 import { Dock } from './dock';
@@ -208,6 +209,8 @@ export type PageShellProps = PageLayout & {
    * is not one: it goes in `aside` (`facets`), where the desktop docks it.
    */
   overlays?: Child;
+  /** The page opts into being refreshed after an absence (SWAPS_ON_RESUME). */
+  swapsOnResume?: boolean;
   children?: Child;
 };
 
@@ -238,6 +241,7 @@ export function PageShell(props: PageShellProps) {
         data-layout={layout}
         data-subject={props.layout === 'split' ? subjectMark(props) : undefined}
         data-aside={asideBar(props) ? 'bar' : undefined}
+        {...swapsOnResume(props.swapsOnResume === true)}
       >
         {mainRegions(props, layout)}
       </main>

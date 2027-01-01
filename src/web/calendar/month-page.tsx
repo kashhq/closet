@@ -38,6 +38,7 @@ export function MonthPage(props: { ctx: ViewContext; view: MonthView }) {
       title={t('CALENDAR_PAGE_TITLE')}
       bar={{ title: t('CALENDAR'), tabs: calendarTabs('month') }}
       width="wide"
+      swapsOnResume
     >
       <WeatherMonthLoader ctx={ctx} days={view.forecast} />
       <nav

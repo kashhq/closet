@@ -1,7 +1,9 @@
+import { type Page, type Request } from '@playwright/test';
 import { expect, test } from './support/fixtures';
-import { setWritesReachable } from './support/connectivity';
-import { createGarment } from './support/e2e-data';
+import { setReachable, setWritesReachable } from './support/connectivity';
+import { createGarment, createOutfit } from './support/e2e-data';
 import { SAME_ORIGIN, signIn } from './support/e2e-session';
+import { householdToday } from './support/household-today';
 import { pageErrors } from './support/page-errors';
 
 /**
@@ -11,20 +13,39 @@ import { pageErrors } from './support/page-errors';
  * fails, its "Waiting to sync" (a reload too), and the replay on reconnect landing on
  * Today. The routes, the replay's idempotence and the markup are
  * test/integration/queued-writes.spec.ts's and authorization-account.spec.ts's.
+ *
+ * The same scenario then leaves Today in the background and comes back
+ * (src/web/shell/freshness.md): the sheet's typed text is what a refresh on
+ * return must not swap away. The page's clock jumps the hours.
  */
 
 // The worker blocked, as in offline-writes.spec.ts: connectivity.js runs
 // the same without one, and WebKit would send the heartbeat past the route.
 test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 
-test('an ask queued offline syncs on reconnect and shows on Today', async ({
+/** The app sent to the background, or brought back, as the page sees it. */
+function setVisible(page: Page, visible: boolean) {
+  return page.evaluate(
+    (state) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    visible ? 'visible' : 'hidden',
+  );
+}
+
+test('an ask queued offline syncs on reconnect, and Today left open catches up', async ({
   page,
 }) => {
+  await page.clock.install();
   const errors = pageErrors(page);
   await signIn(page, 'ask-agent');
   // A closet that dresses: the first-run path offers only adding garments.
-  await createGarment(page, 'White tee');
-  await createGarment(page, 'Navy chinos', 'bottoms');
+  const tee = await createGarment(page, 'White tee');
+  const chinos = await createGarment(page, 'Navy chinos', 'bottoms');
   await page.goto('/');
   const ask = page.locator('[data-ask-agent="today"]');
   const sheet = page.getByRole('dialog', { name: 'Ask your agent' });
@@ -55,6 +76,79 @@ test('an ask queued offline syncs on reconnect and shows on Today', async ({
   await expect(card).toContainText('What should I wear to the dinner tonight?');
   await expect(card).toContainText('Sent');
   await expect(card.locator('[data-no-agent]')).toBeVisible();
+
+  await test.step('a page left on screen is asked about again on return', async () => {
+    const morning = await createOutfit(page, 'Morning look', tee);
+    const office = await createOutfit(page, 'Office look', chinos);
+    /** Another client of the account plans an outfit for today. */
+    const planElsewhere = async (outfitId: number, occasion: string) =>
+      expect(
+        (
+          await page.request.post('/calendar', {
+            form: {
+              outfitId: String(outfitId),
+              date: householdToday(),
+              occasion,
+            },
+            headers: SAME_ORIGIN,
+          })
+        ).ok(),
+      ).toBe(true);
+    const away = async (
+      duration: string,
+      meanwhile?: () => Promise<unknown>,
+    ) => {
+      await setVisible(page, false);
+      await meanwhile?.();
+      await page.clock.fastForward(duration);
+      await setVisible(page, true);
+    };
+    let pageRequests = 0;
+    const count = (request: Request) => {
+      if (new URL(request.url()).pathname === '/') pageRequests += 1;
+    };
+    const planned = page.locator('main').getByText('Morning look').first();
+    const freshness = page.locator('#freshness');
+
+    page.on('request', count);
+    await page.goto('/');
+    await away('00:20', () => planElsewhere(morning, 'daytime'));
+    await expect(planned).toBeHidden();
+    expect(pageRequests).toBe(1);
+
+    // Hours later: swapped in by itself, though tapped before it was left.
+    await page.locator('#today-body').click({ position: { x: 5, y: 5 } });
+    await away('10:00:00');
+    await expect(planned).toBeVisible();
+    await expect(freshness).toBeHidden();
+    expect(pageRequests).toBe(2);
+    page.off('request', count);
+
+    // Text typed in the sheet, closed over it: offered, and kept.
+    const open = ask.getByRole('button', { name: 'Ask your agent' });
+    const words = sheet.getByLabel('What should your agent do?');
+    await open.click();
+    await words.fill('Something for the rain');
+    await page.keyboard.press('Escape');
+    await away('10:00:00', () => planElsewhere(office, 'work'));
+    await expect(
+      page.locator('#toast-host').getByText('Newer version of this page'),
+    ).toBeVisible();
+    await open.click();
+    await expect(words).toHaveValue('Something for the rain');
+
+    // The server out of reach: the page says how old it is, and asks again
+    // once back online.
+    await page.goto('/');
+    const isToday = (url: URL) => url.pathname === '/';
+    await page.route(isToday, (route) => route.abort());
+    await away('10:00:00');
+    await expect(freshness).toHaveText('Updated 10 hours ago');
+    await page.unroute(isToday);
+    await setReachable(page, false);
+    await setReachable(page, true);
+    await expect(freshness).toBeHidden();
+  });
   expect(errors).toEqual([]);
 });
 
