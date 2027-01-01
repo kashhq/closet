@@ -35,6 +35,14 @@ import {
 
 type Db = WebOptions['db'];
 
+/** The session a start answers: its capsule and request as it has them now. */
+export interface StartedSession {
+  id: number;
+  alreadyOpen: boolean;
+  capsuleId: number | null;
+  requestId: number | null;
+}
+
 /**
  * The styling sessions' access path (#1359): start_session and
  * list_sessions, the caller's own wardrobe (a token acts as its user, no
@@ -48,17 +56,17 @@ type Db = WebOptions['db'];
 
 /**
  * Opens a session of the actor's, or answers the open one of the same title
- * (`alreadyOpen`, logged as no change unless it took the capsule given). A
- * capsule not the actor's is the capsule's 404; a request not theirs, or
- * one withdrawn, the request's; past MAX_OPEN_SESSIONS sessions that
- * hold something, a 409. The title and brief are the agent's text and are
- * never logged.
+ * (`alreadyOpen`, logged as no change unless it took the capsule or request
+ * given). A capsule not the actor's is the capsule's 404; a request not
+ * theirs, or one withdrawn, the request's; past MAX_OPEN_SESSIONS sessions
+ * that hold something, a 409. The title and brief are the agent's text and
+ * are never logged.
  */
 export async function startSession(
   { db, logger }: ActionDeps,
   actor: Actor,
   session: SessionInput,
-): Promise<{ id: number; alreadyOpen: boolean; capsuleId: number | null }> {
+): Promise<StartedSession> {
   const started = await insertSession(db, actor.userId, session);
   if (!started.ok) {
     if (started.reason === 'no-capsule') throw capsuleNotFound();
@@ -69,12 +77,12 @@ export async function startSession(
     sessionId: started.id,
     changed: !started.alreadyOpen || started.linked,
     tokenId: session.tokenId,
-    requestId: session.requestId,
+    requestId: started.requestId,
     capsuleId: started.capsuleId,
     pruned: started.pruned,
   });
-  const { id, alreadyOpen, capsuleId } = started;
-  return { id, alreadyOpen, capsuleId };
+  const { id, alreadyOpen, capsuleId, requestId } = started;
+  return { id, alreadyOpen, capsuleId, requestId };
 }
 
 const tooMany = () =>
