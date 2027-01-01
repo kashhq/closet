@@ -14,6 +14,7 @@ import {
   weekPlanEntry,
 } from '../../src/db/schema';
 import { bumpSyncEpoch } from '../../src/db/sync-epoch';
+import { makeShareViewOnly } from '../../src/web/sharing/queries';
 import { deviceToken, expectProblem } from './api';
 import { jpegPhoto } from './garments';
 import {
@@ -1264,13 +1265,16 @@ describe("a grantee's feed", () => {
     });
     expect(priced.statusCode, priced.body).toBe(201);
     const id = priced.json<{ id: number }>().id;
-    await t.db.insert(wardrobeShare).values({
-      grantorId: owner.id,
-      granteeId: grantee.id,
-      permission: 'MANAGE',
-      acceptedAt: new Date(),
-      createdAt: new Date(),
-    });
+    const [share] = await t.db
+      .insert(wardrobeShare)
+      .values({
+        grantorId: owner.id,
+        granteeId: grantee.id,
+        permission: 'MANAGE',
+        acceptedAt: new Date(),
+        createdAt: new Date(),
+      })
+      .returning({ id: wardrobeShare.id });
     const sharedRow = (pages: Page[]) =>
       pages
         .flatMap((page) => page.changes)
@@ -1283,15 +1287,11 @@ describe("a grantee's feed", () => {
       notes: 'Private note',
     });
 
-    await t.db
-      .update(wardrobeShare)
-      .set({ permission: 'VIEW' })
-      .where(
-        and(
-          eq(wardrobeShare.grantorId, owner.id),
-          eq(wardrobeShare.granteeId, grantee.id),
-        ),
-      );
+    await makeShareViewOnly(
+      t.db,
+      { userId: owner.id, surface: 'page' },
+      share.id,
+    );
     const viewed = await syncAll(grantee.device, {
       cursor: managed.cursor,
       limit: 100,

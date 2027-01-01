@@ -449,3 +449,34 @@ export async function removeShare(
     });
   }
 }
+
+/**
+ * Lowers an accepted share of the actor's own wardrobe to VIEW, in one
+ * statement; one already at VIEW counts as done, so a second tap is no
+ * error. Anything else, the grantee trying it and an unanswered invite
+ * included, is NotFound('share'), as in removeShare. It only narrows
+ * access, so it asks for no password; raising a share is an edit invite's
+ * (foldInvite).
+ */
+export async function makeShareViewOnly(
+  db: Db,
+  actor: Actor,
+  shareId: number,
+): Promise<void> {
+  const lowered = await db
+    .update(wardrobeShare)
+    .set({ permission: 'VIEW' })
+    .where(
+      and(
+        eq(wardrobeShare.id, shareId),
+        eq(wardrobeShare.grantorId, actor.userId),
+        isNotNull(wardrobeShare.acceptedAt),
+      ),
+    )
+    .returning({ id: wardrobeShare.id });
+  if (lowered.length === 0) {
+    throw new NotFound('share', {
+      logDetail: `share ${shareId} is not an accepted share of user ${actor.userId}'s wardrobe`,
+    });
+  }
+}

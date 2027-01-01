@@ -25,6 +25,7 @@ import {
   createInvite,
   declineInvite,
   findInvite,
+  makeShareViewOnly,
   removeShare,
   sharesOf,
 } from './queries';
@@ -187,6 +188,19 @@ export const sharingRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const shareId = request.params.id;
       await removeShare(db, actor, shareId);
       logger.info(`User ${actor.userId} removed share ${shareId}`);
+      return reply.redirect(SHARING_PATH, 302);
+    },
+  );
+
+  // The grantor lowering an edit share (makeShareViewOnly refuses any other).
+  app.post(
+    '/wardrobe-share/:id/view-only',
+    { schema: { params: ShareParams } },
+    async (request, reply) => {
+      const actor = actorOf(request);
+      const shareId = request.params.id;
+      await makeShareViewOnly(db, actor, shareId);
+      logger.info(`User ${actor.userId} made share ${shareId} view only`);
       return reply.redirect(SHARING_PATH, 302);
     },
   );

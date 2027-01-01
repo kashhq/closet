@@ -44,7 +44,12 @@
     "SUMMARY_ANSWER_ONE": "1 invite to answer",
     "SUMMARY_ANSWER_MANY": "{count} invites to answer",
     "SUMMARY_LINKS_ONE": "1 link open",
-    "SUMMARY_LINKS_MANY": "{count} links open"
+    "SUMMARY_LINKS_MANY": "{count} links open",
+    "MAKE_VIEW_ONLY": "Make view only",
+    "CONFIRM_VIEW_ONLY": "Make {name}’s access view only? They can still see your wardrobe, but not prices or notes, and can’t change anything. An edit link, new or still open, lets them edit again.",
+    "CONFIRM_REVOKE": "Revoke {name}’s access? They lose access to your wardrobe at once. To let them back in, send a new invite.",
+    "CONFIRM_REVOKE_INVITE": "Revoke this invite? Its link stops working.",
+    "CONFIRM_LEAVE": "Leave {name}’s wardrobe? You’ll need a new invite to return."
   },
   "WARDROBE": "Wardrobe",
   "OUTFITS": "Outfits",

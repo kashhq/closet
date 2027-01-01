@@ -87,9 +87,15 @@ function PostButton(props: {
   label: string;
   class: string;
   formClass?: string;
+  /** Asked before posting; without it the button posts at one tap. */
+  confirm?: string;
 }) {
   return (
-    <PostForm action={props.action} class={props.formClass ?? 'inline'}>
+    <PostForm
+      action={props.action}
+      class={props.formClass ?? 'inline'}
+      confirm={props.confirm}
+    >
       <button type="submit" class={props.class}>
         {props.label}
       </button>
@@ -109,6 +115,43 @@ function PartyName({ party }: { party: ShareParty }) {
     </span>
   ) : (
     <>{party.email}</>
+  );
+}
+
+/** The same person in a sentence: their name, else their address. */
+function partyLabel(party: ShareParty): string {
+  return party.firstName || party.email || t('INVITE_FROM_UNKNOWN');
+}
+
+/** What Revoke asks first; an expired invite gives nothing up, so nothing. */
+function revokeQuestion(share: ShareView): string | undefined {
+  if (share.acceptedAt && share.grantee) {
+    return t('sharing.CONFIRM_REVOKE', { name: partyLabel(share.grantee) });
+  }
+  return share.expired ? undefined : t('sharing.CONFIRM_REVOKE_INVITE');
+}
+
+/** The owner's buttons on a share they gave, or on an invite they sent. */
+function OutboundActions({ share }: { share: ShareView }) {
+  return (
+    <div class="flex flex-col items-end gap-2 pointer-coarse:gap-2.5 shrink-0 sm:flex-row">
+      {share.acceptedAt && share.grantee && share.permission === 'MANAGE' && (
+        <PostButton
+          action={`/wardrobe-share/${share.id}/view-only`}
+          label={t('sharing.MAKE_VIEW_ONLY')}
+          class="btn btn-ghost btn-sm"
+          confirm={t('sharing.CONFIRM_VIEW_ONLY', {
+            name: partyLabel(share.grantee),
+          })}
+        />
+      )}
+      <PostButton
+        action={`/wardrobe-share/${share.id}/remove`}
+        label={t('REVOKE')}
+        class="btn btn-ghost btn-sm text-error"
+        confirm={revokeQuestion(share)}
+      />
+    </div>
   );
 }
 
@@ -209,11 +252,7 @@ export function SharingPage(props: { ctx: ViewContext; model: SharingModel }) {
                   />
                 )}
               </div>
-              <PostButton
-                action={`/wardrobe-share/${share.id}/remove`}
-                label={t('REVOKE')}
-                class="btn btn-ghost btn-xs text-error"
-              />
+              <OutboundActions share={share} />
             </li>
           ))}
         </ShareList>
@@ -267,7 +306,10 @@ export function SharingPage(props: { ctx: ViewContext; model: SharingModel }) {
               <PostButton
                 action={`/wardrobe-share/${share.id}/remove`}
                 label={t('LEAVE')}
-                class="btn btn-ghost btn-xs text-error"
+                class="btn btn-ghost btn-sm text-error"
+                confirm={t('sharing.CONFIRM_LEAVE', {
+                  name: partyLabel(share.grantor),
+                })}
               />
             </li>
           ))}

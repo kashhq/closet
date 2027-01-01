@@ -222,6 +222,11 @@ export interface Fixture {
   /** Gives the owner a name (OWNER_FIRST_NAME), which their name form shows. */
   nameOwner: () => Promise<void>;
   /**
+   * A new accepted MANAGE share of the owner's wardrobe, its grantee an
+   * account of its own: lowering it leaves `manager` theirs. Its id.
+   */
+  editShare: () => Promise<number>;
+  /**
    * The owner's size note (#24) for the wishlist item's brand, which only
    * the owner's own pages show (OWNER_SIZE_NOTE).
    */
@@ -1161,6 +1166,20 @@ export function describeMatrix(
             .update(user)
             .set({ firstName: OWNER_FIRST_NAME })
             .where(eq(user.id, t.owner.id));
+        },
+        editShare: async () => {
+          const grantee = await signUp(`editor-${randomUUID()}@example.com`);
+          const [row] = await t.db
+            .insert(wardrobeShare)
+            .values({
+              grantorId: t.owner.id,
+              granteeId: grantee.id,
+              permission: 'MANAGE',
+              acceptedAt: new Date(),
+              createdAt: new Date(),
+            })
+            .returning({ id: wardrobeShare.id });
+          return row.id;
         },
         ownerToken: async (kind = 'mcp') => {
           const token = await mintToken(

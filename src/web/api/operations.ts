@@ -249,7 +249,8 @@ const AGENT_ACCESS = {
     'agent access and the Devices list: managing the credentials themselves',
 } as const;
 const SHARING_ADMIN = {
-  webOnly: 'sharing admin: invites, accepting, declining and removing a share',
+  webOnly:
+    'sharing admin: invites, accepting, declining, removing a share and making it view only',
 } as const;
 const ORDER_MAIL = {
   webOnly: 'the order-email import: a review list of the household inbox',
@@ -506,6 +507,7 @@ export const PAGE_WRITES: Readonly<
   'POST /wardrobe-share/invite/:token/accept': SHARING_ADMIN,
   'POST /wardrobe-share/invite/:token/decline': SHARING_ADMIN,
   'POST /wardrobe-share/:id/remove': SHARING_ADMIN,
+  'POST /wardrobe-share/:id/view-only': SHARING_ADMIN,
 
   // The browser's plumbing.
   'POST /push/subscribe': WEB_PUSH,
