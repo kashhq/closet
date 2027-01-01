@@ -67,17 +67,11 @@ export function guessColors(text: string): GarmentColor[] {
   const normalized = normalize(text);
   return COLOR_WORDS.map(([color, pattern]) => ({
     color,
-    at: firstIndex(pattern, normalized),
+    at: normalized.search(pattern),
   }))
     .filter(({ at }) => at >= 0)
     .sort((a, b) => a.at - b.at)
     .map(({ color }) => color);
-}
-
-function firstIndex(pattern: RegExp, text: string): number {
-  pattern.lastIndex = 0;
-  const match = pattern.exec(text);
-  return match ? match.index : -1;
 }
 
 interface KindRule {
@@ -99,7 +93,7 @@ const kind = (
 const { TOPS, BOTTOMS, DRESSES, OUTERWEAR, FOOTWEAR, ACCESSORIES, BAGS } =
   GarmentCategory;
 
-// Order does not matter: the phrase that ends last wins (see guessKind).
+// Order does not matter: the phrase that ends last wins (see guessListedKind).
 const KIND_RULES: readonly KindRule[] = [
   kind('long[- ]sleeve (?:t[- ]?shirt|tee)s?', TOPS, 'long-sleeve-tee'),
   kind('(?:t[- ]?shirt|tee(?:[- ]shirt)?)s?', TOPS, 't-shirt'),
@@ -130,19 +124,19 @@ const KIND_RULES: readonly KindRule[] = [
     TOPS,
     'sleepwear',
   ),
-  kind('tops?', TOPS),
+  kind('tops?|henleys?|bodysuits?', TOPS),
   kind('jeans', BOTTOMS, 'jeans'),
   kind('chinos?', BOTTOMS, 'chinos'),
-  kind('trousers?|pants|slacks', BOTTOMS, 'trousers'),
+  kind('trousers?|pants?|slacks', BOTTOMS, 'trousers'),
   kind('joggers?', BOTTOMS, 'joggers'),
-  kind('sweat ?pants|track ?pants', BOTTOMS, 'sweatpants'),
+  kind('sweat ?pants?|track ?pants?', BOTTOMS, 'sweatpants'),
   kind('shorts', BOTTOMS, 'shorts'),
   kind('skirts?', BOTTOMS, 'skirt'),
   kind('leggings', BOTTOMS, 'leggings'),
   kind('running shorts?|run shorts?', BOTTOMS, 'running-shorts'),
   kind('swim ?(?:trunks?|shorts?)|board ?shorts', BOTTOMS, 'swimwear'),
   kind(
-    '(?:pajama|pyjama|sleep) (?:pants|shorts|bottoms)',
+    '(?:pajama|pyjama|sleep) (?:pants?|shorts|bottoms)',
     BOTTOMS,
     'sleepwear',
   ),
@@ -167,14 +161,14 @@ const KIND_RULES: readonly KindRule[] = [
   kind('boots?|chukkas?', FOOTWEAR, 'boots'),
   kind('loafers?|moccasins?', FOOTWEAR, 'loafers'),
   kind(
-    'dress shoes?|derbys?|derbies|brogues?|oxford shoes?',
+    'dress shoes?|derbys?|derbies|brogues?|oxfords|oxford shoes?',
     FOOTWEAR,
     'dress-shoes',
   ),
   kind('sandals?', FOOTWEAR, 'sandals'),
   kind('slides?|flip[- ]flops?', FOOTWEAR, 'slides'),
   kind('heels|pumps|stilettos?', FOOTWEAR, 'heels'),
-  kind('shoes?', FOOTWEAR),
+  kind('shoes?|mules?|clogs?|espadrilles?', FOOTWEAR),
   kind('hats?|fedoras?', ACCESSORIES, 'hat'),
   kind('caps?|snapbacks?', ACCESSORIES, 'cap'),
   kind('beanies?|toques?', ACCESSORIES, 'beanie'),
@@ -206,17 +200,40 @@ export interface KindGuess {
   sleeve?: Sleeve;
 }
 
+// Words that only look like a kind: "ring-spun" is no ring, "cap sleeve" no
+// cap, "top rated" no top.
+const LOOKALIKES = words(
+  [
+    'ring[- ]?spun',
+    'cap[- ]sleeves?',
+    'boot[- ]?cut',
+    '(?:high|low)[- ]tops?',
+    'belt[- ]loops?',
+    'tie[- ](?:dye|neck|waist)',
+    'top[- ]rated',
+    'top[- ]stitch(?:ed|ing)?',
+  ].join('|'),
+);
+
+// Where a product name goes on after the garment. A hyphen or slash counts
+// only between spaces ("T-Shirt", "Button-Down" are one word).
+const NAME_SEPARATORS = /,| (?:with|in|for|[-|/]) /;
+
+function withoutLookalikes(text: string): string {
+  // "_" rather than a space: the words around must not join into a phrase.
+  return normalize(text).replace(LOOKALIKES, '_');
+}
+
 /**
- * The category and type a product name names. English puts the garment
- * last ("shirt dress" is a dress, "dress shirt" a shirt, "fleece hoodie" a
- * hoodie), so of every phrase found, the one that ends last wins, and of
- * those ending together the longest ("denim jacket" over "jacket").
+ * English puts the garment last ("shirt dress" is a dress, "dress shirt" a
+ * shirt, "fleece hoodie" a hoodie), so of every phrase found, the one that
+ * ends last wins, and of those ending together the longest ("denim jacket"
+ * over "jacket").
  */
-export function guessKind(text: string): KindGuess | null {
-  const normalized = normalize(text);
+function lastKind(text: string): KindGuess | null {
   let best: { rule: KindRule; end: number; length: number } | null = null;
   for (const rule of KIND_RULES) {
-    for (const match of normalized.matchAll(rule.pattern)) {
+    for (const match of text.matchAll(rule.pattern)) {
       const end = match.index + match[0].length;
       const length = match[0].length;
       if (
@@ -231,6 +248,31 @@ export function guessKind(text: string): KindGuess | null {
   if (!best) return null;
   const { category, type, sleeve } = best.rule;
   return sleeve ? { category, type, sleeve } : { category, type };
+}
+
+/**
+ * The category and type a product name names: those of its first part that
+ * names any, so "Jeans with Belt" is jeans and "Acme - Linen Shirt" a shirt.
+ */
+export function guessKind(name: string): KindGuess | null {
+  const text = withoutLookalikes(name);
+  // Everything up to the first separator after the first phrase: one pass per
+  // rule, however many separators a stranger's page puts in its name.
+  const first = Math.min(
+    ...KIND_RULES.map(({ pattern }) => text.search(pattern)).filter(
+      (at) => at >= 0,
+    ),
+  );
+  const after = text.slice(first).search(NAME_SEPARATORS);
+  return lastKind(after < 0 ? text : text.slice(0, first + after));
+}
+
+/**
+ * The same for a shop's category path or list ("Tops, Tees & Blouses"),
+ * which narrows as it goes on: the last phrase in all of it.
+ */
+export function guessListedKind(path: string): KindGuess | null {
+  return lastKind(withoutLookalikes(path));
 }
 
 const MATERIAL_WORDS: readonly (readonly [Material, RegExp])[] = [
@@ -263,7 +305,7 @@ const MATERIAL_WORDS: readonly (readonly [Material, RegExp])[] = [
 export function guessMaterials(text: string): Material[] {
   const normalized = normalize(text);
   return MATERIAL_WORDS.filter(
-    ([, pattern]) => firstIndex(pattern, normalized) >= 0,
+    ([, pattern]) => normalized.search(pattern) >= 0,
   ).map(([material]) => material);
 }
 
@@ -310,7 +352,7 @@ export function guessWeightWarmth(
   const steps = findType(category, type)?.weightSteps;
   if (!steps) return null;
   const normalized = normalize(text);
-  if (firstIndex(HEAVY, normalized) >= 0) return steps[0].warmth;
-  if (firstIndex(LIGHT, normalized) >= 0) return steps[steps.length - 1].warmth;
+  if (normalized.search(HEAVY) >= 0) return steps[0].warmth;
+  if (normalized.search(LIGHT) >= 0) return steps[steps.length - 1].warmth;
   return null;
 }
