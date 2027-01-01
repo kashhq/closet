@@ -489,7 +489,11 @@ describe('wears and washes', () => {
       ).toBeDefined();
 
       const washed = await post(`/wardrobe/${tee}/washed`);
-      expectStatusMessage(washed, text('wear.status.WASHED'));
+      expectStatusMessage(washed, text('wear.status.WASHED'), {
+        label: text('UNDO'),
+        action: '/laundry/restore',
+        fields: { token: expect.any(String), returnTo: `/wardrobe/${tee}` },
+      });
       expect(washed.body).not.toContain(`id="garment-${tee}-washed"`);
       const line = tagOf(washed.body, 'garment-wear-status');
       expect(line).toContain('tabindex="-1"');
@@ -800,7 +804,9 @@ describe('wears and washes', () => {
         ...form({ ids: [String(shirt), String(theirs)] }),
       });
       expect(res.statusCode).toBe(303);
-      expect(res.headers.location).toBe('/laundry?washed=1');
+      expect(res.headers.location).toMatch(
+        /^\/laundry\?washed=1&undo=[\w-]{22}$/,
+      );
       const washed = await t.db
         .select({ id: garment.id, lastWashedOn: garment.lastWashedOn })
         .from(garment)
@@ -1501,8 +1507,10 @@ describe('wears and washes', () => {
         headers: { ...form({}).headers, cookie: partner },
       });
       expect(washed.statusCode).toBe(303);
-      expect(washed.headers.location).toBe(
-        `/laundry?washed=1&ownerId=${t.owner.id}`,
+      expect(washed.headers.location).toMatch(
+        new RegExp(
+          `^/laundry\\?washed=1&undo=[\\w-]{22}&ownerId=${t.owner.id}$`,
+        ),
       );
       const [row] = await t.db
         .select({ lastWashedOn: garment.lastWashedOn })

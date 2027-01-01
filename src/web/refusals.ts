@@ -40,6 +40,7 @@ const NOT_FOUND_MESSAGE = {
   share: 'refusal.notFound.share',
   trip: 'refusal.notFound.trip',
   wardrobe: 'refusal.notFound.wardrobe',
+  washUndo: 'refusal.notFound.washUndo',
   weekPlan: 'refusal.notFound.weekPlan',
   wishlistItem: 'refusal.notFound.wishlistItem',
 } as const satisfies Record<string, StringKey>;

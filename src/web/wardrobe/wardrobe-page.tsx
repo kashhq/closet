@@ -1,4 +1,6 @@
 import type { Child } from 'hono/jsx';
+import type { StatusUndo } from '../announce';
+import { washUndoAction } from '../wears/wash-undo';
 import {
   CONDITIONS,
   FITS,
@@ -205,6 +207,8 @@ export type BulkOutcome =
       skipped: number;
       wishlist: number;
       unseen: number;
+      /** The token its Undo posts (holdWashUndo). */
+      undo?: string;
     }
   | {
       verb: 'archive';
@@ -225,6 +229,7 @@ const BULK_FLAGS = [
   'bulkArchivedIds',
   'bulkRestored',
   'bulkWashed',
+  'bulkUndo',
   'bulkAdded',
 ] as const;
 
@@ -1914,28 +1919,45 @@ function BulkDialog() {
   );
 }
 
+/** Select mode's Undo: Archive's restore, or Mark washed's, back with the selection. */
+function bulkUndo(
+  outcome: BulkOutcome,
+  { search, viewOwner, selection }: WardrobeModel,
+): StatusUndo | undefined {
+  if (outcome.verb === 'archive' && outcome.ids.length > 0) {
+    return {
+      label: t('UNDO'),
+      action: wardrobeUrl(
+        viewOwner,
+        searchParams(search),
+        '/wardrobe/bulk/restore',
+      ),
+      fields: { ids: outcome.ids.map(String) },
+    };
+  }
+  if (outcome.verb === 'wash' && outcome.undo) {
+    return washUndoAction(
+      outcome.undo,
+      wardrobeUrl(viewOwner, {
+        ...searchParams(search),
+        select: '1',
+        selected: idListValue([...selection.ids]),
+      }),
+    );
+  }
+  return undefined;
+}
+
 /** What a select-mode verb did, once (StripFlags drops its flags from the URL). */
 function BulkToast({ model }: { model: WardrobeModel }) {
-  const { bulkOutcome: outcome, search, viewOwner } = model;
+  const { bulkOutcome: outcome } = model;
   if (!outcome) return null;
   return (
     <>
       <SavedToast
         id="bulk-toast"
         text={bulkOutcomeText(outcome)}
-        undo={
-          outcome.verb === 'archive' && outcome.ids.length > 0
-            ? {
-                label: t('UNDO'),
-                action: wardrobeUrl(
-                  viewOwner,
-                  searchParams(search),
-                  '/wardrobe/bulk/restore',
-                ),
-                fields: { ids: outcome.ids.map(String) },
-              }
-            : undefined
-        }
+        undo={bulkUndo(outcome, model)}
       />
       <StripFlags names={BULK_FLAGS} />
     </>

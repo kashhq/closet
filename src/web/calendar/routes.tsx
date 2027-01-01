@@ -71,7 +71,8 @@ import {
   weekUrl,
 } from './urls';
 import { weekContext } from './week-context';
-import { createUndoStore, restorable, restoredMessage } from './restore';
+import { createUndoStore } from '../undo-store';
+import { type RemovedEntry, restorable, restoredMessage } from './restore';
 import { BY_PERSON } from '../write-origin';
 
 /**
@@ -398,7 +399,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
   // yes posts again with `confirmed`. A native post (no htmx) never asks.
   // htmx swaps the page to the week the chip was on; a native post gets the
   // 303 there.
-  const undo = createUndoStore();
+  const undo = createUndoStore<RemovedEntry>();
   app.post(
     '/calendar/:id/delete',
     { schema: { params: EntryParams, body: DeleteBody } },

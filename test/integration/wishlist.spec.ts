@@ -237,7 +237,9 @@ describe('the wishlist', () => {
         expect(res.statusCode, action).toBe(409);
       }
       const batch = await post('/laundry', { ids: [charcoal, merino] });
-      expect(batch.headers.location).toBe('/laundry?washed=1');
+      expect(batch.headers.location).toMatch(
+        /^\/laundry\?washed=1&undo=[\w-]{22}$/,
+      );
       expect((await garmentRow(t, charcoal))?.lastWashedOn).toBeNull();
     });
 
