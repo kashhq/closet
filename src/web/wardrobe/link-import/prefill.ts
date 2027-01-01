@@ -104,14 +104,20 @@ function productValues(
 }
 
 /**
- * The page's price as the listing, in its currency (#1441: a page priced
+ * The page's price as the listing (a sale's "was" price as its regular
+ * price), in its currency (#1441: a page priced
  * in euros keeps them; one naming none is the household's, the reader's
  * default). A currency no ISO 4217 list knows drops the price, which the
  * form would otherwise refuse.
  */
 function listing({ price }: ExtractedProduct): PriceFormValues {
   if (!price) return BLANK_PRICES;
-  const { amount, currency } = price;
+  const { amount, currency, regular } = price;
   if (currency !== null && !isCurrency(currency)) return BLANK_PRICES;
-  return { ...BLANK_PRICES, listedPrice: amount, currency: currency ?? '' };
+  return {
+    ...BLANK_PRICES,
+    listedPrice: amount,
+    regularPrice: regular ?? '',
+    currency: currency ?? '',
+  };
 }

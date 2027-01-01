@@ -388,6 +388,47 @@ describe('POST /garments/link-imports', () => {
     });
   });
 
+  // The page's "was" price belongs to the page's price: replacing that drops
+  // it, or a price above it would refuse the whole save.
+  it("keeps a sale page's regular price only with the page's own price", async () => {
+    sites.serve(
+      '/api-sale',
+      html(
+        '<meta property="og:title" content="Sale Tee">' +
+          '<meta property="product:price:amount" content="80">' +
+          '<meta property="product:price:currency" content="USD">' +
+          '<meta property="product:sale_price:amount" content="40">',
+      ),
+    );
+    const { token } = await signUp('api-photos-sale@example.com');
+    const add = async (given: object) => {
+      const res = await importLink(token, {
+        url: sites.url('/api-sale'),
+        category: 'tops',
+        ...given,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return garmentRow(t, res.json<{ id: number }>().id);
+    };
+
+    expect(await add({})).toMatchObject({
+      listedPrice: '40.00',
+      regularPrice: '80.00',
+    });
+    expect(await add({ listedPrice: '95' })).toMatchObject({
+      listedPrice: '95.00',
+      regularPrice: null,
+    });
+    expect(await add({ currency: 'EUR' })).toMatchObject({
+      listedPrice: '40.00',
+      regularPrice: null,
+    });
+    expect(await add({ listedPrice: '50', regularPrice: '70' })).toMatchObject({
+      listedPrice: '50.00',
+      regularPrice: '70.00',
+    });
+  });
+
   it('answers a title-only read with its reason and saves nothing, until a name is sent', async () => {
     const { token } = await signUp('api-photos-shell@example.com');
     const before = await t.db.$count(garment);

@@ -333,9 +333,11 @@ async function saveImported(
 }
 
 /**
- * The prefilled form the changes apply to: the replaced garment set, and a
- * new category's presets filled where the page left them unset, as choosing
- * it on the form would (withChanges presets only for a new type).
+ * The prefilled form the changes apply to: the replaced garment set, a new
+ * category's presets filled where the page left them unset, as choosing it
+ * on the form would (withChanges presets only for a new type), and the
+ * page's regular price dropped when the caller replaces the price or
+ * currency it belongs to (it could refuse the save as below the listed one).
  */
 function prefilledBase(
   values: GarmentFormValues,
@@ -345,8 +347,12 @@ function prefilledBase(
     changes.category === undefined
       ? values.category
       : normalizeCategory(changes.category);
+  const repriced =
+    changes.regularPrice === undefined &&
+    (changes.listedPrice !== undefined || changes.currency !== undefined);
   return {
     ...values,
+    prices: repriced ? { ...values.prices, regularPrice: '' } : values.prices,
     replaces:
       replacesGarmentId === undefined
         ? values.replaces
