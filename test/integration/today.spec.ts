@@ -466,12 +466,14 @@ describe.each(ZONES)('"today" in $zone', ({ zone, instants }) => {
       expect(await tool(t, token, 'mark_worn', { garmentId: single })).toEqual({
         garmentId: single,
         day: today,
+        worn: true,
+        changed: true,
       });
       expect(await wearDays(single)).toEqual([{ day: today }]);
 
       expect(
         await tool(t, token, 'mark_washed', { garmentIds: [single] }),
-      ).toEqual({ washed: [single], day: today });
+      ).toEqual({ washed: [single], changed: [single], day: today });
       expect(await lastWashedOn(single)).toBe(today);
     });
 
