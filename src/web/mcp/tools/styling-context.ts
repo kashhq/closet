@@ -7,7 +7,7 @@ import { BUDGET_BANDS } from '../../../wardrobe/style';
 import { capsuleOverviewSql } from '../../capsules/queries';
 import { LOOK_PAGE_SIZE } from '../../inspiration/page-size';
 import { listInspirations } from '../../inspiration/queries';
-import { agentOutfitsSql } from '../../outfits/proposals';
+import { suggestedOutfitsColumns } from '../../outfits/proposals';
 import {
   type BodyMeasurements,
   type BrandSize,
@@ -29,7 +29,11 @@ import { lookSummaryOut } from './inspiration';
 import { sessionOut } from './sessions';
 import { sizesOut } from './sizes';
 import { styleProfileColumns, styleProfileOut } from './style';
-import { readAgentFeedback, suggestionsOut } from './suggestions';
+import {
+  HISTORY_SHOWN,
+  readAgentFeedback,
+  suggestionsOut,
+} from './suggestions';
 import { forecastOut } from './weather';
 
 /**
@@ -247,9 +251,8 @@ function sharedReads(
           ? capsuleOverviewSql(access.ownerId, access.role)
           : undefined,
         lookingFor: asked.has('lookingFor') ? lookingForSql(access) : undefined,
-        outfits: asked.has('suggestions')
-          ? agentOutfitsSql(ctx.userId)
-          : undefined,
+        ...(asked.has('suggestions') &&
+          suggestedOutfitsColumns(ctx.userId, undefined, HISTORY_SHOWN)),
       }),
     ),
     measurements: once(() => findMeasurements(ctx.db, ctx.userId)),
@@ -281,7 +284,7 @@ const PARTS: Record<Section, (reads: SharedReads) => Promise<unknown>> = {
     return page.sessions.map(sessionOut);
   },
   suggestions: async ({ ctx, scalars }) => {
-    const [inbox, { outfits }] = await Promise.all([
+    const [inbox, read] = await Promise.all([
       readInbox(ctx.db, {
         ownerId: ctx.userId,
         viewerId: ctx.userId,
@@ -289,7 +292,11 @@ const PARTS: Record<Section, (reads: SharedReads) => Promise<unknown>> = {
       }),
       scalars(),
     ]);
-    return suggestionsOut(inbox, outfits!);
+    return suggestionsOut(
+      inbox,
+      { outfits: read.outfits!, olderOutfits: read.olderOutfits },
+      undefined,
+    );
   },
   feedback: ({ ctx }) =>
     readAgentFeedback(ctx, { all: false, sessionId: null }),

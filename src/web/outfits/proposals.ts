@@ -105,17 +105,64 @@ function agentPiecesSql(): SQL<AgentPiece[]> {
   )`;
 }
 
+/** The owner's declined proposals, whatever the reason, over `outfit`. */
+function declinedOutfits(ownerId: number): SQL {
+  return and(eq(outfit.ownerId, ownerId), eq(outfit.reaction, 'declined'))!;
+}
+
+/**
+ * The newest `shown` declined proposals' ids, by when they were decided: a
+ * withdrawal and a session's Set aside stamp no `reacted_at`, so by their
+ * proposal.
+ */
+function newestDeclinedIds(ownerId: number, shown: number): SQL {
+  return sql`(
+    select ${outfit.id} from ${outfit}
+    where ${declinedOutfits(ownerId)}
+    order by coalesce(${outfit.reactedAt}, ${outfit.proposedAt}) desc, ${outfit.id} desc
+    limit ${shown}
+  )`;
+}
+
+/** How many declined proposals a read holding the newest `shown` leaves out. */
+function olderDeclinedSql(ownerId: number, shown: number): SQL<number> {
+  return sql<number>`(
+    select greatest(count(*) - ${shown}::int, 0)::int from ${outfit}
+    where ${declinedOutfits(ownerId)}
+  )`;
+}
+
+/**
+ * The agent's outfits as its suggestions read takes them (list_suggestions),
+ * two columns of the caller's statement: a session's, all of them; unscoped,
+ * every one still standing and only the newest `shown` declined, with
+ * `olderOutfits` the number left out.
+ */
+export function suggestedOutfitsColumns(
+  ownerId: number,
+  sessionId: number | undefined,
+  shown: number,
+) {
+  const bounded = sessionId === undefined;
+  return {
+    outfits: agentOutfitsSql(ownerId, sessionId, bounded ? shown : undefined),
+    olderOutfits: bounded ? olderDeclinedSql(ownerId, shown) : undefined,
+  };
+}
+
 /**
  * The owner's agent outfits not theirs yet (awaiting them, needing a
  * replacement, or set aside), newest proposal first, as one scalar
  * subquery; with `sessionId` (an id, or a subquery naming one), only that
  * session's: its page and a need's (readInbox, readNeed) and
- * list_suggestions' scope. Raw SQL, so `outfit` renders qualified
- * (references.ts).
+ * list_suggestions' scope; with `declinedShown`, only that many of the
+ * declined, the newest (suggestedOutfitsColumns). Raw SQL, so `outfit`
+ * renders qualified (references.ts).
  */
 export function agentOutfitsSql(
   ownerId: number,
   sessionId?: number | SQL,
+  declinedShown?: number,
 ): SQL<AgentOutfit[]> {
   return sql<AgentOutfit[]>`(
     select coalesce(json_agg(json_build_object(
@@ -138,6 +185,9 @@ export function agentOutfitsSql(
       eq(outfit.ownerId, ownerId),
       agentOutfit(),
       sessionId === undefined ? undefined : eq(outfit.sessionId, sessionId),
+      declinedShown === undefined
+        ? undefined
+        : sql`(${outfit.reaction} <> 'declined' or ${outfit.id} in ${newestDeclinedIds(ownerId, declinedShown)})`,
     )}
   )`;
 }

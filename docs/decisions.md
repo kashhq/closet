@@ -2638,3 +2638,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** adding a household member took `REGISTRATION=open` and two redeploys, and meanwhile anyone who reached the site could register.
 **Decision:** `npm run user:add -- <email>` inserts the account from the host, with the registration rules. This replaces "there is no CLI" in 2026-11-25 (#670). It reads no `REGISTRATION` mode and does not touch the running gate: whoever runs it already holds the host. No invite link creates an account, and an unknown SSO identity is still refused. The `open` window stays as the alternative.
 **Consequence:** under `first-user`, an account made this way is the first one. The operator knows the first password until the person changes it in Profile.
+
+## 2027-01-01 — An agent's unscoped reads bound their history
+
+**Why:** `get_styling_context`, the read every round starts with, carried every suggestion ever turned down and, before a first `finish_round`, all feedback: about 2 KB a weekly round, past what an MCP client takes as one answer within months.
+**Decision:** what is standing is answered whole. Without `sessionId`, `list_suggestions` holds the newest 15 of each history list and a `get_suggestion_feedback` with no cursor the newest 30 of each list, both counting the rest in `older`. A session's read is whole, and a read from a cursor is never cut, so no new decision is lost. No summary or taste model is stored: "never again" is already the writers' refusals.
+**Consequence:** older history is read a session at a time. A lone pre-session suggestion that falls past the newest is no longer listed, and is still refused by its link.
