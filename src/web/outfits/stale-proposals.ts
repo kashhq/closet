@@ -65,7 +65,8 @@ export function staleProposals(
         and ${outfit.id} = any(${sql.param(listed.map((row) => row.id))}::int[])
         and ${staleProposal()}
       returning ${outfit.id} as "id"`);
-    return { listed, deleted: rows.map((row) => row.id) };
+    // RETURNING has no order of its own: id order, as listed.
+    return { listed, deleted: rows.map((row) => row.id).sort((a, b) => a - b) };
   });
 }
 

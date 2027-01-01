@@ -243,7 +243,8 @@ export function agentOutfit(): SQL {
 /**
  * One of the agent's outfits not settled: not the owner's yet and not set
  * aside (proposed, sent back, or loved with pieces to buy). Waiting on the
- * owner (agentOutfitWaiting), or on the agent (agentOutfitNeedsReplacement).
+ * owner (agentOutfitWaiting), or on the agent (agentOutfitSentBack,
+ * agentOutfitNeedsReplacement).
  * What a session's Set aside takes (transitionSession), and the complement
  * of what a session counts as decided (sessionJsonSql).
  */
@@ -267,25 +268,36 @@ function holdsPieceGone(): SQL<boolean> {
 }
 
 /**
- * **Waiting means the owner can act** (#1395, docs/plans/2026-12-15-
- * session-review.md section 5): one of the agent's pending outfits holding
- * no piece gone (holdsPieceGone). The one predicate of every "to look at"
- * count: a session's `outfitsWaiting` and whether it waits (Done's gate,
- * sessionWaitingSql), a round's and Today's card (src/web/wishlist/
- * rounds.ts), the Outfits tab's session lines and GET
- * /api/v1/outfits?proposed=true.
+ * A pending outfit the owner sent back ("Change this"): the agent's turn
+ * (suggest_outfit with outfitId), listed apart on the session page and out
+ * of every count agentOutfitWaiting keeps. The owner may still love it or
+ * turn it down.
  */
-export function agentOutfitWaiting(): SQL {
-  return sql`(${agentOutfitPending()} and not ${holdsPieceGone()})`;
+export function agentOutfitSentBack(): SQL {
+  return sql`(${agentOutfitPending()} and ${outfit.reaction} = 'revise')`;
 }
 
 /**
- * A pending outfit holding a piece gone: "Needs a replacement", the agent's
- * to fix (list_suggestions tells it), listed apart on the session page and
- * out of every count agentOutfitWaiting keeps.
+ * **Waiting means the owner can act** (#1395, docs/plans/2026-12-15-
+ * session-review.md section 5): one of the agent's pending outfits not
+ * sent back and holding no piece gone (holdsPieceGone). The one predicate
+ * of every "to look at" count: a session's `outfitsWaiting` and whether it
+ * waits (Done's gate, sessionWaitingSql), a round's and Today's card
+ * (src/web/wishlist/rounds.ts), the Outfits tab's session lines and GET
+ * /api/v1/outfits?proposed=true.
+ */
+export function agentOutfitWaiting(): SQL {
+  return sql`(${agentOutfitPending()} and ${outfit.reaction} <> 'revise' and not ${holdsPieceGone()})`;
+}
+
+/**
+ * A pending outfit holding a piece gone, not sent back: "Needs a
+ * replacement", the agent's to fix (list_suggestions tells it), listed
+ * apart on the session page and out of every count agentOutfitWaiting
+ * keeps.
  */
 export function agentOutfitNeedsReplacement(): SQL {
-  return sql`(${agentOutfitPending()} and ${holdsPieceGone()})`;
+  return sql`(${agentOutfitPending()} and ${outfit.reaction} <> 'revise' and ${holdsPieceGone()})`;
 }
 
 /**

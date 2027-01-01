@@ -2596,3 +2596,9 @@ Consequence: a slow WebKit walk needs no per-spec timeout; session-review's expl
 **Why:** editing an outfit rewrote what the calendar showed for every day it had been worn, against the wear log.
 **Decision:** `entriesSql` reads a worn entry's garments from its `garment_wear` rows and an unworn one's from the outfit's slots, in the same statement. A worn row opens the outfit, not Styling. Trip outfit cards stay the outfit as it is: they are the packing plan.
 **Consequence:** Undo then "Wore it" is how a worn day is corrected; it snapshots the outfit as it is then. The row's name stays the outfit's current one.
+
+## 2026-12-31 — The agent revises its outfit in place, and one sent back is its turn
+
+**Why:** after "Change this" the agent could only propose a second outfit; the first stayed waiting on the owner, who had to turn down (and so forbid) a design they never rejected.
+**Decision:** `suggest_outfit` takes `outfitId` and rewrites that proposal, moved by the reaction machine's `repropose` with the owner's note kept. `revise` leaves `agentOutfitWaiting`: its own heading on the session page, out of every "to look at" count and of Done's gate.
+**Consequence:** `GET /api/v1/outfits?proposed=true` no longer lists one sent back. A saved outfit stays beyond the agent except its name and notes. A revision with new garments ends a public link the owner gave the proposal.

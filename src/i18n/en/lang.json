@@ -412,6 +412,13 @@
       "ownersAlready": "These garments are an outfit of the owner's own already (outfit {id})",
       "declined": "The owner declined these garments as an outfit (outfit {id}, {reason}): never propose it again",
       "otherSession": "These garments are outfit {id}, proposed already in the session \"{title}\" (id {sessionId}): it stays there. Propose other garments in this session.",
+      "revise": {
+        "saved": "Outfit {id} is the owner’s own now: it can’t be revised (create_outfit with outfitId renames it)",
+        "setAside": "Outfit {id} is set aside or withdrawn: it can’t be revised",
+        "unchanged": "Outfit {id} has these garments already: change them to answer what the owner asked",
+        "duplicate": "These garments are outfit {id} already: one outfit can’t become another. Choose other garments.",
+        "wrongSession": "Outfit {id} is in another session: omit sessionId"
+      },
       "needsReplacement": "This outfit needs a replacement for {names}. Edit it in Styling, or say Not for me.",
       "alternatives": "This outfit holds more than one option for {needs}. Edit it in Styling to keep one, then love it."
     },
@@ -1586,9 +1593,12 @@
       "NEEDS_REPLACEMENT": "Needs a replacement: {name} was set aside",
       "ALTERNATIVES": "Two of these are options for one need: keep one in Styling, then love it.",
       "HEADING": "Outfits",
+      "SENT_BACK_HEADING": "Sent back to your agent",
       "REPLACE_HEADING": "Needs a replacement",
       "REPLACE_HINT": "A piece of each was set aside, so it can’t be worn as proposed. Your agent replaces it, or edit it yourself.",
       "SESSION_LINE": "{title}: {what}",
+      "LINE_SENT_BACK": "{count} sent back to your agent",
+      "LINE_SENT_BACK_ONE": "1 sent back to your agent",
       "LINE_REPLACE": "{count} need a replacement",
       "LINE_REPLACE_ONE": "1 needs a replacement",
       "IN_OUTFITS": "In {count} of this session’s outfits",

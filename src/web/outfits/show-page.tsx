@@ -259,7 +259,7 @@ function ProposalBlock(props: {
       </p>
       <SessionBadge item={proposal} />
       {proposal.note && <p class="text-sm text-muted">{proposal.note}</p>}
-      {proposal.reaction === 'revise' && proposal.ownerNote && (
+      {proposal.reaction !== 'declined' && proposal.ownerNote && (
         <p class="text-sm">
           {t('outfits.agent.YOU_ASKED', { note: proposal.ownerNote })}
         </p>

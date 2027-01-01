@@ -16,9 +16,17 @@ import { describeError } from '../../errors';
 import { type IsoDate, todayIn } from '../../../calendar-date';
 import type { IdeaProblem } from '../../../wardrobe/generator';
 import { DEFAULT_OCCASION, type Occasion } from '../../../wardrobe/occasions';
-import { dryRunProposal, proposeOutfitTo } from '../../outfits/outfit-actions';
+import {
+  dryRunProposal,
+  proposeOutfitTo,
+  reviseProposedOutfit,
+} from '../../outfits/outfit-actions';
 import { type AgentOutfit, agentOutfitsSql } from '../../outfits/proposals';
-import { OUTFIT_GARMENTS_MAX, OUTFIT_NAME_MAX } from '../../outfits/queries';
+import {
+  OUTFIT_GARMENTS_MAX,
+  OUTFIT_NAME_MAX,
+  type ProposalPlace,
+} from '../../outfits/queries';
 import { MCP_LINK_IMPORT_LIMIT } from '../../security/rate-limit';
 import type { Actor } from '../../sharing/access';
 import type { FetchedLink } from '../../wardrobe/link-import/import';
@@ -869,9 +877,8 @@ function staleOptionsOut(
  */
 async function checkOutfit(
   ctx: ToolContext,
-  input: {
+  input: ProposalPlace & {
     garmentIds: number[];
-    sessionId: number;
     date: IsoDate | undefined;
     occasion: Occasion;
   },
@@ -942,21 +949,23 @@ function blocksIfFits(problem: IdeaProblem, asked: IfFitsAsked): boolean {
   }
 }
 
-interface OutfitProposal {
+type OutfitProposal = ProposalPlace & {
   garmentIds: number[];
   name: string | null;
   note: string | null;
-  sessionId: number;
-}
+};
 
 /** suggest_outfit's write, plain or after ifFits' checks: the outfit's id, and alreadyProposed when it was. */
 async function proposeOutfitOut(ctx: ToolContext, input: OutfitProposal) {
-  const proposed = await proposeOutfitTo(
-    deps(ctx),
-    actorOf(ctx),
-    { garmentIds: input.garmentIds, name: input.name },
-    { tokenId: ctx.tokenId, note: input.note, sessionId: input.sessionId },
-  );
+  const content = { garmentIds: input.garmentIds, name: input.name };
+  const mark = { tokenId: ctx.tokenId, note: input.note };
+  if (input.outfitId !== undefined) {
+    return reviseProposedOutfit(deps(ctx), actorOf(ctx), input, content, mark);
+  }
+  const proposed = await proposeOutfitTo(deps(ctx), actorOf(ctx), content, {
+    ...mark,
+    sessionId: input.sessionId,
+  });
   return 'alreadyProposed' in proposed
     ? { id: proposed.id, alreadyProposed: proposed.alreadyProposed }
     : { id: proposed.id };
@@ -1045,7 +1054,7 @@ export const suggestionTools = [
     name: 'get_suggestion_feedback',
     title: 'Get the owner’s feedback on your suggestions',
     description:
-      "What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen, bought, set aside with a reason and note), `picksSetAside` (options turned down: too_pricey, colour, style, already_have, fit_size, not_now, chose_another, returned, and their note), `purchases` (price paid; `different` when they bought something else), `outfits` (loved, declined with a reason, undone, or `reaction: revise` with an `ownerNote` saying what to change: propose the changed outfit with suggest_outfit), `wears` (each bought suggestion's wear count) and `housekeeping` (your proposals confirmed, dismissed or expired; never propose a kept garment again soon). It changes nothing: it stays new until finish_round ends a round with this answer's `until`, so a lost answer is told again. Every item names its `sessionId` (an item may be told twice; its id says which); `sessionId` given, only that session's, with `until` null. `all: true` answers everything.",
+      "What the owner decided about your suggestions since your last round ended (before your first: everything): `needs` decided (chosen, bought, set aside with a reason and note), `picksSetAside` (options turned down: too_pricey, colour, style, already_have, fit_size, not_now, chose_another, returned, and their note), `purchases` (price paid; `different` when they bought something else), `outfits` (loved, declined with a reason, undone, or `reaction: revise` with an `ownerNote` saying what to change: change that outfit with suggest_outfit and its outfitId), `wears` (each bought suggestion's wear count) and `housekeeping` (your proposals confirmed, dismissed or expired; never propose a kept garment again soon). It changes nothing: it stays new until finish_round ends a round with this answer's `until`, so a lost answer is told again. Every item names its `sessionId` (an item may be told twice; its id says which); `sessionId` given, only that session's, with `until` null. `all: true` answers everything.",
     input: z.object({
       all: z
         .boolean()
@@ -1237,7 +1246,7 @@ export const suggestionTools = [
   defineTool({
     name: 'suggest_outfit',
     title: 'Suggest an outfit',
-    description: `WRITES: proposes an outfit to the owner (their Outfits tab): closet garments and your open options or the owner's wishlist items, in the order worn (outer layer to accessories); closet-only is welcome. Refused, writing nothing: an outfit of the owner's own, one they declined, one you proposed in another session, an option set aside, a sessionId not open (omit it while one session you started is open) or an empty one past the open-session cap; one proposed already in this session is answered (alreadyProposed). dryRun: true writes nothing and needs no room: wouldPropose, refusal, the outfit scored as outfit_ideas scores an idea for date and occasion (fits, problems, brokenRules, coloursGo) and conflicts for pieces still to buy (warnings, never refusals). ifFits: true proposes only when those checks find it would go ahead and break no rule or clash, fitting the weather of a date and the formality of an occasion you give (proposed says which); else it answers them, writing nothing.`,
+    description: `WRITES: proposes an outfit to the owner (their Outfits tab): closet garments and your open options or wishlist items, in the order worn (outer layer to accessories); closet-only is welcome. outfitId revises your proposal instead. Refused, writing nothing: an outfit of the owner's own, one they declined, one you proposed in another session, an option set aside, a sessionId not open (omit it while one session you started is open) or an empty one past the open-session cap; one proposed already in this session is answered (alreadyProposed). dryRun: true writes nothing and needs no room: wouldPropose, refusal, the outfit scored as outfit_ideas scores an idea for date and occasion (fits, problems, brokenRules, coloursGo) and conflicts for pieces still to buy (warnings only). ifFits: true proposes only when those checks would go ahead and break no rule or clash, fitting a given date's weather and occasion's formality (proposed says which); else it answers them, writing nothing.`,
     input: z
       .object({
         garmentIds: z
@@ -1254,6 +1263,11 @@ export const suggestionTools = [
           .describe('One line: why it works and when to wear it.'),
         name: z.string().trim().min(1).max(OUTFIT_NAME_MAX).optional(),
         sessionId: sessionIdInput(),
+        outfitId: rowId()
+          .optional()
+          .describe(
+            'Revise this proposal of yours in place (one sent back, needing a replacement or still proposed): garmentIds and note are its new content, an omitted name stays. Omit sessionId.',
+          ),
         dryRun: z
           .boolean()
           .optional()
@@ -1300,22 +1314,37 @@ export const suggestionTools = [
     // A retry answers the outfit it proposed (alreadyProposed).
     idempotent: true,
     async run(
-      { garmentIds, note, name, sessionId, dryRun, ifFits, date, occasion },
+      {
+        garmentIds,
+        note,
+        name,
+        sessionId,
+        outfitId,
+        dryRun,
+        ifFits,
+        date,
+        occasion,
+      },
       ctx,
     ) {
-      const session = await sessionFor(ctx, sessionId);
-      const told = defaultedSessionOut(session);
+      // A revision stays in its outfit's session, so none is defaulted.
+      const session =
+        outfitId === undefined ? await sessionFor(ctx, sessionId) : undefined;
+      const told = session && defaultedSessionOut(session);
+      const place: ProposalPlace = session
+        ? { sessionId: session.id }
+        : { outfitId: outfitId!, sessionId };
       const check = {
+        ...place,
         garmentIds,
-        sessionId: session.id,
         date,
         occasion: occasion ?? DEFAULT_OCCASION,
       };
       const proposal = {
+        ...place,
         garmentIds,
         name: name ?? null,
         note: note ?? null,
-        sessionId: session.id,
       };
       if (dryRun) {
         return { dryRun: true, ...(await checkOutfit(ctx, check)), ...told };
