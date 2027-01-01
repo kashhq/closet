@@ -333,15 +333,16 @@ export interface SessionInput {
 export type StartOutcome =
   /**
    * Opened, or an open session of the same title answered (`alreadyOpen`);
-   * `capsuleId`, the capsule it has now; `linked`, whether an open one took
-   * the capsule given; `pruned`, how many abandoned empty sessions went
-   * with it.
+   * `capsuleId` and `requestId`, the capsule and request it has now;
+   * `linked`, whether an open one took either of those given; `pruned`, how
+   * many abandoned empty sessions went with it.
    */
   | {
       ok: true;
       id: number;
       alreadyOpen: boolean;
       capsuleId: number | null;
+      requestId: number | null;
       linked: boolean;
       pruned: number;
     }
@@ -356,9 +357,10 @@ export type StartOutcome =
  * start_session's writer (plan section 4.1): after the owner lock, one
  * statement: the open session of the same title (any case), the cap, the
  * request, the capsule and the insert. An open twin is the answer, so a
- * retried start opens nothing; it takes the capsule given if it has none,
- * and keeps its own otherwise. A capsule not the owner's refuses the start
- * before the twin is touched. The lock is its own statement (ownerTransaction), so this
+ * retried start opens nothing; it takes the capsule and the request given
+ * where it has none, and keeps its own otherwise. A capsule not the owner's,
+ * or a request not theirs or withdrawn, refuses the start before the twin is
+ * touched. The lock is its own statement (ownerTransaction), so this
  * one sees every session committed before it: no twin races in.
  *
  * **Empty sessions are bounded here** (#1374): the owner's open sessions
@@ -387,12 +389,14 @@ export function insertSession(
       created_id: number | null;
       twin_id: number | null;
       twin_capsule_id: number | null;
+      twin_request_id: number | null;
       request_found: boolean;
       capsule_found: boolean;
       pruned: number;
     }>(sql`
       with twin as (
-        select ${stylingSession.id} as id, ${stylingSession.capsuleId} as capsule_id
+        select ${stylingSession.id} as id, ${stylingSession.capsuleId} as capsule_id,
+          ${stylingSession.requestId} as request_id
         from ${stylingSession}
         where ${stylingSession.ownerId} = ${ownerId}
           and ${stylingSession.state} = 'open'
@@ -420,17 +424,6 @@ export function insertSession(
             and ${capsule.ownerId} = ${ownerId}
         ) as found
       ),
-      taken_up as (
-        update ${stylingSession} set
-          created_at = case when ${sessionHolds(sql`${stylingSession.id}`)}
-            then ${stylingSession.createdAt} else now() end,
-          capsule_id = coalesce(${stylingSession.capsuleId}, ${input.capsuleId}::int)
-        where ${stylingSession.id} in (select id from twin)
-          and (select found from capsule_named)
-          and (not ${sessionHolds(sql`${stylingSession.id}`)}
-            or (${stylingSession.capsuleId} is null and ${input.capsuleId}::int is not null))
-        returning 1
-      ),
       request as (
         select ${input.requestId}::int is null or exists (
           select 1 from ${agentRequest}
@@ -438,6 +431,20 @@ export function insertSession(
             and ${agentRequest.ownerId} = ${ownerId}
             and ${agentRequest.status} <> 'withdrawn'
         ) as found
+      ),
+      taken_up as (
+        update ${stylingSession} set
+          created_at = case when ${sessionHolds(sql`${stylingSession.id}`)}
+            then ${stylingSession.createdAt} else now() end,
+          capsule_id = coalesce(${stylingSession.capsuleId}, ${input.capsuleId}::int),
+          request_id = coalesce(${stylingSession.requestId}, ${input.requestId}::int)
+        where ${stylingSession.id} in (select id from twin)
+          and (select found from capsule_named)
+          and (select found from request)
+          and (not ${sessionHolds(sql`${stylingSession.id}`)}
+            or (${stylingSession.capsuleId} is null and ${input.capsuleId}::int is not null)
+            or (${stylingSession.requestId} is null and ${input.requestId}::int is not null))
+        returning 1
       ),
       created as (
         insert into ${stylingSession} (owner_id, token_id, title, brief, request_id, capsule_id)
@@ -452,11 +459,13 @@ export function insertSession(
       select (select id from created) as created_id,
         (select id from twin) as twin_id,
         (select capsule_id from twin) as twin_capsule_id,
+        (select request_id from twin) as twin_request_id,
         (select found from request) as request_found,
         (select found from capsule_named) as capsule_found,
         (select count(*)::int from pruned) as pruned`);
     const [row] = rows;
     if (!row.capsule_found) return { ok: false, reason: 'no-capsule' };
+    if (!row.request_found) return { ok: false, reason: 'no-request' };
     const opened = row.twin_id ?? row.created_id;
     if (opened !== null) {
       const alreadyOpen = row.twin_id !== null;
@@ -465,14 +474,14 @@ export function insertSession(
         id: opened,
         alreadyOpen,
         capsuleId: row.twin_capsule_id ?? input.capsuleId,
+        requestId: row.twin_request_id ?? input.requestId,
         linked:
           alreadyOpen &&
-          row.twin_capsule_id === null &&
-          input.capsuleId !== null,
+          ((row.twin_capsule_id === null && input.capsuleId !== null) ||
+            (row.twin_request_id === null && input.requestId !== null)),
         pruned: row.pruned,
       };
     }
-    if (!row.request_found) return { ok: false, reason: 'no-request' };
     return { ok: false, reason: 'too-many' };
   });
 }

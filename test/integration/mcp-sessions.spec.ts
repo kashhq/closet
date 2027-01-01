@@ -97,12 +97,28 @@ describe('MCP: styling sessions', () => {
   }
 
   const start = (token: string, args: Record<string, unknown>) =>
-    tool<{ id: number; capsuleId: number | null; alreadyOpen?: true }>(
-      t,
-      token,
-      'start_session',
-      args,
-    );
+    tool<{
+      id: number;
+      capsuleId: number | null;
+      requestId: number | null;
+      alreadyOpen?: true;
+    }>(t, token, 'start_session', args);
+
+  /** A request of the account's, asked or since withdrawn. */
+  const ask = (ownerId: number, withdrawn = false) =>
+    asFixture(t.db, (tx) =>
+      tx
+        .insert(agentRequest)
+        .values({
+          ownerId,
+          body: 'Something for the office',
+          ...(withdrawn && {
+            status: 'withdrawn',
+            withdrawnAt: new Date('2026-11-01T12:00:00.000Z'),
+          }),
+        })
+        .returning({ id: agentRequest.id }),
+    ).then(([row]) => row.id);
 
   const need = (token: string, sessionId: number, name: string) =>
     tool<{ id: number }>(t, token, 'create_option_group', { name, sessionId });
@@ -143,12 +159,17 @@ describe('MCP: styling sessions', () => {
         title: '  Autumn office layers ',
         brief: 'Layers for a cold office',
       });
-      expect(opened).toEqual({ id: expect.any(Number), capsuleId: null });
+      expect(opened).toEqual({
+        id: expect.any(Number),
+        capsuleId: null,
+        requestId: null,
+      });
       const again = await start(agent.token, {
         title: 'autumn OFFICE layers',
       });
       expect(again).toEqual({
         id: opened.id,
+        requestId: null,
         capsuleId: null,
         alreadyOpen: true,
       });
@@ -185,20 +206,6 @@ describe('MCP: styling sessions', () => {
     it('links a request of the owner’s; another’s, a withdrawn one and an unknown id are the request’s 404, writing nothing', async () => {
       const agent = await agentAccount();
       const stranger = await agentAccount();
-      const ask = (ownerId: number, withdrawn = false) =>
-        asFixture(t.db, (tx) =>
-          tx
-            .insert(agentRequest)
-            .values({
-              ownerId,
-              body: 'Something for the office',
-              ...(withdrawn && {
-                status: 'withdrawn',
-                withdrawnAt: new Date('2026-11-01T12:00:00.000Z'),
-              }),
-            })
-            .returning({ id: agentRequest.id }),
-        ).then(([row]) => row.id);
       const own = await ask(agent.userId);
       const linked = await start(agent.token, {
         title: 'For the request',
@@ -223,6 +230,98 @@ describe('MCP: styling sessions', () => {
         expect(refused.value.error).toBe('Request not found');
       }
       expect(await sessionsOf(agent.userId)).toHaveLength(1);
+    });
+
+    it('links a request to the open session of its title that has none, on both pages', async () => {
+      const agent = await agentAccount();
+      const requestId = await ask(agent.userId);
+      const { id } = await start(agent.token, { title: 'Office' });
+      await need(agent.token, id, 'A navy blazer');
+
+      expect(await start(agent.token, { title: 'office', requestId })).toEqual({
+        id,
+        capsuleId: null,
+        requestId,
+        alreadyOpen: true,
+      });
+      expect(t.logs.ops('session.started')).toContainEqual(
+        expect.objectContaining({ sessionId: id, requestId, changed: true }),
+      );
+      const page = async (url: string) =>
+        (
+          await t.inject({
+            method: 'GET',
+            url,
+            headers: { cookie: agent.cookie },
+          })
+        ).body;
+      expect(await page(`/requests/${requestId}`)).toContain(
+        `data-request-session="${id}"`,
+      );
+      expect(await page(`/wardrobe/wishlist/sessions/${id}`)).toContain(
+        `data-session-request="${requestId}"`,
+      );
+    });
+
+    it('keeps the request an open session answers already, and says which', async () => {
+      const agent = await agentAccount();
+      const first = await ask(agent.userId);
+      const second = await ask(agent.userId);
+      const { id } = await start(agent.token, {
+        title: 'Office',
+        requestId: first,
+      });
+      await need(agent.token, id, 'A navy blazer');
+
+      for (const requestId of [second, undefined]) {
+        expect(
+          await start(agent.token, { title: 'Office', requestId }),
+        ).toEqual({
+          id,
+          capsuleId: null,
+          requestId: first,
+          alreadyOpen: true,
+        });
+      }
+      expect(t.logs.ops('session.started')).toContainEqual(
+        expect.objectContaining({
+          sessionId: id,
+          requestId: first,
+          changed: false,
+        }),
+      );
+      expect(
+        (await sessionsOf(agent.userId)).map((session) => session.requestId),
+      ).toEqual([first]);
+    });
+
+    it('refuses a request not the owner’s, withdrawn or unknown before an open twin is touched, its capsule too', async () => {
+      const agent = await agentAccount();
+      const stranger = await agentAccount();
+      const { capsuleId } = await tool<{ capsuleId: number }>(
+        t,
+        agent.token,
+        'set_capsule_membership',
+        { capsuleName: 'Autumn office' },
+      );
+      // Empty: a start that answered it would restart its clock too.
+      await start(agent.token, { title: 'Empty twin' });
+      const before = await sessionsOf(agent.userId);
+
+      for (const requestId of [
+        await ask(stranger.userId),
+        await ask(agent.userId, true),
+        2_000_000,
+      ]) {
+        expect(
+          await callTool(t, agent.token, 'start_session', {
+            title: 'empty TWIN',
+            requestId,
+            capsuleId,
+          }),
+        ).toEqual({ isError: true, value: { error: 'Request not found' } });
+      }
+      expect(await sessionsOf(agent.userId)).toEqual(before);
     });
 
     it(`refuses a start past ${MAX_OPEN_SESSIONS} open sessions that hold something, and an empty session's first row past them (#1372); an open title is still answered`, async () => {
@@ -361,6 +460,7 @@ describe('MCP: styling sessions', () => {
 
       expect(await start(agent.token, { title: 'taken up again' })).toEqual({
         id: twin,
+        requestId: null,
         capsuleId: null,
         alreadyOpen: true,
       });
@@ -407,6 +507,7 @@ describe('MCP: styling sessions', () => {
         id: expect.any(Number),
         alreadyOpen: false,
         capsuleId: null,
+        requestId: null,
         linked: false,
         pruned: 0,
       });
@@ -415,6 +516,7 @@ describe('MCP: styling sessions', () => {
         id: first.ok && first.id,
         alreadyOpen: true,
         capsuleId: null,
+        requestId: null,
         linked: false,
         pruned: 0,
       });
@@ -446,6 +548,7 @@ describe('MCP: styling sessions', () => {
         id: first.ok && first.id,
         alreadyOpen: true,
         capsuleId: null,
+        requestId: null,
         linked: false,
         pruned: 0,
       });
@@ -502,18 +605,32 @@ describe('MCP: styling sessions', () => {
         title: 'Linked at once',
         capsuleId: autumn,
       });
-      expect(made).toEqual({ id: made.id, capsuleId: autumn });
+      expect(made).toEqual({
+        id: made.id,
+        capsuleId: autumn,
+        requestId: null,
+      });
       expect(
         await start(agent.token, {
           title: 'Linked at once',
           capsuleId: autumn,
         }),
-      ).toEqual({ id: made.id, capsuleId: autumn, alreadyOpen: true });
+      ).toEqual({
+        id: made.id,
+        requestId: null,
+        capsuleId: autumn,
+        alreadyOpen: true,
+      });
 
       const plain = await start(agent.token, { title: 'Linked later' });
       expect(
         await start(agent.token, { title: 'linked later', capsuleId: autumn }),
-      ).toEqual({ id: plain.id, capsuleId: autumn, alreadyOpen: true });
+      ).toEqual({
+        id: plain.id,
+        requestId: null,
+        capsuleId: autumn,
+        alreadyOpen: true,
+      });
       expect(t.logs.ops('session.started')).toContainEqual(
         expect.objectContaining({
           sessionId: plain.id,
@@ -524,7 +641,12 @@ describe('MCP: styling sessions', () => {
       for (const capsuleId of [other, undefined]) {
         expect(
           await start(agent.token, { title: 'Linked later', capsuleId }),
-        ).toEqual({ id: plain.id, capsuleId: autumn, alreadyOpen: true });
+        ).toEqual({
+          id: plain.id,
+          requestId: null,
+          capsuleId: autumn,
+          alreadyOpen: true,
+        });
       }
       expect(
         (await sessionsOf(agent.userId)).map((session) => session.capsuleId),

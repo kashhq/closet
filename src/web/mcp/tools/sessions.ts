@@ -11,6 +11,7 @@ import { agentNameOf } from '../../write-origin';
 import {
   listSessions,
   soleOpenSession,
+  type StartedSession,
   startSession,
   withdrawSession,
 } from '../../wishlist/session-actions';
@@ -79,7 +80,7 @@ export const defaultedSessionOut = ({ defaulted }: WriteSession) =>
 export function startSessionFor(
   ctx: ToolContext,
   session: Omit<SessionInput, 'tokenId'>,
-): Promise<{ id: number; alreadyOpen: boolean; capsuleId: number | null }> {
+): Promise<StartedSession> {
   return startSession(deps(ctx), actorOf(ctx), {
     ...session,
     tokenId: ctx.tokenId,
@@ -129,7 +130,7 @@ export const sessionTools = [
   defineTool({
     name: 'start_session',
     title: 'Start a styling session',
-    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round (while it is the only open session they use it without one). A one-off ask needs no call: suggest_garment's sessionTitle opens it. An open session of the same title is answered (alreadyOpen), keeping its capsule (capsuleId in the answer). Name a request you answer (requestId) or a capsule you build (capsuleId) to link it; then check its gaps with get_closet_coverage's capsuleId. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one (list_sessions). A session still empty after ${EMPTY_SESSION_TTL_MS / 60_000} minutes is removed at the next start_session: fill it in the conversation that opens it.`,
+    description: `WRITES: opens a styling session, the named piece of work every need, option and outfit you suggest belongs to ("Autumn office layers"). The owner sees each as its own card and can set it aside whole. Call it once per piece of work, then pass its id as sessionId to create_option_group, suggest_garment, suggest_outfit and finish_round (while it is the only open session they use it without one). A one-off ask needs no call: suggest_garment's sessionTitle opens it. An open session of the same title is answered (alreadyOpen), keeping its capsule and request (the answer's capsuleId, requestId). Name a request you answer (requestId) or a capsule you build (capsuleId) to link it; then check its gaps with get_closet_coverage's capsuleId. The owner may have ${MAX_OPEN_SESSIONS} open sessions that hold something: past that, this and the first need or outfit of an empty session are refused; add to one (list_sessions). A session still empty after ${EMPTY_SESSION_TTL_MS / 60_000} minutes is removed at the next start_session: fill it in the conversation that opens it.`,
     input: z.object({
       title: sessionTitleInput().describe(
         'The piece of work in a few words, shown as its card’s title and never changed: "Autumn office layers".',
@@ -159,6 +160,7 @@ export const sessionTools = [
       return {
         id: started.id,
         capsuleId: started.capsuleId,
+        requestId: started.requestId,
         ...(started.alreadyOpen && { alreadyOpen: true }),
       };
     },
