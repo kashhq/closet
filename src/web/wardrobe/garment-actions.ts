@@ -29,6 +29,7 @@ import {
   garmentWardrobe,
   requireGarment,
 } from './garment-access';
+import { type FormEdit, formWrite, mergeFormEdit } from './form-edit';
 import {
   type ConditionFields,
   type GarmentFields,
@@ -91,6 +92,7 @@ type Db = WardrobeDeps['db'];
  */
 
 const CREATED = 'garment.created';
+const UPDATED = 'garment.updated';
 const STATUS_CHANGED = 'garment.status.changed';
 const PHOTO_REPLACED = 'garment.photo.replaced';
 
@@ -409,8 +411,9 @@ export async function archiveGarments(
 }
 
 /**
- * The edit form's save (every field; a cleared one is null), without
- * reading the garment: the update answers whether it was there (#161).
+ * The save of an edit form that does not say what it was opened with (one
+ * the installed app cached before saveGarmentForm): every field it posts, a
+ * cleared one null, without reading the garment (#161).
  */
 export async function updateGarment(
   { db, logger }: ActionDeps,
@@ -429,9 +432,60 @@ export async function updateGarment(
   ) {
     throw garmentNotFound();
   }
-  logOp(logger, actor, 'garment.updated', {
+  logOp(logger, actor, UPDATED, {
     garmentId: address.id,
     ownerId: wardrobe.access.ownerId,
+  });
+  return wardrobe;
+}
+
+/**
+ * The edit form's save: only what the person changed since it was opened
+ * (formWrite), so what anyone wrote meanwhile stays. One update, which
+ * answers whether the garment was there; only when what it stands on changed
+ * meanwhile is the garment read, under the owner's lock that every garment
+ * write takes, and the edit laid over it (mergeFormEdit). A form saved
+ * untouched writes nothing, and is still the 404 of a garment that is gone.
+ */
+export async function saveGarmentForm(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  address: GarmentAddress,
+  edit: FormEdit,
+): Promise<AuthorizedWardrobe> {
+  const wardrobe = await garmentWardrobe(db, actor, address, 'manage');
+  const { access } = wardrobe;
+  const { id } = address;
+  const { fields, standsOn } = formWrite(edit);
+  let written = fields;
+  let merged = false;
+  if (Object.keys(fields).length === 0) {
+    await garmentIn(db, access, id);
+  } else if (
+    !(await updateGarmentFields(db, id, access.ownerId, fields, standsOn))
+  ) {
+    if (Object.keys(standsOn).length === 0) throw garmentNotFound();
+    merged = true;
+    written = await ownerTransaction(
+      db,
+      access.ownerId,
+      'saveGarmentForm',
+      async (tx) => {
+        const over = mergeFormEdit(await garmentIn(tx, access, id), edit, {
+          owner: access.isOwner,
+        });
+        if (Object.keys(over).length > 0) {
+          await updateGarmentFields(tx, id, access.ownerId, over);
+        }
+        return over;
+      },
+    );
+  }
+  logOp(logger, actor, UPDATED, {
+    garmentId: id,
+    ownerId: access.ownerId,
+    fields: Object.keys(written),
+    ...(merged && { merged }),
   });
   return wardrobe;
 }
@@ -463,7 +517,7 @@ export async function editGarment<
   ) {
     throw garmentNotFound();
   }
-  logOp(logger, actor, 'garment.updated', {
+  logOp(logger, actor, UPDATED, {
     garmentId: address.id,
     ownerId: stored.access.ownerId,
     fields: Object.keys(edited.fields),

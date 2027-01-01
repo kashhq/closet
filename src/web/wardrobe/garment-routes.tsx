@@ -28,6 +28,7 @@ import {
   cloneGarmentFor,
   setGarmentPublicShare,
   deleteOwnGarment,
+  saveGarmentForm,
   setGarmentCondition,
   updateGarment,
 } from './garment-actions';
@@ -49,6 +50,7 @@ import {
 } from './render-form';
 import { garmentUrl, wardrobeUrl, WISHLIST_PATH, readIdList } from './urls';
 import type { WardrobeDeps } from './writes';
+import { openedText, readFormEdit } from './form-edit';
 import {
   ConditionBody,
   GarmentPageQuery,
@@ -397,19 +399,21 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         request,
         'manage',
       );
+      const values = storedFormValues(withPrivateFields(garment), {
+        owner: access.isOwner,
+      });
       return renderGarmentForm(reply, db, {
         mode: {
           kind: 'edit',
           garmentId: garment.id,
           wishlist: garment.status === 'wishlist',
           suggestion: garment.suggestedAt !== null,
+          opened: openedText(values),
         },
         subject: withShownPhoto(garment, options.cutouts.enabled),
         suggestionsFrom: access.ownerId,
         viewOwner,
-        values: storedFormValues(withPrivateFields(garment), {
-          owner: access.isOwner,
-        }),
+        values,
         repairs: repairPanel(
           garment,
           access.isOwner,
@@ -419,10 +423,11 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     },
   );
 
-  // Every field is posted: the stored garment becomes what the form says
-  // (a cleared field is null). A malformed or refused form writes nothing.
-  // A save is the update alone (a garment gone is its 404); only a refused
-  // form reads the garment, for the form again (#161).
+  // Every field is posted, and what differs from the values the form was
+  // opened with is written (a cleared field is null; form-edit.ts). A
+  // malformed or refused form writes nothing. A save is the update alone (a
+  // garment gone is its 404); only a refused form reads the garment, for the
+  // form again (#161).
   app.post(
     GARMENT_PATH,
     {
@@ -438,7 +443,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       // a refused form is drawn in it. updateGarment's own check is free.
       const { access, viewOwner } = await authorize(request, 'manage');
       const { id } = request.params;
-      const form = readGarmentForm(
+      const { form, opened } = readFormEdit(
         request.body,
         formAudience({ kind: 'edit' }, viewOwner),
       );
@@ -450,6 +455,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             garmentId: id,
             wishlist: stored.status === 'wishlist',
             suggestion: stored.suggestedAt !== null,
+            opened: opened && request.body.opened,
           },
           subject: withShownPhoto(stored, options.cutouts.enabled),
           suggestionsFrom: access.ownerId,
@@ -457,9 +463,10 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           values: withStoredUnposted(
             form.values,
             request.body,
-            storedFormValues(withPrivateFields(stored), {
-              owner: access.isOwner,
-            }),
+            opened?.values ??
+              storedFormValues(withPrivateFields(stored), {
+                owner: access.isOwner,
+              }),
           ),
           errors: form.errors,
           repairs: repairPanel(
@@ -469,12 +476,16 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           ),
         });
       }
-      await updateGarment(
-        deps,
-        actorOf(request),
-        garmentAddress(request),
-        form.fields,
-      );
+      const actor = actorOf(request);
+      const address = garmentAddress(request);
+      if (opened) {
+        await saveGarmentForm(deps, actor, address, {
+          opened: opened.fields,
+          posted: form.fields,
+        });
+      } else {
+        await updateGarment(deps, actor, address, form.fields);
+      }
       return reply.redirect(garmentUrl(id, viewOwner), 302);
     },
   );

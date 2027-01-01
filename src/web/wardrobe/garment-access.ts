@@ -1,3 +1,4 @@
+import type { Queryable } from '../../db/client';
 import type { Logger } from '../../logger';
 import type { GridCursor } from './grid-cursor';
 import { findCapsule } from '../capsules/queries';
@@ -93,7 +94,7 @@ export interface AuthorizedGarment extends AuthorizedWardrobe {
  * its body first.
  */
 export async function garmentIn(
-  db: Db,
+  db: Queryable,
   access: GrantedAccess,
   id: number,
 ): Promise<GarmentDetail> {

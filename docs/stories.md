@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 249 stories, 244 proven, 5 with no test.**
+**Count: 250 stories, 245 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -39,6 +39,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I turn a photo a quarter turn | Images | `test/integration/photo-rotate.spec.ts` | `replaces the photo with a turned copy, queues its cutout and leaves no orphan` |
 | I open a photo full screen, the cutout then the original | Images | `test/integration/photo-viewer.spec.ts` | `opens the garment page photo on a set of the cutout then its original` |
 | I edit a garment's details | Wardrobe | `test/integration/garment-edit.spec.ts` | `writes every field and redirects to the garment` |
+| I save a garment's form and keep what my agent changed meanwhile | Wardrobe | `test/integration/garment-form-merge.spec.ts` | `keeps the agent's changes beside the person's; the same field is the form's` |
 | I copy a garment, photo included | Wardrobe | `test/integration/garment-edit.spec.ts` | `POST creates the requester’s own garment with a copied photo set` |
 | I archive a garment and restore it | Wardrobe | `test/integration/garment-edit.spec.ts` | `archives, restores, and the list follows` |
 | The garment page leads with its facts, its wears and what I can do | Wardrobe | `test/integration/garment-page.spec.ts` | `leads with the facts line, then the wear line and the primary actions` |

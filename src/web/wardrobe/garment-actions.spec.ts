@@ -14,12 +14,14 @@ import {
   removeRepair,
   replaceGarmentPhoto,
   retryGarmentCutout,
+  saveGarmentForm,
   saveEditedGarmentCutout,
   setGarmentCondition,
   tagGarment,
   turnGarmentPhoto,
   updateGarment,
 } from './garment-actions';
+import type { GarmentFields } from './garment-input';
 import { addCopies } from './lookalikes';
 import {
   findGarment,
@@ -96,9 +98,28 @@ const garment = {
   photo: { fileName: 'tee.webp' },
 } as GarmentDetail;
 
+const BLANK: GarmentFields = {
+  name: null,
+  category: 'tops',
+  brand: null,
+  colors: null,
+  size: null,
+  notes: null,
+  washingDetails: null,
+  acquiredOn: null,
+};
+
 /** Each writer, called as a surface would; none may reach its query when refused. */
 const writers: [string, (actor: Actor) => Promise<unknown>][] = [
   ['updateGarment', (a) => updateGarment(deps, a, address, {})],
+  [
+    'saveGarmentForm',
+    (a) =>
+      saveGarmentForm(deps, a, address, {
+        opened: { ...BLANK, name: 'Tee' },
+        posted: BLANK,
+      }),
+  ],
   [
     'editGarment',
     (a) => editGarment(deps, a, address, () => ({ fields: { name: 'x' } })),
