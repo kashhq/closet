@@ -388,6 +388,7 @@ describe('the MCP endpoint', () => {
           'schedule_outfit',
           'search_garments',
           'set_capsule_membership',
+          'set_garment_away',
           'set_inspiration_pieces',
           'start_session',
           'suggest_garment',

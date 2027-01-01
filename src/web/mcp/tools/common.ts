@@ -1,3 +1,4 @@
+import type { AwayReason } from '../../../wardrobe/availability';
 import * as z from 'zod';
 import type { FieldErrors } from '../../auth/validation';
 import { HttpError } from '../../errors';
@@ -134,3 +135,12 @@ export const occasionInput = z
   .describe(
     `The part of the day it is for: ${OCCASIONS.join(', ')}. Omit for all-day.`,
   );
+
+/**
+ * A garment's `away` in a tool's answer, only while it is away, so no other
+ * garment's answer grows. Give it only what a read loaded: the mark is the
+ * owner's record.
+ */
+export function awayOut({ away }: { away?: AwayReason | null }) {
+  return away ? { away } : {};
+}

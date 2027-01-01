@@ -1,6 +1,6 @@
 import { t } from '../../i18n';
 import { buffer } from 'node:stream/consumers';
-import { QUANTITY_MAX } from '../../../wardrobe/availability';
+import { AWAY_REASONS, QUANTITY_MAX } from '../../../wardrobe/availability';
 import * as z from 'zod';
 import {
   CONDITIONS,
@@ -40,6 +40,7 @@ import {
 } from '../../wardrobe/garment-input';
 import { type WearSummary, wearCountsByGarment } from '../../wears/queries';
 import { wishlistItems } from '../../wishlist/queries';
+import { putGarmentAway } from '../../wears/wear-actions';
 import {
   actorOf,
   defineTool,
@@ -52,6 +53,7 @@ import type { Actor, GrantedAccess } from '../../sharing/access';
 import type { EntryStatus } from '../../../wardrobe/status';
 import type { WithGarment } from '../../wardrobe/writes';
 import {
+  awayOut,
   centsPriceInput,
   fetchedLinkInput,
   isoDate,
@@ -179,7 +181,7 @@ export function summaryForAgent(
     garmentListRecord(garment, cutoutsEnabled),
     GarmentListItem,
     GARMENT_SUMMARY_FOR_MCP,
-    {},
+    awayOut(garment),
   );
 }
 
@@ -339,6 +341,7 @@ function wardrobeGarmentOut(
     brand: garment.brand,
     condition: garment.condition,
     copies: garment.quantity,
+    ...awayOut(garment),
     ...(wears && { wears: wears.worn, lastWorn: wears.lastWorn }),
   };
 }
@@ -634,7 +637,7 @@ export const garmentTools = [
     name: 'get_wardrobe',
     title: 'Get the whole closet',
     description:
-      "A wardrobe's whole closet in one compact answer, no paging (search_garments pages and filters): each garment's id, name, category, type, colours, materials, warmth, formality, brand, condition (good, needs_repair, replace_soon), copies and, on your own wardrobe, the days it was worn and when it was last worn (0 and null: never). Archived garments only with `includeArchived`; never the wishlist (list_wishlist). No photos: get_garment_photo. Read this before proposing anything to buy.",
+      "A wardrobe's whole closet in one compact answer, no paging (search_garments pages and filters): each garment's id, name, category, type, colours, materials, warmth, formality, brand, condition (good, needs_repair, replace_soon), copies, away (lent or repair, only while it is; your own wardrobe) and, on your own wardrobe, the days it was worn and when it was last worn (0 and null: never). Archived garments only with `includeArchived`; never the wishlist (list_wishlist). No photos: get_garment_photo. Read this before proposing anything to buy.",
     input: z.object({
       ownerId: ownerIdInput,
       includeArchived: z
@@ -685,6 +688,39 @@ export const garmentTools = [
         thumb,
         'image/webp',
       );
+    },
+  }),
+
+  defineTool({
+    name: 'set_garment_away',
+    title: 'Say where a garment is',
+    description:
+      "WRITES: records that one of your own garments is lent or at the repair shop, or (away: null) back in the closet. While away, outfit_ideas leaves it out and the reads mark it. Set-state: a call replaces the note, so give it again to keep it. Not for what is wrong with a garment (update_garment's condition). Refused for a wishlist item.",
+    input: z.object({
+      id: rowId(),
+      away: z
+        .enum(AWAY_REASONS)
+        .nullable()
+        .describe('lent, repair (at the repair shop) or null: back.'),
+      note: z
+        .string()
+        .trim()
+        .max(CARE_NOTE_MAX)
+        .nullable()
+        .optional()
+        .describe('Who has it, or which shop: kept only while away.'),
+    }),
+    writes: true,
+    idempotent: true,
+    async run({ id, away, note }, ctx) {
+      const kept = away && (note || null);
+      await putGarmentAway(
+        { db: ctx.db, logger: ctx.webLogger },
+        actorOf(ctx),
+        { id, ownerId: undefined, unseen: 'wardrobe' },
+        away && { reason: away, note: kept },
+      );
+      return { id, away, note: kept };
     },
   }),
 

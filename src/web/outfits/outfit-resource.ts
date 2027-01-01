@@ -60,7 +60,7 @@ export const OutfitGarmentResource = Type.Object(
     ),
     /** Signed, relative, immutable: from the cutout when it shows. */
     thumbUrl: Type.Optional(Type.String()),
-    /** On GET /outfits/{id} and calendar entries: where the piece is when not in the closet. */
+    /** On GET /outfits, GET /outfits/{id} and calendar entries: where the piece is when not in the closet. */
     away: Type.Optional(literals(AWAY_REASONS)),
   },
   {

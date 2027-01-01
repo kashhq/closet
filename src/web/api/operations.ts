@@ -568,7 +568,7 @@ const EDITS = {
   none: 'an edit of what exists: who made it does not change',
 } as const;
 const RECORDS = {
-  none: "the person's record (a wear, a wash): never the agent’s choice",
+  none: "the person's record (a wear, a wash, where a piece is): never the agent’s choice",
 } as const;
 const AGENT = { agentRound: true } as const;
 
@@ -608,6 +608,7 @@ export const MCP_WRITES: Readonly<Record<string, McpWrite>> = {
     attribution: RECORDS,
   },
   mark_washed: { api: 'washGarments', attribution: RECORDS },
+  set_garment_away: { api: 'setGarmentAway', attribution: RECORDS },
   // Its undo (#1501) is the calendar's Undo.
   plan_week: {
     api: ['planWeek', 'undoWeekPlan'],

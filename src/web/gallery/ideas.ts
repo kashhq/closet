@@ -1,6 +1,7 @@
 import type { SQL } from 'drizzle-orm';
 import type { Db, Queryable } from '../../db/client';
 import { seededRandom } from '../../random';
+import type { AwayReason } from '../../wardrobe/availability';
 import {
   colorsGoTogether,
   generateAvoidingRecent,
@@ -475,6 +476,8 @@ export type JudgedOutfitRow = ScalarValues<
 export interface JudgedOutfit {
   /** Over the owner's own garments among those named: another's is never read. */
   idea: Idea<PoolGarment>;
+  /** The chosen pieces lent or at the repair shop, by id. */
+  away: { garmentId: number; away: AwayReason }[];
   /** colorsGoTogether: within the accent colour and pattern limits every idea keeps. */
   coloursGo: boolean;
   weather: IdeasWeather | null;
@@ -507,6 +510,9 @@ export async function judgedOutfitFrom(
       avoid: row.avoid,
       rules: readOutfitRules(row.rules),
     }),
+    away: row.scored
+      .flatMap(({ id, away }) => (away ? [{ garmentId: id, away }] : []))
+      .sort((a, b) => a.garmentId - b.garmentId),
     coloursGo: colorsGoTogether(garments),
     weather,
   };
