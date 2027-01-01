@@ -315,7 +315,9 @@ function EditMaskButton(props: {
       {...editMaskSources({
         original: imageUrl(props.photo, 'original'),
         cutout: imageUrl(props.photo, 'nobg'),
-        save: garmentUrl(props.garment.id, props.viewOwner, '/nobg'),
+        save: garmentUrl(props.garment.id, props.viewOwner, '/nobg', {
+          photo: props.photo.fileName,
+        }),
       })}
     >
       <Icon

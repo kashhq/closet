@@ -14518,7 +14518,7 @@
         "tags": [
           "photos"
         ],
-        "description": "The mask editor's save: multipart/form-data with one `cutout` part, which replaces the cutout the server made. Your own wardrobe or a MANAGE share; a garment without a photo, or no part, is a 400; a photo replaced meanwhile a 404.",
+        "description": "The mask editor's save: multipart/form-data with one `cutout` part, which replaces the cutout the server made. Your own wardrobe or a MANAGE share; a garment without a photo, or no part, is a 400. Send `photo` so a mask never lands on another photo: one replaced or turned since is a 409 (read the garment again); one replaced while the part is being saved is a 404.",
         "requestBody": {
           "required": true,
           "content": {
@@ -14540,6 +14540,15 @@
             "name": "ownerId",
             "required": false,
             "description": "A wardrobe shared with you (its owner's id); absent, your own"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "photo",
+            "required": false,
+            "description": "The file name of the photo the mask was drawn on, as in the photo's URLs (`<uuid>.webp`)."
           },
           {
             "schema": {

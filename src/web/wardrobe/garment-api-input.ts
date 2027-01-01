@@ -247,6 +247,17 @@ export const OwnerId = Type.Optional(
 
 export const GarmentQuery = Type.Object({ ownerId: OwnerId });
 
+/** PUT /garments/{id}/photo/cutout: `photo`, as the page's SaveMaskQuery. */
+export const CutoutQuery = Type.Object({
+  ...GarmentQuery.properties,
+  photo: Type.Optional(
+    Type.String({
+      description:
+        "The file name of the photo the mask was drawn on, as in the photo's URLs (`<uuid>.webp`).",
+    }),
+  ),
+});
+
 /**
  * POST /garments: a new garment without a photo (the photo is its own
  * upload). `clientId` is the offline create's (plan section 2), stored on

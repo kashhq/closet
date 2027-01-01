@@ -327,7 +327,9 @@ describe('cutouts: upload, page and polling', () => {
     expect(row!.variantKey).toMatch(/^[0-9a-f]{12}$/);
     expect(html).toContain(`src="${nobgUrl}"`);
     expect(html).toContain(`data-nobg-url="${nobgUrl}"`);
-    expect(html).toContain(`data-save-url="/wardrobe/${id}/nobg"`);
+    expect(html).toContain(
+      `data-save-url="/wardrobe/${id}/nobg?photo=${fileName}"`,
+    );
     expect(await storedCutout(t, fileName)).toBeDefined();
   });
 

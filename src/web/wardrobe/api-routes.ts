@@ -63,6 +63,7 @@ import {
   GarmentClone,
   garmentChangesOf,
   GarmentPatch,
+  CutoutQuery,
   GarmentQuery,
   ignoredPaths,
   LinkImportInput,
@@ -769,9 +770,9 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         tags: ['photos'],
         summary: "Saves an edited cutout of a garment's photo",
         description:
-          "The mask editor's save: multipart/form-data with one `cutout` part, which replaces the cutout the server made. Your own wardrobe or a MANAGE share; a garment without a photo, or no part, is a 400; a photo replaced meanwhile a 404.",
+          "The mask editor's save: multipart/form-data with one `cutout` part, which replaces the cutout the server made. Your own wardrobe or a MANAGE share; a garment without a photo, or no part, is a 400. Send `photo` so a mask never lands on another photo: one replaced or turned since is a 409 (read the garment again); one replaced while the part is being saved is a 404.",
         params: GarmentParams,
-        querystring: GarmentQuery,
+        querystring: CutoutQuery,
         multipartBody: CutoutUpload,
         response: apiResponses({ 200: GarmentPhotoResource }),
       },
@@ -782,6 +783,7 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         actorOf(request),
         garmentAddress(request),
         () => formFile(request),
+        request.query.photo,
       );
       return toGarmentPhoto(edited);
     },

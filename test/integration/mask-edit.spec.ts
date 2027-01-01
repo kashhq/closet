@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ import {
   pngCutout,
   uploadPhoto,
 } from './garments';
-import { variantPath } from './cutouts';
+import { failCutout, variantPath } from './cutouts';
 import { createTestApp, multipart, recordQueries, TestApp } from './harness';
 
 describe('mask edit (POST /wardrobe/:id/nobg)', () => {
@@ -24,6 +24,70 @@ describe('mask edit (POST /wardrobe/:id/nobg)', () => {
   });
 
   afterAll(() => t?.cleanup());
+
+  async function saveMask(garmentId: number, query = '') {
+    const body = await multipart(
+      {},
+      {
+        nobgPhoto: {
+          data: await pngCutout(),
+          filename: 'cutout.png',
+          contentType: 'image/png',
+        },
+      },
+    );
+    return t.inject({
+      method: 'POST',
+      url: `/wardrobe/${garmentId}/nobg${query}`,
+      payload: body.payload,
+      headers: body.headers,
+    });
+  }
+
+  /** The query of the URL the garment page's pencil saves to. */
+  async function pencilSaveQuery(garmentId: number): Promise<string> {
+    // The page offers no pencil while the cutout is pending.
+    await failCutout(t, await photoFileName(t, garmentId));
+    const page = await t.inject({
+      method: 'GET',
+      url: `/wardrobe/${garmentId}`,
+    });
+    const url = /data-save-url="([^"]+)"/.exec(page.body)![1];
+    return url.slice(url.indexOf('/nobg') + '/nobg'.length);
+  }
+
+  it('refuses a mask from a page opened before the photo was replaced', async () => {
+    const garmentId = await createGarment(t, { name: 'Green coat' });
+    await uploadPhoto(t, garmentId, await jpegPhoto());
+    const stale = await pencilSaveQuery(garmentId);
+    await uploadPhoto(t, garmentId, await jpegPhoto());
+    const fileName = await photoFileName(t, garmentId);
+    const row = await photoRow(t, fileName);
+    const files = await readdir(t.dataPath, { recursive: true });
+
+    const refused = await saveMask(garmentId, stale);
+    expect(refused.statusCode).toBe(409);
+    expect(await photoRow(t, fileName)).toEqual(row);
+    expect(await readdir(t.dataPath, { recursive: true })).toEqual(files);
+    // A name that is no photo's is the same refusal.
+    expect((await saveMask(garmentId, '?photo=')).statusCode).toBe(409);
+  });
+
+  it("saves from the page's URL, twice, and from a cached page's without the photo", async () => {
+    const garmentId = await createGarment(t, { name: 'Blue coat' });
+    await uploadPhoto(t, garmentId, await jpegPhoto());
+    const fileName = await photoFileName(t, garmentId);
+    const query = await pencilSaveQuery(garmentId);
+    expect(query).toBe(`?photo=${fileName}`);
+
+    expect((await saveMask(garmentId, query)).statusCode).toBe(200);
+    expect((await saveMask(garmentId, query)).statusCode).toBe(200);
+    expect((await saveMask(garmentId)).statusCode).toBe(200);
+    expect(await photoRow(t, fileName)).toMatchObject({
+      version: 4,
+      cutoutStatus: 'edited',
+    });
+  });
 
   it('replaces the cutout, rewrites the thumb and bumps the version', async () => {
     const garmentId = await createGarment(t, { name: 'Red jacket' });

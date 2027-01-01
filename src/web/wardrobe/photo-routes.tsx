@@ -35,6 +35,7 @@ import {
   CutoutPollQuery,
   DiscardDraftBody,
   RotateBody,
+  SaveMaskQuery,
 } from './garment-schemas';
 import { GarmentParams, OwnerQuery } from '../schemas';
 
@@ -233,7 +234,7 @@ export const photoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     '/wardrobe/:id/nobg',
     {
       config: { photoUpload: true },
-      schema: { params: GarmentParams, querystring: OwnerQuery },
+      schema: { params: GarmentParams, querystring: SaveMaskQuery },
     },
     async (request, reply) => {
       const edited = await saveEditedGarmentCutout(
@@ -241,6 +242,7 @@ export const photoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         actorOf(request),
         garmentAddress(request),
         () => formFile(request),
+        request.query.photo,
       );
       return reply.send({
         version: edited.version,

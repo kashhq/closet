@@ -142,7 +142,7 @@ const writers: [string, (actor: Actor) => Promise<unknown>][] = [
   ['retryGarmentCutout', (a) => retryGarmentCutout(deps, a, address)],
   [
     'saveEditedGarmentCutout',
-    (a) => saveEditedGarmentCutout(deps, a, address, vi.fn()),
+    (a) => saveEditedGarmentCutout(deps, a, address, vi.fn(), undefined),
   ],
 ];
 
@@ -319,7 +319,7 @@ describe('the garment write path for whoever may', () => {
   it('opens the mask upload only after the garment is checked', async () => {
     const upload = vi.fn();
     await expect(
-      saveEditedGarmentCutout(deps, viewer, address, upload),
+      saveEditedGarmentCutout(deps, viewer, address, upload, undefined),
     ).rejects.toBeInstanceOf(Forbidden);
     expect(upload).not.toHaveBeenCalled();
   });
