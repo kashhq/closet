@@ -1,3 +1,4 @@
+import { WORKER_MESSAGES } from '../../worker-messages';
 import { notificationTarget } from './payload';
 
 /**
@@ -13,6 +14,7 @@ export interface AppWindow {
   readonly url: string;
   focus(): Promise<AppWindow>;
   navigate(url: string): Promise<AppWindow | null>;
+  postMessage(message: unknown): void;
 }
 
 /** The Clients members used here (`self.clients` in the worker). */
@@ -25,7 +27,8 @@ export interface AppWindows {
  * Opens the page a notification names (its `data.url`, written by the push
  * handler from PushPayload.url; the app's root when absent or off-origin,
  * notificationTarget): in a window already showing it, else in the first
- * open window of the app, else in a new one.
+ * open window of the app, else in a new one. A window already showing it is
+ * told of the tap: its copy may be older than what the notification is of.
  */
 export async function openNotification(
   windows: AppWindows,
@@ -39,6 +42,7 @@ export async function openNotification(
   const showing = open.find((window) => window.url === url);
   if (showing) {
     await showing.focus();
+    showing.postMessage({ type: WORKER_MESSAGES.notificationTapped });
     return;
   }
   const [first] = open;

@@ -117,6 +117,17 @@ export const FETCHED_AT = 'data-fetched-at';
 export const PAGE_ETAG = 'data-etag';
 /** Dispatched on the document when the stamp moves (the outbox re-applies the page's day). */
 export const FRESHNESS_CHANGE_EVENT = 'freshness:change';
+/**
+ * On a page that holds no state of its own beyond open dialogs and form
+ * fields (PageShell's `swapsOnResume`): after the app was away, a newer copy
+ * is swapped in even if the page had been touched before. Never on a page
+ * whose choices live only in the page (Styling, select and tagging modes,
+ * the garment forms).
+ */
+export const SWAPS_ON_RESUME = 'data-swaps-on-resume';
+export const swapsOnResume = (when: boolean) => ({
+  [SWAPS_ON_RESUME]: flag(when),
+});
 
 // --- back.ts: the app bar's back arrow ----------------------------------
 

@@ -26,6 +26,12 @@
  * the session turned out to be gone or to be another account's, the page
  * reloads: what is on screen is not this session's. When it only ran out,
  * the page goes to sign in again and comes back.
+ *
+ * A page left on screen is asked about again when the app returns after a
+ * while or on another day (refreshDue, resume-check.ts), and when a tapped
+ * notification names it: marked as the cached copy it now is, then the same
+ * fetch as after a sync. A page that opted in (SWAPS_ON_RESUME) forgets the
+ * taps from before, and is still not swapped over unsaved input.
  */
 import { ageLabel } from 'age-label';
 import { latestOnly } from 'single-flight';
@@ -34,12 +40,18 @@ import { OUTBOX_SYNCED_EVENT } from '../../../src/offline-writes';
 import {
   PAGE_MESSAGES,
   type RevalidatePageMessage,
+  WORKER_MESSAGES,
 } from '../../../src/worker-messages';
 import { PAGE_TAG_TIMING_NAME } from '../../../src/page-tag';
 import {
   CACHED_AT_HEADER,
   CACHED_AT_TIMING_NAME,
+  expiredSignInUrl,
+  renderedAccount,
+  sentToLogin,
+  sessionVerdict,
 } from '../../../src/web/page-cache';
+import { refreshDue } from '../../../src/web/shell/resume-check';
 import {
   APP_STATUS_ID,
   CONNECTIVITY_CHANGE_EVENT,
@@ -50,6 +62,7 @@ import {
   PAGE_ETAG,
   type StatusText,
   statusTextAttribute,
+  SWAPS_ON_RESUME,
 } from '../../../src/web/page-contract';
 
 // Online, a revalidation lands within a few hundred ms: the age waits this
@@ -57,10 +70,9 @@ import {
 const REVALIDATION_GRACE_MS = 1_000;
 const TICK_MS = 30_000;
 
+const appStatus = () => document.getElementById(APP_STATUS_ID);
 const text = (name: StatusText) =>
-  document
-    .getElementById(APP_STATUS_ID)
-    ?.getAttribute(statusTextAttribute(name)) ?? undefined;
+  appStatus()?.getAttribute(statusTextAttribute(name)) ?? undefined;
 const pageUrl = () => location.href.split('#')[0];
 
 /**
@@ -85,6 +97,13 @@ interface Display {
    */
   etag: string | undefined;
   fromCache: boolean;
+  /**
+   * Left on screen while the app was away (resume): the copy to compare
+   * with the server's is this one, whatever the worker holds.
+   */
+  resumed: boolean;
+  /** A resume's fetch is on its way: one per return. */
+  resuming: boolean;
   /** The age stays hidden until then, waiting for a revalidation. */
   quietUntil: number;
   interacted: boolean;
@@ -126,6 +145,8 @@ function newDisplay(): Display {
     fetchedAt: Date.now(),
     etag: undefined,
     fromCache: false,
+    resumed: false,
+    resuming: false,
     quietUntil: 0,
     interacted: false,
     offer: null,
@@ -207,10 +228,51 @@ function fragmentOf(target: Element, requester: Element): Fragment {
   };
 }
 
+const optedIn = () => document.querySelector(`[${SWAPS_ON_RESUME}]`) !== null;
+
+/** Whether any field holds something the server did not render. */
+function holdsUnsavedInput(): boolean {
+  return Array.from(document.querySelectorAll('input, textarea, select')).some(
+    (field) => {
+      if (field instanceof HTMLSelectElement) {
+        const options = Array.from(field.options);
+        if (field.multiple) {
+          return options.some(
+            (option) => option.selected !== option.defaultSelected,
+          );
+        }
+        // As the browser picks: the last marked option, else the first.
+        const rendered = options.findLastIndex((o) => o.defaultSelected);
+        return field.selectedIndex !== Math.max(rendered, 0);
+      }
+      const input = field as HTMLInputElement | HTMLTextAreaElement;
+      if (input.type === 'checkbox' || input.type === 'radio') {
+        const box = input as HTMLInputElement;
+        return box.checked !== box.defaultChecked;
+      }
+      return input.value !== input.defaultValue;
+    },
+  );
+}
+
 const untouched = () =>
   !display.interacted &&
   window.scrollY === 0 &&
-  !document.querySelector('dialog[open]');
+  !document.querySelector('dialog[open]') &&
+  !(optedIn() && holdsUnsavedInput());
+
+/**
+ * Whether a newer copy may replace what is on screen unasked. A resumed page
+ * that did not opt in must also be one the server tagged (or a fragment): an
+ * untagged document answered a post, and holds what a fetch of its URL does
+ * not (a new token shown once, a refused form's typed values). And never
+ * over an htmx request in flight, whose answer the swap would leave behind.
+ */
+const swappable = () =>
+  untouched() &&
+  (!display.resumed ||
+    ((optedIn() || display.etag !== undefined || display.fragment !== null) &&
+      !document.querySelector('.htmx-request')));
 
 /**
  * The server's page in place of the cached one, as a boosted navigation
@@ -243,7 +305,7 @@ function onRevalidated(
   const etag = tagOf(header);
   if (outcome === 'current') {
     update({ fetchedAt, fromCache: false, quietUntil: 0 });
-  } else if (outcome === 'updated' && untouched()) {
+  } else if (outcome === 'updated' && swappable()) {
     console.info(`[freshness] ${path}: newer copy swapped in`);
     swapIn(html ?? '', { fetchedAt, fromCache: false, etag });
   } else if (outcome === 'updated') {
@@ -341,58 +403,143 @@ function checkDocument() {
  * fragment's with HX-Request, as its request was) and conditional on the
  * tag of what is on screen: a 304, or a 200 with that same tag, is
  * `current` (nothing offered, #900); a 200 with another tag, or with none
- * known, is `updated`: swapped in if untouched, else offered. Only a 200
- * HTML answer that was not redirected is a copy of this page; anything else
- * (unreachable, signed out, an error page) leaves the page as the outbox
- * drew it, and the next revalidation or load asks again.
+ * known, is `updated`: swapped in if it may be, else offered. Only a 200
+ * HTML answer that was not redirected, from the server and not the worker's
+ * cache, is a copy of this page; a session gone or another account's is
+ * said as such, and anything else (unreachable, an error page) is `failed`.
  *
- * One at a time per page (latestOnly): each outbox:synced asks again, the
- * newer request aborts the older, and an older answer arriving late is
- * dropped, so a stale copy never replaces a newer one. A display left
- * meanwhile drops it too (onRevalidated's id).
+ * One at a time per page (latestOnly): the newer request aborts the older,
+ * and an older answer arriving late is dropped, so a stale copy never
+ * replaces a newer one. A display left meanwhile drops it too
+ * (onRevalidated's id).
+ */
+/** Why the page asks for the server's copy itself. */
+type CopyReason = 'sync' | 'resume';
+
+async function serverCopy(
+  signal: AbortSignal,
+  reason: CopyReason,
+): Promise<Revalidation> {
+  const { url, fragment, etag } = display;
+  const path = location.pathname;
+  const what = `server copy after ${reason === 'sync' ? 'a sync' : 'a return'}`;
+  const headers: Record<string, string> = {};
+  if (fragment) headers['HX-Request'] = 'true';
+  else if (etag) headers['If-None-Match'] = `W/"${etag}"`;
+  const failed: Revalidation = { outcome: 'failed' };
+  try {
+    // no-store: the server's own 304 reaches this script, never the HTTP
+    // cache's 200 in its place.
+    const response = await fetch(url, { headers, cache: 'no-store', signal });
+    const verdict = sessionVerdict(response);
+    if (verdict === 'expired') {
+      return { outcome: 'expired', signInUrl: expiredSignInUrl(response) };
+    }
+    if (verdict === 'ended' || sentToLogin(response)) {
+      return { outcome: 'signed-out' };
+    }
+    if (response.headers.has(CACHED_AT_HEADER)) return failed;
+    const tag = tagOf(response.headers.get('ETag'));
+    if (response.status === 304 || (tag && tag === etag)) {
+      console.info(`[freshness] ${path}: ${what} unchanged`);
+      return { outcome: 'current', fetchedAt: Date.now() };
+    }
+    const account = renderedAccount(response);
+    if (response.redirected || account === undefined) {
+      console.info(
+        `[freshness] ${path}: ${what} answered ${response.status}, kept`,
+      );
+      return failed;
+    }
+    const mine = appStatus()?.dataset.account;
+    if (account !== mine) {
+      return { outcome: account ? 'account-changed' : 'signed-out' };
+    }
+    const html = await response.text();
+    return { outcome: 'updated', html, fetchedAt: Date.now(), etag: tag };
+  } catch (error) {
+    if (!signal.aborted) {
+      console.info(`[freshness] ${path}: ${what} failed`, error);
+    }
+    return failed;
+  }
+}
+
+/**
+ * serverCopy, applied. After a sync only a copy counts: anything else leaves
+ * the page as the outbox drew it, and the next revalidation or load asks
+ * again. A page left on screen must not keep showing once its session is
+ * gone, and says its age when the server cannot be asked.
  */
 const takeServerCopy = latestOnly(
-  async (signal): Promise<{ id: number; answer: Revalidation } | null> => {
-    const { id, url, fragment, etag } = display;
-    const path = location.pathname;
-    const headers: Record<string, string> = {};
-    if (fragment) headers['HX-Request'] = 'true';
-    else if (etag) headers['If-None-Match'] = `W/"${etag}"`;
-    try {
-      // no-store: the server's own 304 reaches this script, never the HTTP
-      // cache's 200 in its place.
-      const response = await fetch(url, { headers, cache: 'no-store', signal });
-      const tag = tagOf(response.headers.get('ETag') ?? undefined);
-      if (response.status === 304 || (tag && tag === etag)) {
-        console.info(`[freshness] ${path}: server copy after a sync unchanged`);
-        return { id, answer: { outcome: 'current', fetchedAt: Date.now() } };
-      }
-      const type = response.headers.get('Content-Type') ?? '';
-      if (!response.ok || response.redirected || !type.includes('text/html')) {
-        console.info(
-          `[freshness] ${path}: server copy after a sync answered ${response.status}, kept`,
-        );
-        return null;
-      }
-      const html = await response.text();
-      return {
-        id,
-        answer: { outcome: 'updated', html, fetchedAt: Date.now(), etag: tag },
-      };
-    } catch (error) {
-      if (!signal.aborted) {
-        console.info(
-          `[freshness] ${path}: server copy after a sync failed`,
-          error,
-        );
-      }
-      return null;
-    }
+  async (signal, reason: CopyReason) => {
+    const { id } = display;
+    return { id, answer: await serverCopy(signal, reason) };
   },
-  (taken) => {
-    if (taken) onRevalidated(taken.id, taken.answer);
+  ({ id, answer }, reason) => {
+    const { outcome } = answer;
+    if (reason === 'sync' && outcome !== 'current' && outcome !== 'updated') {
+      return;
+    }
+    onRevalidated(id, answer);
   },
 );
+
+/**
+ * What is on screen has been left there: a copy like a cached one, asked
+ * about once. Nothing on a signed-out page or the offline fallback.
+ */
+async function resume() {
+  const mine = display;
+  if (
+    mine.resuming ||
+    !appStatus()?.dataset.account ||
+    document.querySelector(`[${OFFLINE_FALLBACK}]`)
+  ) {
+    return;
+  }
+  mine.resuming = true;
+  mine.resumed = true;
+  if (optedIn()) mine.interacted = false;
+  update({ fromCache: true, quietUntil: Date.now() + REVALIDATION_GRACE_MS });
+  await takeServerCopy('resume');
+  mine.resuming = false;
+}
+
+/** The return to the foreground: resume() when refreshDue says so. */
+function watchReturns() {
+  const hidden = () => document.visibilityState === 'hidden';
+  let hiddenAt = hidden() ? Date.now() : null;
+  document.addEventListener('visibilitychange', () => {
+    render();
+    if (hidden()) {
+      hiddenAt = Date.now();
+      // A fetch still unanswered must not stop the next return's.
+      display.resuming = false;
+      return;
+    }
+    const timeZone = appStatus()?.dataset.timeZone;
+    if (
+      hiddenAt !== null &&
+      timeZone &&
+      refreshDue({
+        hiddenAt,
+        visibleAt: Date.now(),
+        fetchedAt: display.fetchedAt,
+        timeZone,
+      })
+    ) {
+      void resume();
+    }
+    hiddenAt = null;
+  });
+  // Optional: absent without a secure context (ask).
+  (
+    navigator.serviceWorker as ServiceWorkerContainer | undefined
+  )?.addEventListener('message', (event) => {
+    if (event.data?.type === WORKER_MESSAGES.notificationTapped) void resume();
+  });
+}
 
 /** htmx:afterSettle's: xhr only for a swap that came from a request. */
 interface HtmxSettleDetail {
@@ -480,15 +627,17 @@ export function watchFreshness() {
   };
   // Back online (connectivity.ts): a cached copy asks for the server's.
   document.addEventListener(CONNECTIVITY_CHANGE_EVENT, (event) => {
-    if (event.detail.state === 'online' && display.fromCache) revalidate();
+    if (event.detail.state !== 'online' || !display.fromCache) return;
+    if (display.resumed) void takeServerCopy('resume');
+    else revalidate();
   });
   // Queued writes saved that the page shows (outbox.ts, #178): what is on
   // screen shows them only as the outbox drew them; the counts and lines
   // come with the server's copy, fetched here.
   document.addEventListener(OUTBOX_SYNCED_EVENT, () => {
-    void takeServerCopy();
+    void takeServerCopy('sync');
   });
 
   setInterval(render, TICK_MS);
-  document.addEventListener('visibilitychange', render);
+  watchReturns();
 }

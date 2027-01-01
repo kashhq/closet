@@ -32,6 +32,11 @@ export const PAGE_MESSAGES = {
 export const WORKER_MESSAGES = {
   /** Which build is this page of? Answered on the sent MessagePort. */
   buildQuery: 'BUILD_QUERY',
+  /**
+   * A tapped notification opened the page this window already shows
+   * (openNotification): it asks for the server's copy (freshness.ts).
+   */
+  notificationTapped: 'NOTIFICATION_TAPPED',
 } as const;
 
 export type PageMessageType =

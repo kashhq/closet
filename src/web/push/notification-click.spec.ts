@@ -25,6 +25,9 @@ function windowsAt(urls: string[], options: { navigates?: boolean } = {}) {
         actions.push(`navigate ${index} ${target}`);
         return Promise.resolve(options.navigates === false ? null : window);
       },
+      postMessage: (message) => {
+        actions.push(`message ${index} ${JSON.stringify(message)}`);
+      },
     };
     return window;
   });
@@ -39,7 +42,7 @@ function windowsAt(urls: string[], options: { navigates?: boolean } = {}) {
 }
 
 describe('openNotification', () => {
-  it('focuses a window already showing the page, without reloading it', async () => {
+  it('focuses a window already showing the page and tells it of the tap, without reloading it', async () => {
     const { windows, actions } = windowsAt([
       `${ORIGIN}/wardrobe`,
       `${ORIGIN}/calendar`,
@@ -47,7 +50,10 @@ describe('openNotification', () => {
 
     await openNotification(windows, { url: '/calendar' }, ORIGIN);
 
-    expect(actions).toEqual(['focus 1']);
+    expect(actions).toEqual([
+      'focus 1',
+      'message 1 {"type":"NOTIFICATION_TAPPED"}',
+    ]);
   });
 
   it('brings the first window of the app to the page', async () => {
