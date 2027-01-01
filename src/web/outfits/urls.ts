@@ -4,22 +4,34 @@ import { destinationQuery, type OutfitDestination } from './destination';
 import { type OutfitList, withOutfitList } from './outfit-list';
 
 /**
- * The Outfits page's addresses, built from parsed values (nothing needs
- * encoding). The Saved tab is the dock's Outfits tab and a
+ * The Outfits page's addresses, built from parsed values (only the search's
+ * text needs encoding). The Saved tab is the dock's Outfits tab and a
  * stale-while-revalidate tab root (page-cache.ts) when it has no query.
  */
 
 export const SAVED_PATH = SECTION_HOME.outfits;
 
+/** `path` with the query parts there are, each already encoded. */
+function withQueryParts(path: string, parts: (string | false)[]): string {
+  const query = parts.filter(Boolean).join('&');
+  return query ? `${path}?${query}` : path;
+}
+
+/** The Saved tab's `?q=` part; false for no search. */
+function searchPart(search: string): string | false {
+  return search !== '' && new URLSearchParams({ q: search }).toString();
+}
+
 /**
  * The Saved tab, picking for a day when `destination` is one (R5: the
- * calendar's "Pick a saved outfit"). A trip's outfits are added from the
- * trip's own page, so the grid reads a day only.
+ * calendar's "Pick a saved outfit"), and searched for `search`. A trip's
+ * outfits are added from the trip's own page, so the grid reads a day only.
  */
-export function savedUrl(destination: OutfitDestination): string {
-  return destination.kind === 'day'
-    ? `${SAVED_PATH}?${destinationQuery(destination)}`
-    : SAVED_PATH;
+export function savedUrl(destination: OutfitDestination, search = ''): string {
+  return withQueryParts(SAVED_PATH, [
+    destination.kind === 'day' && destinationQuery(destination),
+    searchPart(search),
+  ]);
 }
 
 /**
@@ -49,19 +61,21 @@ export function sessionOutfitsUrl(
 export const SAVED_TILES_PATH = `${SAVED_PATH}/tiles`;
 
 /**
- * The Saved grid's page below `before`, for the same list and day as the
- * page that drew the sentinel.
+ * The Saved grid's page below `before`, for the same list, day and search as
+ * the page that drew the sentinel.
  */
 export function savedTilesUrl(
   destination: OutfitDestination,
   list: OutfitList,
+  search: string,
   before: number,
 ): string {
-  const query = [
+  const url = withQueryParts(SAVED_TILES_PATH, [
     destination.kind === 'day' && destinationQuery(destination),
+    searchPart(search),
     `before=${before}`,
-  ].filter(Boolean);
-  return withOutfitList(`${SAVED_TILES_PATH}?${query.join('&')}`, list);
+  ]);
+  return withOutfitList(url, list);
 }
 
 /** An outfit's page. */

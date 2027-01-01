@@ -21,6 +21,7 @@ import type { CapsuleRef } from '../capsules/ref';
 import { type StringKey, t } from '../i18n';
 import { PageSentinel } from '../page-sentinel';
 import { GALLERY_GRID } from '../layout/columns';
+import { MAGNIFIER_PATH } from '../layout/glyphs';
 import type { ActionBarProps } from '../layout/action-bar';
 import { GarmentMark } from '../layout/garment-mark';
 import {
@@ -48,6 +49,7 @@ import type { ViewContext } from '../view-context';
 import { categoryLabel } from './garment';
 import { type LabelledProperty, valueLabel } from './labels';
 import { type GridCursor, gridCursorText } from './grid-cursor';
+import { KEYWORD_MAX } from './keyword-search';
 import type {
   FilterOptions,
   GarmentTile,
@@ -1172,16 +1174,12 @@ function SearchForm(props: {
         <input type="hidden" name="ownerId" value={viewOwner} />
       )}
       <label class="input input-sm w-9 gap-1 px-2 transition-[width] duration-150 focus-within:w-full has-[input:not(:placeholder-shown)]:w-32 motion-reduce:transition-none">
-        <Icon
-          paths="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
-          class="size-4 shrink-0"
-          weight="1.5"
-        />
+        <Icon paths={MAGNIFIER_PATH} class="size-4 shrink-0" weight="1.5" />
         <input
           type="text"
           name="keyword"
           value={search.keyword}
-          maxlength={200}
+          maxlength={KEYWORD_MAX}
           placeholder={t('SEARCH_PLACEHOLDER')}
           aria-label={t('SEARCH')}
           enterkeyhint="search"

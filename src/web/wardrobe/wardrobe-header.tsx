@@ -22,7 +22,7 @@ import {
   WISHLIST_PATH,
 } from './urls';
 import { needsNetwork, photoPick } from '../page-contract';
-import { PLUS_PATH } from '../layout/glyphs';
+import { MAGNIFIER_PATH, PLUS_PATH } from '../layout/glyphs';
 import { Icon } from '../layout/icon';
 
 /**
@@ -269,10 +269,6 @@ const NEW_PATH = '/wardrobe/new';
 /** Something not found yet (#1535): the wishlist's form, started ticked "still looking". */
 export const TO_LOOK_FOR = destinationParams({ to: 'wishlist', looking: true });
 
-/** The magnifying glass: something still looked for. */
-const SEARCH_ICON =
-  'm21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z';
-
 /** The add sheet's id: its openers are the header's ＋ and Today's first-run button (`sheetOpener`). */
 export const ADD_SHEET_ID = 'add-sheet';
 
@@ -321,7 +317,7 @@ export function AddSheet(props: {
       </AddItem>
       <AddItem
         href={wardrobeUrl(viewOwner, TO_LOOK_FOR, NEW_PATH)}
-        icon={SEARCH_ICON}
+        icon={MAGNIFIER_PATH}
       >
         {t('add.LOOKING_FOR')}
       </AddItem>

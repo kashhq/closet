@@ -34,6 +34,12 @@ import {
   piecesStillWithdrawn,
 } from '../../wardrobe/look-reaction';
 import type { GarmentStatus } from '../../wardrobe/status';
+import {
+  contains,
+  keywordMatch,
+  keywordTokens,
+} from '../wardrobe/keyword-search';
+import { privateColumns } from '../wardrobe/private-fields';
 import { isLookedFor } from '../wardrobe/status';
 import {
   type OutfitDismissReason,
@@ -420,16 +426,50 @@ function savedOutfitSql(): SQL {
  * calendar's plan page with the day's entries and a trip's add page with
  * the trip, each first page and each next page (their sentinels') in one
  * statement. The one list rule of the three: none filters on its own.
+ * `search` is the Saved tab's alone (searchFilter); the pickers pass none.
  */
 export function savedOutfitsSql(
   ownerId: number,
   list: OutfitList,
   page: OutfitPageAsk,
+  search = '',
 ): SQL<OutfitPage<SavedOutfit>> {
   return outfitPageSql<SavedOutfit>(
     savedOutfitSql(),
-    and(eq(outfit.ownerId, ownerId), ownersOutfit(), listFilter(list))!,
+    and(
+      eq(outfit.ownerId, ownerId),
+      ownersOutfit(),
+      listFilter(list),
+      searchFilter(search),
+    )!,
     page,
+  );
+}
+
+/**
+ * The Saved tab's search (`?q=`): every word of `search` is in the outfit's
+ * name or notes, or matches one of its garments as the closet's search does
+ * (keywordMatch), each word any garment, so "grey blazer jeans" finds the
+ * outfit holding both. The garments' notes count: the outfits are the
+ * owner's own. Correlated with `"outfit"."id"`, as outfitGarmentsSql is.
+ */
+function searchFilter(search: string): SQL | undefined {
+  const { notes } = privateColumns('OWN');
+  return and(
+    ...keywordTokens(search).map((token) =>
+      or(
+        contains(outfit.name, token),
+        contains(outfit.notes, token),
+        sql`exists (
+          select 1 from ${outfitSlot}
+          join ${garment} on ${eq(garment.id, outfitSlot.garmentId)}
+          where ${and(
+            eq(outfitSlot.outfitId, outfit.id),
+            keywordMatch(garment, [token], notes),
+          )}
+        )`,
+      ),
+    ),
   );
 }
 

@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 258 stories, 253 proven, 5 with no test.**
+**Count: 259 stories, 254 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -100,6 +100,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I build an outfit and save it | Outfits | `test/integration/outfits.spec.ts` | `stores one slot per row, in order, empty rows included` |
 | An outfit's page shows its garments and notes, to edit or delete | Outfits | `test/integration/outfits.spec.ts` | `shows an outfit with its garments, notes and edit/delete actions` |
 | My saved outfits say how often each was worn and when it is next planned | Outfits | `test/integration/saved-outfits.spec.ts` | `says how often each outfit was worn and when it is next planned` |
+| I search my saved outfits by their name, notes or garments | Outfits | `test/integration/outfit-search.spec.ts` | `finds an outfit by words matching two of its garments` |
 | An outfit still missing a piece to buy cannot be planned | Outfits | `test/integration/incomplete-outfits.spec.ts` | `a save planned on a day is refused whole, nothing written` |
 | I style an outfit row by row: swipe, lock, shuffle, save | Styling | `test/styling.spec.ts` | `style an outfit: swipe, tap, lock, shuffle and save through the sheet` |
 | I change a planned outfit for that day only, and the saved one stays | Styling | `test/styling.spec.ts` | `style an outfit: swipe, tap, lock, shuffle and save through the sheet` |

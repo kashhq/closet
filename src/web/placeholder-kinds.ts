@@ -46,6 +46,7 @@ export const PLACEHOLDER_KINDS = {
   'changeEntry.INSTEAD_OF': { name: 'data' },
   'changeEntry.ACTION_LABEL': { name: 'data' },
   'changeEntry.FOR_DAY': { day: 'copy' },
+  'outfits.NO_MATCHES': { search: 'data' },
   'changeEntry.WORN_NOTE': { name: 'data' },
   'changeEntry.REFUSED_ON_DAY': { occasion: 'copy' },
   CALENDAR_ALREADY_PLANNED: { occasion: 'copy' },

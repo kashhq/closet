@@ -31,6 +31,9 @@ import { valueLabel } from './labels';
  * the labels stay in the catalog, never in SQL. Design: grid.md, Search.
  */
 
+/** The longest keyword a search box takes. */
+export const KEYWORD_MAX = 200;
+
 /** `garment`'s searched columns, but the notes (passed apart: privateColumns). */
 type GarmentTable = Record<
   'name' | 'brand' | 'category' | 'colors' | 'type',
@@ -163,9 +166,9 @@ function likeLiteral(text: string): string {
  * `translate` set and a fixed split set. A punctuation-only token is contained as itself ("%"
  * finds a name with a percent sign, not every garment). A filter over one
  * wardrobe's rows (hundreds): no index or stored folded column at household
- * size.
+ * size. An outfit's own name and notes match by it too (savedOutfitsSql).
  */
-function contains(column: AnyPgColumn, token: KeywordToken): SQL {
+export function contains(column: AnyPgColumn, token: KeywordToken): SQL {
   if (!token.folded) return ilike(column, `%${likeLiteral(token.text)}%`);
   const words = sql`' ' || regexp_replace(translate(lower(${column} collate "pg_unicode_fast"), ${FOLDED_PUNCTUATION}::text, ''), ${WORD_SPACE_RUN}::text, ' ', 'g')`;
   return sql`${words} like ${`% ${likeLiteral(token.text)}%`}`;
