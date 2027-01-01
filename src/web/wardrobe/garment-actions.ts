@@ -39,6 +39,7 @@ import { type BulkChange, readTags, type TagBody } from './grid-schemas';
 import { addCopies } from './lookalikes';
 import {
   bulkSetProperty,
+  findGarmentIdByPhoto,
   type GarmentPhoto,
   setCondition,
   updateGarmentFields,
@@ -167,6 +168,27 @@ export async function addGarmentWithPendingPhoto(
     });
   }
   return claimed;
+}
+
+/**
+ * The garment of `ownerId`'s wardrobe that already has the pending photo
+ * `fileName` a new garment form holds: an earlier post of that form claimed
+ * it.
+ * Writes nothing; another wardrobe's photo is undefined like an unknown name.
+ */
+export async function findRepeatedSave(
+  { db, logger }: WardrobeDeps,
+  actor: Actor,
+  ownerId: number,
+  fileName: string,
+): Promise<number | undefined> {
+  const id = await findGarmentIdByPhoto(db, ownerId, fileName);
+  if (id !== undefined) {
+    logger.info(
+      `Repeat of saved garment ${id} by user ${actor.userId} in wardrobe ${ownerId}: nothing written`,
+    );
+  }
+  return id;
 }
 
 /**

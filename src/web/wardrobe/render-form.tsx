@@ -33,6 +33,12 @@ interface FormPendingPhoto {
   fileName: string;
   scope: PendingScope;
   sayGone: boolean;
+  /**
+   * Asked only when the photo is no longer the requester's: the garment
+   * already saved with it, to open instead of the form (GET
+   * /wardrobe/new?photo=, where Back after a lost answer lands).
+   */
+  savedUrl?: () => Promise<string | undefined>;
   /** The queue's navigation state, carried through the form. */
   carried: Pick<DraftQueue, 'saved' | 'leftOut'>;
 }
@@ -107,6 +113,10 @@ export async function renderGarmentForm(
     pendingPhoto,
   };
   const context = await formContext(db, contextParts(model, reads));
+  if (pendingPhoto?.savedUrl && !context.pending) {
+    const url = await pendingPhoto.savedUrl();
+    if (url) return reply.redirect(url, 302);
+  }
   return renderPage(
     reply,
     <GarmentFormPage

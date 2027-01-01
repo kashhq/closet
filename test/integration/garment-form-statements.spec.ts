@@ -2,7 +2,6 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { garment, pendingPhoto } from '../../src/db/schema';
 import { MAX_PENDING_PER_USER } from '../../src/web/files/pending-photos';
-import { t as text } from '../../src/web/i18n';
 import { createGarment, jpegPhoto, pngCutout, uploadPhoto } from './garments';
 import {
   createTestApp,
@@ -327,16 +326,17 @@ describe('garment form statements (#161)', () => {
         }),
       );
       expect(record.statements).toBe(7);
-      // The same draft again: claimed already, the form says so (one more
-      // statement, only on this refusal: why the take found nothing).
+      // The same draft again: claimed already, so the repeat leads to the
+      // saved garment. Session, the claim's transaction finding nothing, why,
+      // and the photo's garment (no form is read).
       const again = await recordQueries(async () => {
         const res = await post('/wardrobe', {
           name: 'Draft one again',
           category: 'tops',
           linkPhoto: first,
         });
-        expect(res.statusCode).toBe(400);
-        expect(unescapeHtml(res.body)).toContain(text('add.PHOTO_GONE'));
+        expect(res.statusCode).toBe(302);
+        expect(res.headers.location).toMatch(/\?alreadySaved=1$/);
       });
       expect(again.statements).toBe(7);
     });

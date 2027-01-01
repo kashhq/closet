@@ -203,6 +203,23 @@ describe('a batch of drafts', () => {
         },
       });
       expect(saveRes.statusCode).toBe(303);
+      if (index === 0) {
+        // The same draft's post again (its answer lost): the saved garment,
+        // not the queue, whose batch went with the pending row.
+        const count = await t.db.$count(garment);
+        const again = await t.inject({
+          method: 'POST',
+          url: '/wardrobe',
+          headers: { cookie },
+          payload: { category: 'tops', linkPhoto: photo, draftsSaved: '' },
+        });
+        expect(again.statusCode).toBe(302);
+        expect(again.headers.location).toMatch(
+          /^\/wardrobe\/\d+\?alreadySaved=1$/,
+        );
+        expect(await t.db.$count(garment)).toBe(count);
+        expect(await draftsOf(id)).toHaveLength(14);
+      }
       const [row] = await t.db
         .select({ id: garment.id })
         .from(garment)

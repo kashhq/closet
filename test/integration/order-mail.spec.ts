@@ -453,6 +453,19 @@ describe('order email import', () => {
       expect(again.statusCode).toBe(404);
       expect(await t.db.$count(garment)).toBe(count);
 
+      // The same post again, photo and all (the first answer lost): the
+      // garment it made, though the order item is settled.
+      const repeat = await t.inject({
+        method: 'POST',
+        url: '/wardrobe',
+        payload: { ...fields, linkPhoto: linkPhoto! },
+      });
+      expect(repeat.statusCode).toBe(302);
+      expect(repeat.headers.location).toBe(
+        `/wardrobe/${garmentId}?alreadySaved=1`,
+      );
+      expect(await t.db.$count(garment)).toBe(count);
+
       // Off the list; its "Add" again goes back to the list.
       const list = await t.inject({ method: 'GET', url: '/wardrobe/orders' });
       expect(list.body).not.toContain('Relaxed Linen Shirt');

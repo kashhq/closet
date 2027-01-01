@@ -111,6 +111,7 @@
   "ADD_FIRST_OUTFIT": "Put an outfit together",
   "GARMENTS_IN_OUTFIT": "In this outfit",
   "GARMENT_SAVED": "Your garment is saved.",
+  "GARMENT_ALREADY_SAVED": "This garment was already saved.",
   "PHOTO_SAVED": "Your photo is saved.",
   "REMOVING_BACKGROUND": "Cutting out the background…",
   "CUTOUT_QUEUED": "Background removal is queued and will finish later.",

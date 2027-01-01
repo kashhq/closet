@@ -14,7 +14,12 @@ import { postedDestination } from '../../src/web/wardrobe/destination';
 import { decide, markSuggestion } from '../../src/web/wishlist/decisions';
 import { readInbox } from '../../src/web/wishlist/inbox';
 import { transitionSession } from '../../src/web/wishlist/session-transitions';
-import { createGarment, createWishlistItem, garmentRow } from './garments';
+import {
+  createGarment,
+  createWishlistItem,
+  garmentRow,
+  jpegPhoto,
+} from './garments';
 import {
   asFixture,
   createTestApp,
@@ -23,6 +28,7 @@ import {
   type TestApp,
   unescapeHtml,
   userIdOf,
+  multipart,
 } from './harness';
 import { createAccessToken } from './mcp';
 import { openSession } from './styling-session';
@@ -787,6 +793,44 @@ describe('the agent inbox', () => {
       expect((await garmentRow(t, chosen))?.dismissedReason).toBe(
         'chose_another',
       );
+    });
+
+    it('leads a repeated save of a different one to the garment it made', async () => {
+      const id = await need('A sun hat');
+      await pick('Straw hat', id, { category: 'accessories' });
+      const body = await multipart(
+        {},
+        {
+          photo: {
+            data: await jpegPhoto(),
+            filename: 'hat.jpg',
+            contentType: 'image/jpeg',
+          },
+        },
+      );
+      const uploaded = await t.inject({
+        method: 'POST',
+        url: '/wardrobe/new/photo',
+        payload: body.payload,
+        headers: body.headers,
+      });
+      const linkPhoto = new URL(
+        String(uploaded.headers.location),
+        'http://localhost',
+      ).searchParams.get('photo')!;
+      const fields = {
+        category: 'accessories',
+        forNeed: String(id),
+        linkPhoto,
+      };
+
+      const first = await post('/wardrobe', fields);
+      const bought = /\/wardrobe\/(\d+)/.exec(
+        String(first.headers.location),
+      )![1];
+      const again = await post('/wardrobe', fields);
+      expect(again.statusCode).toBe(302);
+      expect(again.headers.location).toBe(`/wardrobe/${bought}?alreadySaved=1`);
     });
 
     it('keeps the different one as the answer when a set-aside sibling is bought after it', async () => {

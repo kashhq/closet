@@ -279,9 +279,10 @@ describe('adding a garment from a photo', () => {
         url: `/wardrobe/new?photo=${photo}`,
         headers: { cookie },
       });
-      expect(back.statusCode).toBe(200);
-      expect(linkPhotoIn(back.body)).toBeUndefined();
-      expect(unescapeHtml(back.body)).toContain(text('add.PHOTO_GONE'));
+      expect(back.statusCode).toBe(302);
+      expect(back.headers.location).toBe(
+        `/wardrobe/${garmentId}?alreadySaved=1`,
+      );
     });
 
     it('loads the cutout model while the form is filled in, before anything is queued', async () => {
@@ -299,6 +300,106 @@ describe('adding a garment from a photo', () => {
       });
       expect(refused.statusCode).toBe(400);
       expect(runner.preloads).toBe(1);
+    });
+
+    it('answers the same post sent again with the garment the first one saved, writing nothing', async () => {
+      const { cookie, id } = await signUp('again@example.com');
+      const photo = await uploadPhoto({ cookie });
+      const fields = { name: 'Saved once', linkPhoto: photo };
+      const first = await save(fields, { cookie });
+      const garmentId = Number(
+        /^\/wardrobe\/(\d+)/.exec(first.headers.location!)?.[1],
+      );
+
+      await expectNothingStored(async () => {
+        const again = await save(
+          { ...fields, name: 'Typed again' },
+          { cookie },
+        );
+        expect(again.statusCode).toBe(302);
+        expect(again.headers.location).toBe(
+          `/wardrobe/${garmentId}?alreadySaved=1`,
+        );
+        const page = await t.inject({
+          method: 'GET',
+          url: again.headers.location!,
+          headers: { cookie },
+        });
+        expect(unescapeHtml(page.body)).toContain(
+          text('GARMENT_ALREADY_SAVED'),
+        );
+      });
+      expect(await garmentRow(t, garmentId)).toMatchObject({
+        ownerId: id,
+        name: 'Saved once',
+      });
+      expect(t.logs.messages('info', 'Web')).toContain(
+        `Repeat of saved garment ${garmentId} by user ${id} in wardrobe ${id}: nothing written`,
+      );
+    });
+
+    it('saves one garment from two posts at once, and both lead to it', async () => {
+      const { cookie, id } = await signUp('twice@example.com');
+      const photo = await uploadPhoto({ cookie });
+
+      const answers = await Promise.all(
+        [1, 2].map(() => save({ linkPhoto: photo }, { cookie })),
+      );
+
+      const rows = await t.db
+        .select({ id: garment.id })
+        .from(garment)
+        .where(eq(garment.ownerId, id));
+      expect(rows).toHaveLength(1);
+      expect(answers.map((res) => res.headers.location).sort()).toEqual([
+        `/wardrobe/${rows[0].id}?alreadySaved=1`,
+        `/wardrobe/${rows[0].id}?created=1`,
+      ]);
+    });
+
+    it("says another user's saved photo is gone, as an unknown name is", async () => {
+      const owner = await signUp('holder@example.com');
+      const other = await signUp('guesser@example.com');
+      const photo = await uploadPhoto({ cookie: owner.cookie });
+      await save({ linkPhoto: photo }, { cookie: owner.cookie });
+
+      for (const linkPhoto of [
+        photo,
+        '00000000-0000-4000-8000-000000000000.webp',
+      ]) {
+        await expectNothingStored(async () => {
+          const res = await save({ linkPhoto }, { cookie: other.cookie });
+          expect(res.statusCode).toBe(400);
+          expect(unescapeHtml(res.body)).toContain(text('add.PHOTO_GONE'));
+        });
+        const form = await t.inject({
+          method: 'GET',
+          url: `/wardrobe/new?photo=${linkPhoto}`,
+          headers: { cookie: other.cookie },
+        });
+        expect(form.statusCode).toBe(200);
+        expect(unescapeHtml(form.body)).toContain(text('add.PHOTO_GONE'));
+      }
+    });
+
+    it('says a saved photo replaced since is gone', async () => {
+      const { cookie } = await signUp('rotator@example.com');
+      const photo = await uploadPhoto({ cookie });
+      const saved = await save({ linkPhoto: photo }, { cookie });
+      const path = saved.headers.location!.split('?')[0];
+      const rotated = await t.inject({
+        method: 'POST',
+        url: `${path}/photo/rotate`,
+        payload: { direction: 'left' },
+        headers: { cookie },
+      });
+      expect(rotated.statusCode).toBeLessThan(400);
+
+      await expectNothingStored(async () => {
+        const again = await save({ linkPhoto: photo }, { cookie });
+        expect(again.statusCode).toBe(400);
+        expect(unescapeHtml(again.body)).toContain(text('add.PHOTO_GONE'));
+      });
     });
 
     it('keeps the photo when the form itself is refused', async () => {
@@ -491,6 +592,14 @@ describe('adding a garment from a photo', () => {
       );
       expect(res.statusCode).toBe(302);
       const id = Number(/^\/wardrobe\/(\d+)/.exec(res.headers.location!)?.[1]);
+
+      const again = await save(
+        { name: 'From the grantee', linkPhoto: photo },
+        { cookie: manager.cookie, ownerId },
+      );
+      expect(again.headers.location).toBe(
+        `/wardrobe/${id}?alreadySaved=1&ownerId=${ownerId}`,
+      );
       expect(await garmentRow(t, id)).toMatchObject({
         ownerId,
         photo: {
