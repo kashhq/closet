@@ -1020,6 +1020,117 @@ describe('a follow-up', () => {
   });
 });
 
+describe('a reply on the request’s page', () => {
+  const page = async (who: Asker, url: string) => {
+    const res = await t.inject({
+      method: 'GET',
+      url,
+      headers: { cookie: who.cookie },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return unescapeHtml(res.body);
+  };
+  const post = (who: Asker, payload: Record<string, string>) =>
+    t.inject({
+      method: 'POST',
+      url: '/requests',
+      headers: { cookie: who.cookie },
+      payload,
+    });
+
+  it('is offered under an answer alone, lands on what it follows, and takes the field’s place', async () => {
+    const who = await asker('reply-page@example.com');
+    const tokenId = await who.agent('Replier');
+    const first = await asked(who, 'Boots for <Friday>?');
+    expect(await page(who, `/requests/${first}`)).not.toContain(
+      'data-reply-form',
+    );
+    await transitionRequest(deps(), agentOf(who.id), {
+      kind: 'answer',
+      id: first,
+      tokenId,
+      answer: 'Suede <or> leather?',
+    });
+    const before = await page(who, `/requests/${first}`);
+    expect(before).toContain(`data-outbox-key="request:reply:${first}"`);
+    expect(before).toContain(`name="followsId" value="${first}"`);
+    expect(before).not.toContain('data-request-earlier');
+    expect(await page(who, '/')).toContain(`data-request="${first}"`);
+
+    const sent = await post(who, {
+      body: 'Leather\nplease',
+      followsId: String(first),
+      clientId: '',
+    });
+    expect(sent.statusCode, sent.body).toBe(303);
+    const next = Number(
+      /^\/requests\/(\d+)$/.exec(sent.headers.location!)?.[1],
+    );
+
+    const reply = await page(who, `/requests/${next}`);
+    expect(reply).toContain(`data-exchange="${first}"`);
+    expect(reply).toContain(`href="/requests/${first}"`);
+    expect(reply.indexOf('Boots for <Friday>?')).toBeLessThan(
+      reply.indexOf('Suede <or> leather?'),
+    );
+    expect(reply.indexOf('Suede <or> leather?')).toBeLessThan(
+      reply.indexOf('Leather\nplease'),
+    );
+
+    const after = await page(who, `/requests/${first}`);
+    expect(after).not.toContain('data-reply-form');
+    expect(after).toContain(`data-request-reply="${next}"`);
+    expect(after).toMatch(/You replied: <a[^>]*>Leather<\/a>/);
+    // Replying read the answer: no Got it, and it left Today.
+    expect(after).not.toContain(`/requests/${first}/seen`);
+    expect(await page(who, '/')).not.toContain(`data-request="${first}"`);
+
+    // A withdrawn reply was never read: the field comes back.
+    await transitionRequest(deps(), agentOf(who.id), {
+      kind: 'withdraw',
+      id: next,
+    });
+    expect(await page(who, `/requests/${first}`)).toContain('data-reply-form');
+
+    // A subject beside it is the domain's 400; another's id the unknown 404.
+    const about = await post(who, {
+      body: 'And this?',
+      followsId: String(first),
+      subjectKind: 'trip',
+      subjectId: '1',
+    });
+    expect(about.statusCode).toBe(400);
+    const other = await asker('reply-page-other@example.com');
+    expect(
+      (await post(other, { body: 'Mine now', followsId: String(first) }))
+        .statusCode,
+    ).toBe(404);
+  });
+
+  it('shows at most five exchanges back, oldest first', async () => {
+    const who = await asker('reply-chain@example.com');
+    const tokenId = await who.agent('Chain');
+    const ids = [await asked(who, 'Step 0')];
+    for (let step = 1; step <= 7; step++) {
+      await transitionRequest(deps(), agentOf(who.id), {
+        kind: 'answer',
+        id: ids.at(-1)!,
+        tokenId,
+        answer: `Answer ${step - 1}`,
+      });
+      const sent = await post(who, {
+        body: `Step ${step}`,
+        followsId: String(ids.at(-1)),
+      });
+      ids.push(Number(sent.headers.location!.split('/').at(-1)));
+    }
+    const html = await page(who, `/requests/${ids.at(-1)}`);
+    expect(
+      [...html.matchAll(/data-exchange="(\d+)"/g)].map((m) => Number(m[1])),
+    ).toEqual(ids.slice(2, 7));
+  });
+});
+
 describe('the agent', () => {
   it('two claim at once: the first holds it, the second is refused', async () => {
     const a = await asker('requests-race@example.com');

@@ -1,8 +1,9 @@
 import { type Page, type Request } from '@playwright/test';
+import { answerAsAgent } from './support/e2e-agent';
 import { expect, test } from './support/fixtures';
 import { setReachable, setWritesReachable } from './support/connectivity';
 import { createGarment, createOutfit } from './support/e2e-data';
-import { SAME_ORIGIN, signIn } from './support/e2e-session';
+import { E2E_PASSWORD, SAME_ORIGIN, signIn } from './support/e2e-session';
 import { householdToday } from './support/household-today';
 import { pageErrors } from './support/page-errors';
 
@@ -149,6 +150,44 @@ test('an ask queued offline syncs on reconnect, and Today left open catches up',
     await setReachable(page, true);
     await expect(freshness).toBeHidden();
   });
+  expect(errors).toEqual([]);
+});
+
+test('a reply to an answer queued offline says so, and links once synced', async ({
+  page,
+}) => {
+  const errors = pageErrors(page);
+  await signIn(page, 'ask-reply');
+  const asked = await page.request.post('/requests', {
+    form: { body: 'Boots for Friday?' },
+    headers: SAME_ORIGIN,
+  });
+  const url = new URL(asked.url()).pathname;
+  const id = Number(url.split('/')[2]);
+  await answerAsAgent(page, E2E_PASSWORD, id, 'Suede or leather?');
+  await page.goto(url);
+  const reply = page.locator('[data-reply-form]');
+
+  await setWritesReachable(page, false);
+  await reply.getByLabel('Reply').fill('Leather');
+  await reply.getByRole('button', { name: 'Send' }).click();
+  // Flipped, on a reload too, so nothing is sent twice.
+  await expect(reply.getByText('Replied')).toBeFocused();
+  await expect(reply.getByText('Waiting to sync')).toBeVisible();
+  await page.reload();
+  await expect(reply.getByText('Replied')).toBeVisible();
+  await expect(reply.getByLabel('Reply')).toBeHidden();
+
+  await setWritesReachable(page, true);
+  await expect(page.locator('#toast-host')).toContainText('1 change saved');
+  await page.reload();
+  await expect(page.locator('[data-request-reply]')).toContainText(
+    'You replied: Leather',
+  );
+  await page.locator('[data-request-reply] a').click();
+  await expect(page.locator('[data-request-earlier]')).toContainText(
+    'Suede or leather?',
+  );
   expect(errors).toEqual([]);
 });
 

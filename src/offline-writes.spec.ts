@@ -206,6 +206,8 @@ describe('requestTarget', () => {
     for (const [subject, region] of [
       [null, 'request'],
       [{ kind: 'garment', id: 41 }, 'request:garment:41'],
+      // A reply, under its request's answer alone.
+      [{ kind: 'reply', id: 7 }, 'request:reply:7'],
     ] as const) {
       const target = requestTarget(subject);
       expect(target).toEqual({ key: region, path: '/requests' });
@@ -1001,8 +1003,12 @@ describe('after a sync, the worker’s refetch', () => {
     ['/trips/7/items/packed', ['/trips/7'], ['/trips/8']],
     [
       '/requests',
-      ['/', '/requests', '/wardrobe/wishlist/sessions/5'],
-      ['/requests/5', '/wardrobe/wishlist', '/wardrobe/wishlist/sessions/5/x'],
+      ['/', '/requests', '/requests/5', '/wardrobe/wishlist/sessions/5'],
+      [
+        '/requests/5/seen',
+        '/wardrobe/wishlist',
+        '/wardrobe/wishlist/sessions/5/x',
+      ],
     ],
     ['/wardrobe/41', [], ['/wardrobe/41', '/laundry']],
   ])(

@@ -151,17 +151,17 @@ const prior = sql.identifier('prior');
 const chain = sql.identifier('chain');
 
 /**
- * The exchanges a request follows, oldest first, at most
- * EARLIER_EXCHANGES_MAX back along `follows_id`, as a scalar subquery of
- * the list's statement. Only the asker's: each step asks the owner again.
- * Raw columns of the aliases; `follows_id` of the first step is the outer
- * row's, so the query reading it must be joined (src/db/AGENTS.md).
+ * The exchanges ending at the request `followsId` names, oldest first, at
+ * most EARLIER_EXCHANGES_MAX back along `follows_id`, as a scalar subquery.
+ * Only the asker's: each step asks the owner again. Raw columns of the
+ * aliases; a `followsId` that is the outer row's column needs the query
+ * reading it to be joined (src/db/AGENTS.md).
  */
-const earlierSql = (ownerId: number) => sql<EarlierExchange[]>`(
+const earlierSql = (ownerId: number, followsId: SQL) => sql<EarlierExchange[]>`(
   with recursive ${chain} as (
     select ${prior}.id, ${prior}.body, ${prior}.answer, ${prior}.follows_id, 1 as step
     from ${agentRequest} as ${prior}
-    where ${prior}.id = ${agentRequest.followsId} and ${prior}.owner_id = ${ownerId}::int
+    where ${prior}.id = ${followsId} and ${prior}.owner_id = ${ownerId}::int
     union all
     select ${prior}.id, ${prior}.body, ${prior}.answer, ${prior}.follows_id, ${chain}.step + 1
     from ${chain}
@@ -232,10 +232,39 @@ export function claimableRequests(
         ),
       ),
     ),
-    { earlier: earlierSql(ownerId) },
+    { earlier: earlierSql(ownerId, sql`${agentRequest.followsId}`) },
   )
     .orderBy(asc(agentRequest.id))
     .limit(limit);
+}
+
+/** The asker's reply to a request, as its page links it. */
+export interface Reply {
+  id: number;
+  body: string;
+}
+
+const followUp = sql.identifier('follow_up');
+
+/**
+ * A request's page's thread, both scalar subqueries for one statement: what
+ * request `id` follows, and the asker's newest reply to it. A withdrawn
+ * reply was never read, so it is none: the page offers the field again.
+ */
+export function requestThreadSql(ownerId: number, id: number) {
+  return {
+    earlier: earlierSql(
+      ownerId,
+      sql`(select ${followUp}.follows_id from ${agentRequest} as ${followUp} where ${followUp}.id = ${id}::int and ${followUp}.owner_id = ${ownerId}::int)`,
+    ),
+    reply: sql<Reply | null>`(
+      select json_build_object('id', ${followUp}.id, 'body', ${followUp}.body)
+      from ${agentRequest} as ${followUp}
+      where ${followUp}.follows_id = ${id}::int and ${followUp}.owner_id = ${ownerId}::int
+        and ${followUp}.status <> 'withdrawn'
+      order by ${followUp}.id desc limit 1
+    )`,
+  };
 }
 
 /** The asker's needs `ids` (a request's subject), as the agent reads one. */
@@ -590,10 +619,6 @@ export interface TodayRequest {
   id: number;
   body: string;
   status: RequestStatus;
-  /** The agent holding it, while claimed. */
-  claimedBy: AgentLabel | null;
-  answer: string | null;
-  answeredBy: AgentLabel | null;
 }
 
 /**
@@ -618,8 +643,7 @@ const card = sql.identifier('card');
  * yet: a withdrawn or seen one leaves Today), newest first, as a scalar
  * subquery for Today's one statement (todayFor's `requests`), with the
  * count behind "N more", whether any waits for an agent and whether any
- * agent token is in force (the no-agent line's two). Raw columns of the alias, so the token labels' own
- * subqueries never read an outer `id`.
+ * agent token is in force (the no-agent line's two).
  */
 export function todayRequestsSql(ownerId: number): SQL<TodayRequests> {
   const showing = sql`${card}.owner_id = ${ownerId}::int and (${card}.status in ('open', 'claimed') or (${card}.status = 'answered' and ${card}.answer_seen_at is null))`;
@@ -628,14 +652,10 @@ export function todayRequestsSql(ownerId: number): SQL<TodayRequests> {
       select json_agg(json_build_object(
         'id', ${card}.id,
         'body', ${card}.body,
-        'status', ${card}.status,
-        'claimedBy', case when ${card}.status = 'claimed' then ${agentLabelSql(sql`${card}.claimed_by_token_id`, OWNER_READS)} end,
-        'answer', ${card}.answer,
-        'answeredBy', ${agentLabelSql(sql`${card}.answered_by_token_id`, OWNER_READS)}
+        'status', ${card}.status
       ) order by ${card}.id desc)
       from (
-        select ${card}.id, ${card}.body, ${card}.status, ${card}.answer,
-          ${card}.claimed_by_token_id, ${card}.answered_by_token_id
+        select ${card}.id, ${card}.body, ${card}.status
         from ${agentRequest} as ${card} where ${showing}
         order by ${card}.id desc limit ${TODAY_REQUESTS}
       ) as ${card}

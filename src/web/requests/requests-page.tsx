@@ -19,13 +19,20 @@ import { AskAgent } from './ask-sheet';
 import {
   AnswerPreview,
   AnswerView,
+  firstLine,
   GotItForm,
   NoAgentLine,
+  ReplyForm,
   RequestStatusLine,
   WithdrawForm,
 } from './parts';
 import type { SessionLink } from '../wishlist/sessions';
-import type { AgentRequestRow, SubjectView } from './queries';
+import type {
+  AgentRequestRow,
+  EarlierExchange,
+  Reply,
+  SubjectView,
+} from './queries';
 import { olderRequestsUrl, REQUESTS_PATH, requestUrl } from './urls';
 
 /**
@@ -33,8 +40,9 @@ import { olderRequestsUrl, REQUESTS_PATH, requestUrl } from './urls';
  * Profile row's, Today's "N more"), every request newest first, and GET
  * /requests/:id, one request with its subject linked, where it stands, the
  * answer with its agent, the styling sessions the agent opened for it
- * (#1359: "Opened <title>", each linking to its page), and Withdraw (open, claimed) or Got it (answered,
- * not seen yet). The asker's alone: anyone else's id is the unknown id's
+ * (#1359: "Opened <title>", each linking to its page), and Withdraw (open, claimed) or, once
+ * answered, Reply (a link to the reply once there is one) and Got it (not seen yet). A reply shows
+ * above its words the exchange it follows. The asker's alone: anyone else's id is the unknown id's
  * 404 (request-actions.ts).
  */
 
@@ -124,6 +132,10 @@ export function RequestPage(props: {
   row: AgentRequestRow;
   /** The styling sessions the agent opened to answer it (start_session's requestId). */
   sessions: readonly SessionLink[];
+  /** What it follows, oldest first. */
+  earlier: readonly EarlierExchange[];
+  /** The asker's reply to it, once there is one. */
+  reply: Reply | null;
   connected: boolean;
   timeZone: string;
   now: Date;
@@ -144,6 +156,7 @@ export function RequestPage(props: {
         data-request={String(row.id)}
         data-status={row.status}
       >
+        <EarlierExchanges exchanges={props.earlier} />
         <AnsweredQuestion row={row} />
         <p class="whitespace-pre-line break-words">{row.body}</p>
         {row.subject && row.subjectView && (
@@ -158,6 +171,12 @@ export function RequestPage(props: {
           <RequestStatusLine status={row.status} claimedBy={row.claimedBy} />
         )}
         <RequestSessions sessions={props.sessions} />
+        {row.status === 'answered' &&
+          (props.reply ? (
+            <RepliedLine reply={props.reply} />
+          ) : (
+            <ReplyForm id={row.id} label={firstLine(row.body)} />
+          ))}
         {!props.connected && waits(row) && <NoAgentLine />}
         {waits(row) && <WithdrawForm id={row.id} />}
         {row.status === 'answered' && row.answerSeenAt === null && (
@@ -165,6 +184,41 @@ export function RequestPage(props: {
         )}
       </Card>
     </PageShell>
+  );
+}
+
+/** What a reply follows: the owner's words and the agent's answer, each linked to its request. */
+function EarlierExchanges(props: { exchanges: readonly EarlierExchange[] }) {
+  if (props.exchanges.length === 0) return null;
+  return (
+    <ol
+      class="flex flex-col gap-3 border-l-2 border-base-300 pl-3 text-sm text-muted"
+      data-request-earlier=""
+    >
+      {props.exchanges.map((exchange) => (
+        <li class="flex flex-col gap-1" data-exchange={String(exchange.id)}>
+          <a
+            href={requestUrl(exchange.id)}
+            class="link block whitespace-pre-line break-words"
+          >
+            {exchange.body}
+          </a>
+          <p class="whitespace-pre-line break-words">{exchange.answer}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** "You replied: And in brown?", linked: in the field's place, so nothing is sent twice. */
+function RepliedLine({ reply }: { reply: Reply }) {
+  return (
+    <p class="text-sm break-words" data-request-reply={String(reply.id)}>
+      {t('requests.YOU_REPLIED')}{' '}
+      <a href={requestUrl(reply.id)} class="link">
+        {firstLine(reply.body)}
+      </a>
+    </p>
   );
 }
 
