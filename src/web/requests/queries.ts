@@ -575,7 +575,7 @@ export interface QuestionAnswer {
  * The asker's answers to `sessionId`'s questions (#1396), oldest first, a
  * withdrawn one left out (its question takes an answer again), as a scalar
  * subquery for the session page's one statement (readInbox). Every
- * round's: the page keeps its latest round's. The asker's alone, as every
+ * round's: the page places each under its question. The asker's alone, as every
  * request: a grantee's read never asks for it. "N questions for you" (the
  * inbox's card, Today's row) counts by the same rule (openQuestionsSql,
  * src/web/wishlist/sessions.ts): change both.

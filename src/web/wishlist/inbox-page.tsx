@@ -416,8 +416,8 @@ function Sessions(props: { model: InboxModel; returnTo: string }) {
 /**
  * One session's card: its title (a link to its page), the agent, how far
  * its review has come ("3 of 12 needs decided, 15 outfits to look at"),
- * the latest round's one line, how many of its questions wait for an
- * answer (the owner's), and one move. Review leads to the session's page
+ * the latest round's one line, how many of the session's questions wait
+ * for an answer (the owner's), and one move. Review leads to the session's page
  * while something there waits on the owner, or for anyone but the owner.
  * An open session with nothing left to decide (its needs chosen or set
  * aside, its outfits answered) offers Done instead: the one move the

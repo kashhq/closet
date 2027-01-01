@@ -18,7 +18,11 @@ import { reviewList } from './review';
 import { ReviewNeeds, ReviewProgress } from './review-list';
 import type { SessionView } from './session-actions';
 import { dayLabeller, SessionAction, verdictText } from './session-parts';
-import { PastRoundQuestions, SessionQuestionList } from './session-questions';
+import {
+  askingRound,
+  PastRoundQuestions,
+  SessionQuestionList,
+} from './session-questions';
 import type { SessionDetail } from './sessions';
 import {
   type DecisionToastState,
@@ -206,9 +210,9 @@ function capsuleProgressText({
 
 /**
  * Every round the agent reported, newest first: the session's history; an
- * earlier round's questions under its summary, each at its anchor with
- * what the owner answered (#1419: PastRoundQuestions; the latest round's
- * are SessionQuestionList's, above).
+ * round's questions under its summary, each at its anchor with what the
+ * owner answered (#1419: PastRoundQuestions; the asking round's are
+ * SessionQuestionList's, above).
  */
 function Rounds(props: {
   session: SessionDetail;
@@ -216,7 +220,8 @@ function Rounds(props: {
   answers: readonly QuestionAnswer[];
   isOwner: boolean;
 }) {
-  const { rounds, latestRound } = props.session;
+  const { rounds } = props.session;
+  const asking = askingRound(rounds);
   if (rounds.length === 0) return null;
   return (
     <section aria-labelledby="session-rounds" class="flex flex-col gap-2">
@@ -236,7 +241,7 @@ function Rounds(props: {
                 </span>
               )}
             </p>
-            {round.id !== latestRound?.id && (
+            {round.id !== asking?.id && (
               <PastRoundQuestions
                 round={round}
                 answers={props.answers}

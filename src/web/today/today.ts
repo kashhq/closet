@@ -64,7 +64,7 @@ import {
  * same statement): the page never shows it (#158); get_today asks, and the
  * evening reminder reads it for every evening person at once (eveningDays).
  * So are the agent's needs waiting on the owner's choice (`needs`, #333) and
- * the styling sessions whose latest round still waits (#337, #1359),
+ * the styling sessions with something waiting (#337, #1359),
  * which only the page shows, as one card: the sessions' while any waits,
  * else the needs'. So is
  * the first-run gate (`firstRun`, #666): until the closet can be dressed
@@ -125,7 +125,7 @@ export interface TodayModel {
   wornToday?: boolean;
   /** The agent's needs with options to choose (needsToDecideSql); null for none; read only when asked (`needs`). */
   needs?: NeedsToDecide | null;
-  /** The styling sessions whose latest round still waits (sessionRoundsSql); null for none; read with `needs`. */
+  /** The styling sessions with something waiting (sessionRoundsSql); null for none; read with `needs`. */
   sessions?: WaitingSessions | null;
   /** "Ask your agent"'s card (todayRequestsSql, #1286); read only when asked (`requests`). */
   requests?: TodayRequests;

@@ -4350,7 +4350,7 @@
       },
       "TodaySession": {
         "title": "TodaySession",
-        "description": "A styling session whose latest round still has something waiting, counted live",
+        "description": "A styling session with items of its latest round or a question still waiting, counted live",
         "type": "object",
         "required": [
           "sessionId",
@@ -4399,7 +4399,7 @@
         ],
         "properties": {
           "kind": {
-            "description": "`sessions`: the styling sessions whose latest round still waits; `needs`: else the agent’s needs with an option to choose (GET /wishlist)",
+            "description": "`sessions`: the styling sessions with something waiting; `needs`: else the agent’s needs with an option to choose (GET /wishlist)",
             "type": "string",
             "enum": [
               "sessions",

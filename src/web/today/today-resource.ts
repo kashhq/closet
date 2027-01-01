@@ -89,7 +89,7 @@ const TodaySession = Type.Object(
   {
     title: 'TodaySession',
     description:
-      'A styling session whose latest round still has something waiting, counted live',
+      'A styling session with items of its latest round or a question still waiting, counted live',
   },
 );
 
@@ -97,7 +97,7 @@ const TodayAgent = Type.Object(
   {
     kind: CloneType(literals(['sessions', 'needs'] as const), {
       description:
-        '`sessions`: the styling sessions whose latest round still waits; `needs`: else the agent’s needs with an option to choose (GET /wishlist)',
+        '`sessions`: the styling sessions with something waiting; `needs`: else the agent’s needs with an option to choose (GET /wishlist)',
     }),
     agent: Type.Optional(
       Type.String({
