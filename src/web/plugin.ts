@@ -69,6 +69,8 @@ import { photoRoutes } from './wardrobe/photo-routes';
 import type { WeatherService } from './weather/service';
 import { weatherRoutes } from './weather/routes';
 import { wearRoutes } from './wears/routes';
+import type { WashUndoStore } from './wears/wash-undo';
+import { createUndoStore } from './undo-store';
 import { weekPlanRoutes } from './week-plan/routes';
 import { inboxRoutes } from './wishlist/inbox-routes';
 import { wishlistRoutes } from './wishlist/routes';
@@ -260,6 +262,9 @@ export const webPlugin: FastifyPluginAsync<WebOptions> = async (
   // API's import), and the inspiration paste's own LINK_IMPORT_LIMIT (the
   // page's, the API's look link import), and the weather's search and
   // location writes (WeatherLimits: the page's and the API's).
+  // Mark washed's Undo: select mode offers it, POST /laundry/restore takes it.
+  const washUndo: WashUndoStore = createUndoStore();
+  const washes = { ...options, washUndo };
   const shared = {
     ...options,
     signInLimits: createSignInLimits(app, options.signInAccountMax),
@@ -275,7 +280,7 @@ export const webPlugin: FastifyPluginAsync<WebOptions> = async (
   await app.register(healthRoutes, options);
   await app.register(shellRoutes, options);
   await app.register(todayRoutes, options);
-  await app.register(gridRoutes, options);
+  await app.register(gridRoutes, washes);
   await app.register(garmentRoutes, options);
   await app.register(photoRoutes, options);
   await app.register(linkImportRoutes, shared);
@@ -284,7 +289,7 @@ export const webPlugin: FastifyPluginAsync<WebOptions> = async (
   await app.register(inboxRoutes, options);
   await app.register(styleRoutes, options);
   await app.register(insightsRoutes, options);
-  await app.register(wearRoutes, options);
+  await app.register(wearRoutes, washes);
   await app.register(repairRoutes, options);
   await app.register(exportRoutes, options);
   await app.register(lookalikeRoutes, options);

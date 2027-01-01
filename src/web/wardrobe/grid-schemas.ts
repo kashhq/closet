@@ -23,7 +23,7 @@ import {
   WARMTHS,
 } from '../../wardrobe/properties';
 import { CARE_WASH } from '../../wardrobe/care';
-import { choice, OwnerQuery, pick, RowId } from '../schemas';
+import { choice, OwnerQuery, pick, RowId, ToastFlag } from '../schemas';
 import { GridCursorParam } from './grid-cursor';
 import { KEYWORD_MAX } from './keyword-search';
 import {
@@ -108,6 +108,8 @@ export const GridQuery = Type.Object({
   bulkUnseen: Type.Optional(Type.Integer({ minimum: 0 })),
   bulkArchived: Type.Optional(Type.Integer({ minimum: 0 })),
   bulkWashed: Type.Optional(Type.Integer({ minimum: 0 })),
+  // The token for Mark washed's Undo (holdWashUndo).
+  bulkUndo: ToastFlag,
   bulkAdded: Type.Optional(Type.Integer({ minimum: 0 })),
   bulkRestored: Type.Optional(Type.Integer({ minimum: 0 })),
   // What Archive moved, for its toast's Undo (readIdList); left out past

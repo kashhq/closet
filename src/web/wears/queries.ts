@@ -751,10 +751,24 @@ export async function setWoreToday(
   return owned.changed ? 'changed' : 'unchanged';
 }
 
+/**
+ * A wash that moved, as Undo needs it (restoreWashes): the values before it
+ * and the ones it set, in Postgres' own text so they compare as stored.
+ */
+export interface MovedWash {
+  id: number;
+  wasDay: IsoDate | null;
+  wasAt: string | null;
+  setDay: IsoDate;
+  setAt: string | null;
+}
+
 /** What a batch of washes did (markWashed). */
 export interface WashOutcome {
   /** The garments washed, each with whether its wash moved (a repeat is unchanged). */
   washed: { id: number; changed: boolean }[];
+  /** Those whose wash moved, for Undo. */
+  moved: MovedWash[];
   /**
    * The distinct ids named but not washed, by why (#819). `unseen` is no
    * garment of the owner's: another's and a deleted or unknown id are one
@@ -770,7 +784,8 @@ export interface WashOutcome {
  * ids of others and of wishlist items are not washed, and counted by why.
  * Monotone: a wash never moves back (washMoves, src/wardrobe/availability.ts,
  * whose SQL twin is the update's condition), so a queued wash replayed after
- * a later one (#178) changes nothing, and washed has no undo. The garment
+ * a later one (#178) changes nothing. Only Undo (restoreWashes) takes one
+ * back, and only while it is still the garment's last. The garment
  * page's Washed, the laundry page's batch, select mode's Mark washed, the
  * API, MCP's mark_washed and the seed's Sundays.
  *
@@ -792,7 +807,7 @@ export async function markWashed(
   { closetOnly = false }: { closetOnly?: boolean } = {},
 ): Promise<WashOutcome> {
   const skipped = { archived: 0, wishlist: 0, unseen: 0 };
-  if (ids.length === 0) return { washed: [], skipped };
+  if (ids.length === 0) return { washed: [], moved: [], skipped };
   // washMoves in SQL: a later day, or the same day and known after it (a
   // null on either side makes `>` null, which the filter reads as false).
   const moves = sql`(${garment.lastWashedOn} is null or ${day}::date > ${garment.lastWashedOn} or (${day}::date = ${garment.lastWashedOn} and ${at}::timestamptz > ${garment.washedAt}))`;
@@ -801,6 +816,10 @@ export async function markWashed(
     wishlist: boolean;
     washable: boolean;
     changed: boolean;
+    wasDay: IsoDate | null;
+    wasAt: string | null;
+    setDay: IsoDate;
+    setAt: string | null;
   }>(sql`
     with ${ownerLockSql(db, ownerId)},
     named as (
@@ -815,18 +834,48 @@ export async function markWashed(
       set last_washed_on = ${day}::date, washed_at = ${at}::timestamptz
       where ${garment.id} in (select id from named where washable)
         and ${OWNER_LOCKED} and ${moves}
-      returning ${garment.id} as id
+      returning ${garment.id} as id,
+        old.last_washed_on::text as "wasDay", old.washed_at::text as "wasAt",
+        new.last_washed_on::text as "setDay", new.washed_at::text as "setAt"
     )
-    select named.id, named.wishlist, named.washable, moved.id is not null as changed
+    select named.id, named.wishlist, named.washable, moved.id is not null as changed,
+      moved."wasDay", moved."wasAt", moved."setDay", moved."setAt"
     from named left join moved on moved.id = named.id`);
   const washed: WashOutcome['washed'] = [];
+  const moved: MovedWash[] = [];
   for (const row of rows) {
-    if (row.washable) washed.push({ id: row.id, changed: row.changed });
+    const { id, changed, wasDay, wasAt, setDay, setAt } = row;
+    if (changed) moved.push({ id, wasDay, wasAt, setDay, setAt });
+    if (row.washable) washed.push({ id, changed });
     else if (row.wishlist) skipped.wishlist++;
     else skipped.archived++;
   }
   skipped.unseen = new Set(ids).size - rows.length;
-  return { washed, skipped };
+  return { washed, moved, skipped };
+}
+
+/**
+ * Undo of markWashed: puts back each garment's earlier wash, only while it is
+ * still the owner's and its last wash is exactly the one undone, so a later
+ * one (another device's) stays. One statement, the owner lock folded in.
+ * Returns how many it put back.
+ */
+export async function restoreWashes(
+  db: Queryable,
+  ownerId: number,
+  rows: MovedWash[],
+): Promise<number> {
+  const { rowCount } = await db.execute(sql`
+    with ${ownerLockSql(db, ownerId)}
+    update ${garment}
+    set last_washed_on = undone."wasDay", washed_at = undone."wasAt"
+    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+      as undone(id int, "wasDay" date, "wasAt" timestamptz, "setDay" date, "setAt" timestamptz)
+    where ${garment.id} = undone.id and ${eq(garment.ownerId, ownerId)}
+      and ${OWNER_LOCKED}
+      and ${garment.lastWashedOn} is not distinct from undone."setDay"
+      and ${garment.washedAt} is not distinct from undone."setAt"`);
+  return rowCount ?? 0;
 }
 
 /**

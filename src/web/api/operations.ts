@@ -363,6 +363,11 @@ export const PAGE_WRITES: Readonly<
   'POST /wardrobe/:id/washed': { api: 'washGarment' },
   'POST /wardrobe/:id/away': { api: 'setGarmentAway' },
   'POST /laundry': { api: 'washGarments' },
+  // The washes' toast Undo: a token the page's answer carried.
+  'POST /laundry/restore': {
+    webOnly:
+      'the toast Undo of a wash: the API and MCP washes offer none, as before',
+  },
   'POST /today/wear': { api: 'wearOutfit' },
 
   // Outfits, styling and ideas.

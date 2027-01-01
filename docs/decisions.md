@@ -2658,3 +2658,11 @@ The statement that reads the outfit ideas' inputs (Today, Refresh, Styling's Shu
 Every connection `connectionOptions` opens with timeouts (the pool, the CLIs, the boot's migrations, the cutout listener) now sends `options: '-c jit=off'` as a startup parameter: no extra round trip, and no change to a server other apps share. Measured on the scale persona (postgres 18.6, default settings, p50 of 12 requests in process): `GET /` 110.7 to 37.7 ms, `GET /today/ideas?page=2` 91.8 to 22.6 ms.
 
 A PgBouncer in front of the database must now list `options` in `ignore_startup_parameters` (as it must the two timeouts), or connections are refused; ignored there, JIT stays as the server has it (`docs/operations.md`).
+
+## 2027-01-01 — A wash has an Undo in its toast; the offline queue still has none
+
+**Decision:** Mark washed (the laundry page and select mode) and a garment's Washed offer Undo, held by the server for 30 s like the calendar's Remove. It puts back a garment's earlier wash only while its last wash is still exactly the one undone. This replaces "washed has no undo" (2026-11-12, offline queued writes); `/washed` keeps its replay contract, a wash still never moves back through the normal writers, and a replayed tap, the API and MCP offer none.
+
+**Why:** the laundry page opens with everything due ticked, so one tap marked the whole hamper clean for good, and dirty clothes were then suggested, planned and packed as clean.
+
+**Consequence:** a restart or the 30 s loses the Undo; no wash history is kept.

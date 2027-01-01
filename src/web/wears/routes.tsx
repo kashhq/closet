@@ -3,12 +3,12 @@ import { Type } from '@sinclair/typebox';
 import { type FastifyReply, type FastifyRequest } from 'fastify';
 import { AWAY_REASONS } from '../../wardrobe/availability';
 import { sessionUserId } from '../auth/require-session';
-import { announce } from '../announce';
+import { announce, type StatusUndo } from '../announce';
 import { AutosaveSaved } from '../autosave';
 import { todayIn } from '../../calendar-date';
 import { t } from '../i18n';
 import type { WebOptions } from '../plugin';
-import { renderFragment, renderPage } from '../render';
+import { navigateTo, renderFragment, renderPage } from '../render';
 import {
   answerReplay,
   isReplay,
@@ -22,22 +22,31 @@ import {
   OwnerQuery,
   RowId,
   TapInstantSchema,
+  ToastFlag,
 } from '../schemas';
+import { safeReturnTo } from '../security/return-to';
 import { actorOf, sharedWardrobesOf, wardrobeGuard } from '../sharing/access';
 import { viewContext } from '../view-context';
 import { garmentAddress, garmentNotFound } from '../wardrobe/garment-access';
-import { garmentUrl, LAUNDRY_PATH, laundryUrl } from '../wardrobe/urls';
+import {
+  garmentUrl,
+  LAUNDRY_PATH,
+  LAUNDRY_RESTORE_PATH,
+  laundryUrl,
+} from '../wardrobe/urls';
 import { CARE_NOTE_MAX } from '../wardrobe/garment-input';
 import { LaundryPage } from './laundry-page';
 import { laundryList, wearStatusOf } from './queries';
 import {
   putGarmentAway,
+  undoWashes,
   washGarment,
   washGarments,
   WearClientIdRefusal,
   wearGarment,
   type WearWrite,
 } from './wear-actions';
+import { holdWashUndo, washUndoAction, type WashUndoStore } from './wash-undo';
 import { WearStatus, type WearTap } from './wear-section';
 
 // `day` is a queued tap's own day (#178), else today: requestedDay
@@ -79,6 +88,13 @@ const LaundryQuery = Type.Object({
   ...OwnerQuery.properties,
   // One-shot flag from POST /laundry's redirect (the toast).
   washed: Type.Optional(Type.Integer({ minimum: 0 })),
+  // The token for that wash's Undo, one-shot like `washed`.
+  undo: ToastFlag,
+});
+
+const UndoWashBody = Type.Object({
+  token: Type.String({ maxLength: 64 }),
+  returnTo: Type.Optional(Type.String()),
 });
 
 /**
@@ -92,11 +108,9 @@ const LaundryQuery = Type.Object({
  * (wear-actions.ts). The calendar's worn pill is POST /calendar/:id/worn
  * (setEntryWorn, the same query layer), the owner's like the calendar.
  */
-export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
-  app,
-  { db, config, logger },
-  done,
-) => {
+export const wearRoutes: FastifyPluginCallbackTypebox<
+  WebOptions & { washUndo: WashUndoStore }
+> = (app, { db, config, logger, washUndo }, done) => {
   const deps = { db, logger };
   const today = () => todayIn(config.timeZone, new Date());
   const authorize = wardrobeGuard(db, 'wardrobe');
@@ -112,7 +126,12 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     reply: FastifyReply,
     id: number,
     write: WearWrite,
-    result: { message: string; after: WearTap },
+    result: {
+      message: string;
+      after: WearTap;
+      /** Asked only of an htmx tap: nothing else shows a toast. */
+      undo?: () => StatusUndo | undefined;
+    },
   ): Promise<FastifyReply> {
     const { access, viewOwner } = write.wardrobe;
     if (isReplay(request)) return answerReplay(reply, write.changed);
@@ -122,7 +141,7 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     const day = today();
     const status = await wearStatusOf(db, id, access, day);
     if (!status) throw garmentNotFound();
-    announce(reply, result.message);
+    announce(reply, result.message, result.undo?.());
     return renderFragment(
       reply,
       <WearStatus
@@ -207,6 +226,18 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       return answer(request, reply, id, write, {
         message: t('wear.status.WASHED'),
         after: 'wash',
+        undo: () => {
+          const { access, viewOwner } = write.wardrobe;
+          const token = holdWashUndo(
+            washUndo,
+            sessionUserId(request),
+            access.ownerId,
+            write.moved,
+          );
+          return token
+            ? washUndoAction(token, garmentUrl(id, viewOwner))
+            : undefined;
+        },
       });
     },
   );
@@ -259,6 +290,7 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           canEdit={access.canManage}
           sharedWardrobes={sharedWardrobes}
           washed={request.query.washed}
+          undo={request.query.undo}
         />,
       );
     },
@@ -274,7 +306,7 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const day = today();
       // The redirect's wardrobe; washGarments' own check is then free.
       const { access, viewOwner } = await authorize(request, 'launder');
-      const { washed } = await washGarments(
+      const { washed, moved } = await washGarments(
         deps,
         actorOf(request),
         access.ownerId,
@@ -282,9 +314,42 @@ export const wearRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         { day, at: postedInstant(request, undefined, day, config.timeZone) },
       );
       return reply.redirect(
-        laundryUrl(viewOwner, { washed: washed.length }),
+        laundryUrl(viewOwner, {
+          washed: washed.length,
+          undo: holdWashUndo(
+            washUndo,
+            sessionUserId(request),
+            access.ownerId,
+            moved,
+          ),
+        }),
         303,
       );
+    },
+  );
+
+  // Undo of a wash, from the toast of any of the three (undoWashes): only
+  // the token it carried, and back to the page that showed it.
+  app.post(
+    LAUNDRY_RESTORE_PATH,
+    { schema: { body: UndoWashBody } },
+    async (request, reply) => {
+      const { viewOwner, restored } = await undoWashes(
+        { ...deps, washUndo },
+        actorOf(request),
+        request.body.token,
+      );
+      const target = safeReturnTo(request.body.returnTo, laundryUrl(viewOwner));
+      if (request.headers['hx-request']) {
+        announce(
+          reply,
+          restored > 0
+            ? t('wear.status.WASH_UNDONE')
+            : t('wear.status.WASHED_SINCE'),
+        );
+        return navigateTo(reply, target);
+      }
+      return reply.redirect(target, 303);
     },
   );
 

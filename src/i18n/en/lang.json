@@ -384,6 +384,7 @@
       "share": "Share not found",
       "trip": "Trip not found",
       "wardrobe": "Wardrobe not found",
+      "washUndo": "Too late to undo that wash",
       "weekPlan": "Plan not found",
       "wishlistItem": "Not on your wishlist",
       "inspiration": "Look not found",
@@ -1148,6 +1149,8 @@
       "WORE_TODAY": "Logged as worn today",
       "WORE_TODAY_UNDONE": "Today’s wear removed",
       "WASHED": "Marked washed",
+      "WASH_UNDONE": "Wash undone",
+      "WASHED_SINCE": "Washed again since, so nothing was undone",
       "WORN": "Marked worn",
       "UNDO_WORN": "No longer marked worn"
     }
