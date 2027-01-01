@@ -1283,6 +1283,8 @@
       "ROUNDS": "Rounds",
       "ANSWERS_REQUEST": "Opened for your request",
       "BUILDS_CAPSULE": "Capsule: {name}",
+      "CAPSULE_OWNED": "{count} owned",
+      "CAPSULE_TO_BUY": "{count} to buy",
       "ROUND_NO_SUMMARY": "A round with no summary",
       "VERDICT_SET_ASIDE": "Set aside on {day}",
       "VERDICT_DONE": "Done on {day}",

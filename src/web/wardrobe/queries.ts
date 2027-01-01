@@ -28,7 +28,7 @@ import { file, garment } from '../../db/schema';
 import type { AwayReason } from '../../wardrobe/availability';
 import type { CareLabel, CareWash } from '../../wardrobe/care';
 import type { EntryStatus, GarmentStatus } from '../../wardrobe/status';
-import { inCapsule } from '../capsules/queries';
+import { inCapsule } from '../capsules/ref';
 import { can, managesWardrobeSql, type WardrobeRole } from '../sharing/access';
 import type { SignablePhotoRef, PlinthPhoto } from '../files/image-url';
 import type { StoredPhoto } from '../files/image-variant';

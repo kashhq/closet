@@ -5,6 +5,7 @@ import type { Db } from '../../../db/client';
 import { QUANTITY_MAX } from '../../../wardrobe/availability';
 import {
   type ClosetPiece,
+  type ItemMatch,
   LOOKALIKE_GROUP_MAX,
   matchPlan,
   OVER_TARGET_FACTOR,
@@ -26,14 +27,21 @@ import {
 } from '../../../wardrobe/properties';
 import { FORECAST_DAYS } from '../../../weather/forecast';
 import { needsWaterResistance } from '../../../weather/match';
+import { capsuleNotFound } from '../../capsules/capsule-actions';
+import { findCapsule } from '../../capsules/queries';
 import { HttpError } from '../../errors';
 import { closetSituations } from '../../gallery/ideas';
 import type { ClosetGarment } from '../../gallery/queries';
 import { closetWears } from '../../insights/queries';
 import { normalizeCategory } from '../../wardrobe/garment';
-import { CLOSET_FILTERS, garmentSummaries } from '../../wardrobe/queries';
+import {
+  CLOSET_FILTERS,
+  type GridFilters,
+  garmentSummaries,
+} from '../../wardrobe/queries';
 import { CATEGORY_MAX } from '../../wardrobe/garment-input';
 import { defineTool } from '../tool';
+import { rowId } from './common';
 import { checkedType } from '../../wardrobe/garment-search';
 
 /**
@@ -45,7 +53,8 @@ import { checkedType } from '../../wardrobe/garment-search';
  * Beside them (#1477), additive: what the closet has too much of
  * (overRepresented, the wears from insights' closetWears) and the
  * situations of the owner's weeks it cannot dress (closetSituations, the
- * ideas machinery's own judgement, gallery/ideas.ts).
+ * ideas machinery's own judgement, gallery/ideas.ts). With `capsuleId`
+ * all of it is judged on the capsule's garments (#1386).
  */
 
 /** Targets one call may judge: a wardrobe's worth. */
@@ -66,19 +75,21 @@ function rangeOf<T extends number>(
 }
 
 /**
- * Every garment in `ownerId`'s closet (inCloset) as matching reads it,
+ * The garments of `ownerId`'s that `filters` name (the closet, or a
+ * capsule's part of it or of the wishlist) as matching reads them,
  * oldest first, the order the plans' gap view matched in: which garment a
  * tie goes to does not depend on it, but the order of each target's
  * replaceSoon and takenBy does.
  */
-async function closetOf(
+async function piecesOf(
   db: Db,
   ownerId: number,
+  filters: GridFilters,
 ): Promise<(ClosetPiece & { name: string | null })[]> {
   const { garments } = await garmentSummaries(
     db,
     { ownerId, role: 'OWN' },
-    CLOSET_FILTERS,
+    filters,
   );
   return garments
     .map((garment) => ({
@@ -87,6 +98,43 @@ async function closetOf(
       materials: garment.materials ?? [],
     }))
     .sort((a, b) => a.id - b.id);
+}
+
+/**
+ * The capsule's pieces still to buy that would fill each target not owned
+ * (by target id): matchPlan over the copies each still lacks, so one piece
+ * answers one target. No statement when every target is owned.
+ */
+async function capsuleToBuyFor(
+  db: Db,
+  ownerId: number,
+  capsuleId: number,
+  asked: readonly PlanTarget[],
+  matches: readonly ItemMatch[],
+): Promise<Map<number, { id: number; name: string | null }[]>> {
+  const lacking = matches.flatMap((match) =>
+    match.status === 'owned'
+      ? []
+      : [{ ...asked[match.itemId - 1], quantity: match.need - match.have }],
+  );
+  if (lacking.length === 0) return new Map();
+  const pieces = await piecesOf(db, ownerId, {
+    ...CLOSET_FILTERS,
+    scope: 'wishlist',
+    capsule: capsuleId,
+  });
+  const names = new Map(pieces.map((g) => [g.id, g.name]));
+  return new Map(
+    matchPlan(lacking, pieces)
+      .filter((match) => match.fulfilledBy.length > 0)
+      .map((match) => [
+        match.itemId,
+        match.fulfilledBy.map(({ garmentId }) => ({
+          id: garmentId,
+          name: names.get(garmentId) ?? null,
+        })),
+      ]),
+  );
 }
 
 /** An occasion's formality range in words: "3 to 4", or "1". */
@@ -160,7 +208,7 @@ export const coverageTools = [
   defineTool({
     name: 'get_closet_coverage',
     title: 'Check what the closet covers',
-    description: `Judges targets you describe ("a navy wool blazer, formality 3 to 4") against the owner's closet, derived now and never stored: each target owned, partly (too few copies) or missing, the garments that fulfil it (closest first), the matching ones marked replace_soon (a gap to refill), and why it is not owned. One garment fulfils one target, so overlapping targets share nothing. Propose needs only for what is missing or partly owned. overRepresented: what the closet has too much of (a target's copies beyond ${OVER_TARGET_FACTOR} times its quantity, or more than ${LOOKALIKE_GROUP_MAX} lookalikes no target names), each garment with its wears, idlest first: candidates to let go, never to buy more of. uncoveredSituations: each occasion of the week on the next ${FORECAST_DAYS} days' weather that no outfit from the closet dresses, judged as outfit_ideas judges ideas, with what it lacks and the closest outfit; situationsJudged counts them all. An uncovered situation is a real gap: a need for what it lacks.`,
+    description: `Judges targets you describe ("a navy wool blazer, formality 3 to 4") against the owner's closet, derived now, never stored: each owned, partly (too few copies) or missing, the garments fulfilling it (closest first), matching replace_soon ones (a gap to refill) and why. One garment fulfils one target. Propose needs only for what is missing or partly owned. overRepresented: a target's copies beyond ${OVER_TARGET_FACTOR} times its quantity, or more than ${LOOKALIKE_GROUP_MAX} lookalikes no target names, idlest first: candidates to let go, never to buy more of. uncoveredSituations: occasions of the week on the next ${FORECAST_DAYS} days' weather that no outfit from the closet dresses (a real gap), judged as outfit_ideas does. With capsuleId all is judged on that capsule's closet garments (rain gear: the whole closet's); overRepresented then means take out of the capsule, not let go; a target's toBuy is the capsule's pieces to buy matching it: suggest no second.`,
     input: z.object({
       targets: z
         .array(
@@ -213,9 +261,12 @@ export const coverageTools = [
         )
         .min(1)
         .max(COVERAGE_TARGETS_MAX),
+      capsuleId: rowId()
+        .optional()
+        .describe('Only garments of this capsule of yours (list_capsules).'),
     }),
     writes: false,
-    async run({ targets }, ctx) {
+    async run({ targets, capsuleId }, ctx) {
       const asked = targets.map((target, index): PlanTarget => {
         const category = normalizeCategory(target.category);
         return {
@@ -232,12 +283,35 @@ export const coverageTools = [
           priority: target.priority ?? 'medium',
         };
       });
+      if (
+        capsuleId !== undefined &&
+        !(await findCapsule(ctx.db, capsuleId, ctx.userId))
+      ) {
+        throw capsuleNotFound();
+      }
+      const scope = { ...CLOSET_FILTERS, capsule: capsuleId };
       const now = new Date();
       const started = performance.now();
       const [closet, dressing] = await Promise.all([
-        closetOf(ctx.db, ctx.userId),
-        closetSituations({ db: ctx.db, weather: ctx.weather }, ctx.userId, now),
+        piecesOf(ctx.db, ctx.userId, scope),
+        closetSituations(
+          { db: ctx.db, weather: ctx.weather },
+          ctx.userId,
+          now,
+          capsuleId,
+        ),
       ]);
+      const matches = matchPlan(asked, closet);
+      const toBuy =
+        capsuleId === undefined
+          ? new Map<number, { id: number; name: string | null }[]>()
+          : await capsuleToBuyFor(
+              ctx.db,
+              ctx.userId,
+              capsuleId,
+              asked,
+              matches,
+            );
       const names = new Map(closet.map((g) => [g.id, g.name]));
       const named = (id: number) => ({ id, name: names.get(id) ?? null });
       const over = overRepresented(asked, closet);
@@ -268,7 +342,7 @@ export const coverageTools = [
         'closet coverage judged',
       );
       return {
-        targets: matchPlan(asked, closet).map((match) => ({
+        targets: matches.map((match) => ({
           target: match.itemId - 1,
           status: match.status,
           have: match.have,
@@ -284,6 +358,7 @@ export const coverageTools = [
             target: taken.itemId - 1,
           })),
           reason: match.reason,
+          ...(toBuy.has(match.itemId) && { toBuy: toBuy.get(match.itemId) }),
         })),
         overRepresented: over.map((group) => {
           const garments = closet.filter((g) =>

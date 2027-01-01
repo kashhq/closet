@@ -905,16 +905,19 @@ export interface ClosetSituations {
  * weather service, a location or a forecast: each occasion alone. One
  * statement (the closet, its avoided pairs and rules, the template, the
  * weather row), the rain gear's when a day asks for water resistance, and
- * a forecast fetch when none is cached.
+ * a forecast fetch when none is cached. `capsuleId` (the owner's capsule;
+ * the caller checks) narrows the closet to its garments, never the rain
+ * gear, as ideasFor does.
  */
 export async function closetSituations(
   deps: { db: Queryable; weather: WeatherService | undefined },
   ownerId: number,
   now: Date,
+  capsuleId?: number,
 ): Promise<ClosetSituations> {
   const { weather } = deps;
   const row = await selectScalars(deps.db, {
-    inputs: goesWithInputsSql(ownerId, null),
+    inputs: goesWithInputsSql(ownerId, null, capsuleId),
     template: weekTemplateSql(ownerId),
     weather: weather
       ? weatherWithForecastSql(ownerId, now, weather.timeZone)

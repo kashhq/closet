@@ -64,7 +64,22 @@ const StylingSession = Type.Object(
     ),
     capsule: Type.Optional(
       Type.Object(
-        { id: Type.Integer(), name: Type.String() },
+        {
+          id: Type.Integer(),
+          name: Type.String(),
+          owned: Type.Optional(
+            Type.Integer({ description: 'Its pieces in the closet' }),
+          ),
+          toBuy: Type.Optional(
+            Type.Integer({ description: 'Its pieces still on the wishlist' }),
+          ),
+          openNeeds: Type.Optional(
+            Type.Integer({
+              description:
+                'This session’s needs still open, with options or still looked for',
+            }),
+          ),
+        },
         {
           title: 'StylingSessionCapsule',
           description: 'The capsule it builds',

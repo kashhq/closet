@@ -35,7 +35,7 @@ import {
   ONE_OFF_ORIGINS,
   ONE_OFF_REPEAT_DAYS,
 } from '../../wardrobe/outfit-origin';
-import { inCapsule } from '../capsules/queries';
+import { inCapsule } from '../capsules/ref';
 import type { SignablePhotoRef } from '../files/image-url';
 import { NotFound } from '../refusals';
 import type { Actor } from '../sharing/access';
@@ -536,12 +536,14 @@ export function goesWithInputsSql(
   ownerId: number,
   /** Null for a candidate not saved (goes_with_closet's, #1475): the closet's side alone. */
   itemId: number | null,
+  /** The closet side is this capsule's garments only (get_closet_coverage). */
+  capsuleId?: number,
 ): SQL<GoesWithInputsJson> {
   const item =
     itemId === null ? sql`null` : wishlistGarmentSql(ownerId, itemId);
   return sql<GoesWithInputsJson>`json_build_object(
     'item', ${item},
-    'closet', ${closetGarmentsSql(ownerId)},
+    'closet', ${closetGarmentsSql(ownerId, capsuleId)},
     'avoid', ${avoidedPairsSql(ownerId)},
     'rules', ${outfitRulesSql(ownerId)}
   )`;

@@ -57,6 +57,8 @@ describe('capsules: pieces to buy', () => {
   let tee: number;
   let jeans: number;
   let links = 0;
+  /** One device for the later groups: sign-ins are rate limited. */
+  let device: string;
 
   const get = (url: string, cookie?: string) =>
     t.inject({ method: 'GET', url, headers: cookie ? { cookie } : {} });
@@ -424,7 +426,6 @@ describe('capsules: pieces to buy', () => {
   describe('a purchase joins the capsule its styling session builds (#1386)', () => {
     let building: number;
     let capsuleId: number;
-    let device: string;
 
     beforeAll(async () => {
       capsuleId = (await setMembers({ capsuleName: 'Being built' })).capsuleId;
@@ -976,4 +977,173 @@ describe('capsules: pieces to buy', () => {
       cursor = page.cursor;
     }
   }
+
+  describe('a capsule being built (#1386)', () => {
+    // Its own token: the MCP budget is per token.
+    beforeAll(async () => {
+      token = await createAccessToken(t, { name: 'Builder' });
+    });
+
+    interface Coverage {
+      targets: {
+        status: string;
+        fulfilledBy: { id: number }[];
+        toBuy?: { id: number }[];
+      }[];
+      overRepresented: { garments: { id: number }[] }[];
+      uncoveredSituations: unknown[];
+    }
+    const coverage = (targets: object[], capsuleId?: number) =>
+      tool<Coverage>(t, token, 'get_closet_coverage', { targets, capsuleId });
+
+    it('judges targets, extras and situations on the capsule alone', async () => {
+      // The closet dresses the day: tee, jeans and these shoes. A capsule
+      // of the tee alone does not.
+      const shoes = await createGarment(t, {
+        name: 'Owned shoes',
+        category: 'footwear',
+      });
+      const { capsuleId: empty } = await setMembers({ capsuleName: 'Empty' });
+      const shoe = { category: 'footwear' };
+      expect((await coverage([shoe])).uncoveredSituations).toEqual([]);
+      const none = await coverage([shoe], empty);
+      expect(none.targets).toMatchObject([
+        { status: 'missing', fulfilledBy: [] },
+      ]);
+      expect(none.targets[0]).not.toHaveProperty('toBuy');
+      expect(none.uncoveredSituations).toHaveLength(1);
+
+      const boots = await option(await need('Boots'), 'Boots', {
+        category: 'footwear',
+      });
+      const { capsuleId } = await setMembers({
+        capsuleName: 'Half built',
+        add: [tee, boots],
+      });
+      const half = await coverage([shoe, { category: 'tops' }], capsuleId);
+      expect(half.targets).toMatchObject([
+        { status: 'missing', fulfilledBy: [], toBuy: [{ id: boots }] },
+        { status: 'owned', fulfilledBy: [{ id: tee }] },
+      ]);
+      expect(half.uncoveredSituations).toHaveLength(1);
+
+      await setMembers({ id: capsuleId, add: [jeans, shoes] });
+      const whole = await coverage([shoe], capsuleId);
+      expect(whole.targets).toMatchObject([{ status: 'owned' }]);
+      expect(whole.uncoveredSituations).toEqual([]);
+
+      // Partly owned: the piece to buy answers the copy still lacking.
+      expect(
+        (await coverage([{ ...shoe, quantity: 2 }], capsuleId)).targets,
+      ).toMatchObject([{ status: 'partly', toBuy: [{ id: boots }] }]);
+
+      // Extras are the capsule's own copies, not the closet's.
+      const tees = [tee];
+      for (const name of ['Tee 2', 'Tee 3']) {
+        tees.push(await createGarment(t, { name, category: 'tops' }));
+      }
+      const one = [{ category: 'tops' }];
+      expect((await coverage(one)).overRepresented).toHaveLength(1);
+      expect((await coverage(one, capsuleId)).overRepresented).toEqual([]);
+      await setMembers({ id: capsuleId, add: tees });
+      expect(
+        (await coverage(one, capsuleId)).overRepresented[0].garments
+          .map((g) => g.id)
+          .sort((a, b) => a - b),
+      ).toEqual(tees);
+    });
+
+    it("refuses another person's capsule, as an unknown one", async () => {
+      const cookie = await t.register('coverage-other@example.com');
+      const theirToken = await createAccessToken(t, { cookie });
+      const { capsuleId: theirs } = await setMembers(
+        { capsuleName: 'Theirs' },
+        theirToken,
+      );
+      for (const capsuleId of [theirs, 999_999]) {
+        const answer = await callTool(t, token, 'get_closet_coverage', {
+          targets: [{ category: 'tops' }],
+          capsuleId,
+        });
+        expect(answer.isError).toBe(true);
+        expect(JSON.stringify(answer)).not.toContain('Theirs');
+      }
+    });
+
+    it('says on the session what is owned, to buy and still open', async () => {
+      const archived = await createGarment(t, {
+        name: 'Archived member',
+        category: 'tops',
+      });
+      const { capsuleId } = await setMembers({
+        capsuleName: 'Counted',
+        add: [tee, archived],
+      });
+      expect(
+        (await post(`/wardrobe/${archived}/archive`)).statusCode,
+      ).toBeLessThan(400);
+      // Room under the open-session cap.
+      const open = await tool<{ sessions: { id: number }[] }>(
+        t,
+        token,
+        'list_sessions',
+        { state: 'open' },
+      );
+      for (const { id } of open.sessions) {
+        await tool(t, token, 'withdraw_session', { sessionId: id });
+      }
+      const sessionId = (
+        await tool<{ id: number }>(t, token, 'start_session', {
+          title: 'Counted build',
+          capsuleId,
+        })
+      ).id;
+      const needId = await need('A counted coat', sessionId);
+      const chosen = await option(needId, 'Coat A', {}, sessionId);
+      const aside = await option(needId, 'Coat B', {}, sessionId);
+      await setMembers({ id: capsuleId, add: [chosen, aside] });
+      await post(`/wardrobe/${aside}/dismiss`, { reason: 'colour' });
+      await need('A counted hat', sessionId);
+
+      const line = async () =>
+        /data-session-capsule-progress="">([^<]*)</.exec(
+          unescapeHtml(
+            (await get(`/wardrobe/wishlist/sessions/${sessionId}`)).body,
+          ),
+        )?.[1];
+      const answered = async () =>
+        (
+          await tool<{
+            sessions: { id: number; capsule: Record<string, unknown> }[];
+          }>(t, token, 'list_sessions')
+        ).sessions.find((s) => s.id === sessionId)?.capsule;
+
+      expect(await line()).toBe('1 owned · 1 to buy · 2 needs open');
+      expect(await answered()).toMatchObject({
+        owned: 1,
+        toBuy: 1,
+        openNeeds: 2,
+      });
+      await post(`/wardrobe/${chosen}/bought`);
+      expect(await line()).toBe('2 owned · 1 need open');
+
+      // A grantee reads the same line.
+      const viewer = await t.register('coverage-viewer@example.com');
+      await share('VIEW', viewer);
+      const shared = await get(
+        `/wardrobe/wishlist/sessions/${sessionId}?ownerId=${t.owner.id}`,
+        viewer,
+      );
+      expect(unescapeHtml(shared.body)).toContain('2 owned · 1 need open');
+
+      const api = await t.api(device, {
+        method: 'GET',
+        url: `/api/v1/styling-sessions/${sessionId}`,
+      });
+      expect(api.statusCode, api.body).toBe(200);
+      expect(api.json()).toMatchObject({
+        session: { capsule: { owned: 2, toBuy: 0, openNeeds: 1 } },
+      });
+    });
+  });
 });
