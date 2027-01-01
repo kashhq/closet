@@ -1,11 +1,14 @@
 import { type Page, type Route } from '@playwright/test';
+import jwt from 'jsonwebtoken';
 import { expect, test } from './support/fixtures';
 import { CACHED_AT_TIMING_NAME, PAGES_CACHE } from '../src/web/page-cache';
-import { APP_ORIGIN, signIn } from './support/e2e-session';
+import { APP_ORIGIN, signIn, submitLogin } from './support/e2e-session';
 import {
   cachedPaths,
   cachePage,
+  stubWorkerPush,
   waitForServiceWorker,
+  warmOnce,
   withoutWarming,
 } from './support/service-worker';
 import { WEBKIT_CANNOT_NAVIGATE_OFFLINE } from './support/webkit-limits';
@@ -15,6 +18,24 @@ const CLAIM_BOUND_MS = 10_000;
 
 /** A build id no worker has: a page rendered by another deploy. */
 const OTHER_BUILD = 'another-build';
+
+/** This device's session as it is 31 days after signing in: the same claims, their life over. */
+async function expireSession(page: Page): Promise<void> {
+  const context = page.context();
+  const cookie = (await context.cookies()).find(
+    ({ name }) => name === 'access_token',
+  );
+  const secret = process.env.ACCESS_TOKEN_SECRET;
+  if (!cookie || !secret)
+    throw new Error('expireSession: no session to expire');
+  const claims = jwt.verify(cookie.value, secret) as jwt.JwtPayload;
+  const iat = Math.floor(Date.now() / 1000) - 31 * 24 * 60 * 60;
+  const value = jwt.sign(
+    { ...claims, iat, exp: iat + 30 * 24 * 60 * 60 },
+    secret,
+  );
+  await context.addCookies([{ ...cookie, value }]);
+}
 
 /**
  * What only a browser can show about the installed app: online, the worker
@@ -261,5 +282,60 @@ test.describe('installed app delivery', () => {
         await device.close();
       }
     });
+  });
+
+  test('a session that ran out signs in once, keeping notifications and offline copies', async ({
+    page,
+    context,
+  }) => {
+    const email = await signIn(page, 'pwa-expired');
+    await waitForServiceWorker(page);
+    await cachePage(page, '/wardrobe');
+    const push = await stubWorkerPush(page);
+    await expireSession(page);
+
+    // The worker's own fetch is the first to meet the end, on an app left
+    // open: here renewing the offline page, stored before it activated.
+    const refused = context.waitForEvent('console', (message) =>
+      /^\[sw\] .*(session ran out|signed out)/.test(message.text()),
+    );
+    await warmOnce(page);
+    await refused;
+    expect(await cachedPaths(page)).toContain('/wardrobe');
+    expect(await push.dropped()).toBe(false);
+
+    // Opened again: the cached tab root, whose revalidation goes to sign in.
+    // A reload would open the same kept copy, for ever.
+    const opened: string[] = [];
+    page.on('domcontentloaded', () => {
+      const { pathname, search } = new URL(page.url());
+      opened.push(pathname + search);
+    });
+    await page.goto('/wardrobe');
+    await page.waitForURL('**/auth/login*');
+    await expect(page.getByText('Signed out: your session')).toBeVisible();
+    expect(opened).toEqual(['/wardrobe', '/auth/login?returnTo=%2Fwardrobe']);
+
+    await submitLogin(page, email);
+    await page.waitForURL('**/wardrobe');
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Wardrobe' }),
+    ).toBeVisible();
+    expect(await push.dropped()).toBe(false);
+
+    // A deploy meanwhile: the next build's worker renews the offline page as
+    // it installs, and that signed-out render must not claim the cache.
+    await expect.poll(() => cachedPaths(page)).toContain('/wardrobe');
+    await expireSession(page);
+    await page.evaluate(async () => {
+      const next = await navigator.serviceWorker.register('/sw.js?next');
+      const worker = next.installing;
+      await new Promise<void>((resolve) => {
+        worker?.addEventListener('statechange', () => {
+          if (worker.state === 'installed') resolve();
+        });
+      });
+    });
+    expect(await cachedPaths(page)).toContain('/wardrobe');
   });
 });

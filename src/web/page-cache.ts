@@ -11,6 +11,7 @@
 import { isApiPath } from './api-path';
 import { LOGIN_PATH } from './auth/login-path';
 import { INSPIRATION_SHARE_PATH } from './inspiration/share-target';
+import { safeReturnTo } from './security/return-to';
 import { BREAK_GLASS_PATH, SSO_PATH_PREFIX } from './sso/urls';
 import { type Section, SECTION_HOME } from './layout/sections';
 
@@ -57,17 +58,55 @@ export const CACHED_AT_TIMING_NAME = 'cache';
 
 /**
  * Set by endSession (src/web/auth/session.ts) on every answer that ends a
- * session on this device: sign-out, account deletion, and a cookie that no
- * longer opens a session (revoked elsewhere, expired), whatever the answer
- * is, a 4xx included. The worker reads it as the session's end (#131).
- * Clear-Site-Data, sent beside it, cannot serve: Chromium applies it and
- * hides it from the response, the worker's own fetch included.
+ * session on this device: sign-out, account deletion, and a cookie whose
+ * session was ended elsewhere (never one that merely ran out:
+ * SESSION_EXPIRED_HEADER), whatever the answer is, a 4xx included. The
+ * worker reads it as the session's end (#131). Clear-Site-Data, sent beside
+ * it, cannot serve: Chromium applies it and hides it from the response, the
+ * worker's own fetch included.
  */
 export const SESSION_ENDED_HEADER = 'X-Session-Ended';
 
 /** Whether the server ended this device's session with this answer. */
 export function endedSession(headers: { has(name: string): boolean }): boolean {
   return headers.has(SESSION_ENDED_HEADER);
+}
+
+/**
+ * Set by the session gate (createSessionHook) on the 401 of a session that
+ * ran out and was not ended (expiredSession, src/web/auth/expired-session.ts):
+ * the device is still the same person's, so the worker keeps the caches, the
+ * push subscription and the queued writes for the sign-in to come.
+ */
+export const SESSION_EXPIRED_HEADER = 'X-Session-Expired';
+
+/**
+ * What an answer to the worker's own fetch says of this device's session;
+ * undefined when it says nothing. Its fetch is no navigation, so the gate
+ * refuses it with a 401, never a redirect to the login page. A 401 is the
+ * session's end unless the server says it only ran out: the cookie may be
+ * gone, or the server older than the header. Ended and expired is ended.
+ */
+export function sessionVerdict(answer: {
+  status: number;
+  headers: { has(name: string): boolean };
+}): 'ended' | 'expired' | undefined {
+  if (endedSession(answer.headers)) return 'ended';
+  if (answer.status !== 401) return undefined;
+  return answer.headers.has(SESSION_EXPIRED_HEADER) ? 'expired' : 'ended';
+}
+
+/**
+ * Where a session that ran out signs in again: the gate's `HX-Redirect`, a
+ * path of this site's only, else the login page. Undefined for any other
+ * answer.
+ */
+export function expiredSignInUrl(answer: {
+  status: number;
+  headers: { get(name: string): string | null; has(name: string): boolean };
+}): string | undefined {
+  if (sessionVerdict(answer) !== 'expired') return undefined;
+  return safeReturnTo(answer.headers.get('HX-Redirect'), LOGIN_PATH);
 }
 
 /** The MCP endpoint's path (src/web/mcp): an API for programs, never a page. */
@@ -412,6 +451,8 @@ export function renderedAccount(response: {
  *  - updated: it renders a different one (someone changed something);
  *  - signed-out: the session is gone (the server redirects to the login
  *    page, or refuses);
+ *  - expired: the session only ran out (sessionVerdict): nothing is dropped,
+ *    and the page goes to sign in again;
  *  - account-changed: the server rendered it for another account, so the
  *    copy on screen is not this session's;
  *  - failed: no usable answer (offline, a timeout, a server error); the copy
@@ -421,6 +462,7 @@ export type Revalidation =
   | 'current'
   | 'updated'
   | 'signed-out'
+  | 'expired'
   | 'account-changed'
   | 'failed';
 
@@ -435,6 +477,8 @@ export interface FreshPage {
   redirected: boolean;
   /** renderedAccount's: undefined unless the answer is a rendered page. */
   account: string | undefined;
+  /** expiredSignInUrl's: undefined unless the session ran out. */
+  signInUrl: string | undefined;
   /** Read only for a 200. */
   body: string;
 }
@@ -445,6 +489,7 @@ export function revalidationOutcome(
   fresh: FreshPage | undefined,
 ): Revalidation {
   if (!fresh) return 'failed';
+  if (fresh.signInUrl !== undefined) return 'expired';
   // A tab root only redirects or refuses without a session.
   if (fresh.redirected || fresh.status === 401) return 'signed-out';
   if (fresh.account === undefined) return 'failed';
@@ -471,10 +516,12 @@ export function revalidationOutcome(
  *    504 from it or the proxy before it): nothing more is asked, every copy
  *    stays, and the next WARM_PAGES resumes; a fetch that throws stops the
  *    same way (refetchCachedPage);
- *  - session-ended: a 401, X-Session-Ended or a redirect to the login page:
- *    the session caches go (endFetchedSession). Deliberately: it is how a
- *    password change or a revocation reaches a lost phone, at the cost of an
- *    expired cookie's offline copies.
+ *  - session-expired: a 401 saying the session only ran out
+ *    (sessionVerdict): the run stops, everything stays, and the first
+ *    WARM_PAGES after the sign-in resumes;
+ *  - session-ended: any other 401, X-Session-Ended or a redirect to the login
+ *    page: the session caches go (endFetchedSession). It is how a password
+ *    change or a revocation reaches a lost phone.
  * The worker's fetch is no navigation, so the session gate answers it 401,
  * never the login page; no login page is stored under a page key either way.
  */
@@ -484,6 +531,7 @@ export type RefetchVerdict =
   | 'kept'
   | 'failed'
   | 'stop'
+  | 'session-expired'
   | 'session-ended';
 
 /** The answers that say the server, not the page, is unwell. */
@@ -507,13 +555,9 @@ export function refetchVerdict(answer: {
   url: string;
   headers: { get(name: string): string | null; has(name: string): boolean };
 }): RefetchVerdict {
-  if (
-    answer.status === 401 ||
-    endedSession(answer.headers) ||
-    sentToLogin(answer)
-  ) {
-    return 'session-ended';
-  }
+  const session = sessionVerdict(answer);
+  if (session === 'expired') return 'session-expired';
+  if (session === 'ended' || sentToLogin(answer)) return 'session-ended';
   if (answer.redirected) return 'kept';
   if (answer.status === 200) return 'stored';
   if (answer.status === 404 || answer.status === 403) return 'deleted';
@@ -528,7 +572,10 @@ export type RefetchStep =
   | { verdict: 'kept' }
   | { verdict: 'failed' }
   | { verdict: 'deleted'; removed: number }
-  | { verdict: 'stop' | 'session-ended' | 'unreachable'; stop: string };
+  | {
+      verdict: 'stop' | 'session-expired' | 'session-ended' | 'unreachable';
+      stop: string;
+    };
 
 export interface RefetchRun {
   stored: number;

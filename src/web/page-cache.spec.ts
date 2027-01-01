@@ -24,6 +24,7 @@ import {
   refreshedRecord,
   refetchInTurn,
   type RefetchStep,
+  expiredSignInUrl,
   refetchVerdict,
   renderedAccount,
   revalidationOutcome,
@@ -31,6 +32,7 @@ import {
   sentToLogin,
   servesStaleWhileRevalidate,
   SESSION_ENDED_HEADER,
+  SESSION_EXPIRED_HEADER,
   stampedServerTiming,
   walkRecord,
 } from './page-cache';
@@ -454,6 +456,7 @@ describe('revalidationOutcome', () => {
     status: 200,
     redirected: false,
     account: '7',
+    signInUrl: undefined,
     body: '<html>a</html>',
     ...overrides,
   });
@@ -509,9 +512,48 @@ describe('revalidationOutcome', () => {
     );
   });
 
+  const refusal = (headers: Record<string, string>) =>
+    fresh({
+      status: 401,
+      account: undefined,
+      signInUrl: expiredSignInUrl({
+        status: 401,
+        headers: new Headers({ 'HX-Redirect': '/auth/login', ...headers }),
+      }),
+      body: '',
+    });
+
+  it.each([
+    ['ran out', { [SESSION_EXPIRED_HEADER]: '1' }, 'expired'],
+    ['ended', { [SESSION_ENDED_HEADER]: '1' }, 'signed-out'],
+    [
+      'ended and ran out',
+      { [SESSION_ENDED_HEADER]: '1', [SESSION_EXPIRED_HEADER]: '1' },
+      'signed-out',
+    ],
+    ['said nothing (an older server)', {}, 'signed-out'],
+  ])('a 401 whose session %s', (_case, headers, outcome) => {
+    expect(revalidationOutcome(cached, refusal(headers))).toBe(outcome);
+  });
+
   it('reports another account even when the markup matches', () => {
     expect(revalidationOutcome(cached, fresh({ account: '8' }))).toBe(
       'account-changed',
+    );
+  });
+});
+
+describe('expiredSignInUrl', () => {
+  it.each([
+    ['/auth/sso/start?returnTo=%2Fwardrobe', undefined],
+    ['https://elsewhere.test/', '/auth/login'],
+    ['//elsewhere.test/', '/auth/login'],
+    [undefined, '/auth/login'],
+  ])('takes a path of this site only: %s', (redirect, otherwise) => {
+    const headers = new Headers({ [SESSION_EXPIRED_HEADER]: '1' });
+    if (redirect) headers.set('HX-Redirect', redirect);
+    expect(expiredSignInUrl({ status: 401, headers })).toBe(
+      otherwise ?? redirect,
     );
   });
 });
@@ -562,6 +604,13 @@ describe('refetchVerdict', () => {
   it.each([
     ['a 401', answer({ status: 401, headers: {} })],
     [
+      'a 401 both ended and expired',
+      answer({
+        status: 401,
+        headers: { [SESSION_ENDED_HEADER]: '1', [SESSION_EXPIRED_HEADER]: '1' },
+      }),
+    ],
+    [
       'X-Session-Ended on a 200',
       answer({ headers: { [SESSION_ENDED_HEADER]: '1' } }),
     ],
@@ -571,6 +620,14 @@ describe('refetchVerdict', () => {
     ],
   ])('ends the session on %s', (_case, fetched) => {
     expect(refetchVerdict(fetched)).toBe('session-ended');
+  });
+
+  it('stops without ending the session on a 401 saying it only ran out', () => {
+    expect(
+      refetchVerdict(
+        answer({ status: 401, headers: { [SESSION_EXPIRED_HEADER]: '1' } }),
+      ),
+    ).toBe('session-expired');
   });
 });
 
@@ -587,7 +644,11 @@ describe('refetchInTurn', () => {
         headers: new Headers({ [PAGE_ACCOUNT_HEADER]: '7' }),
       });
       if (verdict === 'deleted') return { verdict, removed: 2 };
-      if (verdict === 'stop' || verdict === 'session-ended') {
+      if (
+        verdict === 'stop' ||
+        verdict === 'session-expired' ||
+        verdict === 'session-ended'
+      ) {
         return { verdict, stop: verdict };
       }
       return { verdict };

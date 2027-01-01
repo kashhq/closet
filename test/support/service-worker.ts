@@ -1,4 +1,9 @@
-import { type BrowserContext, expect, type Page } from '@playwright/test';
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  type Worker,
+} from '@playwright/test';
 import { PAGES_CACHE } from '../../src/web/page-cache';
 
 /** Where withoutWarming keeps the real postMessage for warmOnce. */
@@ -225,6 +230,41 @@ export async function dropSessionCaches(page: Page): Promise<void> {
   );
 }
 
+/** The app's worker, to evaluate in: once it controls the page. */
+function appWorker(page: Page): Worker {
+  const worker = page
+    .context()
+    .serviceWorkers()
+    .find((candidate) => new URL(candidate.url()).pathname === '/sw.js');
+  if (!worker) throw new Error('no /sw.js service worker in the context');
+  return worker;
+}
+
+/**
+ * Gives the worker a push subscription (Playwright cannot subscribe to push)
+ * and tells whether it dropped it. In the worker's memory, like holdWarmList.
+ */
+export async function stubWorkerPush(page: Page) {
+  const worker = appWorker(page);
+  await worker.evaluate(() => {
+    const { pushManager } = (
+      self as unknown as { registration: ServiceWorkerRegistration }
+    ).registration;
+    Reflect.set(self, 'pushDropped', false);
+    pushManager.getSubscription = () =>
+      Promise.resolve({
+        unsubscribe: () => {
+          Reflect.set(self, 'pushDropped', true);
+          return Promise.resolve(true);
+        },
+      } as PushSubscription);
+  });
+  return {
+    dropped: () =>
+      worker.evaluate(() => Reflect.get(self, 'pushDropped') === true),
+  };
+}
+
 /**
  * Holds the worker's first fetch of the warm list (`/offline/warm`) until
  * `release()`, by wrapping `fetch` inside the worker itself. A route cannot
@@ -235,13 +275,7 @@ export async function dropSessionCaches(page: Page): Promise<void> {
  * idle worker loses it (the hold then never reports asked).
  */
 export async function holdWarmList(page: Page) {
-  const [worker] = page
-    .context()
-    .serviceWorkers()
-    .filter((candidate) => new URL(candidate.url()).pathname === '/sw.js');
-  if (!worker) {
-    throw new Error('holdWarmList: no /sw.js service worker in the context');
-  }
+  const worker = appWorker(page);
   await worker.evaluate(() => {
     const real = self.fetch.bind(self);
     let release = () => {};
