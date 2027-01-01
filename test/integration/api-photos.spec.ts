@@ -223,6 +223,14 @@ describe('the photo after it is stored', () => {
       ...(await multipart({ note: 'no file' }, {})),
     });
     expectProblem(empty, 400, 'validation');
+    const drawnOn = await photoFileName(t, id);
+    await uploadPhoto(t, id, photo);
+    const stale = await t.api(ownerToken, {
+      method: 'PUT',
+      url: `/api/v1/garments/${id}/photo/cutout?photo=${drawnOn}`,
+      ...(await parts({ cutout: jpegPart() })),
+    });
+    expectProblem(stale, 409, 'conflict');
   });
 
   it('queues a failed cutout again, once: a second retry is answered, not repeated', async () => {

@@ -28,6 +28,15 @@ export const RotateBody = Type.Object({
 });
 
 /**
+ * POST /wardrobe/:id/nobg: `photo`, the file name of the photo the mask was
+ * drawn on (saveEditedGarmentCutout); a page cached before it sends none.
+ */
+export const SaveMaskQuery = Type.Object({
+  ...OwnerQuery.properties,
+  photo: Type.Optional(Type.String()),
+});
+
+/**
  * GET /wardrobe/:id/cutout: `poll`, how many polls the page made
  * (cutoutPollDelay), and `place`, the page the photo is drawn on (`form`
  * for the garment form's subject, #1069). URL state only our own fragment

@@ -1056,16 +1056,25 @@ export async function retryGarmentCutout(
 /**
  * The mask editor's save: the edited cutout replaces the stored one. The
  * garment is checked before `upload` opens the body (request.file(), which
- * starts reading it); no file is a 400, and a photo whose row went since
- * it was read (a delete, a photo replaced) a 404.
+ * starts reading it); no file is a 400. `drawnOn` is the file name of the
+ * photo the mask was drawn on: one that is no longer the garment's
+ * (replaced or turned since) is a 409, so a mask never lands on another
+ * photo. Pages cached before it existed send none. A photo whose row went
+ * after this read (a delete, a photo replaced) is a 404.
  */
 export async function saveEditedGarmentCutout(
   deps: Pick<WardrobeDeps, 'db' | 'photos' | 'logger'>,
   actor: Actor,
   address: GarmentAddress,
   upload: () => Promise<MultipartFile | undefined>,
+  drawnOn: string | undefined,
 ): Promise<EditedCutout> {
   const { photo } = await photoToChange(deps.db, actor, address);
+  if (drawnOn !== undefined && drawnOn !== photo.fileName) {
+    throw new HttpError(409, t('refusal.garment.photoChanged'), {
+      logDetail: `mask of garment ${address.id} refused: its photo is now ${photo.fileName}`,
+    });
+  }
   const part = await upload();
   if (!part) throw new HttpError(400, t('refusal.request.noFile'));
   const edited = await deps.photos.saveEditedCutout(part.file, photo.fileName);
