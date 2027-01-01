@@ -920,6 +920,36 @@ export class Photos {
   }
 
   /**
+   * "Remove the background again": the redo event, then the cutout set the
+   * row pointed at is deleted, so a pending photo shows as taken (a missing
+   * thumb is made from the original on request). The unkeyed set goes too:
+   * a thumb backfilled beside a keyed one would be served in its place.
+   * A failed or unanswered COMMIT deletes nothing; what it orphaned is
+   * reconciliation's.
+   */
+  async redoCutout(originalFileName: string): Promise<CutoutOutcome> {
+    const swap = await this.db.transaction(async (tx) => {
+      const before = await lockCutoutRow(tx, originalFileName);
+      if (!before) return 'gone' as const;
+      return {
+        before,
+        outcome: await applyCutoutEvent(tx, before, { type: 'redo' }),
+      };
+    });
+    if (swap === 'gone') return { ok: false, reason: 'gone' };
+    const { before, outcome } = swap;
+    if (!outcome.ok) return outcome;
+    await this.deleteReplacedCutout(before, null);
+    if (before.variantKey !== null) {
+      await this.deleteCutoutFiles(
+        unkeyedPhoto(originalFileName),
+        'its cutout is made again',
+      );
+    }
+    return outcome;
+  }
+
+  /**
    * Streams a variant of the set the photo's row points at, falling back
    * gracefully: a missing cutout serves the original, a missing thumb is
    * generated on first request (backfill for photos stored before thumbs

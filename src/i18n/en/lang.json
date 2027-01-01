@@ -1153,6 +1153,8 @@
     "PHOTO_HINT": "The background is removed for you.",
     "PHOTO_UPLOADING": "Uploading…",
     "PHOTO_ROTATING": "Rotating…",
+    "REDO_CUTOUT": "Remove the background again",
+    "CONFIRM_REDO_CUTOUT": "Replace your touch-up with a new automatic cutout?",
     "ROTATE_LEFT": "Rotate left",
     "ROTATE_RIGHT": "Rotate right",
     "IN_OUTFITS_ONE": "In 1 outfit",

@@ -686,7 +686,7 @@ export const GarmentPhotoSaved = Type.Object(
 
 export const CutoutRetried = Type.Object(
   {
-    /** False: the cutout was not failed (pending, ready, edited), so it is left as it is. */
+    /** False: the cutout's state did not take it (retry: not failed; redo: pending or failed), or removal is off. */
     requeued: Type.Boolean(),
   },
   { title: 'CutoutRetried', description: 'Whether the cutout is queued again' },

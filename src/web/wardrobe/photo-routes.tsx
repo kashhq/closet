@@ -8,13 +8,19 @@ import { renderFragment } from '../render';
 import { actorOf } from '../sharing/access';
 import { garmentAddress, garmentGuard } from './garment-access';
 import {
+  redoGarmentCutout,
   replaceGarmentPhoto,
   retryGarmentCutout,
   saveEditedGarmentCutout,
   turnGarmentPhoto,
 } from './garment-actions';
 import { withShownPhoto } from './cutout-shown';
-import { GarmentPhotoView, photoPlace, pollCount } from './garment-photo';
+import {
+  GarmentPhotoView,
+  photoPlace,
+  pollCount,
+  RedoCutout,
+} from './garment-photo';
 import { batchEnd } from './draft-redirects';
 import { nextDraft } from './draft-queue';
 import { refuseOtherWardrobesDraft } from './render-form';
@@ -135,16 +141,32 @@ export const photoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         request,
         'view',
       );
+      const shown = withShownPhoto(garment, options.cutouts.enabled);
+      const place = photoPlace(request.query.place);
       return renderFragment(
         reply,
-        <GarmentPhotoView
-          garment={withShownPhoto(garment, options.cutouts.enabled)}
-          viewOwner={viewOwner}
-          canEdit={access.canManage}
-          place={photoPlace(request.query.place)}
-          poll={pollCount(request.query.poll)}
-          modelUnavailable={options.cutouts.state.name === 'waiting-for-model'}
-        />,
+        <>
+          <GarmentPhotoView
+            garment={shown}
+            viewOwner={viewOwner}
+            canEdit={access.canManage}
+            place={place}
+            poll={pollCount(request.query.poll)}
+            modelUnavailable={
+              options.cutouts.state.name === 'waiting-for-model'
+            }
+          />
+          {/* The photo sheet's button follows the status too: a finished
+              poll or a saved mask changes it without a page load. */}
+          {access.canManage && place === 'page' && (
+            <RedoCutout
+              garment={shown}
+              viewOwner={viewOwner}
+              cutoutsEnabled={options.cutouts.enabled}
+              outOfBand
+            />
+          )}
+        </>,
       );
     },
   );
@@ -159,6 +181,22 @@ export const photoRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     async (request, reply) => {
       const { id } = request.params;
       const { viewOwner } = await retryGarmentCutout(
+        deps,
+        actorOf(request),
+        garmentAddress(request),
+      );
+      return reply.redirect(garmentUrl(id, viewOwner), 303);
+    },
+  );
+
+  // The photo sheet's "Remove the background again": a native post, 303 to
+  // the garment page, which shows it pending. Idempotent, as the retry.
+  app.post(
+    '/wardrobe/:id/cutout/redo',
+    { schema: { params: GarmentParams, querystring: OwnerQuery } },
+    async (request, reply) => {
+      const { id } = request.params;
+      const { viewOwner } = await redoGarmentCutout(
         deps,
         actorOf(request),
         garmentAddress(request),

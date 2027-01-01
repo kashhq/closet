@@ -13,6 +13,7 @@ import {
   logRepair,
   removeRepair,
   replaceGarmentPhoto,
+  redoGarmentCutout,
   retryGarmentCutout,
   saveGarmentForm,
   saveEditedGarmentCutout,
@@ -140,6 +141,7 @@ const writers: [string, (actor: Actor) => Promise<unknown>][] = [
   ],
   ['turnGarmentPhoto', (a) => turnGarmentPhoto(deps, a, address, 'left')],
   ['retryGarmentCutout', (a) => retryGarmentCutout(deps, a, address)],
+  ['redoGarmentCutout', (a) => redoGarmentCutout(deps, a, address)],
   [
     'saveEditedGarmentCutout',
     (a) => saveEditedGarmentCutout(deps, a, address, vi.fn(), undefined),

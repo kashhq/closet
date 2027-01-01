@@ -301,6 +301,7 @@ describe('API statements per route', () => {
           files: ['nobgPhoto', 'cutout'],
         },
         { page: 'POST /wardrobe/:id/cutout/retry', given: 'failed' },
+        { page: 'POST /wardrobe/:id/cutout/redo', given: 'photo' },
         { page: 'POST /wardrobe/:id/repairs', body: repair },
         { page: 'POST /wardrobe/:id/repairs/:repairId/delete' },
       ],

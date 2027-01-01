@@ -6,6 +6,7 @@ import {
   type CutoutStatus,
   initialCutoutState,
   showsCutout,
+  takesRedo,
   transition,
 } from './state';
 
@@ -33,33 +34,59 @@ function refusedFrom(event: CutoutEvent, allowed: CutoutStatus[]) {
 }
 
 describe('cutout state machine', () => {
-  describe('request', () => {
-    it('queues a photo that has no cutout yet', () => {
-      expect(
-        transition(at('none', { attempts: 0 }), { type: 'request' }),
-      ).toEqual({
-        ok: true,
-        queued: true,
-        state: {
-          status: 'pending',
-          version: 3,
-          attempts: 0,
-          jobVersion: null,
-          worker: null,
-          variantKey: null,
-        },
-      });
-    });
+  describe('redo', () => {
+    const REDOABLE: CutoutStatus[] = ['none', 'ready', 'edited'];
 
-    it.each(refusedFrom({ type: 'request' }, ['none']))(
+    it.each(REDOABLE)(
+      'queues %s afresh: a new version with no key and no attempts',
+      (status) => {
+        expect(
+          transition(at(status, { attempts: 2, variantKey: KEY }), {
+            type: 'redo',
+          }),
+        ).toEqual({
+          ok: true,
+          queued: true,
+          state: {
+            status: 'pending',
+            version: 4,
+            attempts: 0,
+            jobVersion: null,
+            worker: null,
+            variantKey: null,
+          },
+        });
+        expect(takesRedo(status)).toBe(true);
+      },
+    );
+
+    it.each(refusedFrom({ type: 'redo' }, REDOABLE))(
       'is refused from %s',
       (status, event) => {
         expect(transition(at(status), event)).toEqual({
           ok: false,
           reason: 'not-allowed',
         });
+        expect(takesRedo(status)).toBe(false);
       },
     );
+
+    it('refuses the late result of a job started before it', () => {
+      const edited = transition(
+        at('pending', { jobVersion: 3, worker: WORKER }),
+        { type: 'edit', variantKey: KEY },
+      );
+      if (!edited.ok) throw new Error('edit refused');
+      const redone = transition(edited.state, { type: 'redo' });
+      if (!redone.ok) throw new Error('redo refused');
+      expect(
+        transition(redone.state, {
+          type: 'succeed',
+          jobVersion: 3,
+          variantKey: KEY,
+        }),
+      ).toEqual({ ok: false, reason: 'stale' });
+    });
   });
 
   describe('retry', () => {
@@ -366,7 +393,7 @@ describe('cutout state machine', () => {
   // start and release included, applies to it (file_cutout_lease_check
   // also allows a lease only on a pending row).
   it.each<CutoutEvent>([
-    { type: 'request' },
+    { type: 'redo' },
     { type: 'retry' },
     { type: 'start', worker: WORKER },
     { type: 'release', worker: WORKER },

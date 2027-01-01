@@ -1029,28 +1029,65 @@ export async function turnGarmentPhoto(
   return { ...wardrobe, cutoutStatus };
 }
 
+type CutoutRequeueDeps = Pick<WardrobeDeps, 'db' | 'cutouts' | 'logger'>;
+
 /**
- * "Try again" on a failed cutout: the retry event, waking the queue when
- * it took; a cutout that is no longer failed is left alone (its outcome
- * says why), so a second tap is harmless.
+ * A garment photo's cutout queued again by `record`, waking the queue when
+ * it took; a state that does not take it is left alone (its outcome says
+ * why), so a second tap is harmless. With removal off nothing would run it,
+ * so it is refused (the page offers neither button then).
  */
-export async function retryGarmentCutout(
-  deps: Pick<WardrobeDeps, 'db' | 'cutouts' | 'logger'>,
+async function requeueCutout(
+  deps: CutoutRequeueDeps,
   actor: Actor,
   address: GarmentAddress,
+  op: Parameters<typeof logOp>[2],
+  record: (fileName: string) => Promise<CutoutOutcome>,
 ): Promise<AuthorizedWardrobe & { outcome: CutoutOutcome }> {
   const { photo, ...wardrobe } = await photoToChange(deps.db, actor, address);
-  // Nothing would run it: the page shows no "Try again" then (shownWithoutCutouts).
   const outcome: CutoutOutcome = deps.cutouts.enabled
-    ? await recordCutoutEvent(deps.db, photo.fileName, { type: 'retry' })
+    ? await record(photo.fileName)
     : { ok: false, reason: 'not-allowed' };
   if (outcome.ok) deps.cutouts.wake();
-  logOp(deps.logger, actor, 'garment.cutout.requeued', {
+  logOp(deps.logger, actor, op, {
     garmentId: address.id,
     changed: outcome.ok,
     reason: outcome.ok ? undefined : outcome.reason,
   });
   return { ...wardrobe, outcome };
+}
+
+/** "Try again" on a failed cutout: the retry event. */
+export function retryGarmentCutout(
+  deps: CutoutRequeueDeps,
+  actor: Actor,
+  address: GarmentAddress,
+): Promise<AuthorizedWardrobe & { outcome: CutoutOutcome }> {
+  return requeueCutout(
+    deps,
+    actor,
+    address,
+    'garment.cutout.requeued',
+    (fileName) => recordCutoutEvent(deps.db, fileName, { type: 'retry' }),
+  );
+}
+
+/**
+ * The photo sheet's "Remove the background again": the redo event, which
+ * gives up the current cutout, a touch-up included (Photos.redoCutout).
+ */
+export function redoGarmentCutout(
+  deps: CutoutRequeueDeps & Pick<WardrobeDeps, 'photos'>,
+  actor: Actor,
+  address: GarmentAddress,
+): Promise<AuthorizedWardrobe & { outcome: CutoutOutcome }> {
+  return requeueCutout(
+    deps,
+    actor,
+    address,
+    'garment.cutout.redone',
+    (fileName) => deps.photos.redoCutout(fileName),
+  );
 }
 
 /**

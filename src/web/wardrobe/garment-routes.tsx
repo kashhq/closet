@@ -388,6 +388,7 @@ export const garmentRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             repairs: own?.repairs,
             canEdit: access.canManage,
             canDelete: access.isOwner,
+            cutoutsEnabled: options.cutouts.enabled,
             justCreated: request.query.created === '1',
             justRepeatedSave: request.query.alreadySaved === '1',
             justSavedPhoto: request.query.photoSaved === '1',

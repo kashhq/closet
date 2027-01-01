@@ -191,6 +191,24 @@ describe('cutout writes outside the row lock', () => {
     );
   });
 
+  it('keeps the cutout a redo would delete when its COMMIT fails', async () => {
+    const fileName = await photo('Refused redo shirt');
+    await expect(edit(fileName)).resolves.toMatchObject({ version: 2 });
+    await t.db.execute(
+      sql`insert into spec_refused_commit (file_name) values (${fileName})`,
+    );
+
+    await expect(t.photos.redoCutout(fileName)).rejects.toMatchObject(
+      COMMIT_REFUSED,
+    );
+
+    expect(await photoRow(t, fileName)).toMatchObject({
+      cutoutStatus: 'edited',
+      version: 2,
+    });
+    await expectOnlyTheRowsSet(fileName);
+  });
+
   it('leaves a queued photo queued when a job result cannot commit', async () => {
     const fileName = await photo('Refused job shirt');
     const job = await claimNextCutout(t.db, 'spec:1:00000000');

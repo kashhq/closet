@@ -57,7 +57,7 @@ import type { BrandSize } from '../sizes/queries';
 import { BrandSizeNote } from '../sizes/views';
 import { categoryLabel, priceLabel } from './garment';
 import { GarmentCondition } from './garment-condition';
-import { GarmentPhotoView, PHOTO_SHEET_ID } from './garment-photo';
+import { GarmentPhotoView, PHOTO_SHEET_ID, RedoCutout } from './garment-photo';
 import { RepairLogSection } from './repair-log';
 import type { RepairLog } from './repairs';
 import { BoughtItLink } from '../wishlist/bought-it';
@@ -119,6 +119,8 @@ export interface GarmentPageModel {
   canEdit: boolean;
   /** Archive, restore and delete: the owner only. */
   canDelete: boolean;
+  /** Background removal is on (CUTOUT_ENABLED). */
+  cutoutsEnabled: boolean;
   justCreated: boolean;
   /** A repeat of a new garment's post landed here: the first one saved it. */
   justRepeatedSave: boolean;
@@ -379,6 +381,7 @@ function PhotoTools({ model }: { model: GarmentPageModel }) {
       <PhotoSheet
         garment={garment}
         viewOwner={model.viewOwner}
+        cutoutsEnabled={model.cutoutsEnabled}
         opensOnLoad={model.justRotatedPhoto}
       />
       {garment.photo && <MaskEditorDialog />}
@@ -901,6 +904,7 @@ function photoActionLabel(garment: GarmentDetail): string {
 function PhotoSheet(props: {
   garment: GarmentDetail;
   viewOwner: number | undefined;
+  cutoutsEnabled: boolean;
   opensOnLoad: boolean;
 }) {
   const action = garmentUrl(props.garment.id, props.viewOwner, '/photo');
@@ -937,6 +941,11 @@ function PhotoSheet(props: {
           )}
         />
       )}
+      <RedoCutout
+        garment={props.garment}
+        viewOwner={props.viewOwner}
+        cutoutsEnabled={props.cutoutsEnabled}
+      />
       <div class="modal-action mt-0">
         <SheetCancel />
       </div>

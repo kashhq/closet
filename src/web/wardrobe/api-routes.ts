@@ -47,6 +47,7 @@ import {
   putGarmentStatus,
   removeRepair,
   replaceGarmentPhoto,
+  redoGarmentCutout,
   retryGarmentCutout,
   saveEditedGarmentCutout,
   setGarmentCondition,
@@ -805,6 +806,30 @@ export const wardrobeApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
     },
     async (request) => {
       const { outcome } = await retryGarmentCutout(
+        deps,
+        actorOf(request),
+        garmentAddress(request),
+      );
+      return { requeued: outcome.ok };
+    },
+  );
+
+  app.post(
+    `${GARMENT_PATH}/photo/cutout/redos`,
+    {
+      schema: {
+        operationId: 'redoGarmentCutout',
+        tags: ['photos'],
+        summary: 'Removes the background again',
+        description:
+          '"Remove the background again": queues a new automatic cutout for a photo whose cutout is ready, edited (the touch-up is replaced) or none. Idempotent: a pending or failed cutout is left as it is, `requeued` false, as is every cutout while background removal is off. Your own wardrobe or a MANAGE share; a garment without a photo is a 400.',
+        params: GarmentParams,
+        querystring: GarmentQuery,
+        response: apiResponses({ 200: CutoutRetried }),
+      },
+    },
+    async (request) => {
+      const { outcome } = await redoGarmentCutout(
         deps,
         actorOf(request),
         garmentAddress(request),
