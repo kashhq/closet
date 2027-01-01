@@ -208,7 +208,8 @@ const LOG_FILE_BUFFER_MAX = 16 * 1024 * 1024;
  * the whole app, #632). An open or write error is an `error` event, which
  * unhandled ends the process; it is reported to stdout once and the file
  * stops (a destination that failed to open throws on its next write), while
- * the console keeps every line. Lines still buffered at a crash are lost.
+ * the console keeps every line. Lines still buffered at a crash are lost, as
+ * are lines still waiting for the file to open at an immediate exit.
  * Past `bufferMax` unwritten bytes the file drops lines; that is reported
  * once per stall (until the buffer drains), not per line.
  */
@@ -229,6 +230,16 @@ function fileSink(
   });
   let failed = false;
   let dropping = false;
+  // pino's exit hook calls flushSync, which sonic-boom answers by throwing
+  // while the file is not open: still opening, or never to open.
+  let opened = false;
+  sink.once('ready', () => {
+    opened = true;
+  });
+  const flushSync = sink.flushSync.bind(sink);
+  sink.flushSync = () => {
+    if (opened) flushSync();
+  };
   sink.on('error', (err: unknown) => {
     if (failed) return;
     failed = true;

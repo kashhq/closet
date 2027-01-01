@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import pino from 'pino';
 import { describe, expect, it } from 'vitest';
 import { LogCapture } from '../test/support/log-capture';
@@ -235,6 +237,56 @@ describe('createLogger', () => {
         'LOG_FILE is not writable; its lines are dropped',
       ]);
       expect(stdout.messages('info', 'Spec')).toHaveLength(21);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // pino flushes an async sink synchronously from an exit hook, which only a
+  // process's exit runs: so each case is a process of its own.
+  async function exits(logFile: string, then: string) {
+    const script = `
+      const fs = require('node:fs');
+      const { createLogger } = require('./src/logger');
+      const file = process.env.SPEC_LOG_FILE;
+      const logger = createLogger(
+        { ...${JSON.stringify(base)}, LOG_FILE: file },
+        { write() {} },
+      );
+      logger.info('first');
+      ${then}
+    `;
+    // Rejects unless the child exits 0.
+    const { stderr } = await promisify(execFile)(
+      process.execPath,
+      ['-r', 'ts-node/register/transpile-only', '-e', script],
+      { env: { ...process.env, SPEC_LOG_FILE: logFile } },
+    );
+    expect(stderr).toBe('');
+  }
+
+  it('exits cleanly whether LOG_FILE is not open yet or failed to open, and flushes an open one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'closet-logger-'));
+    try {
+      const file = join(dir, 'debug.log');
+      await Promise.all([
+        exits(join(dir, 'unopened.log'), 'process.exit(0);'),
+        // A directory fails to open; the process then ends by itself.
+        exits(dir, ''),
+        exits(
+          file,
+          `const wait = setInterval(() => {
+             if (!fs.existsSync(file) || !fs.statSync(file).size) return;
+             clearInterval(wait);
+             // The second waits behind the first's write: only the exit
+             // hook's flush can still write it.
+             logger.info('in flight');
+             logger.info('last');
+             process.exit(0);
+           }, 5);`,
+        ),
+      ]);
+      expect(await readFile(file, 'utf8')).toMatch(/"first"[^]*"last"/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
