@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 287 stories, 282 proven, 5 with no test.**
+**Count: 288 stories, 283 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -143,6 +143,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | Days past the forecast show the typical weather, labelled | Weather | `test/integration/climate-normals.spec.ts` | `shows the typical weather of days past the forecast, labelled, from the archive at the rounded location` |
 | With nothing planned, Today offers three ideas to wear | Today | `test/integration/today-home.spec.ts` | `with nothing planned: an all-day row of three ideas to wear, Today lit in the dock` |
 | Today shows what I planned, one row per occasion | Today | `test/integration/today-home.spec.ts` | `a run and a dinner planned: their rows, and still the all-day ideas first` |
+| Today asks about yesterday's planned outfit I never marked worn | Today | `test/integration/today-home.spec.ts` | `asks about one entry; the tap wears yesterday, says so and can be undone` |
 | Before a trip, Today says what is still to pack | Today | `test/integration/today-trip.spec.ts` | `says it from 3 days before, until everything is ticked` |
 | The evening before a trip, the reminder says what is still to pack | Web Push | `test/integration/push-reminders.spec.ts` | `says what is left to pack the evening before a trip, once, worn or not` |
 | On a trip, Today shows the outfit I packed for the day, ready to mark worn | Today | `test/integration/today-home.spec.ts` | `shows a dated work outfit in place of the ideas, and once, as worn, after "Wore it"` |

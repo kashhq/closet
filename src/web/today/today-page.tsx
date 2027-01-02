@@ -51,6 +51,25 @@ import {
   WEAR_THIS_PATH,
   WORE_FLAG,
 } from './urls';
+import { woreYesterday, YesterdayLine } from './yesterday-line';
+
+/**
+ * The entry a tap landed here from (WORE_FLAG), only when the page shows it
+ * worn: a stale or edited flag says nothing.
+ */
+function shownWorn(
+  model: TodayModel,
+  wore: number | undefined,
+): number | undefined {
+  const shown =
+    woreYesterday(model.yesterday, wore) !== undefined ||
+    model.rows.some(
+      (row) =>
+        row.kind === 'planned' &&
+        row.entries.some((entry) => entry.id === wore && entry.worn),
+    );
+  return shown ? wore : undefined;
+}
 
 /**
  * Today (#15; docs/plans/2026-09-26-redesign.md, "Today"): the day's date,
@@ -93,14 +112,7 @@ export function TodayPage(props: {
 }) {
   const { ctx, model } = props;
   const firstRun = model.firstRun ?? null;
-  // Only an entry the page shows worn: a stale or edited flag says nothing.
-  const wore = model.rows.some(
-    (row) =>
-      row.kind === 'planned' &&
-      row.entries.some((entry) => entry.id === props.wore && entry.worn),
-  )
-    ? props.wore
-    : undefined;
+  const wore = shownWorn(model, props.wore);
   return (
     <PageShell
       ctx={ctx}
@@ -136,14 +148,14 @@ export function TodayPage(props: {
       {model.away.map((trip) => (
         <AwayLink trip={trip} class="self-start" />
       ))}
-      {model.toPack.length > 0 && (
-        // Their own stack, with no gap: each line is already a control high.
-        <div class="flex flex-col">
-          {model.toPack.map((trip) => (
-            <PackLink trip={trip} today={model.today} />
-          ))}
-        </div>
-      )}
+      {/* Their own stack, with no gap: each line is already a control high.
+          Empty, it draws no box, so adds no gap of the body's. */}
+      <div class="flex flex-col empty:hidden">
+        {model.toPack.map((trip) => (
+          <PackLink trip={trip} today={model.today} />
+        ))}
+        <YesterdayLine yesterday={model.yesterday} wore={wore} />
+      </div>
       {model.tripOutfits.length > 0 && (
         <TripOutfits outfits={model.tripOutfits} />
       )}

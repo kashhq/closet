@@ -558,6 +558,37 @@ describe.each(ZONES)('"today" in $zone', ({ zone, instants }) => {
       ).toMatchObject({ day: today, wornToday: true });
     });
 
+    // The line about a plan never marked worn: yesterday is the day before
+    // the household's today, whatever UTC's date.
+    it("Today asks about the household's yesterday, not UTC's", async () => {
+      const yesterday = addDays(today, -1);
+      const { garmentId, outfitId } = await newOutfit(`Yesterday ${at}`);
+      // A dressable closet (else the first-run page) and a wear habit.
+      await createGarment(t, {
+        name: `Jeans ${at}`,
+        category: 'jeans',
+        cookie,
+      });
+      await asFixture(t.db, async (tx) => {
+        const owner = await userIdOf(t, OWNER_EMAIL);
+        await tx
+          .delete(outfitCalendar)
+          .where(eq(outfitCalendar.ownerId, owner));
+        await tx.delete(garmentWear).where(eq(garmentWear.ownerId, owner));
+        await tx
+          .insert(garmentWear)
+          .values({ ownerId: owner, garmentId, day: addDays(today, -3) });
+      });
+      const entry = await plan(outfitId, yesterday);
+      const line = async () => unescapeHtml((await get('/')).body);
+      expect(await line()).toContain(`Yesterday: Yesterday ${at}`);
+      expect(
+        (await post(`/calendar/${entry}/worn`, { worn: '1' })).statusCode,
+      ).toBe(303);
+      expect(await wearDays(garmentId)).toContainEqual({ day: yesterday });
+      expect(await line()).not.toContain(`Yesterday: Yesterday ${at}`);
+    });
+
     it('a trip asks to be packed from 3 days before its first day', async () => {
       const token = await createAccessToken(t, {
         cookie,

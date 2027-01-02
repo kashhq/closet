@@ -21,6 +21,7 @@ import {
 import { selectScalars } from '../../src/db/select-scalars';
 import { addDays } from '../../src/calendar-date';
 import { PROPOSAL_EXPIRY_DAYS } from '../../src/wardrobe/housekeeping';
+import { dayUrl } from '../../src/web/calendar/urls';
 import { t as text } from '../../src/web/i18n';
 import {
   FIRST_OUTFIT_PAGE,
@@ -37,6 +38,7 @@ import {
   unescapeHtml,
   asFixture,
 } from './harness';
+import { createGarment } from './garments';
 import { callTool, createAccessToken, tool } from './mcp';
 import {
   expectFragment,
@@ -271,7 +273,7 @@ describe('Today', () => {
       expect(undressed.statements).toBe(3);
       // Worn today (somethingWornSql, get_today's `worn`) is not read for
       // the page.
-      expect(undressed.sql.join('\n')).not.toMatch(/\)\s+or exists \(/);
+      expect(undressed.sql.join('\n')).not.toContain('as "worn"');
 
       const office = await saveOutfit('Office again', [tops[2], bottoms[0]]);
       await planToday(office, 'work');
@@ -988,6 +990,203 @@ describe('Today', () => {
         expect(read.tripOutfits).toEqual([expect.objectContaining(packed)]);
         expect(read.rows).toEqual([]);
       }
+    });
+  });
+
+  describe('yesterday’s plan, never marked worn', () => {
+    let first: number;
+    let second: number;
+
+    const yesterday = () => addDays(t.today(), -1);
+
+    const planYesterday = async (outfitId: number, occasion = 'all-day') => {
+      const res = await t.inject({
+        method: 'POST',
+        url: '/calendar',
+        payload: { date: yesterday(), outfitId: String(outfitId), occasion },
+      });
+      expect(res.statusCode).toBe(302);
+      const [entry] = await t.db
+        .select({ id: outfitCalendar.id })
+        .from(outfitCalendar)
+        .where(
+          and(
+            eq(outfitCalendar.outfitId, outfitId),
+            eq(outfitCalendar.day, yesterday()),
+          ),
+        );
+      return entry.id;
+    };
+
+    /** A garment's own "Wore today", `ago` days back (Days worn). */
+    const woreGarment = async (garmentId: number, ago: number) => {
+      const res = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/${garmentId}/wears`,
+        payload: { day: addDays(t.today(), -ago), worn: '1' },
+      });
+      expect(res.statusCode, res.body).toBe(303);
+    };
+
+    const wearDays = async (garmentId: number) =>
+      (
+        await t.db
+          .select({ day: garmentWear.day })
+          .from(garmentWear)
+          .where(eq(garmentWear.garmentId, garmentId))
+      ).map((wear) => wear.day);
+
+    /** The line's markup as it shows; '' with none. */
+    const lineOf = async (url = '/', headers: Record<string, string> = {}) => {
+      const html = unescapeHtml((await get(url, headers)).body);
+      const start = html.search(/<(a|div)[^>]*data-yesterday=""/);
+      if (start < 0) return '';
+      // A link ends itself; the line with its control, before what follows.
+      const end = html.startsWith('<a', start)
+        ? html.indexOf('</a>', start)
+        : html.indexOf('data-today-', start);
+      return shownMarkup(html.slice(start, end));
+    };
+
+    const wipe = () =>
+      asFixture(t.db, async (tx) => {
+        await tx.delete(outfitCalendar);
+        await tx.delete(garmentWear);
+      });
+
+    beforeAll(async () => {
+      // Combinations no other case saves: a repeat is the same outfit.
+      first = await saveOutfit('Yesterday one', [
+        tops[3],
+        bottoms[0],
+        shoes[0],
+      ]);
+      second = await saveOutfit('Yesterday two', [
+        tops[3],
+        bottoms[1],
+        shoes[1],
+      ]);
+    });
+
+    beforeEach(wipe);
+    afterAll(wipe);
+
+    it('asks about one entry; the tap wears yesterday, says so and can be undone', async () => {
+      await woreGarment(shoes[0], 15); // 14 days before yesterday
+      const entry = await planYesterday(first);
+
+      // In the day's own statement, as the page's other reads.
+      expect((await recordQueries(() => get('/'))).statements).toBe(3);
+      const asked = await lineOf();
+      expect(asked).toContain('Yesterday: Yesterday one');
+      expect(asked).toContain('Worn?');
+      expect(asked).toContain(`action="/calendar/${entry}/worn"`);
+      expect(asked).toContain(`name="returnTo" value="/?wore=${entry}"`);
+
+      const res = await t.inject({
+        method: 'POST',
+        url: `/calendar/${entry}/worn`,
+        payload: { worn: '1', returnTo: `/?wore=${entry}` },
+      });
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.location).toBe(`/?wore=${entry}`);
+      expect(await wearDays(tops[3])).toEqual([yesterday()]);
+
+      const landed = await lineOf(`/?wore=${entry}`);
+      expect(landed).toContain('data-worn');
+      expect(landed).toContain('name="worn" value="0"');
+      expect(landed).toContain('name="returnTo" value="/"');
+      expect(landed).toContain('autofocus');
+      expect((await get(`/?wore=${entry}`)).body).toContain('id="wore-toast"');
+      // Without the flag, and with another's, it says nothing.
+      expect(await lineOf()).toBe('');
+      expect(await lineOf('/?wore=999999999')).toBe('');
+      expect((await get('/?wore=999999999')).body).not.toContain('wore-toast');
+
+      const undo = await t.inject({
+        method: 'POST',
+        url: `/calendar/${entry}/worn`,
+        payload: { worn: '0', returnTo: '/' },
+      });
+      expect(undo.headers.location).toBe('/');
+      expect(await wearDays(tops[3])).toEqual([]);
+      expect(await lineOf()).toContain('Worn?');
+    });
+
+    it('links to the day for two entries, and names an unnamed outfit', async () => {
+      await woreGarment(shoes[0], 3);
+      const unnamed = await saveOutfit('', [tops[3], bottoms[2], shoes[0]]);
+      await planYesterday(unnamed);
+      expect(await lineOf()).toContain(`Yesterday: ${text('UNTITLED_OUTFIT')}`);
+      await planYesterday(second, 'evening');
+      const line = await lineOf();
+      expect(line).toContain("2 outfits from yesterday aren't marked worn");
+      expect(line).toContain(`href="${dayUrl(yesterday())}"`);
+      expect(line).not.toContain('<form');
+    });
+
+    it('says nothing once anything was worn yesterday', async () => {
+      await woreGarment(shoes[0], 3);
+      const entry = await planYesterday(first);
+      await planYesterday(second, 'evening');
+      expect(await lineOf()).not.toBe('');
+
+      await woreGarment(shoes[1], 1); // a garment's own "Wore today"
+      expect(await lineOf()).toBe('');
+
+      await asFixture(t.db, (tx) => tx.delete(garmentWear));
+      await woreGarment(shoes[0], 3);
+      await t.inject({
+        method: 'POST',
+        url: `/calendar/${entry}/worn`,
+        payload: { worn: '1' },
+      });
+      expect(await lineOf()).toBe('');
+    });
+
+    it('says nothing to someone with no wear in the 14 days before, or with nothing planned', async () => {
+      await woreGarment(shoes[0], 3);
+      expect(await lineOf()).toBe('');
+
+      await asFixture(t.db, (tx) => tx.delete(garmentWear));
+      await planYesterday(first);
+      expect(await lineOf()).toBe('');
+      await woreGarment(shoes[0], 16); // 15 days before yesterday
+      expect(await lineOf()).toBe('');
+      // Today's wear is not a habit before yesterday.
+      await woreGarment(shoes[0], 0);
+      expect(await lineOf()).toBe('');
+    });
+
+    it('never shows another account’s entry, and get_today has no word of it', async () => {
+      await woreGarment(shoes[0], 3);
+      await planYesterday(first);
+      const cookie = await t.register('yesterday-today@example.com');
+      // A closet they can be dressed from and their own wear habit, so only
+      // whose the entry is keeps it out.
+      const theirs: number[] = [];
+      for (const category of ['tops', 'bottoms']) {
+        theirs.push(
+          await createGarment(t, {
+            name: `Theirs ${category}`,
+            category,
+            cookie,
+          }),
+        );
+      }
+      const wore = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/${theirs[0]}/wears`,
+        payload: { day: addDays(t.today(), -3), worn: '1' },
+        headers: { cookie },
+      });
+      expect(wore.statusCode, wore.body).toBe(303);
+      expect((await get('/', { cookie })).body).not.toContain('data-first-run');
+      expect(await lineOf()).toContain('Yesterday one');
+      expect(await lineOf('/', { cookie })).toBe('');
+
+      const token = await createAccessToken(t, { name: 'Yesterday' });
+      expect(await tool(t, token, 'get_today')).not.toHaveProperty('yesterday');
     });
   });
 
