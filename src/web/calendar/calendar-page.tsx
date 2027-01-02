@@ -3,6 +3,7 @@ import {
   type Occasion,
   OCCASIONS,
 } from '../../wardrobe/occasions';
+import { AlreadyPlannedToast } from './already-planned';
 import { AlreadySavedToast } from '../gallery/already-saved';
 import type { AlreadySaved } from '../gallery/urls';
 import { t } from '../i18n';
@@ -56,6 +57,8 @@ export function CalendarPage(props: {
   view: CalendarView;
   /** The gallery's pick or a save found its outfit already saved (?alreadySaved=). */
   alreadySaved?: AlreadySaved;
+  /** A plan found its outfit on the day for this occasion (?alreadyPlanned=). */
+  alreadyPlanned?: Occasion;
   /** After "Plan my week" (#16, ?planned=). */
   banner?: PlannedBanner;
   /** After its Undo (?undone=N): the entries removed. */
@@ -77,6 +80,7 @@ export function CalendarPage(props: {
       overlays={
         <>
           <AlreadySavedToast kind={props.alreadySaved} />
+          <AlreadyPlannedToast occasion={props.alreadyPlanned} />
           <UndoneToast removed={props.undone} />
         </>
       }

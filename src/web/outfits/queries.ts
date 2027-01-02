@@ -55,7 +55,11 @@ import { photoRefJson } from '../files/queries';
 import { setPublicShare } from '../share/queries';
 import type { IsoDate } from '../../calendar-date';
 import { type Chooser, PERSONS_CHOICE } from '../calendar/planned-by';
-import { insertEntry, type ScheduleOutcome } from '../calendar/queries';
+import {
+  insertEntry,
+  keptOccasion,
+  type ScheduleOutcome,
+} from '../calendar/queries';
 import {
   type AgentLabel,
   agentLabelSql,
@@ -211,6 +215,8 @@ export interface CreateResult extends SaveResult {
    * plan's day (now `user`). False for the planner's own saves.
    */
   adopted: boolean;
+  /** The occasion the outfit on the plan's day kept instead of the plan's. */
+  keptOccasion?: Occasion;
 }
 
 /** The agent that made the outfit (#682): outfits are their owner's alone. */
@@ -1781,6 +1787,7 @@ export async function reuseOutfit(
     name: existing.name,
     slots: 0,
     schedule: scheduled?.outcome,
+    keptOccasion: scheduled && keptOccasion(scheduled, plan.occasion),
     alreadySaved: true,
     adoptedProposal,
     adopted: outfitAdopted || entryAdopted,

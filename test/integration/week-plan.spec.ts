@@ -814,7 +814,11 @@ describe('the weekly auto-plan', () => {
           occasion: 'all-day',
           chooser: 'planner',
         }),
-      ).toEqual({ outcome: 'already-scheduled', adopted: false });
+      ).toEqual({
+        outcome: 'already-scheduled',
+        occasion: 'all-day',
+        adopted: false,
+      });
       expect(
         (await weekEntries()).find((e) => e.id === thursday.id)!.plannedBy,
       ).toBe('user');

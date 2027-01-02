@@ -90,6 +90,82 @@ describe('occasions', () => {
 
   afterAll(() => t?.cleanup());
 
+  describe('an outfit already on the day', () => {
+    const TOAST = 'id="already-planned-toast"';
+    const KEPT = 'Already planned on this day (Work)';
+    const planned = async (name: string, day: string) => {
+      const outfitId = String(await newOutfit(name));
+      await plan({ outfitId, date: day, occasion: 'work' });
+      return outfitId;
+    };
+
+    it('says which occasion it kept when asked for another, and keeps it', async () => {
+      const day = '2030-12-02';
+      const outfitId = await planned('Kept at work', day);
+      const res = await plan({ outfitId, date: day, occasion: 'evening' });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe(
+        `/calendar?week=${day}&alreadyPlanned=work`,
+      );
+      const landed = await page(String(res.headers.location));
+      expect(landed).toContain(TOAST);
+      expect(landed).toContain(KEPT);
+      expect(await entriesOn(day)).toEqual([
+        { outfitId: Number(outfitId), occasion: 'work' },
+      ]);
+    });
+
+    it('says nothing for the same occasion again (a double tap)', async () => {
+      const day = '2030-12-09';
+      const outfitId = await planned('Tapped twice', day);
+      const res = await plan({ outfitId, date: day, occasion: 'work' });
+      expect(res.headers.location).toBe(`/calendar?week=${day}`);
+    });
+
+    it('shows nothing for a flag that is no occasion', async () => {
+      for (const flag of ['', '1', 'brunch', '<b>']) {
+        const url = `/calendar?week=${DAY}&alreadyPlanned=${encodeURIComponent(flag)}`;
+        expect(await page(url)).not.toContain(TOAST);
+      }
+    });
+
+    it.each([
+      ['a pick in Ideas', '/outfits/ideas/pick', '2030-12-16'],
+      ['a Styling save', '/styling', '2030-12-23'],
+    ])('says it after %s of the same garments', async (_, url, day) => {
+      const shirt = await createGarment(t, {
+        name: `${day} shirt`,
+        category: 'tops',
+      });
+      const trousers = await createGarment(t, {
+        name: `${day} trousers`,
+        category: 'bottoms',
+      });
+      const post = (occasion: string) =>
+        t.inject({
+          method: 'POST',
+          url,
+          ...form({
+            garmentId: [String(shirt), String(trousers)],
+            for: `day:${day}`,
+            occasion,
+          }),
+        });
+      expect((await post('work')).headers.location).toBe(
+        `/calendar?week=${day}`,
+      );
+      expect((await post('work')).headers.location).toBe(
+        `/calendar?week=${day}&alreadySaved=1`,
+      );
+      const res = await post('evening');
+      expect(res.headers.location).toBe(
+        `/calendar?week=${day}&alreadyPlanned=work`,
+      );
+      expect(await page(String(res.headers.location))).toContain(KEPT);
+      expect((await entriesOn(day)).map((e) => e.occasion)).toEqual(['work']);
+    });
+  });
+
   describe('POST /calendar', () => {
     it('plans the outfit for the posted occasion, and all day without one', async () => {
       const office = await newOutfit('Office');

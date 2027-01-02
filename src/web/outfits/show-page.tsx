@@ -413,7 +413,8 @@ function GarmentList({ pieces }: { pieces: OutfitPiece[] }) {
  * (defaultsToToday: the page keeps its ETag across days, #708); the occasion is
  * a row of radios styled as chips, all day checked (the calendar's "+ Plan"
  * sheet's pattern, R6). Planning an outfit already on that day changes
- * nothing (an outfit is on a day once).
+ * nothing (an outfit is on a day once), and the week says so when another
+ * occasion was asked (?alreadyPlanned=).
  */
 function PlanSheet(props: { outfitId: number }) {
   return (
