@@ -26,22 +26,24 @@ import { BY_PERSON } from '../write-origin';
  * worn pill, "Wore it", "Wear this") or a garment's "Wore today". The
  * evening reminder is skipped when so, and get_today answers it (todayFor's
  * `worn`, in Today's own statement). `ownerId` may be an outer query's
- * column (eveningDays).
+ * column (eveningDays). With `through`, whether on any day from `day` to
+ * it: Today asks both of yesterday and of the days before (`yesterday`).
  */
 export function somethingWornSql(
   ownerId: number | AnyColumn,
   day: IsoDate,
+  through: IsoDate = day,
 ): SQL<boolean> {
   // garment_wear_owner_id_index, then the day.
   return sql<boolean>`(exists (
       select 1 from ${outfitCalendar}
       where ${outfitCalendar.ownerId} = ${ownerId}
-        and ${outfitCalendar.day} = ${day}
+        and ${outfitCalendar.day} between ${day} and ${through}
         and ${outfitCalendar.wornAt} is not null
     ) or exists (
       select 1 from ${garmentWear}
       where ${garmentWear.ownerId} = ${ownerId}
-        and ${garmentWear.day} = ${day}
+        and ${garmentWear.day} between ${day} and ${through}
     ))`;
 }
 

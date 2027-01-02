@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
-import { createGarment } from './support/e2e-data';
+import { addDays } from '../src/calendar-date';
+import { createGarment, createOutfit } from './support/e2e-data';
 import { E2E_PASSWORD, SAME_ORIGIN, signIn } from './support/e2e-session';
+import { householdToday } from './support/household-today';
 import { pageErrors } from './support/page-errors';
 import { expectTouchTargets } from './support/touch-targets';
 
@@ -200,7 +202,25 @@ test('Today’s agent block with three session rows, a housekeeping line and thr
     expect(asked.ok()).toBe(true);
   }
 
+  // And yesterday's plan never marked worn, of someone who logs wears: the
+  // line about it, its longest.
+  const yesterday = addDays(householdToday(), -1);
+  await createOutfit(
+    page,
+    'The long navy outfit for the cold office mornings',
+    jeans,
+    yesterday,
+  );
+  const wore = await page.request.post(`/wardrobe/${jeans}/wears`, {
+    form: { day: addDays(yesterday, -2), worn: '1' },
+    headers: SAME_ORIGIN,
+  });
+  expect(wore.ok()).toBe(true);
+
   await page.goto('/');
+  const line = page.locator('[data-yesterday]');
+  await expect(line.getByRole('button', { name: 'Worn?' })).toBeVisible();
+  expect((await line.boundingBox())!.height).toBeLessThanOrEqual(50);
   const sessions = page.locator('[data-today-sessions="3"]');
   await expect(sessions.locator('[data-today-session]')).toHaveCount(3);
   const requests = page.locator('[data-today-requests="3"]');

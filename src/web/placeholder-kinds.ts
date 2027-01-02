@@ -412,6 +412,8 @@ export const PLACEHOLDER_KINDS = {
   'styling.ONLY_FOR': { day: 'copy' },
   'styling.SHARED': { name: 'data' },
   'styling.BOUGHT_IT': { name: 'data' },
+  'today.yesterday.LINE': { name: 'data' },
+  'today.yesterday.SEVERAL': { count: 'data' },
   'today.pack.FOR': { place: 'data' },
   'today.pack.PROGRESS': { when: 'copy', packed: 'data', total: 'data' },
   'today.pack.NOTHING': { place: 'data' },

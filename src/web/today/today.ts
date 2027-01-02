@@ -10,7 +10,11 @@ import {
 import { tripOutfitsForDay } from '../../wardrobe/packing';
 import { addDays, type IsoDate, todayIn } from '../../calendar-date';
 import type { CalendarEntry } from '../calendar/calendar-view';
-import { entriesSql } from '../calendar/queries';
+import {
+  type DayEntry,
+  entriesOfDaySql,
+  entriesSql,
+} from '../calendar/queries';
 import {
   type AwayTrip,
   awayTripsSql,
@@ -80,7 +84,8 @@ import {
  * and no ideas are drawn (none could be). So are the requests to the agent
  * still to show (`requests`, #1286: open, claimed, answered not seen),
  * and the agent's housekeeping proposals still pending (`housekeeping`,
- * #1384).
+ * #1384), and yesterday's plan (`yesterday`), which the page asks about
+ * while nothing was marked worn.
  */
 
 /** Ideas a suggestions row shows at once. */
@@ -91,6 +96,12 @@ export const MAX_TODAY_PAGE = 20;
 
 /** A trip starting this many days ahead or sooner asks to be packed. */
 const PACK_AHEAD_DAYS = 3;
+
+/**
+ * Yesterday's unmarked plan is asked about only of someone with a wear in
+ * this many days before it: never of someone who does not log wears.
+ */
+const WEAR_LOG_DAYS = 14;
 
 export interface PlannedRow {
   kind: 'planned';
@@ -113,6 +124,18 @@ export interface IdeasRow {
 }
 
 type TodayRow = PlannedRow | IdeasRow;
+
+/** Yesterday's plan, for the page's line about what was never marked worn. */
+export interface Yesterday {
+  day: IsoDate;
+  /**
+   * The entries to ask about: all of the day's while nothing was worn on it
+   * and the person logs wears (WEAR_LOG_DAYS), else none.
+   */
+  unmarked: DayEntry[];
+  /** The entries marked worn: where a tap on the line lands. */
+  worn: DayEntry[];
+}
 
 /**
  * Where a closet that cannot be dressed yet stands (#666): nothing in it,
@@ -144,6 +167,8 @@ export interface TodayModel {
   housekeeping?: PendingProposals | null;
   /** The first-run path's stage; null once the closet can be dressed; read only when asked (`firstRun`). */
   firstRun?: FirstRun | null;
+  /** Read only when asked (`yesterday`); absent on the first-run path. */
+  yesterday?: Yesterday;
   /** The trips today is a day of (#684): the page says "Away". */
   away: AwayTrip[];
   /** Their outfits for today (tripOutfitsForDay); none on the first-run path. */
@@ -171,6 +196,8 @@ export interface TodayOptions {
   firstRun?: boolean;
   /** Also read the requests to the agent and the pending housekeeping proposals Today's card shows (the page). */
   requests?: boolean;
+  /** Also read yesterday's plan and whether to ask about it (the page). */
+  yesterday?: boolean;
 }
 
 export interface TodayDeps {
@@ -193,8 +220,9 @@ export interface TodayDeps {
 function askedReads(
   ownerId: number,
   today: IsoDate,
-  { worn, needs, firstRun, requests }: TodayOptions,
+  { worn, needs, firstRun, requests, yesterday }: TodayOptions,
 ) {
+  const dayBefore = addDays(today, -1);
   return {
     worn: worn ? somethingWornSql(ownerId, today) : undefined,
     needs: needs ? needsToDecideSql(ownerId) : undefined,
@@ -202,6 +230,17 @@ function askedReads(
     closet: firstRun ? closetKindsSql(ownerId) : undefined,
     requests: requests ? todayRequestsSql(ownerId) : undefined,
     housekeeping: requests ? pendingProposalsSql(ownerId) : undefined,
+    yesterdayEntries: yesterday
+      ? entriesOfDaySql(ownerId, dayBefore)
+      : undefined,
+    yesterdayWorn: yesterday ? somethingWornSql(ownerId, dayBefore) : undefined,
+    logsWears: yesterday
+      ? somethingWornSql(
+          ownerId,
+          addDays(dayBefore, -WEAR_LOG_DAYS),
+          addDays(dayBefore, -1),
+        )
+      : undefined,
   };
 }
 
@@ -256,6 +295,20 @@ function plannedRows(entries: readonly CalendarEntry[]): PlannedRow[] {
   return rows;
 }
 
+function yesterdayOf(
+  today: IsoDate,
+  read: Awaited<ReturnType<typeof readDay>>,
+): Yesterday | undefined {
+  const entries = read.yesterdayEntries;
+  if (!entries) return undefined;
+  const ask = read.logsWears === true && read.yesterdayWorn === false;
+  return {
+    day: addDays(today, -1),
+    unmarked: ask ? entries : [],
+    worn: entries.filter((entry) => entry.worn),
+  };
+}
+
 export async function todayFor(
   deps: TodayDeps,
   ownerId: number,
@@ -263,6 +316,7 @@ export async function todayFor(
   options: TodayOptions = {},
 ): Promise<TodayModel> {
   const today = todayIn(deps.timeZone, now);
+  const read = await readDay(deps, ownerId, today, now, options);
   const {
     entries,
     weather,
@@ -276,7 +330,7 @@ export async function todayFor(
     away,
     tripOutfits: packed,
     toPack: upcoming,
-  } = await readDay(deps, ownerId, today, now, options);
+  } = read;
   const firstRun = closet && firstRunOf(closet);
   // Occasion order, the calendar's; a stable sort keeps the planned first.
   entries.sort((a, b) => compareOccasions(a.occasion, b.occasion));
@@ -314,6 +368,7 @@ export async function todayFor(
     firstRun,
     requests,
     housekeeping,
+    yesterday: firstRun ? undefined : yesterdayOf(today, read),
     away,
     tripOutfits,
     toPack,

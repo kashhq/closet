@@ -1963,6 +1963,10 @@
       "PROFILE_ONE": "Your agent suggests 1 change to your profile",
       "MANY": "{count} housekeeping suggestions"
     },
+    "yesterday": {
+      "LINE": "Yesterday: {name}",
+      "SEVERAL": "{count} outfits from yesterday aren't marked worn"
+    },
     "pack": {
       "FOR": "Pack for {place}",
       "PROGRESS": " · {when} · {packed} of {total} packed",
