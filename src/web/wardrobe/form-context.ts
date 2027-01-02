@@ -19,6 +19,7 @@ import {
 } from './lookalikes';
 import { wardrobeCategoriesSql } from './queries';
 import { type RepairEntry, repairLogSql } from './repairs';
+import { readSameLink, type SameLinkMatch, sameLinkSql } from './same-link';
 
 /**
  * What a garment form reads, each part only where the form shows it
@@ -30,6 +31,8 @@ import { type RepairEntry, repairLogSql } from './repairs';
  *   own wardrobe only (the notes are their body);
  * - `lookalikes`: the duplicate check (#20), for a form that adds to the
  *   closet, over the values it opens with;
+ * - `sameLink`: the garments a new form's product link names already
+ *   (same-link.ts), asked only when it has one;
  * - `repairs`: the edit page's repair editor's log, the owner's alone;
  * - `pending`: the pending photo a new garment form holds (an add-sheet
  *   upload, a draft of a batch, #200), whether it is still the
@@ -44,6 +47,7 @@ export interface FormContextParts {
     fields: LookalikeFields;
     dismissed: readonly number[];
   };
+  sameLink?: { ownerId: number; key: string; wishlist: boolean };
   repairsOf?: number;
   pending?: { fileName: string; scope: PendingScope };
 }
@@ -53,6 +57,7 @@ export interface FormContext {
   replaceable: ReplaceableGarment[] | undefined;
   brandSize: BrandSize | undefined;
   lookalikes: ClosetLookalike[] | undefined;
+  sameLink: SameLinkMatch[] | undefined;
   repairs: RepairEntry[] | undefined;
   /** As readPendingPhoto answers; undefined too when none was asked. */
   pending: PendingPhoto | 'otherWardrobe' | undefined;
@@ -70,7 +75,8 @@ export async function formContext(
   db: Db,
   parts: FormContextParts,
 ): Promise<FormContext> {
-  const { replaceable, brandSize, lookalikes, repairsOf, pending } = parts;
+  const { replaceable, brandSize, lookalikes, sameLink, repairsOf, pending } =
+    parts;
   const row = await selectScalars(db, {
     categories: wardrobeCategoriesSql(parts.categoriesOf),
     replaceable:
@@ -79,6 +85,7 @@ export async function formContext(
     brandSize: brandSize && brandSizeSql(brandSize.userId, brandSize.brand),
     lookalikes:
       lookalikes && closetLookalikesSql(lookalikes.ownerId, lookalikes.fields),
+    sameLink: sameLink && sameLinkSql(sameLink.ownerId),
     repairs: repairsOf === undefined ? undefined : repairLogSql(repairsOf),
     pending: pending && pendingPhotoSql(pending.fileName, pending.scope),
   });
@@ -92,6 +99,11 @@ export async function formContext(
       lookalikes &&
       readClosetLookalikes(lookalikes.fields, row.lookalikes ?? [], {
         dismissed: lookalikes.dismissed,
+      }),
+    sameLink:
+      sameLink &&
+      readSameLink(sameLink.key, row.sameLink ?? [], {
+        wishlist: sameLink.wishlist,
       }),
     repairs: row.repairs,
     pending: readPendingPhoto(row.pending),

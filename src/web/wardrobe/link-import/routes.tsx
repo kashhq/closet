@@ -165,7 +165,7 @@ export const linkImportRoutes: FastifyPluginCallbackTypebox<
     { schema: { querystring: DestinationQuery, body: LinkBody } },
     async (request, reply) => {
       const { access, viewOwner } = await authorize(request, 'manage');
-      const { destination } = await resolveDestination(
+      const { destination, boughtFor } = await resolveDestination(
         db,
         request.query,
         access,
@@ -190,6 +190,7 @@ export const linkImportRoutes: FastifyPluginCallbackTypebox<
           mode: { kind: 'new', destination },
           suggestionsFrom: access.ownerId,
           viewOwner,
+          boughtFor,
           values: {
             ...form.values,
             replaces:
