@@ -65,6 +65,7 @@ import {
   type UpdateEmailBody,
 } from './validation';
 import { Icon } from '../layout/icon';
+import { LINK_GRID } from '../layout/columns';
 import { SignedOutNotice, type SsoRefusal, SsoSignIn } from '../sso/pages';
 
 /** The pages under /auth. Each takes the page context and what to show. */
@@ -494,7 +495,9 @@ function AccountSection({ ctx }: { ctx: ViewContext }) {
       <p class="text-sm break-all">
         {t('profile.SIGNED_IN_AS', { email: ctx.user?.email ?? '' })}
       </p>
-      <ul class="menu menu-sm bg-base-100 rounded-box w-full p-1">
+      <ul
+        class={`menu menu-sm ${LINK_GRID} bg-base-100 rounded-box w-full p-1`}
+      >
         <li>
           <a href={UPDATE_NAME_PATH}>{t(NAME_KEY)}</a>
         </li>
