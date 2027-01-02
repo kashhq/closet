@@ -9,12 +9,19 @@ import { t } from '../i18n';
 import { dayAheadRefusal } from '../offline-writes';
 import { RowId } from '../schemas';
 import { actorOf } from '../sharing/access';
-import { markEntryWorn, planOutfit, removeEntry } from './entry-actions';
+import {
+  markEntryWorn,
+  planOutfit,
+  removeEntry,
+  rescheduleEntry,
+} from './entry-actions';
 import {
   CalendarEntryList,
   CalendarEntryQuery,
   CalendarEntryScheduled,
   EntryOutfitChanged,
+  EntryMoved,
+  EntryMoveInput,
   EntryOutfitInput,
   EntryWorn,
   entryOutfitChoice,
@@ -127,6 +134,35 @@ export const calendarApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
       return reply
         .status(scheduled.outcome === 'scheduled' ? 201 : 200)
         .send(answer);
+    },
+  );
+
+  app.patch(
+    ENTRY_PATH,
+    {
+      schema: {
+        operationId: 'moveCalendarEntry',
+        tags: ['calendar'],
+        summary: "Changes an entry's day or occasion, keeping its outfit",
+        description:
+          "A field left out stays as it is. The entry becomes yours (out of the re-plan's reach); a change of day leaves its selfie on the old one as a look. A worn entry is a 409 (it is the record of that day: undo the worn mark first), and so is a day its outfit is already on; nothing is written then. Set-state: a repeat is `changed: false`.",
+        params: EntryParams,
+        body: EntryMoveInput,
+        response: apiResponses({ 200: EntryMoved }),
+      },
+    },
+    async (request) => {
+      const { day, occasion, changed, selfieDetached } = await rescheduleEntry(
+        deps,
+        actorOf(request),
+        { ...request.body, entryId: request.params.id },
+      );
+      return {
+        day,
+        occasion,
+        changed,
+        selfieKeptAsLook: selfieDetached !== undefined,
+      };
     },
   );
 

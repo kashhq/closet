@@ -455,6 +455,12 @@ describe('API statements per route', () => {
           json: (s) => ({ outfitId: s.spareId }),
         },
         {
+          page: 'POST /calendar/:id/move',
+          status: 303,
+          form: (s) => ({ day: addDays(s.today, 2), occasion: 'evening' }),
+          json: (s) => ({ day: addDays(s.today, 2), occasion: 'evening' }),
+        },
+        {
           page: 'POST /calendar/:id/worn',
           form: { worn: '1' },
           json: { worn: true },

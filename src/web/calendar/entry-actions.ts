@@ -18,12 +18,14 @@ import {
 } from '../wears/queries';
 import type { Chooser } from './planned-by';
 import type { CalendarEntry } from './calendar-view';
+import { type EntryMove, moveEntry, type MovedEntry } from './move';
 import type { RemovedEntry } from './restore';
 import { restoreScheduledEntry } from './restore-queries';
 import {
   deleteEntry,
   type DeletedEntry,
   findEntry,
+  ownEntryDay,
   type KeptEntry,
   type ScheduledEntry,
   scheduleOutfit,
@@ -37,7 +39,8 @@ import {
  * reached, whatever wardrobe shares they hold, so another's entry is the
  * 404 of an unknown id, never a 403. The owner-scoped queries underneath
  * (queries.ts, setEntryWorn) trust their `ownerId`: only this path and
- * replaceEntryOutfit (replace.ts) reach them from a surface. Each write
+ * replaceEntryOutfit (replace.ts) reach them from a surface (moveEntry,
+ * move.ts, only through here). Each write
  * logs its own outcome, once, as one `calendar.entry.*` line (logOp,
  * #712): its callers log nothing.
  */
@@ -157,6 +160,36 @@ export async function requireEntry(
   const found = await findEntry(db, actor.userId, entry, today);
   if (!found) throw calendarEntryNotFound();
   return found;
+}
+
+/** requireEntry by id alone (the move form): its day is read first. */
+export async function requireEntryById(
+  db: Db,
+  actor: Actor,
+  id: number,
+  today: IsoDate,
+): Promise<CalendarEntry> {
+  const day = await ownEntryDay(db, id, actor.userId);
+  if (day === undefined) throw calendarEntryNotFound();
+  return requireEntry(db, actor, { id, day }, today);
+}
+
+/**
+ * Moves the actor's entry to another day or occasion (the move form, the
+ * API's PATCH): moveEntry, which refuses a worn entry, a day its outfit is
+ * on already and an entry not theirs.
+ */
+export async function rescheduleEntry(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  move: EntryMove,
+): Promise<MovedEntry> {
+  const moved = await moveEntry(db, actor.userId, move);
+  logOp(logger, actor, 'calendar.entry.moved', {
+    entryId: move.entryId,
+    ...moved,
+  });
+  return moved;
 }
 
 /** What an agent is told of an entry it may not take back. */

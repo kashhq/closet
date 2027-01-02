@@ -3964,6 +3964,62 @@
           }
         }
       },
+      "CalendarEntryMoveInput": {
+        "title": "CalendarEntryMoveInput",
+        "description": "Where the entry goes: a field left out stays as it is",
+        "type": "object",
+        "properties": {
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "occasion": {
+            "type": "string",
+            "enum": [
+              "all-day",
+              "workout",
+              "work",
+              "daytime",
+              "evening",
+              "night-out"
+            ]
+          }
+        }
+      },
+      "CalendarEntryMoved": {
+        "title": "CalendarEntryMoved",
+        "type": "object",
+        "required": [
+          "day",
+          "occasion",
+          "changed",
+          "selfieKeptAsLook"
+        ],
+        "properties": {
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "occasion": {
+            "type": "string",
+            "enum": [
+              "all-day",
+              "workout",
+              "work",
+              "daytime",
+              "evening",
+              "night-out"
+            ]
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "selfieKeptAsLook": {
+            "description": "The day changed, and its selfie stays on the old one",
+            "type": "boolean"
+          }
+        }
+      },
       "CalendarEntryOutfitInput": {
         "title": "CalendarEntryOutfitInput",
         "description": "The outfit the entry holds now: `outfitId` or `garmentIds`",
@@ -16241,6 +16297,116 @@
         }
       }
     },
+    "/api/v1/calendar-entries/{id}": {
+      "patch": {
+        "operationId": "moveCalendarEntry",
+        "summary": "Changes an entry's day or occasion, keeping its outfit",
+        "tags": [
+          "calendar"
+        ],
+        "description": "A field left out stays as it is. The entry becomes yours (out of the re-plan's reach); a change of day leaves its selfie on the old one as a look. A worn entry is a 409 (it is the record of that day: undo the worn mark first), and so is a day its outfit is already on; nothing is written then. Set-state: a repeat is `changed: false`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarEntryMoveInput"
+              }
+            }
+          },
+          "description": "Where the entry goes: a field left out stays as it is"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarEntryMoved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteCalendarEntry",
+        "summary": "Takes an entry off the calendar",
+        "tags": [
+          "calendar"
+        ],
+        "description": "Its wears and its selfie go with it (the outfit stays). An entry already gone is a 404, which a retry may read as done.",
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/calendar-entries/{id}/outfit": {
       "put": {
         "operationId": "replaceCalendarEntryOutfit",
@@ -16347,53 +16513,6 @@
                 }
               }
             }
-          },
-          "4XX": {
-            "description": "A problem (RFC 9457): switch on `code`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "5XX": {
-            "description": "A problem (RFC 9457): switch on `code`",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/calendar-entries/{id}": {
-      "delete": {
-        "operationId": "deleteCalendarEntry",
-        "summary": "Takes an entry off the calendar",
-        "tags": [
-          "calendar"
-        ],
-        "description": "Its wears and its selfie go with it (the outfit stays). An entry already gone is a 404, which a retry may read as done.",
-        "parameters": [
-          {
-            "schema": {
-              "minimum": 1,
-              "maximum": 2147483647,
-              "type": "integer"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Deleted"
           },
           "4XX": {
             "description": "A problem (RFC 9457): switch on `code`",

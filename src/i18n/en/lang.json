@@ -307,6 +307,12 @@
     "REFUSED_WORN": "This outfit is marked worn, so it stays as the record of that day. Add another outfit to the day instead.",
     "REFUSED_ON_DAY": "That outfit is already planned on this day ({occasion})."
   },
+  "moveEntry": {
+    "TITLE": "Move to another day",
+    "ACTION": "Move",
+    "DAY": "Day",
+    "REFUSED_WORN": "This outfit is marked worn, so it stays as the record of that day. Undo the worn mark first to move it."
+  },
   "OCCASION": "Occasion",
   "occasion": {
     "all-day": "All day",

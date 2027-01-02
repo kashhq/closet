@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 285 stories, 280 proven, 5 with no test.**
+**Count: 286 stories, 281 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -104,6 +104,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I see the month, each day linking to its week | Calendar | `test/integration/calendar.spec.ts` | `lays the month out Sunday to Saturday, each day linking to its block in its week` |
 | The calendar opens on the household's today, not UTC's | Calendar | `test/integration/today.spec.ts` | `/calendar opens today's week, highlights today and offers today's pill` |
 | I plan an outfit for a day and an occasion | Calendar | `test/integration/occasions.spec.ts` | `plans the outfit for the posted occasion, and all day without one` |
+| I move a planned outfit to another day or occasion | Calendar | `test/integration/replace-entry.spec.ts` | `takes the entry to another day, occasion or both, keeping its id and outfit` |
 | I plan an outfit from its page and land on that week | Calendar | `test/calendar.spec.ts` | `the outfit page plans the outfit from its sheet and lands on that week` |
 | I build an outfit and save it | Outfits | `test/integration/outfits.spec.ts` | `stores one slot per row, in order, empty rows included` |
 | An outfit's page shows its garments and notes, to edit or delete | Outfits | `test/integration/outfits.spec.ts` | `shows an outfit with its garments, notes and edit/delete actions` |

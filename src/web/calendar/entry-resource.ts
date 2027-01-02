@@ -309,6 +309,31 @@ export function toEntryOutfitChanged(
   };
 }
 
+/** PATCH /calendar-entries/{id}. */
+export const EntryMoveInput = Type.Object(
+  {
+    day: Type.Optional(IsoDateSchema),
+    occasion: Type.Optional(Occasion),
+  },
+  {
+    title: 'CalendarEntryMoveInput',
+    description: 'Where the entry goes: a field left out stays as it is',
+  },
+);
+
+export const EntryMoved = Type.Object(
+  {
+    day: IsoDateSchema,
+    occasion: Occasion,
+    /** False: it was there already. */
+    changed: Type.Boolean(),
+    selfieKeptAsLook: Type.Boolean({
+      description: 'The day changed, and its selfie stays on the old one',
+    }),
+  },
+  { title: 'CalendarEntryMoved' },
+);
+
 /** PUT /calendar-entries/{id}/worn. */
 export const EntryWornInput = Type.Object(
   { worn: Type.Boolean() },

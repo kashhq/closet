@@ -49,6 +49,7 @@ import {
   weekOf,
 } from './calendar-view';
 import { MonthPage } from './month-page';
+import { MoveEntryPage } from './move-page';
 import { PlanOutfits, PlanPage } from './plan-page';
 import { planContext } from './day-choice';
 import { OccasionRow } from './occasion-row';
@@ -58,6 +59,8 @@ import {
   calendarEntryNotFound,
   removeEntry,
   requireEntry,
+  requireEntryById,
+  rescheduleEntry,
   restoreEntry,
 } from './entry-actions';
 import { findEntries } from './queries';
@@ -68,9 +71,11 @@ import {
   CALENDAR_PLAN_MORE_PATH,
   CALENDAR_PLAN_PATH,
   CALENDAR_RESTORE_PATH,
+  dayUrl,
   weekUrl,
 } from './urls';
 import { weekContext } from './week-context';
+import { HttpError } from '../errors';
 import { createUndoStore } from '../undo-store';
 import { type RemovedEntry, restorable, restoredMessage } from './restore';
 import { BY_PERSON } from '../write-origin';
@@ -87,6 +92,8 @@ import { BY_PERSON } from '../write-origin';
  *   a `replace` that is not the user's entry there plans one more outfit.
  * - POST /calendar's `replace` is data (RowId, else a 400); the entry must
  *   be the user's on `date` for `occasion` (else a 404, replaceEntryOutfit's).
+ * - POST /calendar/:id/move's day and occasion are both required and strict
+ *   (a 400); a 409 (worn, or the outfit is on that day) is the form again.
  * - The writes validate their bodies strictly through the route schema: a
  *   malformed date, outfit id, occasion or week is a 400 error page and
  *   writes nothing (IsoDateSchema: the rule parseIsoDate also applies). A
@@ -387,6 +394,69 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         BY_PERSON,
       );
       return reply.redirect(weekUrl(week ?? date), 302);
+    },
+  );
+
+  // An entry to another day or occasion: the form, then its native post.
+  app.get(
+    '/calendar/:id/edit',
+    { schema: { params: EntryParams } },
+    async (request, reply) => {
+      const entry = await requireEntryById(
+        db,
+        actorOf(request),
+        request.params.id,
+        todayIn(config.timeZone, new Date()),
+      );
+      return renderPage(
+        reply,
+        <MoveEntryPage
+          ctx={viewContext(reply)}
+          model={{ entry, chosen: entry }}
+        />,
+      );
+    },
+  );
+
+  app.post(
+    '/calendar/:id/move',
+    {
+      schema: {
+        params: EntryParams,
+        body: Type.Object({ day: IsoDateSchema, occasion: OccasionSchema }),
+      },
+    },
+    async (request, reply) => {
+      const actor = actorOf(request);
+      const { id } = request.params;
+      const chosen = request.body;
+      try {
+        await rescheduleEntry(deps, actor, { entryId: id, ...chosen });
+      } catch (error) {
+        // Marked worn meanwhile, or the outfit is on that day: the form
+        // again, with what was chosen.
+        if (!(error instanceof HttpError) || error.statusCode !== 409) {
+          throw error;
+        }
+        logger.warn(
+          `Calendar entry move by user ${actor.userId} refused (409): ${error.logDetail}`,
+        );
+        const entry = await requireEntryById(
+          db,
+          actor,
+          id,
+          todayIn(config.timeZone, new Date()),
+        );
+        return renderPage(
+          reply,
+          <MoveEntryPage
+            ctx={viewContext(reply)}
+            model={{ entry, chosen, refused: error.message }}
+          />,
+          { status: 409 },
+        );
+      }
+      return reply.redirect(dayUrl(chosen.day), 303);
     },
   );
 

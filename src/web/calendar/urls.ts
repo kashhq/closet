@@ -20,6 +20,15 @@ export const CALENDAR_PLAN_MORE_PATH = `${CALENDAR_PLAN_PATH}/more`;
 /** Undo of a removed entry (#686): puts it back on its day. */
 export const CALENDAR_RESTORE_PATH = `${CALENDAR_PATH}/restore`;
 
+/** The form that moves an entry to another day or occasion. */
+export function entryEditUrl(entryId: number): string {
+  return `${CALENDAR_PATH}/${entryId}/edit`;
+}
+
+export function entryMoveUrl(entryId: number): string {
+  return `${CALENDAR_PATH}/${entryId}/move`;
+}
+
 /** The week holding `day`; the current week without one. */
 export function weekUrl(day?: IsoDate): string {
   return day ? `${CALENDAR_PATH}?week=${day}` : CALENDAR_PATH;
