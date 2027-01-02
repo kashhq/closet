@@ -21,7 +21,13 @@ import {
 } from '../../wardrobe/queries';
 import { gridCursorText } from '../../wardrobe/grid-cursor';
 import { GRID_PAGE_SIZE } from '../../wardrobe/grid-page-size';
-import { closetLookalikes } from '../../wardrobe/lookalikes';
+import {
+  closetLookalikesSql,
+  readClosetLookalikes,
+} from '../../wardrobe/lookalikes';
+import { readSameLink, sameLinkSql } from '../../wardrobe/same-link';
+import { selectScalars } from '../../../db/select-scalars';
+import { productUrlKey } from '../../../wardrobe/suggestions';
 import { garmentContext } from '../../wardrobe/garment-context';
 import {
   Garment,
@@ -384,9 +390,12 @@ export function wardrobeOut({
 }
 
 /**
- * A new garment as add_garment_from_link and create_garment answer it, and
- * on a closet save the garment form's duplicate check (#20) after the
- * fact: a tool call has no form to ask on before saving.
+ * A new garment as add_garment_from_link and create_garment answer it, with
+ * the garment form's two notices after the fact, as a tool call has no form
+ * to show them on before saving: a closet save's duplicate check (#20), and
+ * the other garments with its product link (same-link.ts). A suggestion has
+ * no `sameLink`: suggest_garment's refusals cover repeats. One statement,
+ * none when neither applies.
  */
 async function savedGarmentOut(
   ctx: ToolContext,
@@ -394,30 +403,42 @@ async function savedGarmentOut(
   id: number,
 ) {
   const garment = await garmentIn(ctx.db, access, id);
-  const lookalikes =
-    garment.status === 'closet'
-      ? await closetLookalikes(
-          ctx.db,
-          access.ownerId,
-          {
-            category: garment.category,
-            type: garment.type ?? '',
-            colors: garment.colors ?? [],
-            brand: garment.brand ?? '',
-          },
-          { exceptId: garment.id },
-        )
-      : [];
+  const inCloset = garment.status === 'closet';
+  const fields = {
+    category: garment.category,
+    type: garment.type ?? '',
+    colors: garment.colors ?? [],
+    brand: garment.brand ?? '',
+  };
+  const linkKey =
+    garment.suggestedAt === null && garment.sourceUrl
+      ? productUrlKey(garment.sourceUrl)
+      : undefined;
+  const found = await selectScalars(ctx.db, {
+    lookalikes: inCloset
+      ? closetLookalikesSql(access.ownerId, fields)
+      : undefined,
+    sameLink: linkKey ? sameLinkSql(access.ownerId) : undefined,
+  });
+  const sameLink = linkKey
+    ? readSameLink(linkKey, found.sameLink ?? [], {
+        wishlist: true,
+        exceptId: garment.id,
+      })
+    : [];
   return {
     garment: await garmentForAgent(ctx, garment, access),
-    ...(garment.status === 'closet' && {
-      lookalikes: lookalikes.map(({ id, name, category, quantity }) => ({
+    ...(inCloset && {
+      lookalikes: readClosetLookalikes(fields, found.lookalikes ?? [], {
+        exceptId: garment.id,
+      }).map(({ id, name, category, quantity }) => ({
         id,
         name,
         category,
         quantity,
       })),
     }),
+    ...(sameLink.length > 0 && { sameLink }),
   };
 }
 
@@ -940,7 +961,7 @@ export const garmentTools = [
     name: 'add_garment_from_link',
     title: 'Add a garment from a product link',
     description:
-      "WRITES: fetches a product page (or an image link), extracts name, brand, colours, category, type, materials, price and first photo as the app's link import does, and saves the garment. Lands on the wishlist unless `destination` is `closet`, only for something already owned (the owner moves a wishlist item with \"Bought it\"). Give `category` when the page is unclear; every update_garment detail may be given over the extraction, `sourceUrl` the link kept and `photoUrl` the photo. Saved to the closet, `lookalikes` are closet garments that look like the same product: ask the owner (they merge them in the app). `confidence` says how much the page gave: `product`, `page` or `title-only` (only the link: give the rest, or another retailer's link). Needs your own wardrobe or a MANAGE share. Rate limited: 10 imports a minute. A refused fetch names its reason first: `blocked-by-site` (it will again: create_garment, or another retailer). A product suggested for a need is suggest_garment's.",
+      "WRITES: fetches a product page (or an image link), extracts its details and first photo as the app's link import does, and saves it. Lands on the wishlist unless `destination` is `closet`, only for something already owned. Give `category` when the page is unclear; any update_garment detail overrides the extraction, `sourceUrl` the link kept, `photoUrl` the photo. Saved to the closet, `lookalikes` are closet garments that look alike: ask the owner (they merge in the app). `sameLink` names garments with this product link: ask the owner. A wishlist one they bought: propose_housekeeping `bought` (after a closet save it duplicates: ask which to keep). `confidence`, what the page gave: `product`, `page` or `title-only` (only the link: give the rest, or another retailer's link). Needs your own wardrobe or a MANAGE share. Rate limited: 10 imports a minute. A refused fetch names its reason first: `blocked-by-site` (it will again: create_garment, or another retailer). A need's suggestion is suggest_garment's.",
     input: z.object({
       url: fetchedLinkInput(),
       ownerId: ownerIdInput,
@@ -991,7 +1012,7 @@ export const garmentTools = [
   defineTool({
     name: 'create_garment',
     title: 'Create a garment from its details',
-    description: `WRITES: saves a garment from the details you give, without fetching a page: for something with no page, or a shop that answers \`blocked-by-site\`. \`destination\` is required: \`closet\` for what the owner owns, \`wishlist\` for what they consider buying, \`suggestion\` for one of your options for a need, with \`groupId\`, \`sessionId\`, \`note\` and \`rank\` as suggest_garment takes them, the product link in \`sourceUrl\` (required) and suggest_garment's refusals. Facts go in their fields, never notes. \`photoUrl\` is an image link (prefer a product-only shot), fetched before the save, rate limited with the link imports: a refused photo saves nothing. Saved to the closet, \`lookalikes\` as add_garment_from_link's. Closet and wishlist need your own wardrobe or a MANAGE share (ownerId); a suggestion is always on your own wishlist and answers ${CONFLICTS_DESCRIPTION}. Does not buy, archive or delete.`,
+    description: `WRITES: saves a garment from the details you give, without fetching a page: for something with no page, or a shop that answers \`blocked-by-site\`. \`destination\` is required: \`closet\` for what the owner owns, \`wishlist\` for what they consider buying, \`suggestion\` for one of your options for a need, with \`groupId\`, \`sessionId\`, \`note\` and \`rank\` as suggest_garment takes them, the product link in \`sourceUrl\` (required) and suggest_garment's refusals. Facts go in their fields, never notes. \`photoUrl\` is an image link (prefer a product-only shot), fetched before the save, rate limited with the link imports: a refused photo saves nothing. \`lookalikes\` (closet saves) and \`sameLink\` as add_garment_from_link's. Closet and wishlist need your own wardrobe or a MANAGE share (ownerId); a suggestion is always on your own wishlist and answers ${CONFLICTS_DESCRIPTION}. Does not buy, archive or delete.`,
     input: z.object({
       ...GarmentDetailsInput,
       category: GarmentDetailsInput.category.unwrap(),

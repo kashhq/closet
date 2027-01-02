@@ -208,8 +208,8 @@ export function lookalikeGroups<G extends GroupedGarment>(
 
 /**
  * closetLookalikesSql and readClosetLookalikes in one: the region's
- * refresh (lookalike-routes.tsx) and add_garment_from_link's answer (MCP).
- * One statement, none when nothing can match.
+ * refresh (lookalike-routes.tsx). One statement, none when nothing can
+ * match.
  */
 export async function closetLookalikes(
   db: Db,
