@@ -1040,6 +1040,36 @@ describe('adding a garment from a link', () => {
       expect(noticeIn(res.body)).toBe('');
     });
 
+    it('keeps "Bought a different one" through the import, naming no wishlist item', async () => {
+      const page = served(`${link}?cut=boxy`);
+      await add('Wished boxy', { to: 'wishlist', sourceUrl: page });
+      const owned = await add('Owned boxy', { sourceUrl: page });
+      const sessionId = await openSession(t.db, keeper.id);
+      const need = await ownerTransaction(
+        t.db,
+        keeper.id,
+        'spec',
+        async (tx) => {
+          const [row] = await tx
+            .insert(optionGroup)
+            .values({ ownerId: keeper.id, sessionId, name: 'A boxy tee' })
+            .returning({ id: optionGroup.id });
+          return row.id;
+        },
+      );
+
+      const res = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/new/from-link?forNeed=${need}`,
+        payload: { url: page },
+        headers: { cookie: keeper.cookie },
+      });
+      expect(res.body).toContain('id="garment-bought-for"');
+      expect(res.body).toContain(`name="forNeed" value="${need}"`);
+      expect(noticeIn(res.body)).toContain(`href="/wardrobe/${owned}"`);
+      expect(noticeIn(res.body)).not.toContain(text('sameLink.ON_WISHLIST'));
+    });
+
     it("carries the owner on a MANAGE grantee's links", async () => {
       const grantee = await signUp('helper@example.com');
       const invite = await t.inject({
