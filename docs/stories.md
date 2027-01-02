@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 276 stories, 271 proven, 5 with no test.**
+**Count: 277 stories, 272 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -66,6 +66,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | Adding a link I already have says so, and offers "Bought it" for my wishlist item | Link import | `test/integration/link-import.spec.ts` | `names a wishlist item with the same product link and offers "Bought it"` |
 | I import a product on sale and both its sale and regular price are kept | Link import | `test/integration/api-photos.spec.ts` | `keeps a sale page's regular price only with the page's own price` |
 | My forwarded order emails list what I bought, to add to the closet | Wardrobe | `test/integration/order-mail.spec.ts` | `lists the pending items, linked from the Wardrobe menu, for the order account owner` |
+| An order for something on my wishlist offers "Bought it" with the order's day and price | Wardrobe | `test/integration/order-mail.spec.ts` | `buys the wishlist item and marks the order added, once` |
 | I export my wardrobe as CSV or JSON | Wardrobe | `test/integration/wardrobe-export.spec.ts` | `round-trips every garment field through the CSV, formulas defused` |
 | I keep a wishlist with prices, links and what each item replaces, and mark one bought | Wishlist | `test/integration/wishlist.spec.ts` | `lists the items with price, product link and what they replace, and "Bought it"` |
 | I record a piece I still look for, with no link or photo, and set what I would pay | Wishlist | `test/integration/looking-for.spec.ts` | `is saved with its category alone, in its own group of the Wishlist` |

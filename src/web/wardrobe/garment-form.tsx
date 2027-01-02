@@ -273,6 +273,9 @@ export function GarmentFormPage(props: {
               matches={model.sameLink}
               toCloset={addsToCloset(mode)}
               viewOwner={viewOwner}
+              orderItem={
+                mode.kind === 'new' ? mode.destination.orderItem : undefined
+              }
             />
           )}
           {/* Something not found yet has no link to add it from. */}

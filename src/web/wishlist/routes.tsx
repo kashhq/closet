@@ -17,6 +17,13 @@ import {
   garmentGuard,
   garmentIn,
 } from '../wardrobe/garment-access';
+import {
+  boughtFromOrder,
+  orderPricePaid,
+  type ReviewItem,
+  usableOrderItem,
+} from '../wardrobe/order-mail/queries';
+import { ORDERS_PATH } from '../wardrobe/order-mail/urls';
 import type { GarmentDetail } from '../wardrobe/queries';
 import { garmentUrl } from '../wardrobe/urls';
 import { GarmentParams, OwnerQuery, RowId } from '../schemas';
@@ -29,24 +36,39 @@ import { garmentRef, type GarmentRef } from './queries';
  * The form's address and its post's: with `proposal`, the confirm step of
  * an agent's bought proposal for this item (#1384), prefilled with what it
  * proposed, whose post confirms the proposal (Housekeeping's transition).
+ * With `order`, the purchase an order email listed (#25): prefilled from
+ * that order item, which the post marks added. Never both.
  */
-const BoughtQuery = Type.Object({
-  ...OwnerQuery.properties,
-  proposal: Type.Optional(RowId),
-});
+const BoughtQuery = Type.Object(
+  {
+    ...OwnerQuery.properties,
+    proposal: Type.Optional(RowId),
+    order: Type.Optional(RowId),
+  },
+  { not: { required: ['proposal', 'order'] } },
+);
 
 /**
  * The form's first values: today and the listing as the price paid in its
  * currency ("Bought it" needs `manage`, which has `private`), or what an
  * agent's bought proposal said (#1384), its archive of the replaced
- * garment ticked only where the box is offered.
+ * garment ticked only where the box is offered; or an order's day and price
+ * (#25).
  */
 function prefilled(
   { listedPrice, currency }: Pick<GarmentDetail, 'listedPrice' | 'currency'>,
   proposed: ProposedPurchase | undefined,
   archivable: boolean,
   today: IsoDate,
+  ordered: ReviewItem | undefined,
 ): BoughtModel['values'] {
+  if (ordered) {
+    return {
+      acquiredOn: ordered.orderedOn,
+      ...orderPricePaid(ordered),
+      archiveReplaced: false,
+    };
+  }
   const price =
     proposed?.pricePaid != null
       ? { amount: proposed.pricePaid, currency: proposed.paidCurrency }
@@ -112,7 +134,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     '/wardrobe/:id/bought',
     { schema: { params: GarmentParams, querystring: BoughtQuery } },
     async (request, reply) => {
-      const { proposal } = request.query;
+      const { proposal, order } = request.query;
       let proposed: ProposedPurchase | undefined;
       if (proposal !== undefined) {
         proposed = await reviewablePurchase(db, actorOf(request), {
@@ -134,6 +156,11 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           302,
         );
       }
+      let ordered: ReviewItem | undefined;
+      if (order !== undefined) {
+        ordered = await usableOrderItem(db, order, authorized.access);
+        if (!ordered) return reply.redirect(ORDERS_PATH, 302);
+      }
       const replaced = await archivable(garment, authorized);
       return renderBought(reply, {
         garment,
@@ -143,9 +170,11 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           proposed,
           replaced !== undefined,
           todayIn(config.timeZone, new Date()),
+          ordered,
         ),
         archivable: replaced,
         proposal,
+        order,
       });
     },
   );
@@ -170,7 +199,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       },
     },
     async (request, reply) => {
-      const { proposal } = request.query;
+      const { proposal, order } = request.query;
       const { id } = request.params;
       const archiveReplaced = request.body.archiveReplaced === '1';
       const read = readPurchase(request.body);
@@ -196,6 +225,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         purchaseNeed(archiveReplaced),
       );
       const { access, viewOwner } = authorized;
+      const fromOrder = boughtFromOrder(order, access);
       if (!read.ok) {
         // Only a refusal reads the garment: its form is drawn again. A
         // purchase goes straight to buyWishlistItem, whose status change is
@@ -222,6 +252,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
             },
             archivable: await archivable(garment, authorized),
             proposal,
+            order,
             errors: read.errors,
           },
           400,
@@ -232,6 +263,7 @@ export const wishlistRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         actorOf(request),
         garmentAddress(request),
         { ...read.purchase, archiveReplaced },
+        fromOrder,
       );
       return reply.redirect(garmentUrl(id, viewOwner, '', { bought: 1 }), 303);
     },

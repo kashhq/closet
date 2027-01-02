@@ -2254,6 +2254,7 @@
     "REPAIR_DAY_VALUE": "{day}, {year}"
   },
   "orders": {
+    "ON_WISHLIST": "On your wishlist:",
     "TITLE": "From your orders",
     "INTRO": "Products from the order emails you forwarded. Add what you kept to your closet; dismiss gifts, returns and anything that isn't clothes.",
     "EMPTY": "Nothing to review. Forward an order confirmation to your order address and its products show up here.",

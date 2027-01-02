@@ -8,6 +8,12 @@ import {
 } from '../../../db/schema';
 import { selectScalars } from '../../../db/select-scalars';
 import type { IsoDate } from '../../../calendar-date';
+import { isCurrency } from '../../../wardrobe/money';
+import { HttpError } from '../../errors';
+import { t } from '../../i18n';
+import { NotFound } from '../../refusals';
+import type { GrantedAccess } from '../../sharing/access';
+import type { WithGarment } from '../writes';
 import {
   ORDER_MAIL_ATTEMPTS,
   ORDER_MAIL_MAILBOX_STRIKES,
@@ -518,6 +524,67 @@ export async function findPendingOrderItem(
       ),
     );
   return row;
+}
+
+/**
+ * The pending item `id` as `access` may use it: its own wardrobe's owner's.
+ * A grantee finds nothing, as with an unknown id.
+ */
+export async function usableOrderItem(
+  db: Queryable,
+  id: number,
+  access: GrantedAccess,
+): Promise<ReviewItem | undefined> {
+  return access.isOwner
+    ? findPendingOrderItem(db, id, access.ownerId)
+    : undefined;
+}
+
+/**
+ * An order's price as the price paid, both as a form shows them: blank when
+ * there is none, or its currency is one no ISO 4217 list knows (the form
+ * would refuse it); a blank currency is the household's, the reader's
+ * default.
+ */
+export function orderPricePaid({
+  price,
+  currency,
+}: Pick<ReviewItem, 'price' | 'currency'>): {
+  pricePaid: string;
+  paidCurrency: string;
+} {
+  return price !== null && (currency === null || isCurrency(currency))
+    ? { pricePaid: price, paidCurrency: currency ?? '' }
+    : { pricePaid: '', paidCurrency: '' };
+}
+
+/**
+ * Marks `ownerId`'s item `added` with the garment its caller's transaction
+ * writes (a save, "Bought it"). Dismissed or added since the caller's page
+ * was read, it is a 409 and the garment's writes roll back with it.
+ */
+export function addedFromOrder(id: number, ownerId: number): WithGarment {
+  return async (tx, garmentId) => {
+    const added = await decideOrderItem(tx, id, ownerId, {
+      event: 'add',
+      garmentId,
+    });
+    if (!added) throw new HttpError(409, t('refusal.garment.alreadyAdded'));
+  };
+}
+
+/**
+ * "Bought it" from the order item `id`, when one is named: addedFromOrder
+ * for the wardrobe's owner; a grantee's is a 404 like an unknown id, before
+ * anything is written.
+ */
+export function boughtFromOrder(
+  id: number | undefined,
+  access: GrantedAccess,
+): WithGarment | undefined {
+  if (id === undefined) return undefined;
+  if (!access.isOwner) throw new NotFound('orderItem');
+  return addedFromOrder(id, access.ownerId);
 }
 
 /**

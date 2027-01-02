@@ -5,10 +5,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runBindOrderMailOwner } from '../../src/maintenance/bind-order-mail-owner';
 import {
   garment,
+  optionGroup,
   orderEmail,
   orderItem,
   orderMailOwner,
+  personalAccessToken,
   user,
+  wardrobeShare,
 } from '../../src/db/schema';
 import { PartialFailure } from '../../src/metrics/partial-failure';
 import { t as text } from '../../src/web/i18n';
@@ -23,6 +26,10 @@ import {
   adoptOrderMailOwner,
   pollStart,
 } from '../../src/web/wardrobe/order-mail/queries';
+import { markSuggestion } from '../../src/web/wishlist/decisions';
+import { createWishlistItem } from './garments';
+import { createAccessToken } from './mcp';
+import { openSession } from './styling-session';
 import {
   type JmapStub,
   startJmapStub,
@@ -509,6 +516,223 @@ describe('order email import', () => {
       expect(row).toMatchObject({ state: 'dismissed', garmentId: null });
       const list = await t.inject({ method: 'GET', url: '/wardrobe/orders' });
       expect(list.body).toContain(text('orders.EMPTY'));
+    });
+  });
+
+  describe('an item that is on the wishlist', () => {
+    const LINK = 'https://shop.example/p/oxford';
+    let shirt: number;
+    let groupId: number;
+    let orderEmailId: number;
+    let ownerId: number;
+    let tokenId: number;
+
+    const listed = async (productUrl: string, currency = 'USD') => {
+      const [row] = await t.db
+        .insert(orderItem)
+        .values({
+          ownerId,
+          orderEmailId,
+          productUrl,
+          price: '61.50',
+          currency,
+          orderedOn: '2026-08-03',
+        })
+        .returning({ id: orderItem.id });
+      return row.id;
+    };
+    const itemRow = async (id: number) =>
+      (await items()).find((row) => row.id === id)!;
+    const garmentRow = async (id: number) =>
+      (await t.db.select().from(garment).where(eq(garment.id, id)))[0];
+    const buy = (
+      wishlistId: number,
+      order: number,
+      payload: Record<string, string> = {},
+      headers: Record<string, string> = {},
+    ) =>
+      t.inject({
+        method: 'POST',
+        url: `/wardrobe/${wishlistId}/bought?order=${order}`,
+        payload: {
+          acquiredOn: '2026-08-03',
+          pricePaid: '61.50',
+          paidCurrency: 'USD',
+          ...payload,
+        },
+        headers,
+      });
+    const form = (url: string) => t.inject({ method: 'GET', url });
+
+    beforeAll(async () => {
+      ownerId = t.owner.id;
+      const [email] = await t.db
+        .insert(orderEmail)
+        .values({
+          accountId: 'wishlist',
+          emailId: 'Mwish001',
+          receivedAt: new Date('2026-08-03T09:00:00Z'),
+          outcome: 'imported',
+        })
+        .returning({ id: orderEmail.id });
+      orderEmailId = email.id;
+      await createAccessToken(t, { name: 'Stylist' });
+      const [token] = await t.db
+        .select({ id: personalAccessToken.id })
+        .from(personalAccessToken)
+        .where(eq(personalAccessToken.userId, ownerId));
+      tokenId = token.id;
+      const [group] = await t.db
+        .insert(optionGroup)
+        .values({
+          ownerId,
+          name: 'Oxford shirt',
+          suggestedByTokenId: tokenId,
+          sessionId: await openSession(t.db, ownerId),
+        })
+        .returning({ id: optionGroup.id });
+      groupId = group.id;
+      shirt = await createWishlistItem(t, {
+        name: 'Oxford',
+        listedPrice: '80',
+        // The stored link carries tracking parameters; the order's does not.
+        sourceUrl: `${LINK}?utm_source=mail&gclid=1`,
+      });
+      await markSuggestion(t.db, ownerId, shirt, {
+        tokenId,
+        groupId,
+        note: 'Why',
+        rank: 1,
+      });
+    });
+
+    it('offers "Bought it" on the list and in the add form, prefilled with the order', async () => {
+      const order = await listed(LINK);
+      const other = await listed('https://shop.example/p/else');
+      const page = unescapeHtml((await form('/wardrobe/orders')).body);
+      expect(page).toContain(text('orders.ON_WISHLIST'));
+      expect(page).toContain(`href="/wardrobe/${shirt}/bought?order=${order}"`);
+      expect(page).not.toContain(`bought?order=${other}`);
+      expect(page).toContain(`action="/wardrobe/orders/${order}/add"`);
+
+      const bought = await form(`/wardrobe/${shirt}/bought?order=${order}`);
+      expect(bought.statusCode).toBe(200);
+      const body = unescapeHtml(bought.body);
+      expect(body).toMatch(/name="acquiredOn"[^>]*value="2026-08-03"/);
+      expect(body).toMatch(/name="pricePaid"[^>]*value="61.50"/);
+      expect(body).toMatch(/name="paidCurrency"[^>]*value="USD"/);
+      expect(body).toContain(`/wardrobe/${shirt}/bought?order=${order}"`);
+
+      // The shop is not there: the add form opens with the stored details,
+      // and its notice's "Bought it" carries the order.
+      const add = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/orders/${order}/add`,
+      });
+      expect(unescapeHtml(add.body)).toContain(
+        `href="/wardrobe/${shirt}/bought?order=${order}"`,
+      );
+
+      const unknown = await listed(`${LINK}?colour=2`, 'ZZZ');
+      const dropped = await form(`/wardrobe/${shirt}/bought?order=${unknown}`);
+      expect(dropped.body).toMatch(/name="pricePaid"[^>]*value=""/);
+
+      // A refused post draws the form again, still for the order.
+      const refused = await buy(shirt, order, { pricePaid: 'lots' });
+      expect(refused.statusCode).toBe(400);
+      expect(unescapeHtml(refused.body)).toContain(
+        `/wardrobe/${shirt}/bought?order=${order}"`,
+      );
+      const both = await form(
+        `/wardrobe/${shirt}/bought?order=${order}&proposal=1`,
+      );
+      expect(both.statusCode).toBe(400);
+    });
+
+    it("writes nothing for a dismissed item, another account's or a grantee", async () => {
+      const dismissed = await listed('https://shop.example/p/dismissed');
+      await t.inject({
+        method: 'POST',
+        url: `/wardrobe/orders/${dismissed}/dismiss`,
+      });
+      await t.register('other-buyer@example.com');
+      const [foreign] = await t.db
+        .insert(orderItem)
+        .values({
+          ownerId: await userIdOf(t, 'other-buyer@example.com'),
+          orderEmailId,
+          productUrl: LINK,
+          orderedOn: '2026-08-03',
+        })
+        .returning({ id: orderItem.id });
+      for (const order of [dismissed, foreign.id]) {
+        const gone = await form(`/wardrobe/${shirt}/bought?order=${order}`);
+        expect(gone.statusCode).toBe(302);
+        expect(gone.headers.location).toBe('/wardrobe/orders');
+        const res = await buy(shirt, order);
+        expect(res.statusCode).toBe(409);
+        expect(unescapeHtml(res.body)).toContain(
+          text('refusal.garment.alreadyAdded'),
+        );
+      }
+
+      const order = await listed('https://shop.example/p/grantee');
+      const cookie = await t.register('manager@example.com');
+      await t.db.insert(wardrobeShare).values({
+        grantorId: ownerId,
+        granteeId: await userIdOf(t, 'manager@example.com'),
+        permission: 'MANAGE',
+        acceptedAt: new Date(),
+        createdAt: new Date(),
+      });
+      const seen = await t.inject({
+        method: 'GET',
+        url: `/wardrobe/${shirt}/bought?ownerId=${ownerId}&order=${order}`,
+        headers: { cookie },
+      });
+      expect(seen.headers.location).toBe('/wardrobe/orders');
+      const bought = await t.inject({
+        method: 'POST',
+        url: `/wardrobe/${shirt}/bought?ownerId=${ownerId}&order=${order}`,
+        payload: {},
+        headers: { cookie },
+      });
+      expect(bought.statusCode).toBe(404);
+
+      expect((await garmentRow(shirt)).status).toBe('wishlist');
+      expect((await itemRow(order)).state).toBe('pending');
+      expect((await itemRow(foreign.id)).state).toBe('pending');
+    });
+
+    it('buys the wishlist item and marks the order added, once', async () => {
+      const order = await listed('https://shop.example/p/once');
+      const count = await t.db.$count(garment);
+      const res = await buy(shirt, order);
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.location).toBe(`/wardrobe/${shirt}?bought=1`);
+      expect(await t.db.$count(garment)).toBe(count);
+      expect(await garmentRow(shirt)).toMatchObject({
+        status: 'closet',
+        acquiredOn: '2026-08-03',
+        pricePaid: '61.50',
+        paidCurrency: 'USD',
+      });
+      expect(await itemRow(order)).toMatchObject({
+        state: 'added',
+        garmentId: shirt,
+      });
+      const [group] = await t.db
+        .select()
+        .from(optionGroup)
+        .where(eq(optionGroup.id, groupId));
+      expect(group).toMatchObject({
+        status: 'resolved',
+        resolvedGarmentId: shirt,
+      });
+
+      const again = await buy(shirt, order);
+      expect(again.statusCode).toBe(409);
+      expect((await itemRow(order)).garmentId).toBe(shirt);
     });
   });
 

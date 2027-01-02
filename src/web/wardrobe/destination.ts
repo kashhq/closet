@@ -6,7 +6,7 @@ import type { GrantedAccess } from '../sharing/access';
 import type { EntryStatus } from '../../wardrobe/status';
 import { decide } from '../wishlist/decisions';
 import { findNeedToBuyFor, type NeedBoughtFor } from '../wishlist/inbox';
-import { decideOrderItem, findPendingOrderItem } from './order-mail/queries';
+import { addedFromOrder, usableOrderItem } from './order-mail/queries';
 import type { WithGarment } from './writes';
 import { findGarment, type GarmentDetail } from './queries';
 import { TO_CLOSET, type Destination } from './urls';
@@ -84,15 +84,9 @@ export async function postedDestination(
     const orderItem = await resolveOrderItem(db, body.orderItem, access);
     return {
       destination: { to, orderItem },
-      withGarment: async (tx, garmentId) => {
-        const added = await decideOrderItem(tx, orderItem, access.ownerId, {
-          event: 'add',
-          garmentId,
-        });
-        // Dismissed, or added by an earlier save of the same form, since
-        // the check above: the garment rolls back with this.
-        if (!added) throw new HttpError(409, t('refusal.garment.alreadyAdded'));
-      },
+      // Dismissed, or added by an earlier save of the same form, since the
+      // check above: the garment rolls back with the 409.
+      withGarment: addedFromOrder(orderItem, access.ownerId),
     };
   }
   return {
@@ -110,9 +104,7 @@ async function resolveOrderItem(
   orderItemId: number,
   access: GrantedAccess,
 ): Promise<number> {
-  const item = access.isOwner
-    ? await findPendingOrderItem(db, orderItemId, access.ownerId)
-    : undefined;
+  const item = await usableOrderItem(db, orderItemId, access);
   if (!item) throw new NotFound('orderItem');
   return item.id;
 }
