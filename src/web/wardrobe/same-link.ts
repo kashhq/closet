@@ -58,17 +58,18 @@ export function sameLinkSql(
 
 /**
  * The matches among sameLinkSql's `candidates` for the link `key`
- * (productUrlKey), at most SAME_LINK_SHOWN; without `wishlist`, closet
- * garments alone.
+ * (productUrlKey), at most SAME_LINK_SHOWN, leaving out `exceptId` (a
+ * garment just saved); without `wishlist`, closet garments alone.
  */
 export function readSameLink(
   key: string,
   candidates: readonly SameLinkCandidate[],
-  { wishlist }: { wishlist: boolean },
+  { wishlist, exceptId }: { wishlist: boolean; exceptId?: number },
 ): SameLinkMatch[] {
   return candidates
     .filter(
       (row) =>
+        row.id !== exceptId &&
         (wishlist || row.status === 'closet') &&
         productUrlKey(row.sourceUrl) === key,
     )

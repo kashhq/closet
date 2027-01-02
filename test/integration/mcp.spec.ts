@@ -1082,6 +1082,7 @@ describe('the MCP endpoint', () => {
       type Added = {
         garment: { id: number; status: string; quantity: number };
         lookalikes?: { id: number; name: string; quantity: number }[];
+        sameLink?: { id: number; status: string }[];
       };
       const first = await tool<Added>(t, token, 'add_garment_from_link', {
         url: sites.url('/products/tee'),
@@ -1090,6 +1091,10 @@ describe('the MCP endpoint', () => {
       expect(first.garment.status).toBe('closet');
       // Navy: nothing in the closet looks like it yet.
       expect(first.lookalikes).toEqual([]);
+      // The test above left this link on the wishlist.
+      expect(first.sameLink).toEqual([
+        expect.objectContaining({ status: 'wishlist' }),
+      ]);
       const second = await tool<Added>(t, token, 'add_garment_from_link', {
         url: sites.url('/products/tee'),
         destination: 'closet',
@@ -1100,6 +1105,15 @@ describe('the MCP endpoint', () => {
           name: 'Heavyweight Pocket Tee',
           category: 'tops',
           quantity: 1,
+        },
+      ]);
+      expect(second.sameLink).toEqual([
+        first.sameLink![0],
+        {
+          id: first.garment.id,
+          name: 'Heavyweight Pocket Tee',
+          category: 'tops',
+          status: 'closet',
         },
       ]);
 

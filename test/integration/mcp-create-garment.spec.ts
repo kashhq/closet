@@ -1,5 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { garment } from '../../src/db/schema';
+import { ownerTransaction } from '../../src/web/auth/queries';
 import { t as text } from '../../src/web/i18n';
 import { acceptInvite, createInvite } from '../../src/web/sharing/queries';
 import { garmentRow } from './garments';
@@ -444,6 +446,122 @@ describe('MCP: create_garment and the garment details (#1441)', () => {
         warmth: 3,
         materials: ['wool'],
       });
+    });
+  });
+
+  describe('the same product link', () => {
+    type Saved = {
+      garment: { id: number };
+      sameLink?: { id: number; name: string; status: string }[];
+    };
+    const save = (
+      destination: 'closet' | 'wishlist',
+      name: string,
+      sourceUrl?: string,
+      args: Record<string, unknown> = {},
+      as = token,
+    ) =>
+      tool<Saved>(t, as, 'create_garment', {
+        destination,
+        name,
+        category: 'accessories',
+        sourceUrl,
+        ...args,
+      });
+    const match = (id: number, name: string, status: string) => ({
+      id,
+      name,
+      category: 'accessories',
+      status,
+    });
+
+    it('names the wishlist item and the closet garment with that link, whatever tracks it', async () => {
+      const link = `${productLink()}?color=navy`;
+      const first = await save('wishlist', 'Wished cap', link);
+      expect(first).not.toHaveProperty('sameLink');
+      const owned = await save('closet', 'Owned cap', `${link}&utm_source=x`);
+      expect(owned.sameLink).toEqual([
+        match(first.garment.id, 'Wished cap', 'wishlist'),
+      ]);
+      const third = await save('wishlist', 'Cap again', `${link}&gclid=1`);
+      expect(third.sameLink).toEqual([
+        match(first.garment.id, 'Wished cap', 'wishlist'),
+        match(owned.garment.id, 'Owned cap', 'closet'),
+      ]);
+    });
+
+    it('is absent for another colour, and for a save without a link', async () => {
+      const link = productLink();
+      await save('wishlist', 'Navy scarf', `${link}?color=navy`);
+      expect(
+        await save('closet', 'Red scarf', `${link}?color=red`),
+      ).not.toHaveProperty('sameLink');
+      expect(await save('wishlist', 'No link')).not.toHaveProperty('sameLink');
+    });
+
+    it('leaves it off a suggestion', async () => {
+      const link = productLink();
+      await save('closet', 'Owned watch', link);
+      const suggested = await save('wishlist', 'Suggested watch', link, {
+        destination: 'suggestion',
+        groupId: await need('A watch'),
+        sessionId: session,
+      });
+      expect(suggested).not.toHaveProperty('sameLink');
+    });
+
+    it('does not name a wishlist item set aside', async () => {
+      const link = productLink();
+      const aside = await save('wishlist', 'Set aside belt', link);
+      await ownerTransaction(t.db, t.owner.id, 'spec', (tx) =>
+        tx
+          .update(garment)
+          .set({ dismissedAt: new Date(), dismissedReason: 'too_pricey' })
+          .where(eq(garment.id, aside.garment.id)),
+      );
+      expect(await save('wishlist', 'Belt', link)).not.toHaveProperty(
+        'sameLink',
+      );
+    });
+
+    it('lists three matches besides the garment just saved, wishlist first', async () => {
+      const link = productLink();
+      const wished = await save('wishlist', 'Wished sock', link);
+      const older = await save('closet', 'Older sock', link);
+      const newer = await save('closet', 'Newer sock', link);
+      // The newest of all, so a cut to three made before leaving it out
+      // would answer two.
+      const saved = await save('closet', 'Saved sock', link);
+      expect(saved.sameLink).toEqual([
+        match(wished.garment.id, 'Wished sock', 'wishlist'),
+        match(newer.garment.id, 'Newer sock', 'closet'),
+        match(older.garment.id, 'Older sock', 'closet'),
+      ]);
+    });
+
+    it('reads the shared wardrobe for a MANAGE grantee, never their own', async () => {
+      const cookie = await t.register('link-manager@example.com');
+      const invite = await createInvite(t.db, t.owner.id, 'MANAGE');
+      await acceptInvite(
+        t.db,
+        invite.inviteToken,
+        await userIdOf(t, 'link-manager@example.com'),
+      );
+      const manager = await createAccessToken(t, { cookie });
+      const link = productLink();
+      const owners = await save('wishlist', 'Owner’s tie', link);
+      const own = await save('wishlist', 'Grantee’s tie', link, {}, manager);
+      expect(own).not.toHaveProperty('sameLink');
+      const managed = await save(
+        'closet',
+        'Tie for the owner',
+        link,
+        { ownerId: t.owner.id },
+        manager,
+      );
+      expect(managed.sameLink).toEqual([
+        match(owners.garment.id, 'Owner’s tie', 'wishlist'),
+      ]);
     });
   });
 

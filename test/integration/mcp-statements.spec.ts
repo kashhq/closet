@@ -469,11 +469,13 @@ describe('MCP statements per tool (#172)', () => {
     [
       'add_garment_from_link',
       () => ({ url: sites.url('/products/tee'), destination: 'wishlist' }),
-      13, // 14: the capsules and the wears apart
+      // 14 with the capsules and the wears apart, and 1 for sameLink: a
+      // wishlist save reads no lookalikes to fold it into.
+      14,
     ],
     // add_garment_from_link's without the fetch (#1441): the token, the
     // insert (its owner lock folded in), the garment read back and its
-    // context; no lookalikes read for an untyped garment.
+    // context; no lookalikes read for an untyped garment, and no link.
     [
       'create_garment',
       () => ({ destination: 'closet', category: 'tops', name: 'Statements' }),
