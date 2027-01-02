@@ -1087,6 +1087,14 @@ function MaskEditorDialog() {
         <button id={ids.showWhole} type="button" class="btn btn-sm">
           {t('MASK_EDITOR_SHOW_WHOLE')}
         </button>
+        <div class="flex gap-3">
+          <button id={ids.zoomIn} type="button" class="btn btn-sm">
+            {t('MASK_EDITOR_ZOOM_IN')}
+          </button>
+          <button id={ids.zoomOut} type="button" class="btn btn-sm" disabled>
+            {t('MASK_EDITOR_ZOOM_OUT')}
+          </button>
+        </div>
       </div>
       <div class="rounded-box border border-base-300 bg-base-200 overflow-auto">
         <canvas

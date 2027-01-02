@@ -49,3 +49,54 @@ test('a save with no connection keeps the editor and its strokes, and the next o
   await expect(pencil).toBeEnabled();
   await expect(pencil).not.toHaveAttribute('data-nobg-url', before!);
 });
+
+test('a pinch zooms the cutout under a sheet that stays put, and paints nothing', async ({
+  page,
+  context,
+}) => {
+  await signIn(page, 'mask-editor-zoom');
+  const garmentId = await addPhotographedGarment(page, 'Green scarf');
+  await page.goto(`/wardrobe/${garmentId}`);
+  await page.locator(`#${EDIT_MASK_ID}`).tap();
+  const canvas = page.locator(`#${MASK_EDITOR_IDS.canvas}`);
+  await expect(canvas).toBeVisible();
+  /** The canvas's width on screen, and what must not move around it. */
+  const shown = () =>
+    canvas.evaluate((element) => {
+      const sheet = element.closest('.modal-box')!;
+      return {
+        width: (element as HTMLCanvasElement).offsetWidth,
+        wrapper: element.parentElement!.offsetHeight,
+        sheet: [sheet.scrollHeight, sheet.scrollTop],
+        page: [document.documentElement.scrollWidth, visualViewport!.scale],
+      };
+    });
+  // The sheet has slid in, and a frame of it was drawn for touches to reach.
+  await canvas.click({ trial: true });
+  const fitted = await shown();
+  const box = (await canvas.boundingBox())!;
+  const fingers = (apart: number) =>
+    [-apart, apart].map((dx, id) => ({
+      id,
+      x: box.x + box.width / 2 + dx,
+      y: box.y + box.height / 2,
+    }));
+
+  const session = await context.newCDPSession(page);
+  for (const [type, touchPoints] of [
+    ['touchStart', fingers(40).slice(0, 1)],
+    ['touchStart', fingers(40)],
+    ['touchMove', fingers(80)],
+    ['touchEnd', []],
+  ] as const) {
+    await session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: [...touchPoints],
+    });
+  }
+
+  await expect.poll(async () => (await shown()).width).toBe(fitted.width * 2);
+  expect(await shown()).toEqual({ ...fitted, width: fitted.width * 2 });
+  expect(fitted.page).toEqual([390, 1]);
+  await expect(page.locator(`#${MASK_EDITOR_IDS.undo}`)).toBeDisabled();
+});
