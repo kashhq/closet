@@ -15,7 +15,13 @@ import type { IsoDate } from '../../calendar-date';
 import { type DayChoice, plannedNote } from './day-choice';
 import { dayLabel, occasionLabel } from '../date-labels';
 import { type DayDestination, DestinationFields } from '../outfits/destination';
-import { CALENDAR_PLAN_PATH, dayUrl, planMoreUrl, planPageUrl } from './urls';
+import {
+  CALENDAR_PLAN_PATH,
+  dayUrl,
+  entryEditUrl,
+  planMoreUrl,
+  planPageUrl,
+} from './urls';
 
 /** The day's DayChoice (what is on it, the entry `replace` names). */
 export interface PlanModel extends DayChoice {
@@ -173,6 +179,11 @@ function PlanHeading(props: {
           <p class="text-sm truncate" data-replacing={changing.entryId}>
             {t('changeEntry.INSTEAD_OF', { name: outfitName(changing) })}
           </p>
+        )}
+        {changing && (
+          <a href={entryEditUrl(changing.entryId)} class="link text-sm">
+            {t('moveEntry.TITLE')}
+          </a>
         )}
       </div>
       {worn && (

@@ -12,7 +12,7 @@ import type { CalendarEntry, EntryView } from './calendar-view';
 import { occasionLabel } from '../date-labels';
 import { planSheetOpener } from './plan-sheet';
 import { removalAsksFirst } from './removal';
-import { dayUrl, planPageUrl } from './urls';
+import { dayUrl, entryEditUrl, planPageUrl } from './urls';
 import { needsNetwork } from '../page-contract';
 
 /**
@@ -159,8 +159,8 @@ function OccasionLabel({ occasion }: { occasion: Occasion }) {
 /**
  * The row's one menu, at its end (#636): a phone row carries two direct
  * actions (this and the worn pill), not a 24 px × above the pill's Undo.
- * "Change outfit" (not once worn: a worn entry is the record of that day
- * and keeps its outfit), taking a selfie (today or before, none yet; it
+ * "Change outfit" and "Move to another day" (not once worn: a worn entry
+ * is the record of that day and keeps its outfit and day), taking a selfie (today or before, none yet; it
  * was two bare icons in the row until #1400), then Remove: at once with Undo in the toast
  * when that restores it exactly, else asked first by the confirm sheet
  * (removalAsksFirst, #686); htmx swaps in the week it was on. Buttons only: a form inside a daisyUI menu item loses
@@ -199,6 +199,13 @@ function EntryMenu(props: {
               data-change-entry={entry.id}
             >
               {t('changeEntry.TITLE')}
+            </a>
+          </li>
+        )}
+        {!entry.worn && (
+          <li>
+            <a href={entryEditUrl(entry.id)} data-move-entry={entry.id}>
+              {t('moveEntry.TITLE')}
             </a>
           </li>
         )}

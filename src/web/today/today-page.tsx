@@ -30,6 +30,7 @@ import type { WaitingSession, WaitingSessions } from '../wishlist/rounds';
 import { sessionUrl, WISHLIST_PATH } from '../wardrobe/urls';
 import { ADD_SHEET_ID, AddSheet } from '../wardrobe/wardrobe-header';
 import { EntrySelfie } from '../selfies/views';
+import { entryEditUrl } from '../calendar/urls';
 import { WornControl } from '../wears/worn-control';
 import { SnapStrip, SnapStripsInit, snapItem } from '../strip/snap-strip';
 import type { ViewContext } from '../view-context';
@@ -635,6 +636,16 @@ function PlannedCard(props: {
             data-change-entry={entry.id}
           >
             {t('today.CHANGE')}
+          </a>
+        )}
+        {!entry.worn && (
+          <a
+            href={entryEditUrl(entry.id)}
+            class="btn btn-ghost btn-sm"
+            aria-label={t('moveEntry.TITLE')}
+            data-move-entry={entry.id}
+          >
+            {t('moveEntry.ACTION')}
           </a>
         )}
       </div>

@@ -66,6 +66,7 @@ export const OPERATIONS = [
   'listCalendarEntries',
   'createCalendarEntry',
   'replaceCalendarEntryOutfit',
+  'moveCalendarEntry',
   'setCalendarEntryWorn',
   'deleteCalendarEntry',
   'wearOutfit',
@@ -428,6 +429,7 @@ export const PAGE_WRITES: Readonly<
     api: ['createCalendarEntry', 'replaceCalendarEntryOutfit'],
   },
   'POST /calendar/:id/delete': { api: 'deleteCalendarEntry' },
+  'POST /calendar/:id/move': { api: 'moveCalendarEntry' },
   // Undo's post (#686): the page's toast carries the removed entry's fields;
   // a client restores by createCalendarEntry with what it just deleted.
   'POST /calendar/restore': {

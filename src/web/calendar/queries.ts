@@ -47,6 +47,7 @@ import {
   choiceSet,
   PERSONS_CHOICE_SET,
   takeOverSql,
+  PERSONS_CHOICE,
 } from './planned-by';
 
 /**
@@ -568,6 +569,23 @@ export async function takeOverEntry(
   await tx.execute(sql`
     update ${outfitCalendar} set ${choiceSet(chooserOf(origin))}
     where ${outfitCalendar.id} = ${entryId}`);
+}
+
+/**
+ * Puts an entry on another day or occasion; the choice becomes the
+ * person's. Only moveEntry (move.ts) calls it, under the owner lock, having
+ * locked the entry, refused a worn one and checked its outfit is not on
+ * the day already (the unique key).
+ */
+export async function setEntrySlot(
+  tx: Queryable,
+  entryId: number,
+  slot: { day: IsoDate; occasion: Occasion },
+): Promise<void> {
+  await tx
+    .update(outfitCalendar)
+    .set({ ...slot, ...PERSONS_CHOICE })
+    .where(eq(outfitCalendar.id, entryId));
 }
 
 /** What wearOutfitOn did: the entry, whether it was new, and its worn change. */

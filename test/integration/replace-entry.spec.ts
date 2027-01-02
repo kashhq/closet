@@ -11,6 +11,7 @@ import {
 import type { Occasion } from '../../src/wardrobe/occasions';
 import { addDays, type IsoDate } from '../../src/calendar-date';
 import { deleteEntry } from '../../src/web/calendar/queries';
+import { moveEntry } from '../../src/web/calendar/move';
 import { weekdayLabel } from '../../src/web/date-labels';
 import { replaceEntryOutfit } from '../../src/web/calendar/replace';
 import { pickIdea } from '../../src/web/outfits/pick';
@@ -27,6 +28,7 @@ import {
   unescapeHtml,
   asFixture,
 } from './harness';
+import { deviceToken } from './api';
 import { callTool, createAccessToken, tool } from './mcp';
 import {
   expectFullPage,
@@ -47,7 +49,8 @@ import { BY_PERSON } from '../../src/web/write-origin';
  * stays on the day as a look; the choice becomes the person's; an outfit
  * "Plan my week" created for it goes once nothing holds it; an outfit
  * already on the day is refused; another's entry is a 404; a double tap
- * changes it once.
+ * changes it once. And moving an entry to another day or occasion
+ * (move.ts), which keeps its outfit.
  */
 
 type Fields = Record<string, string | string[]>;
@@ -992,6 +995,237 @@ describe('changing a planned outfit in place', () => {
           .from(selfie)
           .where(eq(selfie.id, taken.id)),
       ).toEqual([{ day, entry: null }]);
+    });
+  });
+
+  describe('moving it to another day or occasion', () => {
+    const move = (
+      entryId: number,
+      day: IsoDate,
+      occasion: Occasion,
+      cookie?: string,
+    ) => post(`/calendar/${entryId}/move`, { day, occasion }, cookie);
+
+    const row = async (id: number) =>
+      (
+        await t.db
+          .select({
+            day: outfitCalendar.day,
+            occasion: outfitCalendar.occasion,
+            outfitId: outfitCalendar.outfitId,
+            plannedBy: outfitCalendar.plannedBy,
+            revision: outfitCalendar.revision,
+          })
+          .from(outfitCalendar)
+          .where(eq(outfitCalendar.id, id))
+      )[0];
+
+    const first = () => outfitOf([tops[0], bottoms[0], shoes[0]]);
+
+    it('takes the entry to another day, occasion or both, keeping its id and outfit', async () => {
+      const day = addDays(t.today(), 1);
+      const outfitId = await first();
+      const id = await plan(outfitId, day, 'work');
+      for (const [to, occasion] of [
+        [addDays(day, 2), 'work'],
+        [addDays(day, 2), 'evening'],
+        [addDays(day, -3), 'all-day'],
+      ] as const) {
+        const res = await move(id, to, occasion);
+        expect(res.statusCode).toBe(303);
+        expect(res.headers.location).toBe(`/calendar?week=${to}#day-${to}`);
+        expect(await row(id)).toMatchObject({ day: to, occasion, outfitId });
+      }
+      expect(await t.db.$count(outfitCalendar)).toBe(1);
+    });
+
+    it('writes nothing when nothing differs, leaving the planner’s choice', async () => {
+      const day = addDays(t.today(), 1);
+      const auto = await planAuto([tops[0], bottoms[0], shoes[0]], day, 'work');
+      const before = await row(auto.entryId);
+      expect((await move(auto.entryId, day, 'work')).statusCode).toBe(303);
+      expect(await row(auto.entryId)).toEqual(before);
+    });
+
+    it('refuses a day the outfit is on already, writing nothing and showing the form again', async () => {
+      const day = addDays(t.today(), 1);
+      const outfitId = await first();
+      const id = await plan(outfitId, day, 'work');
+      await plan(outfitId, addDays(day, 1), 'evening');
+      const before = await row(id);
+
+      const res = await move(id, addDays(day, 1), 'workout');
+      expect(res.statusCode).toBe(409);
+      expectFullPage(res);
+      const html = unescapeHtml(res.body);
+      expect(html).toContain('already planned on this day (Evening)');
+      expect(html).toContain(`value="${addDays(day, 1)}"`);
+      expect(html).toMatch(/value="workout" selected/);
+      expect(await row(id)).toEqual(before);
+    });
+
+    it('refuses a worn entry, whose form offers no Save and whose row no Move', async () => {
+      const day = t.today();
+      const id = await plan(await first(), day, 'work');
+      await post(`/calendar/${id}/worn`, { worn: '1' });
+      const before = await row(id);
+
+      const res = await move(id, addDays(day, 1), 'work');
+      expect(res.statusCode).toBe(409);
+      expect(unescapeHtml(res.body)).toContain('Undo the worn mark first');
+      expect(await row(id)).toEqual(before);
+      const form = await get(`/calendar/${id}/edit`);
+      expect(form.body).not.toContain(`/calendar/${id}/move`);
+      const week = (await get(`/calendar?week=${day}`)).body;
+      expect(week).not.toContain(`data-move-entry="${id}"`);
+    });
+
+    it('offers the move on an unworn row and the plan page, and a prefilled form', async () => {
+      const day = addDays(t.today(), 2);
+      const id = await plan(await first(), day, 'evening');
+      const href = `href="/calendar/${id}/edit"`;
+      expect((await get(`/calendar?week=${day}`)).body).toContain(href);
+      const planPage = await get(
+        `/calendar/plan?for=day:${day}&occasion=evening&replace=${id}`,
+      );
+      expect(planPage.body).toContain(href);
+
+      const res = await get(`/calendar/${id}/edit`);
+      expect(res.statusCode).toBe(200);
+      expectFullPage(res);
+      expectNativePostForms(res);
+      expect(res.body).toContain(`value="${day}"`);
+      expect(res.body).toMatch(/value="evening" selected/);
+    });
+
+    it('is a 404 for another user, on the pages and the API', async () => {
+      const day = addDays(t.today(), 1);
+      const id = await plan(await first(), day, 'work');
+      const before = await row(id);
+      const email = 'stranger-move@example.com';
+      const cookie = await t.register(email);
+      expect((await get(`/calendar/${id}/edit`, cookie)).statusCode).toBe(404);
+      expect((await move(id, addDays(day, 1), 'work', cookie)).statusCode).toBe(
+        404,
+      );
+      const { token } = await deviceToken(t, { email });
+      const res = await t.api(token, {
+        method: 'PATCH',
+        url: `/api/v1/calendar-entries/${id}`,
+        payload: { day: addDays(day, 1) },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(await row(id)).toEqual(before);
+    });
+
+    it('moves by the API, keeping a field left out, and the changes feed resends the entry', async () => {
+      const day = addDays(t.today(), 1);
+      const id = await plan(await first(), day, 'work');
+      const { token } = await deviceToken(t);
+      const changes = async (query = '') => {
+        const res = await t.api(token, {
+          method: 'GET',
+          url: `/api/v1/changes?limit=100${query}`,
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        return res.json<{
+          changes: { resource: string; id: number; data: object }[];
+          cursor: string;
+          more: boolean;
+        }>();
+      };
+      let page = await changes();
+      while (page.more) page = await changes(`&cursor=${page.cursor}`);
+      const { cursor } = page;
+      const patch = async (payload: object) => {
+        const res = await t.api(token, {
+          method: 'PATCH',
+          url: `/api/v1/calendar-entries/${id}`,
+          payload,
+        });
+        expect(res.statusCode, res.body).toBe(200);
+        return res.json<object>();
+      };
+      const answer = {
+        day,
+        occasion: 'evening',
+        changed: true,
+        selfieKeptAsLook: false,
+      };
+      expect(await patch({ occasion: 'evening' })).toEqual(answer);
+      expect(await patch({ occasion: 'evening' })).toEqual({
+        ...answer,
+        changed: false,
+      });
+      expect((await changes(`&cursor=${cursor}`)).changes).toMatchObject([
+        { resource: 'calendarEntry', id, data: { day, occasion: 'evening' } },
+      ]);
+    });
+
+    it('makes the planner’s entry the person’s, which the plan’s Undo leaves', async () => {
+      const day = addDays(t.today(), 1);
+      const auto = await planAuto([tops[0], bottoms[0], shoes[0]], day, 'work');
+      const [{ id: planId }] = await t.db
+        .select({ id: weekPlan.id })
+        .from(weekPlan);
+      await move(auto.entryId, addDays(day, 1), 'work');
+      await post(`/calendar/plan-week/${planId}/undo`, {});
+      expect(await row(auto.entryId)).toMatchObject({
+        day: addDays(day, 1),
+        plannedBy: 'user',
+      });
+    });
+
+    it('leaves the selfie on the old day when the day changes, never for an occasion alone', async () => {
+      const day = t.today();
+      const id = await plan(await first(), day, 'work');
+      const taken = await takeSelfie(t, id);
+      await post(`/calendar/${id}/worn`, { worn: '0' });
+      const held = () =>
+        t.db
+          .select({ day: selfie.day, entry: selfie.outfitCalendarId })
+          .from(selfie)
+          .where(eq(selfie.id, taken.id));
+
+      await move(id, day, 'evening');
+      expect(await held()).toEqual([{ day, entry: id }]);
+      await move(id, addDays(day, 1), 'evening');
+      expect(await held()).toEqual([{ day, entry: null }]);
+    });
+
+    it('still takes the one-off with it when the moved entry is removed', async () => {
+      const day = addDays(t.today(), 1);
+      const picked = await pickIdea(t.db, t.owner.id, {
+        garmentIds: [tops[0], bottoms[0], shoes[0]],
+        plan: { day, occasion: 'work' },
+        origin: 'idea',
+        madeBy: BY_PERSON,
+      });
+      if (picked === 'not-found') throw new Error('garments not found');
+      const [{ id }] = await entriesFor(day, 'work');
+      await move(id, addDays(day, 2), 'work');
+      expect(await outfitExists(picked.id)).toBe(true);
+      await post(`/calendar/${id}/delete`, {});
+      expect(await outfitExists(picked.id)).toBe(false);
+    });
+
+    it('lets one of two moves onto one day at once win', async () => {
+      const day = addDays(t.today(), 1);
+      const outfitId = await first();
+      const a = await plan(outfitId, day, 'work');
+      const b = await plan(outfitId, addDays(day, 1), 'evening');
+      const to = addDays(day, 2);
+      const [won, lost] = await interleave(
+        t.db,
+        (tx) => moveEntry(tx, t.owner.id, { entryId: a, day: to }),
+        () =>
+          moveEntry(t.db, t.owner.id, { entryId: b, day: to }).catch(
+            (error: unknown) => error,
+          ),
+      );
+      expect(won.changed).toBe(true);
+      expect(lost).toMatchObject({ statusCode: 409 });
+      expect(await row(b)).toMatchObject({ day: addDays(day, 1) });
     });
   });
 

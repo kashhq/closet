@@ -754,6 +754,50 @@ export const ROUTES: Route[] = [
     },
   },
   {
+    // The move form names the entry's outfit and day: its owner's alone.
+    name: 'GET /calendar/:id/edit',
+    kind: 'read',
+    ok: 200,
+    secret: (f) => `/calendar/${f.entryId}/move`,
+    vias: ['own'],
+    request: (f, q) => ({
+      method: 'GET',
+      url: `/calendar/${f.entryId}/edit${q}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+  },
+  {
+    name: 'POST /calendar/:id/move',
+    kind: 'write',
+    ok: 303,
+    secret: calendarEntry,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'POST',
+      url: `/calendar/${f.entryId}/move${q}`,
+      payload: { day: f.today, occasion: 'evening' },
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f, q) => ({
+        method: 'PATCH',
+        url: `/api/v1/calendar-entries/${f.entryId}${q}`,
+        payload: { occasion: 'evening' },
+      }),
+    },
+  },
+  {
     // The weekly auto-plan's Undo: the batch is its owner's alone.
     name: 'POST /calendar/plan-week/:id/undo',
     kind: 'write',
