@@ -6014,6 +6014,98 @@
           }
         }
       },
+      "TripOutfitProblems": {
+        "title": "TripOutfitProblems",
+        "type": "object",
+        "required": [
+          "tripOutfitId",
+          "problems"
+        ],
+        "properties": {
+          "tripOutfitId": {
+            "description": "The trip outfit (its `id` in the trip's days)",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "type": "integer"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "too-cold",
+                "too-warm",
+                "needs-layer",
+                "legs-too-cold",
+                "legs-too-warm",
+                "feet-too-cold",
+                "feet-too-warm",
+                "needs-water-resistance"
+              ]
+            }
+          }
+        }
+      },
+      "TripDayWeather": {
+        "title": "TripDayWeather",
+        "description": "A forecast day, temperatures in °C",
+        "type": "object",
+        "required": [
+          "day",
+          "condition",
+          "highC",
+          "lowC",
+          "precipitationChance",
+          "outfitProblems"
+        ],
+        "properties": {
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "clear",
+              "partly-cloudy",
+              "cloudy",
+              "fog",
+              "drizzle",
+              "rain",
+              "snow",
+              "thunderstorm"
+            ]
+          },
+          "highC": {
+            "type": "number"
+          },
+          "lowC": {
+            "type": "number"
+          },
+          "precipitationChance": {
+            "minimum": 0,
+            "maximum": 100,
+            "description": "The day's highest chance of precipitation, %",
+            "type": "integer"
+          },
+          "rainFromHour": {
+            "minimum": 0,
+            "maximum": 23,
+            "description": "The first hour of the day with rain likely; absent for a dry day",
+            "type": "integer"
+          },
+          "outfit": {
+            "$ref": "#/components/schemas/OutfitWeatherNeeds"
+          },
+          "outfitProblems": {
+            "description": "The day's planned outfits that do not suit it, each judged for its own occasion's hours (all day without one). One that fits, is worn already or has no hours to judge by is not listed",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripOutfitProblems"
+            }
+          }
+        }
+      },
       "TripLaterDays": {
         "title": "TripLaterDays",
         "type": "object",
@@ -6034,8 +6126,8 @@
           }
         }
       },
-      "TypicalDayWeather": {
-        "title": "TypicalDayWeather",
+      "TripTypicalDayWeather": {
+        "title": "TripTypicalDayWeather",
         "description": "What the place is usually like on that day (the last ten years' average around the date), never a forecast: for a trip's days past the forecast",
         "type": "object",
         "required": [
@@ -6044,7 +6136,8 @@
           "highC",
           "lowC",
           "feelsLikeC",
-          "rainChance"
+          "rainChance",
+          "outfitProblems"
         ],
         "properties": {
           "day": {
@@ -6074,6 +6167,13 @@
           },
           "outfit": {
             "$ref": "#/components/schemas/OutfitWeatherNeeds"
+          },
+          "outfitProblems": {
+            "description": "The day's planned outfits that do not suit it, each judged for its own occasion's hours (all day without one). One that fits, is worn already or has no hours to judge by is not listed",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripOutfitProblems"
+            }
           }
         }
       },
@@ -6121,7 +6221,7 @@
             "description": "The trip's days from today the forecast reaches, each with what it asks of an all-day outfit",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/DayWeather"
+              "$ref": "#/components/schemas/TripDayWeather"
             }
           },
           "later": {
@@ -6131,7 +6231,7 @@
             "description": "The days past the forecast, with the place's typical weather (never a forecast)",
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TypicalDayWeather"
+              "$ref": "#/components/schemas/TripTypicalDayWeather"
             }
           }
         }

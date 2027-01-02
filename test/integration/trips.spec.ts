@@ -8,6 +8,7 @@ import {
   tripItem,
   tripOutfit,
   weatherForecast,
+  weatherNormals,
 } from '../../src/db/schema';
 import { addDays } from '../../src/calendar-date';
 import { deleteOutfit } from '../../src/web/outfits/queries';
@@ -2024,6 +2025,236 @@ describe('trips', () => {
           stub.fail(false);
         }
       });
+    });
+  });
+
+  describe('outfits that do not suit the destination’s weather', () => {
+    // A place of its own: its cached forecast and normals are rewritten.
+    const PLACE = { latitude: 12.34, longitude: 56.78 };
+    const atPlace = (table: typeof weatherForecast | typeof weatherNormals) =>
+      and(eq(table.latitude, 12.34), eq(table.longitude, 56.78));
+
+    /** Every hour feels like `day`, but 18:00 on like `evening`. */
+    const feeling = (
+      date: string,
+      day: number,
+      { evening = day, rain = 0 } = {},
+    ) => ({
+      day: date,
+      code: 0,
+      high: day,
+      low: evening,
+      precipitationChance: rain,
+      hours: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        feelsLike: hour >= 18 ? evening : day,
+        precipitationChance: rain,
+        code: 0,
+      })),
+    });
+
+    it('names them under their day, for their own hours, and in get_trip and the API', async () => {
+      const today = t.today();
+      const day = (n: number) => addDays(today, n);
+      const tank = await garment({
+        name: 'Thin tee',
+        category: 'tops',
+        warmth: '2',
+      });
+      const slacks = await garment({
+        name: 'Slacks',
+        category: 'bottoms',
+        warmth: '3',
+      });
+      const knit = await garment({
+        name: 'Heavy knit',
+        category: 'tops',
+        warmth: '4',
+      });
+      const parka = await garment({
+        name: 'Parka',
+        category: 'outerwear',
+        warmth: '5',
+      });
+      const cap = await garment({
+        name: 'Waxed cap',
+        category: 'accessories',
+        type: 'cap',
+        waterResistant: 'true',
+      });
+      const light = await outfitOf('Light', [
+        ['tops', tank],
+        ['bottoms', slacks],
+      ]);
+      // An outfit is on a day once: the evening's is another.
+      const night = await outfitOf('Night', [
+        ['tops', tank],
+        ['bottoms', jeans],
+      ]);
+      const warm = await outfitOf('Warm', [
+        ['outerwear', parka],
+        ['tops', knit],
+        ['bottoms', slacks],
+      ]);
+      const mild = await outfitOf('Mild', [
+        ['tops', knit],
+        ['bottoms', slacks],
+      ]);
+      const capped = await outfitOf('Capped', [
+        ['tops', knit],
+        ['bottoms', slacks],
+        ['accessories', cap],
+      ]);
+
+      const id = await newTrip({ startsOn: day(-1), endsOn: day(20) });
+      const plan = async (
+        outfit: number,
+        slot: { day?: string; occasion?: string },
+      ) => {
+        expect((await addOutfit(id, outfit, slot)).statusCode).toBe(303);
+        const rows = await t.db
+          .select({ id: tripOutfit.id })
+          .from(tripOutfit)
+          .where(eq(tripOutfit.tripId, id));
+        return Math.max(...rows.map((row) => row.id));
+      };
+      // Gone by, without a day, and worn: none of them is judged.
+      await plan(light, { day: day(-1) });
+      await plan(light, {});
+      const worn = await plan(light, { day: today });
+      expect(
+        (await post(`/trips/${id}/outfits/${worn}/wear`, {})).statusCode,
+      ).toBeLessThan(400);
+      const coldLight = await plan(light, { day: day(1) });
+      await plan(warm, { day: day(1), occasion: 'work' });
+      await plan(light, { day: day(2), occasion: 'daytime' });
+      const evening = await plan(night, { day: day(2), occasion: 'evening' });
+      const wet = await plan(mild, { day: day(3) });
+      const typical = await plan(light, { day: day(18) });
+
+      const warnings = (html: string) =>
+        [...html.matchAll(/data-outfit-warning="(\d+)"/g)].map((m) =>
+          Number(m[1]),
+        );
+      const open = async () =>
+        unescapeHtml((await get(`/trips/${id}/weather`)).body);
+
+      // No place, no judgement.
+      expect(warnings(await open())).toEqual([]);
+      // Set in the table: the destination route's budget is other tests'.
+      await setTripDestination(t.db, id, t.owner.id, {
+        name: 'Testville',
+        location: { ...PLACE, timeZone: 'America/New_York' },
+      });
+      await open();
+      await t.weather!.settled();
+      const [cached] = await t.db
+        .select()
+        .from(weatherForecast)
+        .where(atPlace(weatherForecast));
+      await t.db
+        .update(weatherForecast)
+        .set({
+          forecast: {
+            ...cached.forecast!,
+            days: [
+              feeling(today, -5),
+              feeling(day(1), -5),
+              feeling(day(2), 21, { evening: -5 }),
+              feeling(day(3), 15, { rain: 80 }),
+            ],
+          },
+        })
+        .where(atPlace(weatherForecast));
+      const [normals] = await t.db
+        .select()
+        .from(weatherNormals)
+        .where(atPlace(weatherNormals));
+      const freezing = {
+        high: -4,
+        low: -8,
+        feelsHigh: -4,
+        feelsLow: -8,
+        rainChance: 0,
+      };
+      await t.db
+        .update(weatherNormals)
+        .set({
+          normals: {
+            ...normals.normals!,
+            days: Object.fromEntries(
+              Object.keys(normals.normals!.days).map((key) => [key, freezing]),
+            ),
+          },
+        })
+        .where(atPlace(weatherNormals));
+
+      const html = await open();
+      expect(warnings(html)).toEqual([coldLight, evening, wet, typical]);
+      expect(html).toContain('May be too cold');
+      expect(html).toContain('Rain: nothing waterproof');
+      expect(html).toContain('Light, in typical weather');
+      expect(html).toContain(`href="#day-${day(2)}"`);
+      // The trip page itself still waits on no weather.
+      expect((await get(`/trips/${id}`)).body).not.toContain(
+        'data-outfit-warning',
+      );
+
+      const api = await t.inject({
+        method: 'GET',
+        url: `/api/v1/trips/${id}/weather`,
+        headers: {
+          authorization: `Bearer ${(await deviceToken(t)).token}`,
+        },
+      });
+      expect(api.statusCode, api.body).toBe(200);
+      type Days = { day: string; outfitProblems: unknown }[];
+      const judged = ({ days, typicalDays }: Record<string, Days>) =>
+        Object.fromEntries(
+          [...days, ...typicalDays].map((d) => [d.day, d.outfitProblems]),
+        );
+      const expected = {
+        [day(1)]: [
+          {
+            tripOutfitId: coldLight,
+            problems: expect.arrayContaining(['too-cold']),
+          },
+        ],
+        [day(2)]: [
+          {
+            tripOutfitId: evening,
+            problems: expect.arrayContaining(['too-cold']),
+          },
+        ],
+        [day(3)]: [{ tripOutfitId: wet, problems: ['needs-water-resistance'] }],
+        [day(18)]: [
+          {
+            tripOutfitId: typical,
+            problems: expect.arrayContaining(['too-cold']),
+          },
+        ],
+      };
+      expect(judged(api.json())).toMatchObject(expected);
+      const { value } = await callTool(t, token, 'get_trip', { tripId: id });
+      expect(
+        judged((value as { weather: Record<string, Days> }).weather),
+      ).toMatchObject(expected);
+
+      // A waterproof cap packed with another outfit answers the rain.
+      await plan(capped, { day: day(3), occasion: 'work' });
+      expect(warnings(await open())).toEqual([coldLight, evening, typical]);
+
+      // Someone else's trip stays a 404.
+      const cookie = await t.register('trip-outfit-weather@example.com');
+      expect(
+        (
+          await t.inject({
+            method: 'GET',
+            url: `/trips/${id}/weather`,
+            headers: { cookie },
+          })
+        ).statusCode,
+      ).toBe(404);
     });
   });
 

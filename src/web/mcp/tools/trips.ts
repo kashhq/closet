@@ -39,6 +39,7 @@ import {
   type TripListRecord,
   tripRecord,
   type TripRecord,
+  outfitProblemsOf,
 } from '../../trips/trip-resource';
 import {
   readTripForm,
@@ -175,12 +176,18 @@ function weatherOut(forecast: TripForecast | null) {
   return {
     forecastUnavailable: forecast.unavailable,
     fetchedAt: forecast.fetchedAt?.toISOString() ?? null,
-    days: forecast.days.map((day) => dayWeather(day.forecast, day.needs)),
+    days: forecast.days.map((day) => ({
+      ...dayWeather(day.forecast, day.needs),
+      outfitProblems: outfitProblemsOf(day),
+    })),
     laterDays: forecast.later && {
       from: forecast.later.day,
       forecastArrives: forecast.later.from,
     },
-    typicalDays: forecast.typical.map(typicalDayWeather),
+    typicalDays: forecast.typical.map((day) => ({
+      ...typicalDayWeather(day),
+      outfitProblems: outfitProblemsOf(day),
+    })),
   };
 }
 
@@ -615,7 +622,7 @@ export const tripTools = [
   defineTool({
     name: 'get_trip',
     title: 'Get a trip',
-    description: `One of your trips as its page shows it: the days with their outfits (each for a day and an occasion, or for any day), and the packing list, derived from those outfits: every garment grouped by role, how many outfits hold it, its wears on the trip, the copies needed (nothing is washed on the trip) and to pack, whether it is marked packed, and warnings: too-few, wash (fewer clean copies now than to pack), away (lent or at the repair shop), archived. An outfit marked worn carries wornEntryId, its calendar entry for its own day (today for any day), and wornTodayEntryId when that day is today. Then the extras (charger, toiletries...) packed or not. With weather on and the destination located, its forecast for the trip's days within the 16-day forecast (forecastUnavailable when there is none yet), and for later days their typical weather (typicalDays, each marked typical: the last ${NORMAL_YEARS} years' average around that date, never a forecast, with what such a day asks of an outfit).`,
+    description: `One of your trips as its page shows it: the days with their outfits (each for a day and an occasion, or for any day), and the packing list, derived from those outfits: every garment grouped by role, how many outfits hold it, its wears on the trip, the copies needed (nothing is washed on the trip) and to pack, whether it is marked packed, and warnings: too-few, wash (fewer clean copies now than to pack), away (lent or at the repair shop), archived. An outfit marked worn carries wornEntryId, its calendar entry for its own day (today for any day), and wornTodayEntryId when that day is today. Then the extras, packed or not. With weather on and the destination located, its forecast for the trip's days within 16 days (forecastUnavailable when there is none), and for later days typicalDays (the last ${NORMAL_YEARS} years' average, never a forecast). Each day's outfitProblems: the planned outfits that do not suit it.`,
     input: z.object({ tripId: rowId().describe('The trip, from list_trips.') }),
     writes: false,
     async run({ tripId }, ctx) {

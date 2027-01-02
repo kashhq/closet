@@ -6,6 +6,10 @@ import {
   forecastDay,
 } from '../../weather/forecast';
 import {
+  assessOutfit,
+  type FitProblem,
+  matchGarment,
+  type MatchGarment,
   type WeatherNeeds,
   weatherNeeds,
   withRainGear,
@@ -28,7 +32,13 @@ import type {
   CachedNormals,
   WeatherService,
 } from '../weather/service';
-import type { TripRow } from './queries';
+import { byDayAndOccasion, wornOutfits } from './model';
+import {
+  outfitsWornOnTripSql,
+  type PlannedOutfit,
+  plannedOutfitsSql,
+  type TripRow,
+} from './queries';
 
 /**
  * A trip's weather (#10 over #14; plan section 7, "a trip's destination,
@@ -42,6 +52,10 @@ import type { TripRow } from './queries';
  * and the page says from when each later day will have its forecast.
  * Nothing is fetched for a trip without a located destination or one that
  * is over; one that starts past the forecast fetches only the normals.
+ * Each day also says which of its planned outfits do not suit it
+ * (`outfitProblems`): each judged for its own occasion's hours, not the
+ * day's all-day ones, against the forecast or the typical day. An outfit
+ * without a day, on a day gone by or already worn is not judged.
  * Read by the trip page's fragment and get_trip; never rendered into the
  * page itself (a forecast refreshed hourly would make the page wait on
  * Open-Meteo).
@@ -56,10 +70,19 @@ import type { TripRow } from './queries';
  * not yet forecast. Such a day shows its typical weather, never a hole.
  */
 
+/** A planned outfit that does not suit its day's weather. */
+export interface TripOutfitProblems {
+  /** The trip_outfit row's id. */
+  tripOutfitId: number;
+  name: string | null;
+  problems: FitProblem[];
+}
+
 export interface TripWeatherDay {
   forecast: DayForecast;
   /** What the day asks of an all-day outfit; null without its hours. */
   needs: WeatherNeeds | null;
+  outfitProblems: TripOutfitProblems[];
 }
 
 /** A day past the forecast: what the destination is usually like then. */
@@ -68,6 +91,7 @@ export interface TripTypicalDay {
   normals: DayNormals;
   /** What a typical day asks of an all-day outfit (typicalDay, the offset). */
   needs: WeatherNeeds | null;
+  outfitProblems: TripOutfitProblems[];
 }
 
 /** The first trip day past the forecast, and the day its forecast arrives. */
@@ -142,6 +166,8 @@ export async function tripForecast(
   const place = zonedIn(location, deps.weather.timeZone);
   const { within, later } = tripSpan(trip, today);
   const read = await readWeather(deps, ownerId, place, {
+    trip,
+    today,
     forecast: within !== null,
     normals: later !== null,
   });
@@ -160,22 +186,39 @@ export async function tripForecast(
     [...missing, ...laterDays(later, trip.endsOn)],
     offset,
   );
+  const judged = judgedOutfits(read.planned, offset);
+  const dayOutfits = days.map((d) => judged(d.forecast));
+  const typicalOutfits = typical.map((d) =>
+    judged(typicalDay(d.day, d.normals)),
+  );
   // The rain gear on the trip's packing list (planned to come, packed or
-  // not, whatever its state at home), read once and only when a day asks for
-  // water resistance; none on the list means the days need it (rainGearFor).
+  // not, whatever its state at home), read once and only when a day or an
+  // outfit's hours ask for water resistance; none on the list means they
+  // need it (rainGearFor).
   const rainGear = await rainGearFor(
     deps.db,
     ownerId,
-    [...days.map((d) => d.needs), ...typical.map((d) => d.needs)],
+    [
+      ...[...days, ...typical].map((d) => d.needs),
+      ...[...dayOutfits, ...typicalOutfits].flat().map((o) => o.needs),
+    ],
     { tripId: trip.id },
   );
   const withGear = (needs: WeatherNeeds | null) =>
     needs && withRainGear(needs, rainGear);
   return {
     kind: 'forecast',
-    days: days.map((d) => ({ ...d, needs: withGear(d.needs) })),
+    days: days.map((d, n) => ({
+      ...d,
+      needs: withGear(d.needs),
+      outfitProblems: problemsOf(dayOutfits[n], rainGear),
+    })),
     unavailable: within !== null && !cached,
-    typical: typical.map((d) => ({ ...d, needs: withGear(d.needs) })),
+    typical: typical.map((d, n) => ({
+      ...d,
+      needs: withGear(d.needs),
+      outfitProblems: problemsOf(typicalOutfits[n], rainGear),
+    })),
     later,
     unit,
     offset,
@@ -183,18 +226,60 @@ export async function tripForecast(
   };
 }
 
+/** A planned outfit with what its own hours of one day ask. */
+interface JudgedOutfit {
+  outfit: PlannedOutfit;
+  needs: WeatherNeeds | null;
+}
+
+/** A day's outfits, in the trip page's order, each with what it is asked. */
+function judgedOutfits(planned: readonly PlannedOutfit[], offset: number) {
+  const ordered = [...planned].sort(byDayAndOccasion);
+  return (day: DayForecast): JudgedOutfit[] =>
+    ordered
+      .filter((outfit) => outfit.day === day.day)
+      .map((outfit) => ({
+        outfit,
+        needs: weatherNeeds(day, outfit.occasion ?? 'all-day', offset),
+      }));
+}
+
+/** Those that do not fit; nothing is said without the hours to judge by. */
+function problemsOf(
+  judged: readonly JudgedOutfit[],
+  rainGear: readonly MatchGarment[],
+): TripOutfitProblems[] {
+  return judged.flatMap(({ outfit, needs }) => {
+    if (!needs) return [];
+    const { problems } = assessOutfit(
+      withRainGear(needs, rainGear),
+      outfit.garments.map(matchGarment),
+    );
+    return problems.length === 0
+      ? []
+      : [{ tripOutfitId: outfit.id, name: outfit.name, problems }];
+  });
+}
+
 /**
  * The person's offset and unit (never where they are: the forecast is the
  * destination's) and the cache rows of the parts the trip needs, in one
  * statement (#166), handed to the service as the rows it knows; nothing is
- * read or fetched for a part of the trip that is not there.
+ * read or fetched for a part of the trip that is not there. The same
+ * statement reads the outfits still to be worn, today's and later.
  */
 async function readWeather(
   deps: { db: Db; weather: WeatherService },
   ownerId: number,
   location: ZonedLocation,
-  needs: { forecast: boolean; normals: boolean },
+  needs: {
+    trip: TripRow;
+    today: IsoDate;
+    forecast: boolean;
+    normals: boolean;
+  },
 ): Promise<{
+  planned: PlannedOutfit[];
   prefs: TemperaturePrefs;
   cached: CachedForecast | null;
   normals: CachedNormals | null;
@@ -203,6 +288,8 @@ async function readWeather(
     prefs: temperaturePrefsSql(ownerId),
     forecast: needs.forecast ? forecastRowSql(location) : undefined,
     normals: needs.normals ? normalsRowSql(location) : undefined,
+    planned: plannedOutfitsSql(needs.trip.id, ownerId, needs.today),
+    worn: outfitsWornOnTripSql(needs.trip.id, ownerId),
   });
   const [cached, normals] = await Promise.all([
     needs.forecast
@@ -216,7 +303,13 @@ async function readWeather(
         })
       : null,
   ]);
-  return { prefs: readTemperaturePrefs(read.prefs), cached, normals };
+  const worn = wornOutfits(needs.trip, read.planned, read.worn, needs.today);
+  return {
+    planned: read.planned.filter((outfit) => !worn.has(outfit.id)),
+    prefs: readTemperaturePrefs(read.prefs),
+    cached,
+    normals,
+  };
 }
 
 /**
@@ -228,8 +321,8 @@ function forecastDays(
   cached: CachedForecast | null,
   span: DaySpan | null,
   offset: number,
-): { days: TripWeatherDay[]; missing: IsoDate[] } {
-  const days: TripWeatherDay[] = [];
+): { days: Omit<TripWeatherDay, 'outfitProblems'>[]; missing: IsoDate[] } {
+  const days: Omit<TripWeatherDay, 'outfitProblems'>[] = [];
   const missing: IsoDate[] = [];
   if (!cached || !span) return { days, missing };
   for (let day = span.first; day <= span.last; day = addDays(day, 1)) {
@@ -260,8 +353,8 @@ function typicalDays(
   cached: CachedNormals | null,
   wanted: readonly IsoDate[],
   offset: number,
-): TripTypicalDay[] {
-  const days: TripTypicalDay[] = [];
+): Omit<TripTypicalDay, 'outfitProblems'>[] {
+  const days: Omit<TripTypicalDay, 'outfitProblems'>[] = [];
   if (!cached) return days;
   for (const day of wanted) {
     const dayNormals = normalsOn(cached.normals, day);

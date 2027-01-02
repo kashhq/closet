@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 282 stories, 277 proven, 5 with no test.**
+**Count: 283 stories, 278 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -130,6 +130,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I move a trip’s outfit to another day or occasion, keeping what I packed | Trips | `test/integration/trips.spec.ts` | `moves it between days and any day, every packed tick kept` |
 | I mark a trip's outfit worn for its day, also after the trip | Trips | `test/integration/trips.spec.ts` | `marks only the day tapped of an outfit on several, once` |
 | A trip lists what to pack, and my ticks are kept | Trips | `test/integration/trips.spec.ts` | `saves packed marks on change, answering the status line and the summary` |
+| A trip warns me of a planned outfit that does not suit the destination's weather | Trips | `test/integration/trips.spec.ts` | `names them under their day, for their own hours, and in get_trip and the API` |
 | I set my week's occasions once | Weekly auto-plan | `test/integration/week-plan.spec.ts` | `shows an empty week, saves it whole, and shows it again` |
 | Plan my week fills the empty days of the next seven | Weekly auto-plan | `test/integration/week-plan.spec.ts` | `fills every empty slot of the next 7 days with an auto entry, once, and says what it planned` |
 | A small closet keeps getting outfits: old one-offs come round again | Weekly auto-plan | `test/integration/repeats.spec.ts` | `still plans the week of a closet whose every outfit has been worn` |

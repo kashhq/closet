@@ -4,17 +4,24 @@ import type { DayForecast, HourForecast } from '../../weather/forecast';
 import type { PickedLocation } from '../../weather/location';
 import { type DayNormals, monthDayOf } from '../../weather/normals';
 import { addDays } from '../../calendar-date';
+import { selectScalars } from '../../db/select-scalars';
 import { renderToString } from '../render';
 import type { CachedNormals, WeatherService } from '../weather/service';
 import { tripForecast } from './forecast';
-import type { TripRow } from './queries';
+import type { PlannedOutfit, TripRow } from './queries';
 import { TripWeather } from './weather';
 
 // The one statement tripForecast reads: no settings row (the defaults) and
 // no cache rows (the service's stand-ins below answer).
 vi.mock('../../db/select-scalars', () => ({
   selectScalars: vi.fn(() =>
-    Promise.resolve({ prefs: null, forecast: null, normals: null }),
+    Promise.resolve({
+      prefs: null,
+      forecast: null,
+      normals: null,
+      planned: [],
+      worn: [],
+    }),
   ),
 }));
 
@@ -245,5 +252,75 @@ describe('tripForecast', () => {
       undefined,
       { row: undefined },
     );
+  });
+
+  /** A tee, freezing weather's `too-cold`. */
+  function teeOn(
+    id: number,
+    day: string,
+    occasion: PlannedOutfit['occasion'],
+  ): PlannedOutfit {
+    const tee = {
+      category: 'tops',
+      type: null,
+      fabricWeight: null,
+      warmth: 2 as const,
+      waterResistant: false,
+    };
+    return { id, outfitId: id, name: null, day, occasion, garments: [tee] };
+  }
+
+  it('judges each outfit by its own hours, and not the worn or the hourless', async () => {
+    const day = addDays(TODAY, 1);
+    vi.mocked(selectScalars).mockResolvedValueOnce({
+      prefs: null,
+      forecast: null,
+      normals: null,
+      planned: [
+        teeOn(1, TODAY, null),
+        teeOn(2, day, 'evening'),
+        teeOn(3, day, 'work'),
+      ],
+      worn: [{ outfitId: 1, day: TODAY, entryId: 9 }],
+    });
+    // Today freezes all day; tomorrow has its hours up to 18:00 only, so
+    // there are none to judge an evening by.
+    const days = [
+      localDay(TODAY),
+      { ...localDay(day), hours: localDay(day).hours.slice(0, 18) },
+    ].map((d) => ({
+      ...d,
+      hours: d.hours.map((h) => ({ ...h, feelsLike: -5 })),
+    }));
+    const model = await tripForecast(
+      {
+        db: {} as Db,
+        weather: weather(() =>
+          Promise.resolve({
+            forecast: { timeZone: 'America/Chicago', days },
+            fetchedAt: new Date('2026-09-26T12:00:00Z'),
+          }),
+        ),
+      },
+      1,
+      trip(0, 1),
+      TODAY,
+    );
+    if (model.kind !== 'forecast') throw new Error('not a forecast');
+    expect(model.days.map((d) => d.outfitProblems)).toEqual([
+      [],
+      [{ tripOutfitId: 3, name: null, problems: ['too-cold'] }],
+    ]);
+    const html = await renderToString(
+      <TripWeather
+        tripId={7}
+        forecast={model}
+        timeZone="America/New_York"
+        now={new Date('2026-09-26T13:00:00Z')}
+      />,
+    );
+    expect(html.match(/data-outfit-warning="/g)).toHaveLength(1);
+    expect(html).toContain('Untitled outfit');
+    expect(html).not.toContain('in typical weather');
   });
 });

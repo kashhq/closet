@@ -11,6 +11,7 @@ import {
   outfitGarmentRecord,
 } from '../outfits/outfit-resource';
 import { IsoDateSchema, RowId } from '../schemas';
+import { FIT_PROBLEMS } from '../../weather/match';
 import { TEMPERATURE_UNITS } from '../../weather/temperature';
 import {
   DayWeather,
@@ -19,7 +20,7 @@ import {
   toTypicalDayWeather,
   TypicalDayWeather,
 } from '../weather/weather-resource';
-import type { TripForecast } from './forecast';
+import type { TripForecast, TripOutfitProblems } from './forecast';
 import type { TripModel, TripOutfitView } from './model';
 import type { SyncedTripRow, TripRow, TripSummary } from './queries';
 import { PLACE_UNLOCATED } from './trip-actions';
@@ -616,6 +617,48 @@ export const TripItemsCopied = Type.Object(
   { title: 'TripItemsCopied' },
 );
 
+const OutfitProblems = Type.Array(
+  Type.Object(
+    {
+      tripOutfitId: CloneType(RowId, {
+        description: "The trip outfit (its `id` in the trip's days)",
+      }),
+      problems: Type.Array(literals(FIT_PROBLEMS)),
+    },
+    { title: 'TripOutfitProblems' },
+  ),
+  {
+    description:
+      "The day's planned outfits that do not suit it, each judged for its own occasion's hours (all day without one). One that fits, is worn already or has no hours to judge by is not listed",
+  },
+);
+
+const TripDayWeather = Type.Object(
+  { ...DayWeather.properties, outfitProblems: OutfitProblems },
+  {
+    title: 'TripDayWeather',
+    description: 'A forecast day, temperatures in °C',
+  },
+);
+
+const TripTypicalDayWeather = Type.Object(
+  { ...TypicalDayWeather.properties, outfitProblems: OutfitProblems },
+  {
+    title: 'TripTypicalDayWeather',
+    description: TypicalDayWeather.description,
+  },
+);
+
+/** A day's outfitProblems as get_trip and the API send them. */
+export function outfitProblemsOf(day: {
+  outfitProblems: readonly TripOutfitProblems[];
+}) {
+  return day.outfitProblems.map(({ tripOutfitId, problems }) => ({
+    tripOutfitId,
+    problems,
+  }));
+}
+
 const TripLaterDays = Type.Object(
   {
     from: CloneType(IsoDateSchema, {
@@ -656,12 +699,12 @@ export const TripWeather = Type.Object(
           'Some trip days are within the forecast, but there is none for the place right now (`days` is empty)',
       }),
     ),
-    days: Type.Array(DayWeather, {
+    days: Type.Array(TripDayWeather, {
       description:
         "The trip's days from today the forecast reaches, each with what it asks of an all-day outfit",
     }),
     later: Type.Optional(TripLaterDays),
-    typicalDays: Type.Array(TypicalDayWeather, {
+    typicalDays: Type.Array(TripTypicalDayWeather, {
       description:
         "The days past the forecast, with the place's typical weather (never a forecast)",
     }),
@@ -684,10 +727,16 @@ export function toTripWeather(forecast: TripForecast): TripWeather {
     temperatureOffset: forecast.offset,
     ...(forecast.fetchedAt && { fetchedAt: forecast.fetchedAt.toISOString() }),
     forecastUnavailable: forecast.unavailable,
-    days: forecast.days.map((day) => toDayWeather(day.forecast, day.needs)),
+    days: forecast.days.map((day) => ({
+      ...toDayWeather(day.forecast, day.needs),
+      outfitProblems: outfitProblemsOf(day),
+    })),
     ...(forecast.later && {
       later: { from: forecast.later.day, forecastArrives: forecast.later.from },
     }),
-    typicalDays: forecast.typical.map(toTypicalDayWeather),
+    typicalDays: forecast.typical.map((day) => ({
+      ...toTypicalDayWeather(day),
+      outfitProblems: outfitProblemsOf(day),
+    })),
   };
 }
