@@ -522,7 +522,9 @@ export const PLACEHOLDER_KINDS = {
   'inspiration.FIND_THIS_LABEL': { piece: 'copy' },
   'inspiration.FOUND_NOTE': { look: 'data' },
   'inspiration.FOUND_NOTE_LINK': { look: 'data', link: 'data' },
-  'inspiration.SHARE_TOO_LARGE': { max: 'data' },
+  'inspiration.SHARE_COUNT': { count: 'data' },
+  'inspiration.SHARE_LEFT_OUT': { count: 'data', files: 'data', max: 'data' },
+  'inspiration.SHARE_TOO_LARGE': { max: 'data', total: 'data' },
   'garmentSearch.NOT_A_TYPE_OF': {
     type: 'data',
     category: 'data',

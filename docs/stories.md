@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 279 stories, 274 proven, 5 with no test.**
+**Count: 280 stories, 275 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -119,6 +119,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | The gallery draws outfit ideas from what is available | Outfit gallery | `test/integration/gallery.spec.ts` | `draws only available closet garments of the drawn roles, and every combination once` |
 | I save an inspiration look from a photo | Inspiration | `test/integration/inspiration.spec.ts` | `saves an upload as a look with a private photo and no cutout, listed newest first` |
 | I save a look from a page I share into the app | Inspiration | `test/integration/inspiration.spec.ts` | `saves a shared photo with its link and title, and refuses a link that is not http(s)` |
+| I share several photos into the app and each becomes a draft in my closet | Inspiration | `test/add-from-photo.spec.ts` | `several shared photos are added to the closet as drafts, and Cancel drops every one` |
 | I add a garment from a photo I share into the app | Inspiration | `test/integration/inspiration.spec.ts` | `takes the confirmation form at the add-photo route: one pending photo, the link and title ignored` |
 | I take an outfit selfie, and the day is marked worn | Outfit selfies | `test/integration/selfies.spec.ts` | `stores a selfie with its background, no cutout queued, and marks the entry worn with its wears` |
 | My selfies are only ever served to me | Outfit selfies | `test/integration/selfies.spec.ts` | `serves a selfie to its owner only, privately cached; never on the public /file routes` |

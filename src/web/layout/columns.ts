@@ -84,7 +84,8 @@
  *    numbers).
  *  - `THUMB_ROW` / `THUMB_ROW_WIDE`: a card's row of three or four small
  *    photos (the link import's photo choice, a need's best outfits; a
- *    capsule's newest garments, a suggestion's other options).
+ *    capsule's newest garments, a suggestion's other options; the photos of
+ *    a share of several).
  */
 export const GALLERY_GRID =
   'grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-[repeat(auto-fill,minmax(var(--tile-garment),1fr))]';

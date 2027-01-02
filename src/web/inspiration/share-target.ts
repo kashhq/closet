@@ -36,17 +36,25 @@ export const SHARED_TEXT_FIELDS = ['title', 'text', 'url'] as const;
  */
 export const SHARE_PHOTO_MAX_BYTES = 20 * 1024 * 1024;
 /**
- * The largest share body read at all, by the worker (a declared
- * Content-Length) and the server's fallback: the photo's cap and room for
- * the text fields and the multipart framing.
+ * The largest share body the server's fallback reads: one photo's cap and
+ * room for the text fields and the multipart framing. It keeps no photo.
  */
 export const SHARE_BODY_MAX_BYTES = SHARE_PHOTO_MAX_BYTES + 1024 * 1024;
+/** The photos of one share the worker keeps; the rest are left out. */
+export const SHARE_PHOTOS_MAX = 10;
+/**
+ * The largest share body the worker reads at all (a declared
+ * Content-Length): several photos together.
+ */
+export const SHARE_BATCH_MAX_BYTES = 100 * 1024 * 1024;
 
 /**
- * Where a shared photo waits for its confirmation: one Cache Storage
+ * Where shared photos wait for their confirmation: one Cache Storage
  * cache (a session cache, dropped with the worker's others) holding at most
- * one share, a new share replacing the last, under an off-origin key no
- * request can match. The confirmation page reads it (public/js/
+ * one share, a new share replacing the last, an entry per photo under an
+ * off-origin key no request can match: the first under the prefix and the
+ * share's id (with what is said of the whole share in its headers), each
+ * next one under that key, a slash and its index from 1. The confirmation page reads it (public/js/
  * share-confirm.js, which takes these from the page's data attributes).
  */
 export const SHARE_STASH_CACHE = 'shares-v1';
@@ -64,6 +72,10 @@ export const SHARED_NAME_HEADER = 'X-Shared-Name';
  */
 export const SHARED_URL_HEADER = 'X-Shared-Url';
 export const SHARED_TITLE_HEADER = 'X-Shared-Title';
+/** How many photos the share holds, on its first entry; absent means one. */
+export const SHARED_COUNT_HEADER = 'X-Shared-Count';
+/** How many photos were too large or too many to keep, on the first entry. */
+export const SHARED_LEFT_OUT_HEADER = 'X-Shared-Left-Out';
 /** The fragment the confirmation page reads as "too large to keep". */
 export const SHARE_TOO_LARGE = 'too-large';
 /**
@@ -79,11 +91,11 @@ export interface ShareStashStorage {
 }
 
 type ShareOutcome =
-  /** A photo, kept for the confirmation page. */
+  /** One photo or several, kept for the confirmation page. */
   | 'stashed'
-  /** A photo past SHARE_PHOTO_MAX_BYTES (or a body past SHARE_BODY_MAX_BYTES), not kept. */
+  /** No photo within SHARE_PHOTO_MAX_BYTES (or a body past SHARE_BATCH_MAX_BYTES): none kept. */
   | 'too-large'
-  /** A photo the device could not keep (storage full, private mode). */
+  /** Photos the device could not keep (storage full, private mode). */
   | 'unstored'
   /** No photo: a link, to the link page. */
   | 'link'
@@ -99,9 +111,10 @@ export interface ReceivedShare {
 }
 
 /**
- * The share target's POST navigation, answered on the device. The first
- * file that declares an image type is the photo (a share of several keeps
- * one; anything else is not a photo); it is stashed under a random id and
+ * The share target's POST navigation, answered on the device. Every file
+ * that declares an image type is a photo (anything else is not), kept in
+ * order up to SHARE_PHOTOS_MAX, one past SHARE_PHOTO_MAX_BYTES left out;
+ * they are stashed under a random id and
  * the answer is a 303 to the confirmation page with the id as its
  * fragment, so it never reaches the server or its logs; the share's link
  * and title are kept beside it, for the look. Without a photo, a 303 to
@@ -117,7 +130,7 @@ export async function receiveShare(
     response: Response.redirect(new URL(path, request.url).href, 303),
   });
   // Refused before the body is read, when the browser says its size.
-  if (Number(request.headers.get('Content-Length')) > SHARE_BODY_MAX_BYTES) {
+  if (Number(request.headers.get('Content-Length')) > SHARE_BATCH_MAX_BYTES) {
     return answer('too-large', `${SHARE_CONFIRM_PATH}#${SHARE_TOO_LARGE}`);
   }
   let form: FormData;
@@ -130,14 +143,17 @@ export async function receiveShare(
     const value = form.get(name);
     return typeof value === 'string' ? value : '';
   };
-  const photo = form
+  const shared = form
     .getAll(SHARE_PHOTO_FIELD)
-    .find(
+    .filter(
       (part): part is File =>
         typeof part !== 'string' && part.type.startsWith('image/'),
     );
-  if (photo) {
-    if (photo.size > SHARE_PHOTO_MAX_BYTES) {
+  if (shared.length > 0) {
+    const photos = shared
+      .filter((photo) => photo.size <= SHARE_PHOTO_MAX_BYTES)
+      .slice(0, SHARE_PHOTOS_MAX);
+    if (photos.length === 0) {
       return answer('too-large', `${SHARE_CONFIRM_PATH}#${SHARE_TOO_LARGE}`);
     }
     const id = crypto.randomUUID();
@@ -146,9 +162,13 @@ export async function receiveShare(
       // Bounded for the header; the confirmation page cuts it to the look's.
       title: clipText(field('title').trim(), LINK_INPUT_MAX),
     };
+    const leftOut = shared.length - photos.length;
     try {
-      await stashPhoto(storage, id, photo, source, now);
+      await stashPhotos(storage, id, photos, { ...source, leftOut }, now);
     } catch {
+      // Never a part of a share. A storage that cannot even delete is
+      // answered the same.
+      await storage.delete(SHARE_STASH_CACHE).catch(() => false);
       return answer('unstored', SHARE_CONFIRM_PATH);
     }
     return answer('stashed', `${SHARE_CONFIRM_PATH}#${id}`);
@@ -191,29 +211,40 @@ export function linkPageFor(
 }
 
 /** One share at a time: the cache is emptied before this one goes in. */
-async function stashPhoto(
+async function stashPhotos(
   storage: ShareStashStorage,
   id: string,
-  photo: File,
-  source: { link: string | undefined; title: string },
+  photos: readonly File[],
+  share: { link: string | undefined; title: string; leftOut: number },
   now: number,
 ): Promise<void> {
   await storage.delete(SHARE_STASH_CACHE);
   const cache = await storage.open(SHARE_STASH_CACHE);
-  await cache.put(
-    `${SHARE_STASH_KEY_PREFIX}${id}`,
-    new Response(photo, {
-      headers: {
-        'Content-Type': photo.type,
-        [SHARED_AT_HEADER]: String(now),
-        [SHARED_NAME_HEADER]: encodeURIComponent(photo.name),
-        ...(source.link && {
-          [SHARED_URL_HEADER]: encodeURIComponent(source.link),
-        }),
-        ...(source.title && {
-          [SHARED_TITLE_HEADER]: encodeURIComponent(source.title),
-        }),
-      },
+  const key = `${SHARE_STASH_KEY_PREFIX}${id}`;
+  const ofTheShare = {
+    [SHARED_AT_HEADER]: String(now),
+    [SHARED_COUNT_HEADER]: String(photos.length),
+    ...(share.leftOut > 0 && {
+      [SHARED_LEFT_OUT_HEADER]: String(share.leftOut),
     }),
-  );
+    ...(share.link && {
+      [SHARED_URL_HEADER]: encodeURIComponent(share.link),
+    }),
+    ...(share.title && {
+      [SHARED_TITLE_HEADER]: encodeURIComponent(share.title),
+    }),
+  };
+  // One after another, so a failure leaves no put running behind the delete.
+  for (const [index, photo] of photos.entries()) {
+    await cache.put(
+      index === 0 ? key : `${key}/${index}`,
+      new Response(photo, {
+        headers: {
+          'Content-Type': photo.type,
+          [SHARED_NAME_HEADER]: encodeURIComponent(photo.name),
+          ...(index === 0 && ofTheShare),
+        },
+      }),
+    );
+  }
 }

@@ -2335,14 +2335,19 @@
     "FOUND_NOTE_LINK": "From your saved look “{look}”: {link}",
     "SHARE_TITLE": "Save a shared photo",
     "SHARE_HINT": "Shared into the app. Nothing is saved until you tap Save look or Add to closet.",
+    "SHARE_HINT_SEVERAL": "Shared into the app. Nothing is saved until you tap Add to closet.",
     "SHARE_PHOTO_ALT": "The shared photo",
     "SHARE_LOADING": "Opening the shared photo…",
     "SHARE_MISSING": "This share is no longer on this device: a shared photo waits an hour, and only the latest one. Share it again.",
-    "SHARE_TOO_LARGE": "That photo is over {max} MB. Share a smaller copy, or a screenshot of it.",
+    "SHARE_TOO_LARGE": "Too large to keep: a photo can be up to {max} MB, and a share {total} MB together. Share a smaller copy or a screenshot, or fewer photos.",
     "SHARE_NOT_OPENED": "The app was not ready to take that share, so nothing was kept. Open Closet from your home screen, then share it again.",
     "SHARE_WITH_LINK": "Save look keeps its link:",
     "SAVE_SHARED": "Save look",
-    "SHARE_ADD_TO_CLOSET": "Add to closet"
+    "SHARE_ADD_TO_CLOSET": "Add to closet",
+    "SHARE_COUNT": "Photos to add: {count}",
+    "SHARE_LEFT_OUT": "Photos left out: {count}. A share keeps up to {files}, each up to {max} MB.",
+    "SHARE_ONE_PER_LOOK": "A saved look holds one photo, so these can only go to the closet.",
+    "SHARE_NO_PREVIEW": "No preview; it uploads as it is."
   },
   "garmentSearch": {
     "TYPE_NEEDS_CATEGORY": "A type needs its category",
