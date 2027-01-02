@@ -125,6 +125,7 @@ import {
   type OutboxChange,
   recordsOfAccount,
 } from './outbox-store';
+import { copyText } from './copy-text';
 
 type Fields = Record<string, string | string[]>;
 
@@ -762,8 +763,7 @@ function noticeItem(record: OutboxRecord): HTMLLIElement {
 
 /**
  * The text a person typed, to read and copy before Dismiss or Discard
- * deletes its record. Only ever `textContent`. No Copy button without the
- * clipboard (a secure context's): the text is still selectable.
+ * deletes its record. Only ever `textContent`.
  */
 function keptText(typed: string): HTMLDivElement {
   const block = document.createElement('div');
@@ -776,14 +776,12 @@ function keptText(typed: string): HTMLDivElement {
   body.setAttribute('data-outbox-text', '');
   body.textContent = typed;
   block.append(body);
-  if (navigator.clipboard) {
-    const copy = document.createElement('button');
-    copy.type = 'button';
-    copy.className = 'btn btn-ghost btn-xs pointer-coarse:mb-2';
-    copy.setAttribute('data-outbox-copy', '');
-    copy.textContent = text('textOutboxCopy');
-    block.append(copy);
-  }
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'btn btn-ghost btn-xs pointer-coarse:mb-2';
+  copy.setAttribute('data-outbox-copy', '');
+  copy.textContent = text('textOutboxCopy');
+  block.append(copy);
   return block;
 }
 
@@ -1799,11 +1797,10 @@ const actionStore: StuckActionStore<OutboxRecord> = {
 // The kept text's Copy. A refusal selects it instead, to copy by hand.
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
-  const body = event.target
-    .closest('[data-outbox-copy]')
-    ?.parentElement?.querySelector('[data-outbox-text]');
-  if (!body) return;
-  navigator.clipboard.writeText(body.textContent ?? '').then(
+  const button = event.target.closest<HTMLElement>('[data-outbox-copy]');
+  const body = button?.parentElement?.querySelector('[data-outbox-text]');
+  if (!button || !body) return;
+  copyText(body.textContent ?? '', button).then(
     () =>
       showToast({
         text: text('textOutboxCopied'),

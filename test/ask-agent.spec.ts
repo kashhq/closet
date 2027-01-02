@@ -199,6 +199,8 @@ test('an ask that cannot be sent keeps its text readable and copyable', async ({
   // permission, and a refusal is wanted too.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
+      // Redefined below, as a page with no clipboard.
+      configurable: true,
       value: {
         writeText: (value: string) => {
           const root = document.documentElement;
@@ -261,15 +263,29 @@ test('an ask that cannot be sent keeps its text readable and copyable', async ({
   await expect(page.locator('#toast-host')).toContainText('Text copied');
   expect(await page.locator('html').getAttribute('data-copied')).toBe(typed);
 
-  // Refused by the browser: the text is selected instead.
+  // Refused both ways: the text is selected instead.
   await page.evaluate(() => {
     document.documentElement.dataset.refuse = '';
+    document.execCommand = () => false;
     getSelection()?.removeAllRanges();
   });
   await copy.click();
   await expect
     .poll(() => page.evaluate(() => getSelection()?.toString()))
     .toContain('Thanks');
+
+  // Over plain HTTP there is no clipboard: the button is there and copies.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    document.addEventListener('copy', () => {
+      const field = document.activeElement as HTMLTextAreaElement;
+      document.documentElement.dataset.copied = field.value;
+    });
+  });
+  await page.reload();
+  await copy.click();
+  await expect(page.locator('#toast-host')).toContainText('Text copied');
+  expect(await page.locator('html').getAttribute('data-copied')).toBe(typed);
 
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   await expect(notice).toBeHidden();
