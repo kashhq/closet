@@ -1474,7 +1474,7 @@ function squareCutout(
 
 // The transparent extend() centring a width x height image on a square
 // (the odd pixel goes right and below): the stored cutout's and the
-// trimmed thumb's; the mask editor's squarePadBlob pads the same way.
+// trimmed thumb's; the mask editor's drawSquared centres the same way.
 function squarePadding(width: number, height: number) {
   const side = Math.max(width, height);
   const left = Math.floor((side - width) / 2);

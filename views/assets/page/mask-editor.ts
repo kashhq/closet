@@ -55,29 +55,35 @@ async function fetchBitmap(url: string): Promise<ImageBitmap> {
 }
 
 /**
- * The original laid out as the cutout is: every stored cutout is the
- * original centred on a transparent square (Photos composeCutout), so the
- * original is placed the same way, scaled to the cutout's pixels, for the
- * restore brush to paint back exactly what was there.
+ * Draws `image` centred on the square of its longer side (the odd pixel goes
+ * right and below, as the server pads: Photos squarePadding), that square
+ * scaled to `size` canvas pixels.
  */
-function alignOriginal(
-  original: ImageBitmap,
-  width: number,
-  height: number,
-): OffscreenCanvas {
-  const side = Math.max(original.width, original.height);
-  const scaleX = width / side;
-  const scaleY = height / side;
-  const aligned = new OffscreenCanvas(width, height);
-  aligned
-    .getContext('2d')!
-    .drawImage(
-      original,
-      Math.floor((side - original.width) / 2) * scaleX,
-      Math.floor((side - original.height) / 2) * scaleY,
-      original.width * scaleX,
-      original.height * scaleY,
-    );
+function drawSquared(
+  context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  image: ImageBitmap,
+  size: number,
+) {
+  const side = Math.max(image.width, image.height);
+  const scale = size / side;
+  context.drawImage(
+    image,
+    Math.floor((side - image.width) / 2) * scale,
+    Math.floor((side - image.height) / 2) * scale,
+    image.width * scale,
+    image.height * scale,
+  );
+}
+
+/**
+ * The original laid out as the canvas is: a stored cutout is the original
+ * centred on a transparent square (Photos composeCutout), so the original is
+ * placed the same way, scaled to the canvas, for the restore brush to paint
+ * back exactly what was there.
+ */
+function alignOriginal(original: ImageBitmap, size: number): OffscreenCanvas {
+  const aligned = new OffscreenCanvas(size, size);
+  drawSquared(aligned.getContext('2d')!, original, size);
   return aligned;
 }
 
@@ -141,12 +147,15 @@ function editCutout(
   const busy = byId(MASK_EDITOR_IDS.busy, HTMLElement);
   const errorLine = byId(MASK_EDITOR_IDS.error, HTMLElement);
 
-  canvas.width = cutout.width;
-  canvas.height = cutout.height;
+  // Always a square: a photo with no cutout yet is served as the original,
+  // in its own shape (Photos getVariant).
+  const size = Math.max(cutout.width, cutout.height);
+  canvas.width = size;
+  canvas.height = size;
   const context = canvas.getContext('2d')!;
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(cutout, 0, 0);
-  const source = alignOriginal(original, canvas.width, canvas.height);
+  context.clearRect(0, 0, size, size);
+  drawSquared(context, cutout, size);
+  const source = alignOriginal(original, size);
 
   let brush: Brush = 'erase';
   // The stroke under way: the one pointer that owns it (a second finger is
