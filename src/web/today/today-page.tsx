@@ -54,6 +54,24 @@ import {
 import { woreYesterday, YesterdayLine } from './yesterday-line';
 
 /**
+ * The entry a tap landed here from (WORE_FLAG), only when the page shows it
+ * worn: a stale or edited flag says nothing.
+ */
+function shownWorn(
+  model: TodayModel,
+  wore: number | undefined,
+): number | undefined {
+  const shown =
+    woreYesterday(model.yesterday, wore) !== undefined ||
+    model.rows.some(
+      (row) =>
+        row.kind === 'planned' &&
+        row.entries.some((entry) => entry.id === wore && entry.worn),
+    );
+  return shown ? wore : undefined;
+}
+
+/**
  * Today (#15; docs/plans/2026-09-26-redesign.md, "Today"): the day's date,
  * its weather line, the agent's one card while a styling session's round
  * or a need waits on the owner (#333, #337, #1359), then a row per occasion: a planned outfit with "Wore
@@ -94,16 +112,7 @@ export function TodayPage(props: {
 }) {
   const { ctx, model } = props;
   const firstRun = model.firstRun ?? null;
-  // Only an entry the page shows worn: a stale or edited flag says nothing.
-  const wore =
-    woreYesterday(model.yesterday, props.wore) ||
-    model.rows.some(
-      (row) =>
-        row.kind === 'planned' &&
-        row.entries.some((entry) => entry.id === props.wore && entry.worn),
-    )
-      ? props.wore
-      : undefined;
+  const wore = shownWorn(model, props.wore);
   return (
     <PageShell
       ctx={ctx}
@@ -145,9 +154,7 @@ export function TodayPage(props: {
         {model.toPack.map((trip) => (
           <PackLink trip={trip} today={model.today} />
         ))}
-        {model.yesterday && (
-          <YesterdayLine yesterday={model.yesterday} wore={wore} />
-        )}
+        <YesterdayLine yesterday={model.yesterday} wore={wore} />
       </div>
       {model.tripOutfits.length > 0 && (
         <TripOutfits outfits={model.tripOutfits} />

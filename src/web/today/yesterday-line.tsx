@@ -22,9 +22,10 @@ export function woreYesterday(
  * the control, and the cut is on a span (see PackLink).
  */
 export function YesterdayLine(props: {
-  yesterday: Yesterday;
+  yesterday: Yesterday | undefined;
   wore: number | undefined;
 }) {
+  if (!props.yesterday) return null;
   const { day, unmarked } = props.yesterday;
   const marked = woreYesterday(props.yesterday, props.wore);
   if (!marked && unmarked.length > 1) {
