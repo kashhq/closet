@@ -1896,6 +1896,7 @@
     "PLACEHOLDER_TRIP": "Pack me for this",
     "PLACEHOLDER_NEED": "Find me three cheaper options",
     "PLACEHOLDER_SESSION": "Wool rather than cotton, and fewer pieces",
+    "PLACEHOLDER_OUTFIT": "A warmer version for next week?",
     "SHEET_HINT": "Your agent answers the next time it connects. Offline, it is sent once you are back online.",
     "TITLE": "Requests to your agent",
     "ONE_TITLE": "Your request",

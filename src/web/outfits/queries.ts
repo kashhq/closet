@@ -676,6 +676,18 @@ export function outfitsByIds(
     .where(inArray(outfit.id, [...ids]));
 }
 
+/** The owner's outfits among `ids`, as the MCP tools answer them (a request's subjects). */
+export function ownOutfitsByIds(
+  db: Db,
+  ownerId: number,
+  ids: number[],
+): Promise<ToolOutfit[]> {
+  return outfitsWithGarments(
+    db,
+    and(eq(outfit.ownerId, ownerId), inArray(outfit.id, ids))!,
+  );
+}
+
 /** The detail page's outfit, or undefined when it is not the owner's. */
 export async function findOutfit(
   db: Db,

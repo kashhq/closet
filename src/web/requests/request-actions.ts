@@ -73,6 +73,7 @@ const SUBJECT_RESOURCE: Record<RequestSubject['kind'], Resource> = {
   trip: 'trip',
   need: 'need',
   session: 'session',
+  outfit: 'outfit',
 };
 
 function requestNotFound(actor: Actor, id: number): NotFound {

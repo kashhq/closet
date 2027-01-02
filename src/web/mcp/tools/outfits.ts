@@ -81,7 +81,7 @@ export function outfitGarmentForAgent(garment: OutfitGarmentRecord) {
   );
 }
 
-function outfitForAgent(outfit: ToolOutfit) {
+export function outfitForAgent(outfit: ToolOutfit) {
   const record = outfitListRecord(outfit);
   return project(record, OutfitListItem, OUTFIT_FOR_MCP, {
     garments: record.garments.map(outfitGarmentForAgent),

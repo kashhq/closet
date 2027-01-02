@@ -11,6 +11,7 @@ import { AgentBadge } from '../agent-badge';
 import { PageShell } from '../layout/page-shell';
 import { GarmentThumb } from '../layout/parts';
 import { Sheet, SheetCancel, sheetOpener } from '../layout/sheet';
+import { AskAgent } from '../requests/ask-sheet';
 import { EntrySelfie, SelfieView } from '../selfies/views';
 import {
   type PublicShare,
@@ -53,7 +54,8 @@ type OutfitPiece = OutfitSummary['garments'][number] & {
  * an occasion, POST /calendar) and Edit in Styling (#42); while it is
  * incomplete (#335: pieces not bought yet, so never planned) the pieces to
  * buy come first and Plan is not offered (Styling keeps a piece to buy as
- * the row it is, so an edit can rename the outfit or swap a piece); then what its
+ * the row it is, so an edit can rename the outfit or swap a piece); then, on
+ * the owner's own, Ask your agent about it; then what its
  * calendar entries say, read rather than stored (plan section 1): the days
  * it is planned for, the days it was worn with their selfies (#19); then its
  * garments, each opening its page. Share and Delete are in the app bar's ⋯
@@ -79,11 +81,10 @@ export function OutfitPage(props: {
     warn: true,
     ownerView: true,
   });
+  const owners = isOwners(outfit);
   // Plan is offered only where the outfit may be held (outfitMayBeHeld):
-  // complete, and the owner's (not one of the agent's proposals until saved).
-  const mayBePlanned =
-    toBuy.length === 0 &&
-    (!outfit.proposal || outfit.proposal.reaction === 'loved');
+  // complete, and the owner's.
+  const mayBePlanned = toBuy.length === 0 && owners;
   return (
     <PageShell
       ctx={ctx}
@@ -139,6 +140,10 @@ export function OutfitPage(props: {
           {t('outfits.EDIT')}
         </a>
       </div>
+      {/* A proposal waiting has its own note to the agent ("Change this"). */}
+      {owners && (
+        <AskAgent subject={{ kind: 'outfit', id: outfit.id }} label={name} />
+      )}
       {entries.planned.length > 0 && <PlannedList planned={entries.planned} />}
       {entries.worn.length > 0 && (
         <WornStrip outfitId={outfit.id} worn={entries.worn} />
@@ -193,6 +198,11 @@ function publicShareOf(outfit: OutfitPageDetail): PublicShare {
   };
 }
 
+/** The owner's own outfit: not one of the agent's proposals until loved. */
+function isOwners(outfit: OutfitPageDetail): boolean {
+  return !outfit.proposal || outfit.proposal.reaction === 'loved';
+}
+
 /**
  * The ⋯ menu: Share (the public link) and Delete. Buttons only: a form
  * inside a daisyUI menu item loses its styling (the garment page's menu).
@@ -200,7 +210,7 @@ function publicShareOf(outfit: OutfitPageDetail): PublicShare {
 function OutfitMenu(props: { ctx: ViewContext; outfit: OutfitPageDetail }) {
   const { ctx, outfit } = props;
   // The agent's proposal not loved is feedback: Not for me sets it aside, kept.
-  const deletable = !outfit.proposal || outfit.proposal.reaction === 'loved';
+  const deletable = isOwners(outfit);
   return (
     <details class="dropdown dropdown-end" id="outfit-menu">
       <summary

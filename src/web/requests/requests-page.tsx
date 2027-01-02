@@ -4,6 +4,7 @@ import { PROFILE_PATH } from '../auth/urls';
 import { Card } from '../card';
 import { relativeDay } from '../date-labels';
 import { t } from '../i18n';
+import { outfitUrl } from '../outfits/urls';
 import { PageShell } from '../layout/page-shell';
 import { EmptyState } from '../layout/parts';
 import { tripUrl } from '../trips/urls';
@@ -259,15 +260,20 @@ function RequestSessions(props: { sessions: readonly SessionLink[] }) {
 /** "About: Navy chinos", linked: a shared garment through its wardrobe's `?ownerId=`. */
 function SubjectLink(props: { subject: RequestSubject; view: SubjectView }) {
   const { subject, view } = props;
-  const name = view.name ?? (view.category ? categoryLabel(view.category) : '');
   return (
     <p class="text-sm" data-request-subject={subject.kind}>
       {t('requests.ABOUT')}{' '}
       <a href={subjectHref(subject, view)} class="link">
-        {name}
+        {subjectName(subject, view)}
       </a>
     </p>
   );
+}
+
+/** An unnamed outfit or garment is worded, as on its own page. */
+function subjectName(subject: RequestSubject, view: SubjectView): string {
+  if (subject.kind === 'outfit') return view.name || t('UNTITLED_OUTFIT');
+  return view.name ?? (view.category ? categoryLabel(view.category) : '');
 }
 
 function subjectHref(subject: RequestSubject, view: SubjectView): string {
@@ -280,6 +286,8 @@ function subjectHref(subject: RequestSubject, view: SubjectView): string {
       return needUrl(subject.id, undefined);
     case 'session':
       return sessionUrl(subject.id, undefined);
+    case 'outfit':
+      return outfitUrl(subject.id);
   }
 }
 

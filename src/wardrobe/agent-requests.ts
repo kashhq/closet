@@ -74,6 +74,7 @@ export const REQUEST_SUBJECT_KINDS = [
   'trip',
   'need',
   'session',
+  'outfit',
 ] as const;
 export type RequestSubjectKind = (typeof REQUEST_SUBJECT_KINDS)[number];
 

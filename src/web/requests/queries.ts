@@ -17,6 +17,7 @@ import {
   agentRound,
   garment,
   optionGroup,
+  outfit,
   personalAccessToken,
   stylingSession,
   trip,
@@ -47,7 +48,7 @@ export interface AgentRequestRow {
   clientId: string | null;
   body: string;
   status: RequestStatus;
-  /** Null when it has none, or the asker no longer sees it (a share ended, the garment deleted). */
+  /** Null when it has none, or the asker no longer sees it (a share ended, the garment or outfit deleted). */
   subject: RequestSubject | null;
   /** What the pages name and link the subject by, with `subject`; never in a resource. */
   subjectView: SubjectView | null;
@@ -79,6 +80,7 @@ const subjectSql = sql<RequestSubject | null>`case
   when ${agentRequest.tripId} is not null then json_build_object('kind', 'trip', 'id', ${agentRequest.tripId})
   when ${agentRequest.optionGroupId} is not null then json_build_object('kind', 'need', 'id', ${agentRequest.optionGroupId})
   when ${agentRequest.sessionId} is not null then json_build_object('kind', 'session', 'id', ${agentRequest.sessionId})
+  when ${outfit.id} is not null then json_build_object('kind', 'outfit', 'id', ${outfit.id})
 end`;
 
 /** A round's question a request answers, as stored, and its words (the agent's, never edited). */
@@ -101,13 +103,13 @@ end`;
 
 /**
  * A seen subject as the requests pages link it (#1286): its name (a
- * garment's may be null: the page words its category), and a garment's
+ * garment's or an outfit's may be null: the page words it), and a garment's
  * wardrobe, so a shared one links with `?ownerId=`.
  */
 export interface SubjectView {
   name: string | null;
   category: string | null;
-  /** A shared garment's wardrobe; null for the asker's own and for a trip, need or session. */
+  /** A shared garment's wardrobe; null for the asker's own and for any other subject. */
   ownerId: number | null;
 }
 
@@ -117,6 +119,7 @@ const subjectViewSql = (ownerId: number) => sql<SubjectView | null>`case
   when ${agentRequest.tripId} is not null then json_build_object('name', (select ${trip.name} from ${trip} where ${trip.id} = ${agentRequest.tripId}), 'category', null, 'ownerId', null)
   when ${agentRequest.optionGroupId} is not null then json_build_object('name', (select ${optionGroup.name} from ${optionGroup} where ${optionGroup.id} = ${agentRequest.optionGroupId}), 'category', null, 'ownerId', null)
   when ${agentRequest.sessionId} is not null then json_build_object('name', (select ${stylingSession.title} from ${stylingSession} where ${stylingSession.id} = ${agentRequest.sessionId}), 'category', null, 'ownerId', null)
+  when ${outfit.id} is not null then json_build_object('name', ${outfit.name}, 'category', null, 'ownerId', null)
 end`;
 
 const rowOf = (ownerId: number) => ({
@@ -173,8 +176,8 @@ const earlierSql = (ownerId: number, followsId: SQL) => sql<EarlierExchange[]>`(
 )`;
 
 /**
- * The asker's requests matching `where`, the garment subject joined only
- * while they still see it. Joined, so every column keeps its table
+ * The asker's requests matching `where`, a garment or outfit subject (the
+ * soft references) joined only while they still see it. Joined, so every column keeps its table
  * (src/db/AGENTS.md).
  */
 function readRequests<Columns extends Record<string, SQL>>(
@@ -192,6 +195,10 @@ function readRequests<Columns extends Record<string, SQL>>(
         eq(garment.id, agentRequest.garmentId),
         viewsWardrobeSql(garment.ownerId, ownerId),
       ),
+    )
+    .leftJoin(
+      outfit,
+      and(eq(outfit.id, agentRequest.outfitId), eq(outfit.ownerId, ownerId)),
     )
     .where(and(eq(agentRequest.ownerId, ownerId), where));
 }
@@ -317,6 +324,7 @@ export function agentRequestsByIds(db: Queryable, ids: readonly number[]) {
       tripId: agentRequest.tripId,
       optionGroupId: agentRequest.optionGroupId,
       sessionId: agentRequest.sessionId,
+      outfitId: agentRequest.outfitId,
       answersRoundId: agentRequest.answersRoundId,
       answersQuestion: agentRequest.answersQuestion,
       followsId: agentRequest.followsId,
@@ -345,7 +353,7 @@ export interface NewRequest {
   clientId: string | null;
 }
 
-/** Whether `ownerId` may name `subject` now: a garment they see, their own trip, need or styling session. */
+/** Whether `ownerId` may name `subject` now: a garment they see, their own trip, need, styling session or outfit. */
 function subjectSeenSql(ownerId: number, subject: RequestSubject | null): SQL {
   if (subject === null) return sql`true`;
   switch (subject.kind) {
@@ -368,6 +376,11 @@ function subjectSeenSql(ownerId: number, subject: RequestSubject | null): SQL {
       return sql`exists (select from ${stylingSession} where ${and(
         eq(stylingSession.id, subject.id),
         eq(stylingSession.ownerId, ownerId),
+      )})`;
+    case 'outfit':
+      return sql`exists (select from ${outfit} where ${and(
+        eq(outfit.id, subject.id),
+        eq(outfit.ownerId, ownerId),
       )})`;
   }
 }
@@ -446,7 +459,7 @@ export async function insertRequest(
         with ${ownerLockSql(db, ownerId)},
         followed as (
           select ${agentRequest.status}, ${agentRequest.garmentId}, ${agentRequest.tripId},
-            ${agentRequest.optionGroupId}, ${agentRequest.sessionId}
+            ${agentRequest.optionGroupId}, ${agentRequest.sessionId}, ${agentRequest.outfitId}
           from ${agentRequest}
           where ${OWNER_LOCKED} and ${agentRequest.id} = ${followsId}::int
             and ${agentRequest.ownerId} = ${ownerId}::int
@@ -459,12 +472,13 @@ export async function insertRequest(
         inserted as (
           insert into ${agentRequest}
             (owner_id, body, garment_id, trip_id, option_group_id, session_id,
-             answers_round_id, answers_question, follows_id, client_id)
+             outfit_id, answers_round_id, answers_question, follows_id, client_id)
           select ${ownerId}::int, ${ask.body}::text,
             coalesce(followed.garment_id, ${idOf(ask.subject, 'garment')}::int),
             coalesce(followed.trip_id, ${idOf(ask.subject, 'trip')}::int),
             coalesce(followed.option_group_id, ${idOf(ask.subject, 'need')}::int),
             coalesce(followed.session_id, ${sessionId}::int),
+            coalesce(followed.outfit_id, ${idOf(ask.subject, 'outfit')}::int),
             ${answers && answers.roundId}::int, ${answers && answers.question}::smallint,
             ${followsId}::int, ${ask.clientId}::uuid
           from seen left join followed on true

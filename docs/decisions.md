@@ -2690,3 +2690,11 @@ Exemptions were per file, so each new route or page with the Fastify type import
 **Why:** agents start every conversation with no memory, so "the second one, please" reached them with no context. The machine, the claim and the push work unchanged on a new request.
 
 **Consequence:** the key has no ON DELETE action, so a single request cannot be deleted while another follows it; today only account deletion removes requests.
+
+## 2027-01-01 — A request names its outfit by a soft reference
+
+**Decision:** `agent_request.outfit_id` has no foreign key, as `garment_id`: a read shows the subject only while the outfit exists and is the asker's, and a request does not hold an outfit (`outfitIsHeld`).
+
+**Why:** outfits are deleted by several paths, some plain bulk deletes, and `ON DELETE SET NULL` would write a synced row without its owner's lock, which the sync triggers refuse.
+
+**Consequence:** the changes feed can carry the id of a deleted outfit; a client resolves it against the outfits it holds.
