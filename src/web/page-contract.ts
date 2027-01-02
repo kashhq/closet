@@ -87,7 +87,8 @@ export type StatusText =
   | 'refresh'
   | 'request-timed-out'
   | 'request-failed'
-  | 'request-id';
+  | 'request-id'
+  | 'push-stopped';
 
 export const statusTextAttribute = <N extends StatusText>(name: N) =>
   `data-text-${name}` as const;

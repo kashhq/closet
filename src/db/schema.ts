@@ -308,7 +308,8 @@ export const user = pgTable(
 // endpoint is the browser's identity across accounts: a browser that signs in
 // as someone else, or renews its keys, keeps its row and changes owner or keys
 // (upsertDevice). A row goes with its user, on unsubscribe, and when the push
-// service answers 404/410 for its endpoint.
+// service answers 404/410 for its endpoint, unless the person had chosen
+// something on it: that one is kept, marked `gone_at` (retireDevice).
 export const userDevice = pgTable(
   'user_device',
   {
@@ -343,6 +344,11 @@ export const userDevice = pgTable(
     // reminders, so false until turned on; off again when the device
     // moves to another account (upsertDevice).
     agentRounds: boolean('agent_rounds').default(false).notNull(),
+    // When the push service said this endpoint is gone while a reminder or
+    // the agent's rounds were on. The row then only holds those choices, for
+    // the subscription that replaces this one (replaceDevice): nothing is
+    // sent to it, and pruneReminders deletes it after GONE_DEVICE_DAYS.
+    goneAt: timestamp('gone_at', { withTimezone: true }),
   },
   (table) => [
     index('user_device_user_id_index').on(table.userId),

@@ -55,6 +55,8 @@ export function AppStatus({
         'request-timed-out': t('REQUEST_TIMED_OUT'),
         'request-failed': t('REQUEST_FAILED'),
         'request-id': t('REQUEST_ID'),
+        // push.ts: the browser dropped the subscription and wants a tap.
+        'push-stopped': t('PUSH_STOPPED'),
       })}
       data-account={ctx.user && String(ctx.user.id)}
       data-time-zone={signedIn ? ctx.timeZone : undefined}

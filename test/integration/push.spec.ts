@@ -12,7 +12,8 @@ import {
 import webpush, { type PushSubscription } from 'web-push';
 import { user, userDevice } from '../../src/db/schema';
 import { PUSH_TEST_LIMIT } from '../../src/web/security/rate-limit';
-import { createTestApp, PWA_ENV, TestApp } from './harness';
+import { saveReminderSettings } from '../../src/web/push/queries';
+import { createTestApp, PWA_ENV, TestApp, userIdOf } from './harness';
 import {
   expectAutosaveControls,
   expectFragment,
@@ -243,6 +244,168 @@ describe('web push (PWA_ENABLED=true)', () => {
       const res = await subscribe(spoil(sub));
       expect(res.statusCode).toBe(400);
       expect(await devicesAt(sub.endpoint)).toHaveLength(0);
+    });
+  });
+
+  // The browser dropped or renewed its subscription: the new one names the
+  // endpoint it replaces, and the device keeps what the person chose on it.
+  describe('a subscription that replaces another', () => {
+    const CHOICES = { morning: 450, evening: 1260, agentRounds: true };
+    const SET_AT = new Date('2020-01-01T00:00:00Z');
+
+    const choose = async (endpoint: string, userId = t.owner.id) => {
+      expect(
+        await saveReminderSettings(t.db, userId, endpoint, CHOICES, SET_AT),
+      ).toBeDefined();
+    };
+    const subscribed = async (cookie?: string) => {
+      const sub = subscription();
+      expect((await subscribe(sub, cookie)).statusCode).toBe(204);
+      return sub;
+    };
+    const replace = (sub: Subscription, replaces: string, cookie?: string) =>
+      subscribe({ ...sub, replaces }, cookie);
+    const KEPT = {
+      morningReminder: 450,
+      eveningReminder: 1260,
+      agentRounds: true,
+      remindersSetAt: SET_AT,
+      goneAt: null,
+    };
+    const OFF = {
+      morningReminder: null,
+      eveningReminder: null,
+      agentRounds: false,
+      remindersSetAt: null,
+    };
+
+    it('keeps the device’s row and choices at the new endpoint and keys', async () => {
+      const old = await subscribed();
+      await choose(old.endpoint);
+      const [before] = await devicesAt(old.endpoint);
+      const renewed = subscription();
+
+      expect((await replace(renewed, old.endpoint)).statusCode).toBe(204);
+
+      expect(await devicesAt(old.endpoint)).toEqual([]);
+      expect(await devicesAt(renewed.endpoint)).toEqual([
+        expect.objectContaining({
+          ...KEPT,
+          id: before.id,
+          userId: t.owner.id,
+          keyP256dh: renewed.keys.p256dh,
+          keyAuth: renewed.keys.auth,
+        }),
+      ]);
+    });
+
+    it('a row already at the new endpoint gives way with nothing on, and stays with something on', async () => {
+      const old = await subscribed();
+      await choose(old.endpoint);
+      const [oldRow] = await devicesAt(old.endpoint);
+      const blank = await subscribed();
+      expect((await replace(blank, old.endpoint)).statusCode).toBe(204);
+      expect(await devicesAt(old.endpoint)).toEqual([]);
+      expect(await devicesAt(blank.endpoint)).toEqual([
+        expect.objectContaining({ ...KEPT, id: oldRow.id }),
+      ]);
+
+      const chosen = await subscribed();
+      await saveReminderSettings(
+        t.db,
+        t.owner.id,
+        chosen.endpoint,
+        { morning: 420, evening: null, agentRounds: false },
+        SET_AT,
+      );
+      const [chosenRow] = await devicesAt(chosen.endpoint);
+      expect((await replace(chosen, blank.endpoint)).statusCode).toBe(204);
+      expect(await devicesAt(blank.endpoint)).toEqual([]);
+      expect(await devicesAt(chosen.endpoint)).toEqual([
+        expect.objectContaining({
+          id: chosenRow.id,
+          morningReminder: 420,
+          eveningReminder: null,
+          agentRounds: false,
+        }),
+      ]);
+    });
+
+    it('an unknown endpoint, or the new one itself, is an ordinary subscribe', async () => {
+      const fresh = subscription();
+      expect((await replace(fresh, newEndpoint())).statusCode).toBe(204);
+      expect(await devicesAt(fresh.endpoint)).toEqual([
+        expect.objectContaining(OFF),
+      ]);
+      await choose(fresh.endpoint);
+      expect((await replace(fresh, fresh.endpoint)).statusCode).toBe(204);
+      expect(await devicesAt(fresh.endpoint)).toEqual([
+        expect.objectContaining(KEPT),
+      ]);
+    });
+
+    it('another account’s endpoint changes nothing on either account', async () => {
+      const email = `push-replaced-${randomUUID()}@example.com`;
+      const theirs = await subscribed(await t.register(email));
+      await choose(theirs.endpoint, await userIdOf(t, email));
+      const before = await devicesAt(theirs.endpoint);
+      const mine = subscription();
+
+      expect((await replace(mine, theirs.endpoint)).statusCode).toBe(204);
+
+      expect(await devicesAt(theirs.endpoint)).toEqual(before);
+      expect(await devicesAt(mine.endpoint)).toEqual([
+        expect.objectContaining({ ...OFF, userId: t.owner.id }),
+      ]);
+    });
+
+    it('a new endpoint another account holds is taken over with everything off', async () => {
+      const email = `push-held-${randomUUID()}@example.com`;
+      const theirs = await subscribed(await t.register(email));
+      await choose(theirs.endpoint, await userIdOf(t, email));
+      const mine = await subscribed();
+      await choose(mine.endpoint);
+
+      expect((await replace(theirs, mine.endpoint)).statusCode).toBe(204);
+
+      expect(await devicesAt(theirs.endpoint)).toEqual([
+        expect.objectContaining({ ...OFF, userId: t.owner.id }),
+      ]);
+      expect(await devicesAt(mine.endpoint)).toEqual([
+        expect.objectContaining(KEPT),
+      ]);
+    });
+
+    it('refuses a `replaces` that is no endpoint (400)', async () => {
+      const sub = subscription();
+      expect((await replace(sub, 'http://push.test/x')).statusCode).toBe(400);
+      expect(await devicesAt(sub.endpoint)).toEqual([]);
+    });
+  });
+
+  describe('the VAPID key a subscription was made with', () => {
+    it('stores one made with the server’s', async () => {
+      const sub = subscription();
+      const res = await subscribe({
+        ...sub,
+        applicationServerKey: PWA_ENV.PUBLIC_VAPID_KEY,
+      });
+      expect(res.statusCode).toBe(204);
+      expect(await devicesAt(sub.endpoint)).toHaveLength(1);
+    });
+
+    it('answers 409 to one made with another, storing and moving nothing', async () => {
+      const old = subscription();
+      await subscribe(old);
+      const sub = subscription();
+      const res = await subscribe({
+        ...sub,
+        replaces: old.endpoint,
+        applicationServerKey: subscription().keys.p256dh,
+      });
+      expect(res.statusCode).toBe(409);
+      expect(await devicesAt(sub.endpoint)).toEqual([]);
+      expect(await devicesAt(old.endpoint)).toHaveLength(1);
     });
   });
 

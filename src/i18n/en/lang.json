@@ -707,6 +707,7 @@
   "PUSH_STATE_UNSUPPORTED": "This browser cannot receive notifications.",
   "PUSH_STATE_INSTALL": "On iPhone and iPad, notifications need the installed app: tap Share, then Add to Home Screen, and enable them from the app.",
   "PUSH_STATE_ERROR": "Something went wrong. Check your connection and try again.",
+  "PUSH_STOPPED": "Notifications stopped on this device. Turn them on again in Profile › Notifications.",
   "PUSH_ENABLE": "Enable notifications on this device",
   "PUSH_DISABLE": "Turn off on this device",
   "PUSH_SEND_TEST": "Send a test notification",

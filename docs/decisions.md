@@ -2698,3 +2698,11 @@ Exemptions were per file, so each new route or page with the Fastify type import
 **Why:** outfits are deleted by several paths, some plain bulk deletes, and `ON DELETE SET NULL` would write a synced row without its owner's lock, which the sync triggers refuse.
 
 **Consequence:** the changes feed can carry the id of a deleted outfit; a client resolves it against the outfits it holds.
+
+## 2027-01-02 — A device keeps its reminders when its browser replaces the push subscription
+
+**Decision:** a subscribe may name the endpoint it `replaces`, and this user's row moves there with its choices and the day's claims. A device the push service calls gone (404/410) is kept 90 days with `gone_at` when a reminder or the agent's rounds were on, and deleted otherwise. The page remembers its last accepted endpoint and account, renews a lost or stale-key subscription for that account alone without a tap, and says once when the browser insists on one.
+
+**Why:** the choices hang on the endpoint, which the browser may change at any time: reminders stopped without a word, and turning notifications on again started with everything off. A changed VAPID key failed every send for ever while the page said "on".
+
+**Consequence:** a phone not opened after the change still misses its reminders until the next page load (no `pushsubscriptionchange` handler yet). A subscription stored before this has no marker until its next page load, so one already lost is not renewed, and one already on an old key needs a tap.

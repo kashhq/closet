@@ -14,6 +14,7 @@ import { isPushServiceEndpoint } from './endpoint';
 import {
   deleteDevice,
   findReminderSettings,
+  replaceDevice,
   saveReminderSettings,
   upsertDevice,
 } from './queries';
@@ -45,6 +46,14 @@ const SubscribeBody = Type.Object({
     p256dh: Type.String({ pattern: '^[A-Za-z0-9_-]{87}=?$' }),
     auth: Type.String({ pattern: '^[A-Za-z0-9_-]{22}(==)?$' }),
   }),
+  // The endpoint this browser's subscription had before, whose reminders it
+  // keeps (replaceDevice).
+  replaces: Type.Optional(Endpoint),
+  // The VAPID public key it was made with (subscription.options), absent
+  // from a page cached before it and a browser that does not say.
+  applicationServerKey: Type.Optional(
+    Type.String({ pattern: '^[A-Za-z0-9_-]{87}$' }),
+  ),
 });
 const UnsubscribeBody = Type.Object({ endpoint: Endpoint });
 
@@ -105,8 +114,8 @@ export const pushRoutes: FastifyPluginCallbackTypebox<PushRouteOptions> = (
     renderPage(reply, <PushSettingsPage ctx={viewContext(reply)} />),
   );
 
-  // Read by push.js before subscribing and by the service worker when the
-  // browser renews a subscription (pushsubscriptionchange).
+  // Read by push.ts before it subscribes: on the enable tap, and when it
+  // renews a subscription the browser lost or made with an older key.
   app.get('/push/vapid-public-key', async (_request, reply) =>
     reply
       .header('Cache-Control', 'no-cache')
@@ -126,13 +135,34 @@ export const pushRoutes: FastifyPluginCallbackTypebox<PushRouteOptions> = (
         );
         throw new HttpError(400);
       }
-      const deviceId = await upsertDevice(
-        db,
-        userId,
-        sessionStamp(request),
-        request.body,
-        request.headers['user-agent']?.slice(0, USER_AGENT_LIMIT),
+      const { replaces, applicationServerKey, ...subscription } = request.body;
+      // Made with another VAPID key, it would refuse every send for ever:
+      // the page unsubscribes and subscribes again with this one.
+      if (
+        applicationServerKey !== undefined &&
+        applicationServerKey !== vapid.publicKey
+      ) {
+        logger.info(
+          `User ${userId}'s push subscription refused: made with another VAPID key`,
+        );
+        throw new HttpError(409);
+      }
+      const session = sessionStamp(request);
+      const userAgent = request.headers['user-agent']?.slice(
+        0,
+        USER_AGENT_LIMIT,
       );
+      const deviceId =
+        replaces === undefined
+          ? await upsertDevice(db, userId, session, subscription, userAgent)
+          : await replaceDevice(
+              db,
+              userId,
+              session,
+              subscription,
+              userAgent,
+              replaces,
+            );
       // The password changed, or Sign out everywhere ran, after the session
       // gate let this request in (#512, #700): answered as the gate answers an ended session's fetch.
       if (deviceId === undefined) {

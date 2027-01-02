@@ -17,6 +17,7 @@ import { type MinuteOfDay } from '../../src/push/reminders';
 import { addDays, instantAt, type IsoDate } from '../../src/calendar-date';
 import { parsePushPayload, type PushPayload } from '../../src/web/push/payload';
 import {
+  retireDevice,
   revokeDevices,
   saveReminderSettings,
 } from '../../src/web/push/queries';
@@ -34,7 +35,10 @@ import {
 } from '../../src/web/push/reminders';
 import { scheduleJob } from '../../src/maintenance/scheduled';
 import { waitUnlessAborted } from '../../src/web/abort';
-import { createPushSender } from '../../src/web/push/sender';
+import {
+  createPushSender,
+  type DeviceMessage,
+} from '../../src/web/push/sender';
 import { createGarment } from './garments';
 import {
   createTestApp,
@@ -1084,6 +1088,156 @@ describe('push reminders', () => {
       expect(
         await t.db.$count(userDevice, eq(userDevice.pushEndpoint, phone)),
       ).toBe(0);
+    });
+
+    describe('a device whose browser replaced its subscription', () => {
+      const replace = async (cookie: string, replaces: string) => {
+        const sub = subscription();
+        const res = await t.inject({
+          method: 'POST',
+          url: '/push/subscribe',
+          payload: { ...sub, replaces },
+          headers: { cookie },
+        });
+        expect(res.statusCode).toBe(204);
+        return sub.endpoint;
+      };
+      /** The push service's answer for a dropped subscription, once. */
+      const answersGone = (endpoint: string) =>
+        vi
+          .spyOn(webpush, 'sendNotification')
+          .mockRejectedValueOnce(
+            new webpush.WebPushError(
+              'Received unexpected response code',
+              410,
+              {},
+              'gone',
+              endpoint,
+            ),
+          );
+      const rowAt = async (endpoint: string) =>
+        (
+          await t.db
+            .select()
+            .from(userDevice)
+            .where(eq(userDevice.pushEndpoint, endpoint))
+        )[0];
+
+      it('is not reminded a second time the same day, and is the next', async () => {
+        const cookie = await t.register('replaced-claim@example.com');
+        const userId = await userIdOf(t, 'replaced-claim@example.com');
+        const old = await subscribe(cookie);
+        await remind(userId, old, { morning: minute(7) });
+        const day = addDays(DAY, 30);
+        await sendDueReminders(deps, onTheMinute(day, 7));
+        expect(sentTo(old)).toHaveLength(1);
+
+        const renewed = await replace(cookie, old);
+        await sendDueReminders(deps, onTheMinute(day, 7, 5));
+        expect(sentTo(renewed)).toEqual([]);
+
+        await sendDueReminders(deps, onTheMinute(addDays(day, 1), 7));
+        expect(sentTo(renewed)).toHaveLength(1);
+        expect(sentTo(old)).toHaveLength(1);
+      });
+
+      it('gone (410), it is neither claimed nor sent to, and the replacement has its reminders back', async () => {
+        const cookie = await t.register('replaced-gone@example.com');
+        const userId = await userIdOf(t, 'replaced-gone@example.com');
+        const old = await subscribe(cookie);
+        await remind(userId, old, { evening: minute(21) });
+        const day = addDays(DAY, 33);
+        const message: DeviceMessage = {
+          userId,
+          devices: 'morning-reminder',
+          payload: { title: 'T', body: 'B', url: '/' },
+          options: { ttlSeconds: 60 },
+        };
+        answersGone(old);
+        const { id } = await rowAt(old);
+        expect(
+          await t.push!.sendEach([{ ...message, devices: [id] }]),
+        ).toMatchObject([{ devices: 1, pruned: 1, failed: 0 }]);
+        expect(await rowAt(old)).toMatchObject({
+          eveningReminder: minute(21),
+          goneAt: expect.any(Date),
+        });
+
+        // Not by the schedule, by id, nor by the test send; and its form and
+        // saves say to turn notifications on.
+        await sendDueReminders(deps, onTheMinute(day, 21));
+        await t.push!.sendEach([{ ...message, devices: [id] }]);
+        expect(
+          await t.push!.sendToUser(userId, message.payload, message.options),
+        ).toMatchObject({ devices: 0 });
+        expect(sentTo(old)).toEqual([]);
+        expect(
+          await t.db.$count(pushReminder, eq(pushReminder.deviceId, id)),
+        ).toBe(0);
+        expect(
+          await remind(userId, old, { evening: minute(22) }),
+        ).toBeUndefined();
+
+        const renewed = await replace(cookie, old);
+        expect(await rowAt(renewed)).toMatchObject({
+          id,
+          eveningReminder: minute(21),
+          goneAt: null,
+        });
+        await sendDueReminders(deps, onTheMinute(day, 21, 5));
+        expect(sentTo(renewed)).toHaveLength(1);
+      });
+
+      it('gone, the same endpoint confirmed again is live again', async () => {
+        const endpoint = await subscribe();
+        await remind(t.owner.id, endpoint, { morning: minute(7) });
+        await t.db
+          .update(userDevice)
+          .set({ goneAt: new Date() })
+          .where(eq(userDevice.pushEndpoint, endpoint));
+        await t.inject({
+          method: 'POST',
+          url: '/push/subscribe',
+          payload: subscription(endpoint),
+        });
+        expect(await rowAt(endpoint)).toMatchObject({
+          morningReminder: minute(7),
+          goneAt: null,
+        });
+      });
+
+      it('a 410 that arrives after the move leaves the moved row alone', async () => {
+        const cookie = await t.register('replaced-late@example.com');
+        const userId = await userIdOf(t, 'replaced-late@example.com');
+        const old = await subscribe(cookie);
+        await remind(userId, old, { morning: minute(7) });
+        const sent = await rowAt(old);
+        const renewed = await replace(cookie, old);
+        await retireDevice(t.db, sent, new Date());
+        expect(await rowAt(renewed)).toMatchObject({
+          morningReminder: minute(7),
+          goneAt: null,
+        });
+      });
+
+      it('is deleted once gone for more than 90 days', async () => {
+        const goneOn = async (day: IsoDate) => {
+          const endpoint = await subscribe();
+          await remind(t.owner.id, endpoint, { morning: minute(7) });
+          await t.db
+            .update(userDevice)
+            .set({ goneAt: onTheMinute(day, 12) })
+            .where(eq(userDevice.pushEndpoint, endpoint));
+          return endpoint;
+        };
+        const long = await goneOn(addDays(DAY, -91));
+        const lately = await goneOn(addDays(DAY, -90));
+        const live = await subscribe();
+        await pruneReminders(deps, DAY);
+        expect(await rowAt(long)).toBeUndefined();
+        expect(await rowAt(lately)).toBeDefined();
+        expect(await rowAt(live)).toBeDefined();
+      });
     });
 
     it('prunes the claims of past days', async () => {
