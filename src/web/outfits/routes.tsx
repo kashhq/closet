@@ -9,7 +9,7 @@ import { pickDestination } from '../calendar/day-choice';
 import { HttpError } from '../errors';
 import type { WebOptions } from '../plugin';
 import { navigateTo, renderFragment, renderPage } from '../render';
-import { DEFAULT_OCCASION } from '../../wardrobe/occasions';
+import { DEFAULT_OCCASION, isOccasion } from '../../wardrobe/occasions';
 import {
   IsoDateSchema,
   lenientRowId,
@@ -17,7 +17,9 @@ import {
   RowId,
   ToastFlag,
 } from '../schemas';
-import { alreadySavedOf, alreadySavedParam } from '../gallery/urls';
+import { ALREADY_PLANNED_FLAG } from '../calendar/urls';
+import { savedFlag } from '../gallery/pick';
+import { alreadySavedOf } from '../gallery/urls';
 import { stylingUrl } from '../styling/urls';
 import { viewContext } from '../view-context';
 import {
@@ -137,9 +139,11 @@ const SavedTilesQuery = Type.Object({
 
 // The gallery's pick lands here with `alreadySaved=1` when the outfit
 // existed (a one-shot flag: anything else is no toast); a reaction with
-// its toast (`decided=`, and `subject=` for its Undo).
+// its toast (`decided=`, and `subject=` for its Undo). A save for a day the
+// outfit was on already names the occasion kept (`alreadyPlanned=`).
 const FlagQuery = Type.Object({
   alreadySaved: Type.Optional(Type.String()),
+  [ALREADY_PLANNED_FLAG]: Type.Optional(Type.String()),
   [DECISION_FLAG]: ToastFlag,
   [SUBJECT_FLAG]: ToastFlag,
 });
@@ -243,17 +247,15 @@ function linkedReturnTo(
 /**
  * Where a saved form goes: back to the calendar week it came from, else the
  * outfit; either says "Already saved" when the garments were an outfit
- * already (createOutfit reused it, ALREADY_SAVED_FLAG).
+ * already (createOutfit reused it), or which occasion that day kept
+ * (savedFlag).
  */
 function afterSave(
   body: OutfitForm,
   id: number,
-  saved: { alreadySaved: boolean; adoptedProposal: boolean } = {
-    alreadySaved: false,
-    adoptedProposal: false,
-  },
+  saved: Parameters<typeof savedFlag>[0],
 ): string {
-  const flag = alreadySavedParam(saved);
+  const flag = savedFlag(saved);
   if (body.returnTo === '/calendar') {
     const week = body.returnToWeek || body.scheduleDate;
     return week
@@ -426,6 +428,7 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         request.params.id,
         today,
       );
+      const { alreadyPlanned } = request.query;
       return renderPage(
         reply,
         <OutfitPage
@@ -433,6 +436,11 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           outfit={found.outfit}
           entries={found.entries}
           alreadySaved={alreadySavedOf(request.query.alreadySaved)}
+          alreadyPlanned={
+            alreadyPlanned !== undefined && isOccasion(alreadyPlanned)
+              ? alreadyPlanned
+              : undefined
+          }
           toast={decisionToastOf(
             request.query[DECISION_FLAG],
             request.query[SUBJECT_FLAG],
@@ -478,11 +486,15 @@ export const outfitRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
       const actor = actorOf(request);
       const { id } = request.params;
       const input = outfitInput(request.body);
-      await editOutfit({ db, logger }, actor, id, {
+      const { keptOccasion } = await editOutfit({ db, logger }, actor, id, {
         ...input,
         madeBy: BY_PERSON,
       });
-      return reply.redirect(afterSave(request.body, id), 302);
+      // An edit of a proposal is not "Saved the agent's outfit" here.
+      return reply.redirect(
+        afterSave(request.body, id, { adoptedProposal: false, keptOccasion }),
+        302,
+      );
     },
   );
 

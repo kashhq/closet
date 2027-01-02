@@ -166,6 +166,142 @@ describe('occasions', () => {
     });
   });
 
+  describe('an edit of an outfit already on the day', () => {
+    const TOAST = 'id="already-planned-toast"';
+    const KEPT = 'Already planned on this day (Work)';
+    let shirt: number;
+    beforeAll(async () => {
+      shirt = await createGarment(t, {
+        name: 'Edited shirt',
+        category: 'tops',
+      });
+    });
+    const plannedAtWork = async (day: string) => {
+      const id = await newOutfit(`Edited ${day}`, {
+        scheduleDate: day,
+        scheduleOccasion: 'work',
+      });
+      return id;
+    };
+    const edit = (id: number, fields: Record<string, string>) =>
+      t.inject({
+        method: 'POST',
+        url: '/styling',
+        ...form({
+          outfit: String(id),
+          garmentId: [String(shirt)],
+          ...fields,
+        }),
+      });
+
+    it('says in Styling which occasion it kept, on the outfit page', async () => {
+      const day = '2030-12-03';
+      const id = await plannedAtWork(day);
+      const res = await edit(id, {
+        scheduleDate: day,
+        scheduleOccasion: 'evening',
+      });
+      expect(res.headers.location).toBe(`/outfits/${id}?alreadyPlanned=work`);
+      const landed = await page(String(res.headers.location));
+      expect(landed).toContain(TOAST);
+      expect(landed).toContain(KEPT);
+      expect(await entriesOn(day)).toEqual([
+        { outfitId: id, occasion: 'work' },
+      ]);
+    });
+
+    it("says it for the week planner's entry, which it takes over", async () => {
+      const day = '2030-12-04';
+      const id = await plannedAtWork(day);
+      await asFixture(t.db, (tx) =>
+        tx
+          .update(outfitCalendar)
+          .set({ plannedBy: 'auto' })
+          .where(eq(outfitCalendar.outfitId, id)),
+      );
+      const res = await edit(id, {
+        for: `day:${day}`,
+        occasion: 'evening',
+      });
+      expect(res.headers.location).toBe(`/outfits/${id}?alreadyPlanned=work`);
+    });
+
+    it('says nothing for the same occasion, without a day, or for a replace', async () => {
+      const day = '2030-12-05';
+      const id = await plannedAtWork(day);
+      const [entry] = await t.db
+        .select({ id: outfitCalendar.id })
+        .from(outfitCalendar)
+        .where(eq(outfitCalendar.outfitId, id));
+      const asked: Record<string, string>[] = [
+        { scheduleDate: day, scheduleOccasion: 'work' },
+        {},
+        { for: `day:${day}`, occasion: 'evening', replace: String(entry.id) },
+      ];
+      for (const fields of asked) {
+        const res = await edit(id, fields);
+        expect(res.headers.location).toBe(`/outfits/${id}`);
+      }
+    });
+
+    it('adds it to a way back that shows it, and to no other', async () => {
+      const day = '2030-12-06';
+      const id = await plannedAtWork(day);
+      for (const [returnTo, location] of [
+        [
+          `/calendar?week=${day}#day-${day}`,
+          `/calendar?week=${day}&alreadyPlanned=work#day-${day}`,
+        ],
+        ['/calendar', '/calendar?alreadyPlanned=work'],
+        [`/outfits/${id}`, `/outfits/${id}?alreadyPlanned=work`],
+        ['/', '/'],
+        ['/calendar/month?month=2030-12', '/calendar/month?month=2030-12'],
+        ['//elsewhere.test', `/outfits/${id}?alreadyPlanned=work`],
+      ]) {
+        const res = await edit(id, {
+          returnTo,
+          scheduleDate: day,
+          scheduleOccasion: 'evening',
+        });
+        expect(res.headers.location).toBe(location);
+      }
+    });
+
+    it('says it after the outfit form of a cached page, edit or create', async () => {
+      const day = '2030-12-07';
+      const id = await plannedAtWork(day);
+      const later = { scheduleDate: day, scheduleOccasion: 'evening' };
+      const post = async (url: string, fields: Record<string, string>) =>
+        (await t.inject({ method: 'POST', url, ...form(fields) })).headers
+          .location;
+      expect(await post(`/outfits/${id}`, later)).toBe(
+        `/outfits/${id}?alreadyPlanned=work`,
+      );
+      expect(
+        await post(`/outfits/${id}`, { ...later, returnTo: '/calendar' }),
+      ).toBe(`/calendar?week=${day}&alreadyPlanned=work`);
+
+      const slots = { category: 'tops', garmentId: String(shirt) };
+      const first = await post('/outfits', {
+        ...slots,
+        scheduleDate: day,
+        scheduleOccasion: 'work',
+      });
+      const made = String(first).split('?')[0];
+      expect(await post('/outfits', { ...slots, ...later })).toBe(
+        `${made}?alreadyPlanned=work`,
+      );
+    });
+
+    it('shows nothing on the outfit page for a flag that is no occasion', async () => {
+      const id = await newOutfit('Junk flag');
+      for (const flag of ['', '1', 'brunch', '<b>']) {
+        const url = `/outfits/${id}?alreadyPlanned=${encodeURIComponent(flag)}`;
+        expect(await page(url)).not.toContain(TOAST);
+      }
+    });
+  });
+
   describe('POST /calendar', () => {
     it('plans the outfit for the posted occasion, and all day without one', async () => {
       const office = await newOutfit('Office');

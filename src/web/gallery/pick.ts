@@ -124,12 +124,16 @@ type SavedFlags = Parameters<typeof alreadySavedParam>[0] & {
 };
 
 /**
- * The week of `day`, flagged when the outfit planned on it was saved already;
- * on the day under another occasion, that is what it says instead.
+ * The flag a save's landing carries, '' for none: on the day under another
+ * occasion, that is what it says instead of "Already saved".
  */
+export function savedFlag(saved: SavedFlags): string {
+  return alreadyPlannedParam(saved.keptOccasion) || alreadySavedParam(saved);
+}
+
+/** The week of `day`, flagged as the save on it says (savedFlag). */
 function weekPath(day: IsoDate, saved: SavedFlags): string {
-  const flag =
-    alreadyPlannedParam(saved.keptOccasion) || alreadySavedParam(saved);
+  const flag = savedFlag(saved);
   return `/calendar?week=${day}${flag && `&${flag}`}`;
 }
 

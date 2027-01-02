@@ -5,8 +5,8 @@ import type { Occasion } from '../../wardrobe/occasions';
 import { ALREADY_PLANNED_FLAG } from './urls';
 
 /**
- * Said on the week after a plan of an outfit already on that day for another
- * occasion, which it keeps. Nothing without one; the flag is stripped from
+ * Said on the week, or the outfit's page, after a plan of an outfit already
+ * on that day for another occasion, which it keeps. Nothing without one; the flag is stripped from
  * the address either way, so a reload does not replay it.
  */
 export function AlreadyPlannedToast({

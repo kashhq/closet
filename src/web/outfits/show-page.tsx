@@ -1,5 +1,10 @@
 import type { GarmentMarkKind } from '../../wardrobe/marks';
-import { DEFAULT_OCCASION, OCCASIONS } from '../../wardrobe/occasions';
+import {
+  DEFAULT_OCCASION,
+  type Occasion,
+  OCCASIONS,
+} from '../../wardrobe/occasions';
+import { AlreadyPlannedToast } from '../calendar/already-planned';
 import { PostForm } from '../form';
 import { dayLabel, occasionLabel } from '../date-labels';
 import { defaultsToToday } from '../day-time';
@@ -69,6 +74,8 @@ export function OutfitPage(props: {
   entries: OutfitEntries;
   /** The gallery's pick or a save found this outfit already saved (?alreadySaved=). */
   alreadySaved?: AlreadySaved;
+  /** A save for a day it was on already kept this occasion (?alreadyPlanned=). */
+  alreadyPlanned?: Occasion;
   /** A reaction to the agent's proposal came back here (`?decided=`). */
   toast?: DecisionToastState;
 }) {
@@ -107,6 +114,7 @@ export function OutfitPage(props: {
         <>
           {mayBePlanned && <PlanSheet outfitId={outfit.id} />}
           <AlreadySavedToast kind={props.alreadySaved} />
+          <AlreadyPlannedToast occasion={props.alreadyPlanned} />
           <DecisionToastView
             toast={props.toast}
             returnTo={outfitUrl(outfit.id)}

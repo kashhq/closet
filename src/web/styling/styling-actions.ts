@@ -10,8 +10,8 @@ import { capsuleNotFound } from '../capsules/capsule-actions';
 import { HttpError } from '../errors';
 import { aimIdeas, type IdeasAim } from '../gallery/aim';
 import { dailySeed, ideaName, shuffledSeed } from '../gallery/ideas';
-import { pickToPath, savedOutfitPath } from '../gallery/pick';
-import { alreadySavedParam } from '../gallery/urls';
+import { withAlreadyPlanned } from '../calendar/urls';
+import { pickToPath, savedFlag, savedOutfitPath } from '../gallery/pick';
 import type { PoolGarment } from '../gallery/queries';
 import { t } from '../i18n';
 import {
@@ -490,7 +490,8 @@ function slotsOf(garments: readonly RoledGarment[]) {
  * whole, named, as the page answers. It changes in place, so a trip is a
  * 400; with an entry to replace ("Change the outfit everywhere") the entry
  * already holds it, so nothing is planned. Lands on `returnTo`, else the outfit,
- * which says so when the save made the agent's proposal theirs.
+ * which says so when the save made the agent's proposal theirs; either
+ * says which occasion the outfit already on the day kept.
  */
 async function editStyled(
   deps: ActionDeps,
@@ -514,10 +515,10 @@ async function editStyled(
     plan,
     madeBy: BY_PERSON,
   });
-  const flag = alreadySavedParam(saved);
-  return safeReturnTo(
-    save.returnTo,
-    `/outfits/${outfitId}${flag && `?${flag}`}`,
+  const flag = savedFlag(saved);
+  return withAlreadyPlanned(
+    safeReturnTo(save.returnTo, `/outfits/${outfitId}${flag && `?${flag}`}`),
+    saved.keptOccasion,
   );
 }
 

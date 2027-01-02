@@ -202,6 +202,8 @@ export interface SaveResult {
   adoptedProposal: boolean;
   /** An update: the week planner's entries of the outfit that became the person's. */
   entriesClaimed?: number;
+  /** The occasion the outfit on the plan's day kept instead of the plan's. */
+  keptOccasion?: Occasion;
 }
 
 /** createOutfit's answer: the outfit, new or the one the garments already were. */
@@ -215,8 +217,6 @@ export interface CreateResult extends SaveResult {
    * plan's day (now `user`). False for the planner's own saves.
    */
   adopted: boolean;
-  /** The occasion the outfit on the plan's day kept instead of the plan's. */
-  keptOccasion?: Occasion;
 }
 
 /** The agent that made the outfit (#682): outfits are their owner's alone. */
@@ -1851,20 +1851,20 @@ export function updateOutfit(
         (await holdsOnlyOwned(tx, id)) &&
         (await adoptProposal(tx, ownerId, id));
     }
-    const schedule = input.plan
-      ? (
-          await insertEntry(tx, {
-            ownerId,
-            outfitId: id,
-            ...input.plan,
-            chooser: input.madeBy,
-          })
-        ).outcome
-      : undefined;
+    const { plan } = input;
+    const scheduled =
+      plan &&
+      (await insertEntry(tx, {
+        ownerId,
+        outfitId: id,
+        ...plan,
+        chooser: input.madeBy,
+      }));
     return {
       id,
       slots: input.slots?.length ?? 0,
-      schedule,
+      schedule: scheduled?.outcome,
+      keptOccasion: scheduled && keptOccasion(scheduled, plan.occasion),
       adoptedProposal,
       entriesClaimed: edited.claimed,
     };
