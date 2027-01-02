@@ -5,7 +5,7 @@ import { transitionRequest } from '../../src/web/requests/request-actions';
 import { createTrip } from '../../src/web/trips/queries';
 import { createGarment } from './garments';
 import { asFixture, createTestApp, type TestApp, userIdOf } from './harness';
-import { callTool, mcpRequest, mintToken } from './mcp';
+import { callTool, mcpRequest, mintToken, tool } from './mcp';
 
 /**
  * "Ask your agent" over MCP (#681 B3, src/web/requests/AGENTS.md): what
@@ -21,7 +21,7 @@ let rival: string;
 let readOnly: string;
 
 const ask = async (
-  subject: { kind: 'garment' | 'trip' | 'need'; id: number } | null,
+  subject: { kind: 'garment' | 'trip' | 'need' | 'outfit'; id: number } | null,
   body = 'Help me',
   owner: number = userId,
 ) =>
@@ -108,6 +108,26 @@ describe('list_agent_requests', () => {
       outfits: 0,
     });
     expect(requests[2].subject).toBeNull();
+  });
+
+  it('reads an outfit subject as get_outfit does, its garments with their ids', async () => {
+    const garmentId = await createGarment(t, { name: 'Wedding shirt' });
+    const { id: outfitId } = await tool<{ id: number }>(
+      t,
+      agent,
+      'create_outfit',
+      { garmentIds: [garmentId], name: 'Wedding' },
+    );
+    const id = await ask({ kind: 'outfit', id: outfitId }, 'Would this do?');
+    const { subject } = (await list(agent)).find((r) => r.id === id)!;
+    expect(subject).toEqual({
+      kind: 'outfit',
+      ...(await tool(t, agent, 'get_outfit', { id: outfitId })),
+    });
+    expect(subject).toMatchObject({
+      name: 'Wedding',
+      garments: [{ id: garmentId, name: 'Wedding shirt' }],
+    });
   });
 
   it('shows a claim to its token only, and again once its lease is gone', async () => {

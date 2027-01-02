@@ -789,6 +789,20 @@ describe("the owner's own resources (#196b-2)", () => {
       }),
     ]);
     expect(dataOf(next.pages, 'agentRequest')[0]).not.toHaveProperty('answers');
+
+    // An outfit as the subject: its stored id, as a garment's.
+    const worn = await newOutfit(a.other, [
+      await newGarment(a.other, 'Wool knit'),
+    ]);
+    const asks = await api(a.other, 'POST', '/agent-requests', {
+      body: 'What shoes instead?',
+      subject: { kind: 'outfit', id: worn },
+    });
+    expect(asks.statusCode, asks.body).toBe(201);
+    const last = await syncAll(a.device, { cursor: next.cursor, limit: 100 });
+    expect(dataOf(last.pages, 'agentRequest')).toEqual([
+      expect.objectContaining({ subject: { kind: 'outfit', id: worn } }),
+    ]);
   });
 
   it('a reply to an answer: the delta carries what it follows, and resends the followed request, marked seen', async () => {

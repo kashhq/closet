@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   agentRequest,
   agentRound,
+  outfit,
   personalAccessToken,
   trip,
 } from '../../src/db/schema';
@@ -809,6 +810,113 @@ describe('an answer to a session question', () => {
     expect(first.statusCode, first.body).toBe(201);
     const again = await ask(a, payload);
     expect([again.statusCode, again.json()]).toEqual([200, first.json()]);
+  });
+});
+
+describe('an ask about an outfit', () => {
+  const outfitOf = async (who: Asker) => {
+    const garmentId = await createGarment(t, {
+      name: 'Outfit tee',
+      cookie: who.cookie,
+    });
+    const saved = await t.api(who.device, {
+      method: 'POST',
+      url: '/api/v1/outfits',
+      payload: { slots: [{ category: 'tops', garmentId }] },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    return saved.json<{ id: number }>().id;
+  };
+  const page = async (who: Asker, url: string) => {
+    const res = await t.inject({
+      method: 'GET',
+      url,
+      headers: { cookie: who.cookie },
+    });
+    expect(res.statusCode, url).toBe(200);
+    return unescapeHtml(res.body);
+  };
+
+  it('is asked from its page, linked to it, kept by a reply, and loses the subject with the outfit', async () => {
+    const a = await asker('requests-outfit@example.com');
+    const outfitId = await outfitOf(a);
+    expect(await page(a, `/outfits/${outfitId}`)).toContain(
+      'data-ask-agent="outfit"',
+    );
+    const subject = { kind: 'outfit', id: outfitId };
+    const created = await ask(a, { body: 'Warmer?', subject });
+    expect(created.statusCode, created.body).toBe(201);
+    const { id } = created.json<{ id: number }>();
+    const read = (requestId: number) =>
+      t.api(a.device, {
+        method: 'GET',
+        url: `/api/v1/agent-requests/${requestId}`,
+      });
+    expect((await read(id)).json()).toMatchObject({ subject });
+    const about = await page(a, `/requests/${id}`);
+    expect(about).toContain('data-request-subject="outfit"');
+    expect(about).toContain(`href="/outfits/${outfitId}"`);
+    expect(about).toContain('Untitled outfit');
+
+    await transitionRequest(deps(), agentOf(a.id), {
+      kind: 'answer',
+      id,
+      tokenId: await a.agent('Laptop'),
+      answer: 'Add a knit',
+    });
+    const replied = await ask(a, { body: 'Which one?', followsId: id });
+    expect(replied.statusCode, replied.body).toBe(201);
+    const replyId = replied.json<{ id: number }>().id;
+    expect((await read(replyId)).json()).toMatchObject({ subject });
+
+    const deleted = await t.api(a.device, {
+      method: 'DELETE',
+      url: `/api/v1/outfits/${outfitId}`,
+    });
+    expect(deleted.statusCode, deleted.body).toBeLessThan(300);
+    expect((await read(id)).json()).not.toHaveProperty('subject');
+    expect(await page(a, `/requests/${id}`)).not.toContain(
+      'data-request-subject',
+    );
+    expect((await rowOf(id)).outfitId).toBe(outfitId);
+  });
+
+  it('refuses another account’s outfit, writing nothing', async () => {
+    const a = await asker('requests-outfit-owner@example.com');
+    const other = await asker('requests-outfit-other@example.com');
+    const outfitId = await outfitOf(a);
+    const before = await t.db.$count(agentRequest);
+    const refused = await ask(other, {
+      body: 'What shoes instead?',
+      subject: { kind: 'outfit', id: outfitId },
+    });
+    expect(expectProblem(refused, 404, 'not_found').detail).toBe(
+      'Outfit not found',
+    );
+    expect(await t.db.$count(agentRequest)).toBe(before);
+  });
+
+  // A waiting proposal has its own "Change this" note to the agent.
+  it('offers no sheet on a proposal until it is loved', async () => {
+    const a = await asker('requests-outfit-proposal@example.com');
+    const outfitId = await outfitOf(a);
+    const react = (reaction: 'proposed' | 'declined' | 'loved') =>
+      asFixture(t.db, (tx) =>
+        tx
+          .update(outfit)
+          .set({ proposedAt: new Date(), reaction })
+          .where(eq(outfit.id, outfitId)),
+      );
+    for (const reaction of ['proposed', 'declined'] as const) {
+      await react(reaction);
+      expect(await page(a, `/outfits/${outfitId}`)).not.toContain(
+        'data-ask-agent',
+      );
+    }
+    await react('loved');
+    expect(await page(a, `/outfits/${outfitId}`)).toContain(
+      'data-ask-agent="outfit"',
+    );
   });
 });
 

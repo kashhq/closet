@@ -21,7 +21,7 @@ import type { AgentRequestRow, SyncedAgentRequestRow } from './queries';
  */
 
 const SUBJECT_DESCRIPTION =
-  'What it is about: one of your garments or a garment of a wardrobe shared with you, one of your trips, one of your wishlist needs, or one of your styling sessions (GET /styling-sessions/{id}: how you answer its open questions)';
+  'What it is about: one of your garments or a garment of a wardrobe shared with you, one of your outfits, trips or wishlist needs, or one of your styling sessions (GET /styling-sessions/{id}: how you answer its open questions)';
 
 export const AgentRequestSubject = Type.Object(
   {
@@ -91,7 +91,7 @@ export const AgentRequestResource = Type.Object(
   {
     title: 'AgentRequest',
     description:
-      'Something you asked your agent: any of your agent tokens finds it over MCP, claims it and answers it. `subject` is absent with none or once you no longer see it (a share ended, the garment deleted); `claimedBy` names the agent working on it only while `claimed`, `answeredBy` the one that answered',
+      'Something you asked your agent: any of your agent tokens finds it over MCP, claims it and answers it. `subject` is absent with none or once you no longer see it (a share ended, the garment or outfit deleted); `claimedBy` names the agent working on it only while `claimed`, `answeredBy` the one that answered',
   },
 );
 
@@ -235,6 +235,7 @@ function storedSubject(row: SyncedAgentRequestRow): RequestSubject | null {
     return { kind: 'need', id: row.optionGroupId };
   }
   if (row.sessionId !== null) return { kind: 'session', id: row.sessionId };
+  if (row.outfitId !== null) return { kind: 'outfit', id: row.outfitId };
   return null;
 }
 

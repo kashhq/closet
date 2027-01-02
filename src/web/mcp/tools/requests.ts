@@ -3,8 +3,10 @@ import { todayIn } from '../../../calendar-date';
 import {
   EARLIER_EXCHANGES_MAX,
   REQUEST_ANSWER_MAX,
+  type RequestSubjectKind,
 } from '../../../wardrobe/agent-requests';
 import { project } from '../../api/resource';
+import { ownOutfitsByIds } from '../../outfits/queries';
 import { needsOf, type AgentRequestRow } from '../../requests/queries';
 import {
   listClaimableRequests,
@@ -23,6 +25,7 @@ import { sharedWardrobesOf } from '../../sharing/access';
 import { actorOf, defineTool, type ToolContext } from '../tool';
 import { rowId } from './common';
 import { GARMENT_SUMMARY_FOR_MCP } from './garments';
+import { outfitForAgent } from './outfits';
 import { sessionOut } from './sessions';
 import { needOut } from './suggestions';
 import { TRIP_LIST_ITEM_FOR_MCP } from './trips';
@@ -84,8 +87,8 @@ async function garmentSubjects(
 /**
  * Each request's subject as its resource's own mapper answers it: a garment
  * as search_garments' hit, a trip as list_trips' row, a need as
- * list_suggestions' need, a styling session as list_sessions' session. A
- * request with none, or whose subject the asker no longer sees
+ * list_suggestions' need, a styling session as list_sessions' session, an
+ * outfit as get_outfit's. A request with none, or whose subject the asker no longer sees
  * (readRequests judged that), has no entry.
  */
 async function subjectsForAgent(
@@ -93,18 +96,21 @@ async function subjectsForAgent(
   rows: readonly AgentRequestRow[],
 ): Promise<Map<number, object>> {
   const today = todayIn(ctx.timeZone, new Date());
-  const idsOf = (kind: 'trip' | 'need' | 'session') =>
+  type ByKind = Exclude<RequestSubjectKind, 'garment'>;
+  const idsOf = (kind: ByKind) =>
     rows.flatMap((row) => (row.subject?.kind === kind ? [row.subject.id] : []));
   const needIds = idsOf('need');
   const sessionIds = idsOf('session');
-  const [trips, needs, sessions, garments] = await Promise.all([
+  const outfitIds = idsOf('outfit');
+  const [trips, needs, sessions, outfits, garments] = await Promise.all([
     idsOf('trip').length > 0 ? listTrips(ctx.db, ctx.userId, today) : [],
     needIds.length > 0 ? needsOf(ctx.db, ctx.userId, needIds) : [],
     sessionIds.length > 0 ? sessionsByIds(ctx.db, ctx.userId, sessionIds) : [],
+    outfitIds.length > 0 ? ownOutfitsByIds(ctx.db, ctx.userId, outfitIds) : [],
     garmentSubjects(ctx, rows),
   ]);
   // Each kind's records by id; the garments' are by request, read above.
-  const records: Record<'trip' | 'need' | 'session', Map<number, object>> = {
+  const records: Record<ByKind, Map<number, object>> = {
     trip: new Map(
       trips.map((trip) => {
         const record = tripListRecord(trip, today);
@@ -120,6 +126,9 @@ async function subjectsForAgent(
     need: new Map(needs.map((need) => [need.id, needOut(need)])),
     session: new Map(
       sessions.map((session) => [session.id, sessionOut(session)]),
+    ),
+    outfit: new Map(
+      outfits.map((outfit) => [outfit.id, outfitForAgent(outfit)]),
     ),
   };
   const subjects = new Map<number, object>(garments);
@@ -137,7 +146,7 @@ export const requestTools = [
   defineTool({
     name: 'list_agent_requests',
     title: 'List requests to my agent',
-    description: `What the owner asked of you in the app ("Ask your agent"): open requests, this token's, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (the ask), createdAt, status (open or claimed), claimedByYou, and subject: its garment (as search_garments), trip (list_trips), need (list_suggestions) or styling session (list_sessions: the owner answering its open questions), null when none; answers, when the body replies to one of a session's questions: roundId (list_sessions' latestRound.id), question (position from 1) and text, else null; and earlier, when the body replies to your answer: the exchanges before it ({ id, body, answer }), oldest first, at most ${EARLIER_EXCHANGES_MAX}, else empty. Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only one, ask the owner to connect such a token.`,
+    description: `What the owner asked of you in the app ("Ask your agent"): open requests, this token's, and those whose 30-minute claim ran out, oldest first, at most ${LIST_LIMIT}. Each has id, body (the ask), createdAt, status (open or claimed), claimedByYou, and subject: its garment (as search_garments), trip (list_trips), need (list_suggestions), outfit (get_outfit) or styling session (list_sessions: the owner answering its open questions), null when none; answers, when the body replies to one of a session's questions: roundId (list_sessions' latestRound.id), question (position from 1) and text, else null; and earlier, when the body replies to your answer: the exchanges before it ({ id, body, answer }), oldest first, at most ${EARLIER_EXCHANGES_MAX}, else empty. Call this first in every conversation. Claiming and answering need a token that can make changes; with a read-only one, ask the owner to connect such a token.`,
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {

@@ -2988,6 +2988,10 @@ export const agentRequest = pgTable(
     tripId: integer('trip_id'),
     optionGroupId: integer('option_group_id'),
     sessionId: integer('session_id'),
+    // A soft reference, as garment_id: outfits are deleted by several paths,
+    // some plain bulk deletes, and a set null would write this synced row
+    // without its owner's lock.
+    outfitId: integer('outfit_id'),
     answersRoundId: integer('answers_round_id'),
     answersQuestion: smallint('answers_question'),
     // The answered request of the same asker this one replies to (the ask's
@@ -3053,6 +3057,7 @@ export const agentRequest = pgTable(
       .onDelete('set null'),
     index('agent_request_session_id_index').on(table.sessionId),
     sessionForeignKey('agent_request', table.sessionId),
+    index('agent_request_outfit_id_index').on(table.outfitId),
     index('agent_request_follows_id_index').on(table.followsId),
     // No ON DELETE action, as session_id: requests go only with their
     // account, and a set null would write a synced row without its lock.
@@ -3109,7 +3114,7 @@ export const agentRequest = pgTable(
     ),
     check(
       'agent_request_one_subject_check',
-      sql`num_nonnulls(${table.garmentId}, ${table.tripId}, ${table.optionGroupId}, ${table.sessionId}) <= 1`,
+      sql`num_nonnulls(${table.garmentId}, ${table.tripId}, ${table.optionGroupId}, ${table.sessionId}, ${table.outfitId}) <= 1`,
     ),
     // Each state carries its stamps: what the machine wrote to get there.
     check(

@@ -78,6 +78,8 @@
  *    column stacks them (its flex column and gap), side by side from it
  *    (the garment form's brand and size, #1069). `BRAND_SIZE_FIELDS`: a
  *    brand's name beside its size, two to one.
+ *  - `LINK_GRID`: short menu links two to a row (Profile's account links,
+ *    so Profile stays within two phone screens, #728).
  *  - `STAT_GRID`: three figures in a row (Insights' worn shares, the recap's
  *    numbers).
  *  - `THUMB_ROW` / `THUMB_ROW_WIDE`: a card's row of three or four small
@@ -113,6 +115,7 @@ export const FIELD_GRID = 'grid grid-cols-2 gap-3';
 export const DENSE_FIELD_GRID = 'grid grid-cols-2 gap-x-3 gap-y-1';
 export const FIELD_ROW = 'flex flex-col gap-4 lg:grid lg:grid-cols-2';
 export const BRAND_SIZE_FIELDS = 'grid grid-cols-[2fr_1fr] gap-2';
+export const LINK_GRID = 'grid grid-cols-2';
 export const STAT_GRID = 'grid grid-cols-3 gap-2';
 export const THUMB_ROW = 'grid grid-cols-3 gap-2';
 export const THUMB_ROW_WIDE = 'grid grid-cols-4 gap-2';
