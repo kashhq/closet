@@ -244,6 +244,7 @@
   "publicShare": {
     "CONFIRM_START": "Make a public link? Anyone you send it to sees the name and photo, until you stop sharing.",
     "SHARED_PUBLICLY": "Shared publicly",
+    "LINK_GONE": "This link no longer works. Ask the person who sent it for a new one.",
     "HINT": "Anyone with this link can see it, signed in or not.",
     "COPY": "Copy",
     "LINK": "Public link",

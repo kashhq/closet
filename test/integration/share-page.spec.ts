@@ -61,11 +61,14 @@ describe('share page', () => {
         .where(eq(outfit.id, id))
     )[0].shareableId;
 
-  /** The /share page found nothing: the empty page, a 404. */
+  /** The /share page found nothing: it says so, as a 404. */
   const expectGone = async (url: string) => {
     const res = await open(url);
     expect(res.statusCode, url).toBe(404);
     expectFullPage(res);
+    expect(res.body).toContain(translate('publicShare.LINK_GONE'));
+    // Signed out, the bar's Sign in is the way on.
+    expect(res.body).not.toContain(translate('RETURN_TO_HOME'));
     expect(res.body).not.toContain('Shared by');
     return res;
   };
@@ -301,8 +304,18 @@ describe('share page', () => {
     '/share?shareableId=&type=garment',
     '/share?type=outfit',
     '/share',
-  ])('%s is the empty page, a 404', async (url) => {
+  ])('%s says the link no longer works, a 404', async (url) => {
     await expectGone(url);
+  });
+
+  it('offers someone signed in the way home from a link that no longer works', async () => {
+    const res = await t.inject({
+      method: 'GET',
+      url: shareUrl('nothing', 'garment'),
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toContain(translate('publicShare.LINK_GONE'));
+    expect(res.body).toContain(translate('RETURN_TO_HOME'));
   });
 
   it.each(['nothing', 'null'])('/file/watermark/%s is a 404', async (id) => {
