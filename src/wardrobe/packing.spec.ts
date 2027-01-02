@@ -196,8 +196,12 @@ describe('packing list', () => {
         trip: TRIP,
         today,
       }).groups[0].rows[0].warnings;
-    expect(on(BEFORE)).toEqual([{ kind: 'wash', clean: 2 }]);
-    expect(on(TRIP.startsOn)).toEqual([{ kind: 'wash', clean: 2 }]);
+    expect(on(BEFORE)).toEqual([
+      { kind: 'wash', clean: 2, wearsLeft: 2, wearsWanted: 3 },
+    ]);
+    expect(on(TRIP.startsOn)).toEqual([
+      { kind: 'wash', clean: 2, wearsLeft: 2, wearsWanted: 3 },
+    ]);
     // Under way: the bag is packed, the tees worn on the trip are no news.
     expect(on('2026-10-06')).toEqual([]);
   });
@@ -211,6 +215,48 @@ describe('packing list', () => {
       today: BEFORE,
     }).groups[0].rows;
     expect(row.warnings).toEqual([]);
+  });
+
+  describe('the wears left in the copies to pack', () => {
+    // [what, category, quantity, worn since wash, trip days, wash warning]
+    type Wash = [clean: number, wearsLeft: number, wearsWanted: number];
+    const cases: [string, string, number, number, number, Wash | null][] = [
+      ['jeans worn twice, 3 days', 'bottoms', 1, 2, 3, [1, 1, 3]],
+      ['a jacket worn 9 times, 5 days', 'outerwear', 1, 9, 5, [1, 1, 5]],
+      ['a wear left for a 1-day trip', 'bottoms', 1, 2, 1, null],
+      ['a wear left for a 2-day trip', 'bottoms', 1, 2, 2, [1, 1, 2]],
+      ['a fresh copy beside the part-worn one', 'bottoms', 2, 2, 1, null],
+      ['both copies packed, one part-worn', 'bottoms', 2, 2, 5, [2, 4, 5]],
+      ['the part-worn copy still enough', 'bottoms', 2, 2, 4, null],
+      ['a dirty copy and a part-worn one', 'bottoms', 2, 5, 2, [1, 1, 2]],
+      ['worn far past every copy', 'bottoms', 2, 20, 5, [0, 0, 5]],
+      ['too few owned, all fresh', 'bottoms', 1, 0, 5, null],
+      ['too few owned, one part-worn', 'bottoms', 1, 1, 5, [1, 2, 3]],
+      ['a fresh tee each day', 'tops', 5, 0, 5, null],
+      ['a dirty tee among those to pack', 'tops', 5, 1, 5, [4, 4, 5]],
+      ['shoes, never washed', 'footwear', 1, 40, 5, null],
+    ];
+    it.each(cases)('%s', (_, category, quantity, worn, days, wash) => {
+      const [row] = packingList({
+        garments: [garment(1, category, { quantity, wearsSinceWash: worn })],
+        uses: new Map([[1, usesOn(DAYS.slice(0, days))]]),
+        packed: new Set(),
+        trip: TRIP,
+        today: BEFORE,
+      }).groups[0].rows;
+      expect(row.warnings.filter((w) => w.kind === 'wash')).toEqual(
+        wash === null
+          ? []
+          : [
+              {
+                kind: 'wash',
+                clean: wash[0],
+                wearsLeft: wash[1],
+                wearsWanted: wash[2],
+              },
+            ],
+      );
+    });
   });
 
   it('warns about a garment away or archived while the trip is ahead or on', () => {

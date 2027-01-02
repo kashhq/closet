@@ -1,5 +1,10 @@
 import type { IsoDate } from '../calendar-date';
-import { type AwayReason, cleanCopies, washLimit } from './availability';
+import {
+  type AwayReason,
+  cleanCopies,
+  washLimit,
+  wearsLeft,
+} from './availability';
 import { topToToe } from './generator';
 import type { GarmentRole } from './properties';
 import { dressesDay, type Occasion } from './occasions';
@@ -69,14 +74,16 @@ export interface PackingGarment {
 /**
  * What stands between the list and the bag:
  * - `too-few`: the trip needs more copies than are owned (`short` more);
- * - `wash`: before departure, fewer clean copies now than the ones to pack
- *   (`clean` of them): wash it before it goes in the bag;
+ * - `wash`: before departure, the copies to pack can give only `wearsLeft`
+ *   more wears of the `wearsWanted` they are meant to cover (`clean` copies
+ *   are clean now, perhaps fewer than to pack): wash it before it goes in
+ *   the bag;
  * - `away`: lent or at the repair shop (src/wardrobe/availability.ts);
  * - `archived`: no longer in the closet, though an outfit still holds it.
  */
 export type PackingWarning =
   | { kind: 'too-few'; short: number }
-  | { kind: 'wash'; clean: number }
+  | { kind: 'wash'; clean: number; wearsLeft: number; wearsWanted: number }
   | { kind: 'away'; reason: AwayReason }
   | { kind: 'archived' };
 
@@ -207,7 +214,11 @@ export function packingList<G extends PackingGarment>(input: {
       warnings:
         phase === 'past'
           ? []
-          : packingWarnings(garment, { needed, pack, limit }, beforeDeparture),
+          : packingWarnings(
+              garment,
+              { wears, needed, pack, limit },
+              beforeDeparture,
+            ),
     };
     rows.push(row);
     if (row.packed) packed += 1;
@@ -228,20 +239,35 @@ export function packingList<G extends PackingGarment>(input: {
 
 function packingWarnings(
   garment: PackingGarment,
-  need: { needed: number; pack: number; limit: number | null },
+  need: {
+    wears: number;
+    needed: number;
+    pack: number;
+    limit: number | null;
+  },
   beforeDeparture: boolean,
 ): PackingWarning[] {
   const warnings: PackingWarning[] = [];
   if (need.needed > garment.quantity) {
     warnings.push({ kind: 'too-few', short: need.needed - garment.quantity });
   }
-  if (beforeDeparture) {
-    const clean = cleanCopies({
+  if (beforeDeparture && need.limit !== null) {
+    const state = {
       quantity: garment.quantity,
       limit: need.limit,
       wearsSinceWash: garment.wearsSinceWash,
-    });
-    if (clean < need.pack) warnings.push({ kind: 'wash', clean });
+    };
+    const left = wearsLeft(state, need.pack);
+    // Not the trip's wears when copies are short: that is `too-few`'s news.
+    const wanted = Math.min(need.wears, need.pack * need.limit);
+    if (left < wanted) {
+      warnings.push({
+        kind: 'wash',
+        clean: cleanCopies(state),
+        wearsLeft: left,
+        wearsWanted: wanted,
+      });
+    }
   }
   if (garment.away !== null) {
     warnings.push({ kind: 'away', reason: garment.away });

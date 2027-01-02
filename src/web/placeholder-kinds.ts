@@ -506,6 +506,8 @@ export const PLACEHOLDER_KINDS = {
   'trips.IN_OUTFITS': { count: 'data' },
   'trips.warning.TOO_FEW': { owned: 'data', needed: 'data' },
   'trips.warning.WASH': { clean: 'data' },
+  'trips.warning.WASH_ONE_WEAR': { wanted: 'data' },
+  'trips.warning.WASH_WEARS': { left: 'data', wanted: 'data' },
   'trips.ITEMS_SUMMARY': { packed: 'data', count: 'data' },
   'trips.REMOVE_EXTRA': { label: 'data' },
   'trips.COPY_OPTION': { name: 'data', count: 'data' },

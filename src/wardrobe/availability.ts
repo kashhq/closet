@@ -161,6 +161,23 @@ export function cleanCopies(state: WashState): number {
 }
 
 /**
+ * Wears the best `copies` copies can still give before a wash: the fresh
+ * ones first, then the one part-worn copy (by dirtyCopies' rule there is at
+ * most one). Unlimited for a garment never washed.
+ */
+export function wearsLeft(state: WashState, copies: number): number {
+  if (state.limit === null) return Infinity;
+  const clean = cleanCopies(state);
+  const worn = state.wearsSinceWash % state.limit;
+  const partWorn = clean > 0 && worn > 0 ? 1 : 0;
+  const fresh = clean - partWorn;
+  return (
+    Math.min(copies, fresh) * state.limit +
+    (copies > fresh && partWorn ? state.limit - worn : 0)
+  );
+}
+
+/**
  * At least one copy needs a wash: the laundry page's list, the grid's
  * "Needs a wash" filter and mark ("2 of 3 need a wash" for multiples).
  */

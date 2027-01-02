@@ -854,10 +854,11 @@ describe('trips', () => {
       expect(html).toMatch(/0 of 5 packed · 11 pieces/);
     });
 
-    it('warns to wash a garment with too few clean copies, and one lent out', async () => {
+    it('warns to wash a garment with too few clean copies or wears left, and one lent out', async () => {
       // A tee worn today: 2 of 3 clean, 3 to pack. Six socks worn once:
-      // 5 clean, 5 to pack, nothing to say. The jacket lent.
-      for (const id of [tee, socks]) {
+      // 5 clean, 5 to pack, nothing to say. The jeans, clean but worn once,
+      // have 2 wears for the 3 one pair should last. The jacket lent.
+      for (const id of [tee, socks, jeans]) {
         expect(
           (await post(`/wardrobe/${id}/wear`, { worn: '1' })).statusCode,
         ).toBe(303);
@@ -869,10 +870,13 @@ describe('trips', () => {
       const html = unescapeHtml((await get(`/trips/${id}`)).body);
       expect(packingRow(html, tee)).toContain('Wash before you pack: 2 clean');
       expect(packingRow(html, socks)).not.toContain('data-warning');
+      expect(packingRow(html, jeans)).toContain(
+        'Wash before you pack: 2 wears left, the trip needs 3',
+      );
       expect(packingRow(html, jacket)).toContain('Lent out');
       expect(html).toContain('need attention');
       // Unworn and back: the warnings go.
-      for (const id of [tee, socks]) {
+      for (const id of [tee, socks, jeans]) {
         expect(
           (await post(`/wardrobe/${id}/wear`, { worn: '0' })).statusCode,
         ).toBe(303);
