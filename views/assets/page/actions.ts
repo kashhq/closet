@@ -32,6 +32,7 @@ import {
   SELECTS_ON_TAP,
   SUBMITS_VIA,
 } from '../../../src/web/page-contract';
+import { copyText } from '../copy-text';
 
 const FLASH_MS = 1000;
 
@@ -46,15 +47,16 @@ function copy(button: HTMLElement) {
   const text = button.getAttribute(COPY_TEXT) ?? '';
   const resting = button.getAttribute(COPY_RESTING) ?? '';
   const flashed = button.getAttribute(COPY_FLASHED) ?? '';
-  navigator.clipboard
-    .writeText(text)
+  copyText(text, button)
     .then(() => {
       button.classList.replace(resting, flashed);
       setTimeout(() => button.classList.replace(flashed, resting), FLASH_MS);
     })
     .catch((error: unknown) => {
-      // Refused by the browser (no permission, no focus): the field beside
-      // it, where there is one, still selects on a tap.
+      // The field beside it, where there is one, is selected to copy by hand.
+      button.parentElement
+        ?.querySelector<HTMLInputElement>(`:scope > [${SELECTS_ON_TAP}]`)
+        ?.select();
       console.warn('[actions] the copy was refused', error);
     });
 }

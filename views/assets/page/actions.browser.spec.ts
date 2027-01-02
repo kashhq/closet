@@ -206,6 +206,78 @@ describe('the delegated actions', () => {
     );
   });
 
+  // Over plain HTTP there is no `navigator.clipboard`: what was copied is
+  // read back by pasting it.
+  const noClipboard = (page: Page) =>
+    page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+  const refusingClipboard = (page: Page) =>
+    page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: () => Promise.reject(new Error('refused')) },
+      });
+    });
+  const copyMarkup = (text: string) =>
+    `<button id="copy" class="resting" ${attrs(copyButton(text, 'resting', 'flashed'))}>Copy</button>`;
+
+  async function expectCopied(page: Page, text: string) {
+    await page.click('#copy');
+    await page.waitForSelector('#copy.flashed', { timeout: 2000 });
+    // The field it copied from is gone, and the focus is back on the button.
+    expect(await page.locator('textarea:not(#pasted)').count()).toBe(0);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('copy');
+    await page.focus('#pasted');
+    await page.keyboard.press('ControlOrMeta+V');
+    expect(await page.inputValue('#pasted')).toBe(text);
+  }
+
+  for (const [name, prepare] of [
+    ['without a clipboard', noClipboard],
+    ['when the clipboard refuses', refusingClipboard],
+  ] as const) {
+    it(`copies ${name}`, async () => {
+      await withPage(
+        `${copyMarkup(name)}<textarea id="pasted"></textarea>`,
+        (page) => expectCopied(page, name),
+        prepare,
+      );
+    });
+  }
+
+  it('copies without a clipboard from inside a modal dialog', async () => {
+    await withPage(
+      `<dialog id="d">${copyMarkup('in a sheet')}<textarea id="pasted"></textarea></dialog>`,
+      async (page) => {
+        await page.evaluate(() =>
+          document.querySelector<HTMLDialogElement>('#d')?.showModal(),
+        );
+        await expectCopied(page, 'in a sheet');
+      },
+      noClipboard,
+    );
+  });
+
+  it('selects the field beside the button when nothing can copy', async () => {
+    await withPage(
+      `<div><input id="link" readonly value="secret" ${attrs(selectsOnTap())}>${copyMarkup('secret')}</div>`,
+      async (page) => {
+        await page.click('#copy');
+        await page.waitForFunction(() => {
+          const field = document.querySelector<HTMLInputElement>('#link');
+          return field?.selectionStart === 0 && field.selectionEnd === 6;
+        });
+        expect(await page.getAttribute('#copy', 'class')).toBe('resting');
+      },
+      async (page) => {
+        await noClipboard(page);
+        await page.evaluate(() => {
+          document.execCommand = () => false;
+        });
+      },
+    );
+  });
+
   it('selects the text of a read-only field on a tap', async () => {
     await withPage(
       `<input id="link" readonly value="https://closet.test/s/abc" ${attrs(selectsOnTap())}>`,
