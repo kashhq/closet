@@ -25,6 +25,8 @@ export interface PickResult {
   adopted: boolean;
   /** With a destination: whether the entry is new or was already on the day. */
   schedule?: ScheduleOutcome;
+  /** The occasion the entry already there kept instead of the destination's. */
+  keptOccasion?: Occasion;
 }
 
 /**
@@ -95,6 +97,15 @@ export function pickIdea(
 }
 
 function pickResult(saved: CreateResult): PickResult {
-  const { id, name, alreadySaved, adoptedProposal, adopted, schedule } = saved;
-  return { id, name, alreadySaved, adoptedProposal, adopted, schedule };
+  const { id, name, alreadySaved, adoptedProposal, adopted } = saved;
+  const { schedule, keptOccasion } = saved;
+  return {
+    id,
+    name,
+    alreadySaved,
+    adoptedProposal,
+    adopted,
+    schedule,
+    keptOccasion,
+  };
 }

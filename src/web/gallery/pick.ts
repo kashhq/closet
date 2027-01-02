@@ -4,6 +4,7 @@ import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
 import type { IsoDate } from '../../calendar-date';
 import type { Occasion } from '../../wardrobe/occasions';
 import { type EntryTarget, replaceEntryOutfit } from '../calendar/replace';
+import { alreadyPlannedParam } from '../calendar/urls';
 import { HttpError } from '../errors';
 import { garmentsGoneError } from '../outfits/gone-garments';
 import {
@@ -118,11 +119,17 @@ export function savedOutfitPath(
   return `/outfits/${outfit.id}${flag && `?${flag}`}`;
 }
 
-type SavedFlags = Parameters<typeof alreadySavedParam>[0];
+type SavedFlags = Parameters<typeof alreadySavedParam>[0] & {
+  keptOccasion?: Occasion;
+};
 
-/** The week of `day`, flagged when the outfit planned on it was saved already. */
+/**
+ * The week of `day`, flagged when the outfit planned on it was saved already;
+ * on the day under another occasion, that is what it says instead.
+ */
 function weekPath(day: IsoDate, saved: SavedFlags): string {
-  const flag = alreadySavedParam(saved);
+  const flag =
+    alreadyPlannedParam(saved.keptOccasion) || alreadySavedParam(saved);
   return `/calendar?week=${day}${flag && `&${flag}`}`;
 }
 

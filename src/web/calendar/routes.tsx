@@ -12,7 +12,7 @@ import {
 import { announce, askFirst } from '../announce';
 import { t } from '../i18n';
 import { navigateTo, renderFragment, renderPage } from '../render';
-import { DEFAULT_OCCASION } from '../../wardrobe/occasions';
+import { DEFAULT_OCCASION, isOccasion } from '../../wardrobe/occasions';
 import {
   type DayDestination,
   DestinationQuery,
@@ -63,9 +63,10 @@ import {
   rescheduleEntry,
   restoreEntry,
 } from './entry-actions';
-import { findEntries } from './queries';
+import { findEntries, keptOccasion } from './queries';
 import { replaceEntryOutfit } from './replace';
 import {
+  alreadyPlannedParam,
   CALENDAR_MONTH_PATH,
   CALENDAR_PATH,
   CALENDAR_PLAN_MORE_PATH,
@@ -172,6 +173,9 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           week: Type.Optional(Type.String()),
           // The gallery's pick of an outfit already saved (a one-shot flag).
           alreadySaved: Type.Optional(Type.String()),
+          // A plan of an outfit already on that day for this other
+          // occasion (a one-shot flag; anything else shows nothing).
+          alreadyPlanned: Type.Optional(Type.String()),
           // After "Plan my week" (#16): its batch id, or 'none'; and after
           // its Undo, how many entries went. Navigation state: anything
           // malformed, or another's batch, shows nothing.
@@ -182,7 +186,7 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
     },
     async (request, reply) => {
       const ownerId = sessionUserId(request);
-      const { week } = request.query;
+      const { week, alreadyPlanned } = request.query;
       const today = todayIn(config.timeZone, new Date());
       const anchor = parseIsoDate(week);
       if (week && !anchor) {
@@ -216,6 +220,11 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
           ctx={viewContext(reply)}
           view={view}
           alreadySaved={alreadySavedOf(request.query.alreadySaved)}
+          alreadyPlanned={
+            alreadyPlanned !== undefined && isOccasion(alreadyPlanned)
+              ? alreadyPlanned
+              : undefined
+          }
           banner={banner}
           canDress={canDress}
           undone={
@@ -387,13 +396,17 @@ export const calendarRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         await replaceEntryOutfit(deps, actor, target, { outfitId }, BY_PERSON);
         return reply.redirect(weekUrl(week ?? date), 302);
       }
-      await planOutfit(
+      const scheduled = await planOutfit(
         deps,
         actor,
         { outfitId, day: date, occasion },
         BY_PERSON,
       );
-      return reply.redirect(weekUrl(week ?? date), 302);
+      const flag = alreadyPlannedParam(keptOccasion(scheduled, occasion));
+      return reply.redirect(
+        `${weekUrl(week ?? date)}${flag && `&${flag}`}`,
+        302,
+      );
     },
   );
 

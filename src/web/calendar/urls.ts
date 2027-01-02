@@ -2,6 +2,7 @@ import { type DayDestination, destinationQuery } from '../outfits/destination';
 import { type OutfitList, withOutfitList } from '../outfits/outfit-list';
 import { searchPart } from '../outfits/outfit-search';
 import type { IsoDate } from '../../calendar-date';
+import type { Occasion } from '../../wardrobe/occasions';
 
 /**
  * The calendar's addresses, built from parsed values (a real date, a
@@ -27,6 +28,14 @@ export function entryEditUrl(entryId: number): string {
 
 export function entryMoveUrl(entryId: number): string {
   return `${CALENDAR_PATH}/${entryId}/move`;
+}
+
+/** One-shot: the outfit was on the day already, for this occasion (keptOccasion). */
+export const ALREADY_PLANNED_FLAG = 'alreadyPlanned';
+
+/** The flag as a query parameter, '' without an occasion to name. */
+export function alreadyPlannedParam(kept: Occasion | undefined): string {
+  return kept ? `${ALREADY_PLANNED_FLAG}=${kept}` : '';
 }
 
 /** The week holding `day`; the current week without one. */

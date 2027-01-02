@@ -257,12 +257,22 @@ export interface NewEntry {
 
 /**
  * What insertEntry did: a new entry's id, for a caller that marks it worn
- * (the seed); for one already there, whether the person's write took it
- * over from the week planner (`adopted`).
+ * (the seed); for one already there, the occasion it kept and whether the
+ * person's write took it over from the week planner (`adopted`).
  */
 export type Scheduled =
   | { outcome: 'scheduled'; id: number }
-  | { outcome: 'already-scheduled'; adopted: boolean };
+  | { outcome: 'already-scheduled'; occasion: Occasion; adopted: boolean };
+
+/** The occasion the day's entry kept instead of `asked`, for the page to say so. */
+export function keptOccasion(
+  scheduled: Scheduled,
+  asked: Occasion,
+): Occasion | undefined {
+  return scheduled.outcome !== 'scheduled' && scheduled.occasion !== asked
+    ? scheduled.occasion
+    : undefined;
+}
 
 /** What scheduleOutfit did, the entry the outfit is on that day included. */
 export type ScheduledEntry = Scheduled & {
@@ -386,6 +396,7 @@ async function upsertEntry(tx: Queryable, entry: NewEntry): Promise<Scheduled> {
     inserted: boolean | null;
     toBuy: PieceToBuy[];
     pending: boolean;
+    kept: Occasion | null;
   }>(sql`
     with written as (
       insert into ${outfitCalendar} (owner_id, day, outfit_id, occasion, planned_by, planned_by_token_id, outfit_created)
@@ -398,11 +409,21 @@ async function upsertEntry(tx: Queryable, entry: NewEntry): Promise<Scheduled> {
     )
     select (select id from written) as id,
       (select inserted from written) as inserted,
+      -- The entry already there, as the statement's snapshot has it: null
+      -- when this one inserts it (the owner lock lets nobody else).
+      (select ${outfitCalendar.occasion} from ${outfitCalendar}
+        where ${outfitCalendar.ownerId} = ${entry.ownerId}::int
+          and ${outfitCalendar.day} = ${entry.day}::date
+          and ${outfitCalendar.outfitId} = ${outfitId}) as kept,
       ${holdRefusalColumns(outfitId)}`);
   const [row] = rows;
   refuseUnholdable(entry.outfitId, row);
   if (row.inserted) return { outcome: 'scheduled', id: row.id! };
-  return { outcome: 'already-scheduled', adopted: row.id !== null };
+  return {
+    outcome: 'already-scheduled',
+    occasion: row.kept!,
+    adopted: row.id !== null,
+  };
 }
 
 /**
