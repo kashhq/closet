@@ -8,6 +8,7 @@ import { addDays, parseIsoDate, todayIn } from '../../calendar-date';
 import { unchecked } from '../checklist';
 import type { WebOptions } from '../plugin';
 import { answerReplay, isReplay } from '../offline-writes';
+import { HttpError } from '../errors';
 import { navigateTo, renderFragment, renderPage } from '../render';
 import {
   enforceLimit,
@@ -39,6 +40,7 @@ import {
 } from './form-page';
 import { TripsPage } from './list-page';
 import { tripModel } from './model';
+import { MoveOutfitPage } from './move-page';
 import type { PackedChange } from './packed';
 import { listTrips, outfitsOnDay, tripDays } from './queries';
 import {
@@ -56,7 +58,9 @@ import {
   removeTripExtra,
   requireAddOutfitPage,
   requireTrip,
+  requireTripOutfit,
   requireTripPage,
+  rescheduleTripOutfit,
   takeOffTrip,
   wearTripOutfit,
 } from './trip-actions';
@@ -81,6 +85,7 @@ import {
   CopyItemsBody,
   formPlace,
   ItemBody,
+  MoveOutfitBody,
   NewTripBody,
   NewTripDestinationQuery,
   NewTripPlacesQuery,
@@ -393,6 +398,69 @@ export const tripRoutes: FastifyPluginCallbackTypebox<
         BY_PERSON,
       );
       return backToTrip(reply, id, dayAnchor(day ?? null));
+    },
+  );
+
+  app.get(
+    `${TRIPS_PATH}/:id/outfits/:tripOutfitId/edit`,
+    { schema: { params: TripOutfitParams } },
+    async (request, reply) => {
+      const { id, tripOutfitId } = request.params;
+      const found = await requireTripOutfit(db, actorOf(request), {
+        tripId: id,
+        tripOutfitId,
+      });
+      return renderPage(
+        reply,
+        <MoveOutfitPage
+          ctx={viewContext(reply)}
+          model={{ tripId: id, tripOutfitId, outfit: found, chosen: found }}
+        />,
+      );
+    },
+  );
+
+  app.post(
+    `${TRIPS_PATH}/:id/outfits/:tripOutfitId`,
+    { schema: { params: TripOutfitParams, body: MoveOutfitBody } },
+    async (request, reply) => {
+      const actor = actorOf(request);
+      const { id, tripOutfitId } = request.params;
+      const chosen = {
+        day: request.body.day || null,
+        occasion: request.body.occasion || null,
+      };
+      const input = { tripId: id, tripOutfitId };
+      try {
+        await rescheduleTripOutfit(deps, actor, { ...input, ...chosen });
+      } catch (error) {
+        // A day the trip lost meanwhile, or one the outfit is on already:
+        // the form again, with what was chosen.
+        if (
+          !(error instanceof HttpError) ||
+          (error.statusCode !== 400 && error.statusCode !== 409)
+        ) {
+          throw error;
+        }
+        logger.warn(
+          `Trip outfit move by user ${actor.userId} refused (${error.statusCode}): ${error.logDetail}`,
+        );
+        const found = await requireTripOutfit(db, actor, input);
+        return renderPage(
+          reply,
+          <MoveOutfitPage
+            ctx={viewContext(reply)}
+            model={{
+              ...input,
+              outfit: found,
+              chosen,
+              refused: error.message,
+            }}
+          />,
+          { status: error.statusCode },
+        );
+      }
+      return backToTrip(reply, id, dayAnchor(chosen.day));
     },
   );
 

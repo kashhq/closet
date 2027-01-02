@@ -3,7 +3,7 @@ import { AWAY_REASONS } from '../../wardrobe/availability';
 import { OCCASIONS } from '../../wardrobe/occasions';
 import { tripPhase, type TripPhase } from '../../wardrobe/packing';
 import { GARMENT_ROLES } from '../../wardrobe/properties';
-import { asResource, literals, withoutNulls } from '../api/resource';
+import { asResource, literals, Nullable, withoutNulls } from '../api/resource';
 import { imageUrl } from '../files/image-url';
 import { OUTFIT_NAME_MAX } from '../outfits/queries';
 import {
@@ -496,6 +496,32 @@ export const TripOutfitAddedResource = Type.Object(
     added: Type.Boolean(),
   },
   { title: 'TripOutfitAdded' },
+);
+
+/** PATCH /trips/{id}/outfits/{tripOutfitId}: only what is sent moves. */
+export const TripOutfitChange = Type.Object(
+  {
+    day: Nullable(IsoDateSchema, {
+      description:
+        "One of the trip's days (else a 400 naming them); null, any day",
+    }),
+    occasion: Nullable(literals(OCCASIONS), {
+      description: 'null: any time',
+    }),
+  },
+  { title: 'TripOutfitChange' },
+);
+
+export const TripOutfitMovedResource = Type.Object(
+  {
+    outfitId: Type.Integer(),
+    /** Absent: for any day of the trip. */
+    day: Type.Optional(IsoDateSchema),
+    occasion: Type.Optional(literals(OCCASIONS)),
+    /** False: it was there already. */
+    changed: Type.Boolean(),
+  },
+  { title: 'TripOutfitMoved' },
 );
 
 export const TripOutfitRemoved = Type.Object(

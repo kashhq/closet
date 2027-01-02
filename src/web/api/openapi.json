@@ -5776,6 +5776,74 @@
           }
         }
       },
+      "TripOutfitChange": {
+        "title": "TripOutfitChange",
+        "type": "object",
+        "properties": {
+          "day": {
+            "description": "One of the trip's days (else a 400 naming them); null, any day",
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "occasion": {
+            "description": "null: any time",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all-day",
+                  "workout",
+                  "work",
+                  "daytime",
+                  "evening",
+                  "night-out"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TripOutfitMoved": {
+        "title": "TripOutfitMoved",
+        "type": "object",
+        "required": [
+          "outfitId",
+          "changed"
+        ],
+        "properties": {
+          "outfitId": {
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "occasion": {
+            "type": "string",
+            "enum": [
+              "all-day",
+              "workout",
+              "work",
+              "daytime",
+              "evening",
+              "night-out"
+            ]
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        }
+      },
       "TripOutfitRemoved": {
         "title": "TripOutfitRemoved",
         "type": "object",
@@ -16834,6 +16902,78 @@
       }
     },
     "/api/v1/trips/{id}/outfits/{tripOutfitId}": {
+      "patch": {
+        "operationId": "moveTripOutfit",
+        "summary": "Changes a trip outfit's day or occasion",
+        "tags": [
+          "trips"
+        ],
+        "description": "A field left out stays as it is; null clears it (any day, any time). The packing list and its marks stay. An outfit on that day already (or without one) is a 409, nothing changed. A change makes an outfit an agent added yours. Set-state: a repeat is `changed: false`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripOutfitChange"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "minimum": 1,
+              "maximum": 2147483647,
+              "type": "integer"
+            },
+            "in": "path",
+            "name": "tripOutfitId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripOutfitMoved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "A problem (RFC 9457): switch on `code`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "operationId": "removeTripOutfit",
         "summary": "Takes an outfit off a trip",

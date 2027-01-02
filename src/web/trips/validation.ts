@@ -166,6 +166,16 @@ export const AddOutfitBody = Type.Object({
   occasion: Type.Optional(Type.Union([Type.Literal(''), OccasionSchema])),
 });
 
+/**
+ * POST /trips/:id/outfits/:tripOutfitId (the Change form), which posts both:
+ * '' for any day, any time. A day outside the trip is refused by
+ * rescheduleTripOutfit (400).
+ */
+export const MoveOutfitBody = Type.Object({
+  day: Type.Union([Type.Literal(''), Type.String({ format: 'date' })]),
+  occasion: Type.Union([Type.Literal(''), OccasionSchema]),
+});
+
 /** "Wore it"'s post: where it goes back to (safeReturnTo), the trip page unsaid. */
 export const WearBody = Type.Union([
   Type.Object({

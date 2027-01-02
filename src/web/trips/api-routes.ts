@@ -37,6 +37,7 @@ import {
   removeTripExtra,
   requireTripModel,
   requireTrip,
+  rescheduleTripOutfit,
   takeOffTrip,
   tickTripGarment,
   tickTripItem,
@@ -57,7 +58,9 @@ import {
   TripItemsCopy,
   TripListItem,
   TripOutfitAddedResource,
+  TripOutfitChange,
   TripOutfitInput,
+  TripOutfitMovedResource,
   TripOutfitRemoved,
   TripOutfitWorn,
   TripUpdated,
@@ -318,6 +321,36 @@ export const tripApiRoutes: FastifyPluginCallbackTypebox<ApiOptions> = (
         request.body,
       );
       return reply.status(planned.added ? 201 : 200).send(planned);
+    },
+  );
+
+  app.patch(
+    TRIP_OUTFIT_PATH,
+    {
+      schema: {
+        operationId: 'moveTripOutfit',
+        tags: ['trips'],
+        summary: "Changes a trip outfit's day or occasion",
+        description:
+          'A field left out stays as it is; null clears it (any day, any time). The packing list and its marks stay. An outfit on that day already (or without one) is a 409, nothing changed. A change makes an outfit an agent added yours. Set-state: a repeat is `changed: false`.',
+        params: TripOutfitParams,
+        body: TripOutfitChange,
+        response: apiResponses({ 200: TripOutfitMovedResource }),
+      },
+    },
+    async (request) => {
+      const { id, tripOutfitId } = request.params;
+      const { outfitId, day, occasion, changed } = await rescheduleTripOutfit(
+        deps,
+        actorOf(request),
+        { ...request.body, tripId: id, tripOutfitId },
+      );
+      return {
+        outfitId,
+        day: day ?? undefined,
+        occasion: occasion ?? undefined,
+        changed,
+      };
     },
   );
 

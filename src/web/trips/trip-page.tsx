@@ -372,7 +372,7 @@ function tripWornControl(model: TripPageModel, outfit: TripOutfitView) {
 /**
  * An outfit of the trip: its whole picture (the `row` collage the pickers'
  * SavedOutfitButton shows, #360) with Remove at its edge, then the name and
- * the occasion with its worn control.
+ * the occasion with its worn control and Change (its day and occasion).
  */
 function TripOutfitRow(props: {
   model: TripPageModel;
@@ -428,13 +428,23 @@ function TripOutfitRow(props: {
         >
           <span class="block truncate">{name}</span>
         </a>
-        {(outfit.occasion || outfit.agent || worn !== null) && (
-          <span class="flex flex-wrap items-center gap-x-2 text-xs text-muted">
-            {outfit.occasion && <span>{occasionLabel(outfit.occasion)}</span>}
-            <AgentBadge agent={outfit.agent} />
-            {worn}
-          </span>
-        )}
+        <span class="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          {outfit.occasion && <span>{occasionLabel(outfit.occasion)}</span>}
+          <AgentBadge agent={outfit.agent} />
+          {worn}
+          {/* Not on a worn one: moved, it would lose its worn mark here
+              while the calendar keeps the wear. */}
+          {!model.worn.has(outfit.id) && (
+            <a
+              href={tripUrl(tripId, `/outfits/${outfit.id}/edit`)}
+              class="link"
+              aria-label={t('trips.CHANGE_OUTFIT_OF', { name })}
+              data-change-outfit=""
+            >
+              {t('trips.CHANGE_OUTFIT')}
+            </a>
+          )}
+        </span>
       </div>
     </Card>
   );

@@ -446,6 +446,62 @@ describe('trip outfits', () => {
     );
   });
 
+  it('moves an outfit, sending only what changes, and the changes feed resends the trip', async () => {
+    const { outfitId, garmentId } = await newOutfit('Move tee');
+    const tripId = await newTrip();
+    const today = t.today();
+    await api('POST', `/trips/${tripId}/outfits`, { outfitId, day: today });
+    await api('PUT', `/trips/${tripId}/packing/${garmentId}`, { packed: true });
+    const [{ id: tripOutfitId }] = await tripOutfitsOf(tripId);
+    const url = `/trips/${tripId}/outfits/${tripOutfitId}`;
+    const feed = async (cursor?: string) => {
+      const res = await api(
+        'GET',
+        `/changes${cursor ? `?cursor=${cursor}` : ''}`,
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json<{
+        changes: { resource: string; id: number }[];
+        cursor: string;
+      }>();
+    };
+    const { cursor } = await feed();
+
+    const occasion = await api('PATCH', url, { occasion: 'evening' });
+    expect(occasion.statusCode, occasion.body).toBe(200);
+    expect(occasion.json()).toEqual({
+      outfitId,
+      day: today,
+      occasion: 'evening',
+      changed: true,
+    });
+    expect((await feed(cursor)).changes).toContainEqual(
+      expect.objectContaining({ resource: 'trip', id: tripId }),
+    );
+    const cleared = await api('PATCH', url, { day: null });
+    expect(cleared.json()).toEqual({
+      outfitId,
+      occasion: 'evening',
+      changed: true,
+    });
+    expect((await api('PATCH', url, {})).json()).toMatchObject({
+      changed: false,
+    });
+    expectProblem(
+      await api('PATCH', url, { day: addDays(today, 9) }),
+      400,
+      'validation',
+    );
+    await api('POST', `/trips/${tripId}/outfits`, { outfitId, day: today });
+    expectProblem(await api('PATCH', url, { day: today }), 409, 'conflict');
+    expect(
+      await t.db.$count(
+        tripGarmentPacked,
+        eq(tripGarmentPacked.tripId, tripId),
+      ),
+    ).toBe(1);
+  });
+
   it("wears today's outfit once through the calendar, and refuses one of a day to come (409)", async () => {
     const { outfitId } = await newOutfit('Worn tee');
     const today = t.today();

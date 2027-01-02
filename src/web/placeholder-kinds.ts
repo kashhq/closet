@@ -489,6 +489,7 @@ export const PLACEHOLDER_KINDS = {
   'trips.DAYS': { days: 'data' },
   'trips.TOO_LONG': { days: 'data' },
   'trips.NOT_A_TRIP_DAY': { startsOn: 'data', endsOn: 'data' },
+  'trips.CHANGE_OUTFIT_OF': { name: 'data' },
   'trips.COPIED': { count: 'data' },
   'trips.FORECAST_FROM': { day: 'copy', from: 'copy' },
   'trips.FORECAST_LATER': { day: 'copy', from: 'copy' },

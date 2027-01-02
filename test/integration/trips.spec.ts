@@ -14,7 +14,9 @@ import { deleteOutfit } from '../../src/web/outfits/queries';
 import {
   addTripOutfit,
   deleteTrip,
+  moveTripOutfit,
   setTripDestination,
+  updateTrip,
 } from '../../src/web/trips/queries';
 import {
   STUB_WEATHER_NOW,
@@ -538,6 +540,260 @@ describe('trips', () => {
       );
       expect(lenient.statusCode).toBe(200);
       expect(unescapeHtml(lenient.body)).toContain('name="day" value=""');
+    });
+  });
+
+  describe('moving an outfit of a trip to another day or occasion', () => {
+    let startsOn: string;
+    let endsOn: string;
+    const day = (n: number) => addDays(startsOn, n);
+
+    beforeAll(() => {
+      startsOn = addDays(t.today(), 3);
+      endsOn = addDays(startsOn, 4);
+    });
+
+    const rowsOf = (id: number) =>
+      t.db
+        .select({
+          id: tripOutfit.id,
+          outfitId: tripOutfit.outfitId,
+          day: tripOutfit.day,
+          occasion: tripOutfit.occasion,
+          agent: tripOutfit.plannedByTokenId,
+        })
+        .from(tripOutfit)
+        .where(eq(tripOutfit.tripId, id))
+        .orderBy(asc(tripOutfit.id));
+
+    const move = (
+      tripId: number,
+      rowId: number,
+      slot: { day?: string; occasion?: string } = {},
+    ) =>
+      post(`/trips/${tripId}/outfits/${rowId}`, {
+        day: slot.day ?? '',
+        occasion: slot.occasion ?? '',
+      });
+
+    /** A trip with each outfit added in turn: its id and rows. */
+    const planned = async (
+      ...outfits: [number, { day?: string; occasion?: string }][]
+    ) => {
+      const id = await newTrip({ startsOn, endsOn });
+      for (const [outfit, slot] of outfits) {
+        expect((await addOutfit(id, outfit, slot)).statusCode).toBe(303);
+      }
+      return { id, rows: await rowsOf(id) };
+    };
+
+    it('moves it between days and any day, every packed tick kept', async () => {
+      const { id, rows } = await planned([dayOutfit, { day: day(0) }]);
+      const all = [tee, jeans, sneakers, socks].sort((a, b) => a - b);
+      expect((await pack(id, all, all)).statusCode).toBe(303);
+      const [{ id: rowId }] = rows;
+      for (const slot of [
+        { day: day(2), occasion: 'evening' },
+        // The occasion alone, on the same day: no collision with itself.
+        { day: day(2), occasion: 'work' },
+        {},
+        { day: day(4) },
+      ]) {
+        const res = await move(id, rowId, slot);
+        expect(res.statusCode, res.body).toBe(303);
+        expect(res.headers.location).toBe(
+          `/trips/${id}#${slot.day ? `day-${slot.day}` : 'any-day'}`,
+        );
+        expect(await rowsOf(id)).toEqual([
+          {
+            id: rowId,
+            outfitId: dayOutfit,
+            day: slot.day ?? null,
+            occasion: slot.occasion ?? null,
+            agent: null,
+          },
+        ]);
+        expect(await packedOf(id)).toEqual(all);
+        expect(t.logs.ops('trip.outfit.moved').at(-1)).toMatchObject({
+          tripId: id,
+          tripOutfitId: rowId,
+          outfitId: dayOutfit,
+          day: slot.day ?? null,
+          occasion: slot.occasion ?? null,
+          changed: true,
+        });
+      }
+    });
+
+    it('offers the form prefilled, and no Change on a worn row', async () => {
+      const { id, rows } = await planned(
+        [dayOutfit, { day: day(1), occasion: 'evening' }],
+        [dinnerOutfit, {}],
+      );
+      const url = `/trips/${id}/outfits/${rows[0].id}/edit`;
+      expect((await get(`/trips/${id}`)).body).toContain(`href="${url}"`);
+      const res = await get(url);
+      expect(res.statusCode).toBe(200);
+      expectFullPage(res);
+      expectOfflineGuarded(res, `/trips/${id}/outfits/${rows[0].id}`);
+      const html = unescapeHtml(res.body);
+      expect(html).toContain(`value="${day(1)}" selected=""`);
+      expect(html).toContain('value="evening" selected=""');
+      expect(html).toContain('Conference day');
+
+      // A trip on today: its outfit, marked worn, cannot be moved from here.
+      // Its own garment: a wear dirties it for the specs after this one.
+      const shirt = await garment({
+        name: 'Worn shirt',
+        category: 'tops',
+        color: ['white'],
+      });
+      const on = await newTrip({ startsOn: t.today(), endsOn: t.today() });
+      await addOutfit(on, await outfitOf('Worn today', [['tops', shirt]]), {
+        day: t.today(),
+      });
+      const [{ id: wornId }] = await rowsOf(on);
+      expect(
+        (await post(`/trips/${on}/outfits/${wornId}/wear`, {})).statusCode,
+      ).toBe(303);
+      expect((await get(`/trips/${on}`)).body).not.toContain(
+        `/outfits/${wornId}/edit`,
+      );
+    });
+
+    it('refuses a day it is on already, dated or not, writing nothing', async () => {
+      const { id, rows } = await planned(
+        [dayOutfit, { day: day(0), occasion: 'daytime' }],
+        [dayOutfit, { day: day(1) }],
+        [dayOutfit, {}],
+      );
+      for (const slot of [
+        { day: day(1), occasion: 'evening' },
+        { occasion: 'evening' },
+      ]) {
+        const res = await move(id, rows[0].id, slot);
+        expect(res.statusCode).toBe(409);
+        const html = unescapeHtml(res.body);
+        expect(html).toContain('Already on the trip for this day');
+        // What was chosen stays chosen.
+        expect(html).toContain('value="evening" selected=""');
+        expect(await rowsOf(id)).toEqual(rows);
+      }
+    });
+
+    it('refuses a day outside the trip (400) and a row of another trip (404)', async () => {
+      const { id, rows } = await planned([dayOutfit, { day: day(0) }]);
+      const outside = await move(id, rows[0].id, { day: addDays(endsOn, 1) });
+      expect(outside.statusCode).toBe(400);
+      expect(unescapeHtml(outside.body)).toContain(
+        `The date must be a day of the trip, ${startsOn} to ${endsOn}`,
+      );
+      expect(unescapeHtml(outside.body)).toContain(
+        `value="${day(0)}" selected=""`,
+      );
+      const other = await planned([dinnerOutfit, { day: day(0) }]);
+      expect((await move(id, other.rows[0].id)).statusCode).toBe(404);
+      expect(
+        (await get(`/trips/${id}/outfits/${other.rows[0].id}/edit`)).statusCode,
+      ).toBe(404);
+      expect(await rowsOf(id)).toEqual(rows);
+      expect(await rowsOf(other.id)).toEqual(other.rows);
+    });
+
+    it('makes an agent’s outfit the person’s once they change it, not before', async () => {
+      const { id } = await planned();
+      await tool(t, token, 'plan_trip_outfit', {
+        tripId: id,
+        outfitId: dayOutfit,
+        date: day(0),
+        occasion: 'work',
+      });
+      const [row] = await rowsOf(id);
+      expect(row.agent).not.toBeNull();
+      expect(
+        (await move(id, row.id, { day: day(0), occasion: 'work' })).statusCode,
+      ).toBe(303);
+      expect(await rowsOf(id)).toEqual([row]);
+      expect(t.logs.ops('trip.outfit.moved').at(-1)).toMatchObject({
+        changed: false,
+      });
+      await move(id, row.id, { day: day(1), occasion: 'work' });
+      expect(await rowsOf(id)).toEqual([{ ...row, day: day(1), agent: null }]);
+    });
+
+    it('lets one of two moves to a day through', async () => {
+      const { id, rows } = await planned(
+        [dayOutfit, { day: day(0) }],
+        [dayOutfit, { day: day(1) }],
+      );
+      const to = (db: Parameters<typeof moveTripOutfit>[0], rowId: number) =>
+        moveTripOutfit(db, {
+          tripId: id,
+          tripOutfitId: rowId,
+          ownerId: t.owner.id,
+          day: day(2),
+        });
+      const [first, second] = await interleave(
+        t.db,
+        (tx) => to(tx, rows[0].id),
+        () => to(t.db, rows[1].id),
+      );
+      expect(first).toMatchObject({ changed: true });
+      expect(second).toBe('already');
+      expect((await rowsOf(id)).map((row) => row.day)).toEqual([
+        day(2),
+        day(1),
+      ]);
+    });
+
+    it('never leaves a day outside a trip shortened meanwhile', async () => {
+      const shorter = {
+        name: 'Shorter',
+        destination: null,
+        startsOn: '',
+        endsOn: '',
+        notes: null,
+      };
+      const shorten = (db: Parameters<typeof updateTrip>[0], id: number) =>
+        updateTrip(
+          db,
+          id,
+          t.owner.id,
+          { ...shorter, startsOn, endsOn: day(1) },
+          t.today(),
+        );
+      const toLastDay = (
+        db: Parameters<typeof moveTripOutfit>[0],
+        tripId: number,
+        tripOutfitId: number,
+      ) =>
+        moveTripOutfit(db, {
+          tripId,
+          tripOutfitId,
+          ownerId: t.owner.id,
+          day: day(4),
+        });
+
+      const a = await planned([dayOutfit, { day: day(0) }]);
+      const [, refused] = await interleave(
+        t.db,
+        (tx) => shorten(tx, a.id),
+        () => toLastDay(t.db, a.id, a.rows[0].id),
+      );
+      expect(refused).toEqual({
+        notATripDay: { startsOn, endsOn: day(1) },
+      });
+      expect((await rowsOf(a.id)).map((row) => row.day)).toEqual([day(0)]);
+
+      const b = await planned([dayOutfit, { day: day(0) }]);
+      const [moved, shortened] = await interleave(
+        t.db,
+        (tx) => toLastDay(tx, b.id, b.rows[0].id),
+        () => shorten(t.db, b.id),
+      );
+      expect(moved).toMatchObject({ changed: true });
+      expect(shortened).toMatchObject({ undated: 1 });
+      expect((await rowsOf(b.id)).map((row) => row.day)).toEqual([null]);
     });
   });
 
