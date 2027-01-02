@@ -2146,6 +2146,7 @@
     "FORECAST_LATER": "From {day}: the forecast arrives day by day from {from}.",
     "TYPICAL_NOTE": "Meanwhile, the typical weather for those dates (the average of the last {years} years), not a forecast:",
     "TYPICAL_DAY": "Typically {range}, {chance}% rain chance",
+    "OUTFIT_TYPICAL": "{outfit}, in typical weather",
     "OUTFITS": "Outfits",
     "IDEAS": "Ideas for the trip",
     "DAY_IDEAS": "Ideas",

@@ -495,6 +495,7 @@ export const PLACEHOLDER_KINDS = {
   'trips.FORECAST_LATER': { day: 'copy', from: 'copy' },
   'trips.TYPICAL_NOTE': { years: 'data' },
   'trips.TYPICAL_DAY': { range: 'data', chance: 'data' },
+  'trips.OUTFIT_TYPICAL': { outfit: 'data' },
   'trips.PACKED_SUMMARY': { packed: 'data', garments: 'data', pieces: 'data' },
   'trips.NEED_ATTENTION': { count: 'data' },
   'trips.IN_OUTFITS': { count: 'data' },

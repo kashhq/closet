@@ -91,7 +91,10 @@ export interface TripModel {
 }
 
 /** Day order, then occasion order (an unsaid occasion last), then as added. */
-function byDayAndOccasion(a: TripOutfitView, b: TripOutfitView): number {
+export function byDayAndOccasion(
+  a: Pick<TripOutfitView, 'id' | 'day' | 'occasion'>,
+  b: Pick<TripOutfitView, 'id' | 'day' | 'occasion'>,
+): number {
   if (a.day !== b.day) {
     if (a.day === null) return 1;
     if (b.day === null) return -1;
@@ -198,6 +201,25 @@ export async function tripPageModel(
   return found && { ...found.model, copyFrom: found.copyFrom };
 }
 
+/** TripModel.worn: which of the trip's outfits are worn, by trip outfit id. */
+export function wornOutfits(
+  trip: { startsOn: IsoDate; endsOn: IsoDate },
+  outfits: readonly Pick<TripOutfitView, 'id' | 'outfitId' | 'day'>[],
+  entries: readonly { outfitId: number; day: IsoDate; entryId: number }[],
+  today: IsoDate,
+): Map<number, number> {
+  const entryOfWear = new Map(
+    entries.map((w) => [`${w.outfitId} ${w.day}`, w.entryId]),
+  );
+  return new Map(
+    outfits.flatMap((o): [number, number][] => {
+      const day = tripWearDay(trip, o.day, today);
+      const entryId = entryOfWear.get(`${o.outfitId} ${day}`);
+      return entryId === undefined ? [] : [[o.id, entryId]];
+    }),
+  );
+}
+
 async function readTrip(
   db: Db,
   ownerId: number,
@@ -217,16 +239,7 @@ async function readTrip(
   const trip = tripRow(row.trip);
   const phase = tripPhase(trip, today);
   const outfits = row.outfits.sort(byDayAndOccasion);
-  const entryOfWear = new Map(
-    row.worn.map((w) => [`${w.outfitId} ${w.day}`, w.entryId]),
-  );
-  const worn = new Map(
-    outfits.flatMap((o): [number, number][] => {
-      const day = tripWearDay(trip, o.day, today);
-      const entryId = entryOfWear.get(`${o.outfitId} ${day}`);
-      return entryId === undefined ? [] : [[o.id, entryId]];
-    }),
-  );
+  const worn = wornOutfits(trip, outfits, row.worn, today);
   // Each garment's uses, in reading order (the order the list keeps).
   const uses = new Map<number, GarmentUse[]>();
   for (const view of outfits) {

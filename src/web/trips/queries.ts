@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  gte,
   inArray,
   isNotNull,
   type SQL,
@@ -12,14 +13,17 @@ import type { Db, Queryable } from '../../db/client';
 import { createOnce } from '../../db/create-once';
 import { lockedOwnerId, ownerLockCte, ownerLocked } from '../../db/owner-lock';
 import {
+  garment,
   outfit,
   outfitCalendar,
+  outfitSlot,
   trip,
   tripGarmentPacked,
   tripItem,
   tripOutfit,
 } from '../../db/schema';
 import type { Occasion } from '../../wardrobe/occasions';
+import type { GarmentWeatherFields } from '../../weather/match';
 import type { OutfitOrigin } from '../../wardrobe/outfit-origin';
 import { tripMovedBy } from '../../wardrobe/trip-move';
 import type { PickedLocation } from '../../weather/location';
@@ -941,6 +945,65 @@ export function outfitsWornOnTripSql(
     where ${and(
       eq(outfitCalendar.ownerId, ownerId),
       isNotNull(outfitCalendar.wornAt),
+    )}
+  )`;
+}
+
+/** A dated trip outfit as the trip's weather judges it (tripForecast). */
+export interface PlannedOutfit {
+  /** The trip_outfit row's id. */
+  id: number;
+  outfitId: number;
+  name: string | null;
+  day: IsoDate;
+  occasion: Occasion | null;
+  garments: GarmentWeatherFields[];
+}
+
+/**
+ * The trip's outfits of a day from `from` on, each with what the matching
+ * reads of its garments (once each, however many slots hold it), as a
+ * scalar subquery: tripForecast reads it with the weather's cache rows.
+ */
+export function plannedOutfitsSql(
+  tripId: number,
+  ownerId: number,
+  from: IsoDate,
+): SQL<PlannedOutfit[]> {
+  return sql<PlannedOutfit[]>`(
+    select coalesce(
+      json_agg(json_build_object(
+        'id', ${tripOutfit.id},
+        'outfitId', ${outfit.id},
+        'name', ${outfit.name},
+        'day', ${tripOutfit.day},
+        'occasion', ${tripOutfit.occasion},
+        'garments', (
+          select coalesce(
+            json_agg(json_build_object(
+              'category', ${garment.category},
+              'type', ${garment.type},
+              'fabricWeight', ${garment.fabricWeight},
+              'warmth', ${garment.warmth},
+              'waterResistant', ${garment.waterResistant}
+            )),
+            '[]'
+          )
+          from ${garment}
+          where ${eq(garment.ownerId, ownerId)} and ${garment.id} in (
+            select ${outfitSlot.garmentId} from ${outfitSlot}
+            where ${eq(outfitSlot.outfitId, outfit.id)}
+          )
+        )
+      )),
+      '[]'
+    )
+    from ${tripOutfit}
+    inner join ${outfit} on ${eq(outfit.id, tripOutfit.outfitId)}
+    where ${and(
+      eq(tripOutfit.tripId, tripId),
+      eq(outfit.ownerId, ownerId),
+      gte(tripOutfit.day, from),
     )}
   )`;
 }

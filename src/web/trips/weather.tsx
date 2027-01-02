@@ -6,6 +6,7 @@ import {
   type TemperatureUnit,
 } from '../../weather/temperature';
 import { PostForm } from '../form';
+import { ChipList, problemChip } from '../gallery/chips';
 import { dayLabel, shortDayLabel } from '../date-labels';
 import { t } from '../i18n';
 import { type PlaceAnswer } from '../weather/place-input';
@@ -17,8 +18,13 @@ import {
   OpenMeteoCredit,
   UNIT_SYMBOLS,
 } from '../weather/views';
-import type { TripForecast, TripTypicalDay, TripWeatherDay } from './forecast';
-import { tripIdeasUrl, tripUrl } from './urls';
+import type {
+  TripForecast,
+  TripOutfitProblems,
+  TripTypicalDay,
+  TripWeatherDay,
+} from './forecast';
+import { dayAnchor, tripIdeasUrl, tripUrl } from './urls';
 
 /**
  * The trip page's weather fragment (GET /trips/:id/weather): the
@@ -135,7 +141,10 @@ function TripWeatherRow(props: {
     needs?.layer ? t('weather.TAKE_LAYER') : null,
   ].filter((note) => note !== null);
   return (
-    <li class="flex items-center gap-2 py-1.5" data-weather-day={forecast.day}>
+    <li
+      class="flex flex-wrap items-center gap-x-2 py-1.5"
+      data-weather-day={forecast.day}
+    >
       <ConditionIcon condition={conditionOf(forecast.code)} />
       <span class="flex flex-col min-w-0 flex-1">
         <span class="text-sm">
@@ -164,6 +173,11 @@ function TripWeatherRow(props: {
       >
         {t('trips.DAY_IDEAS')}
       </a>
+      <OutfitWarnings
+        day={forecast.day}
+        outfits={props.day.outfitProblems}
+        typical={false}
+      />
     </li>
   );
 }
@@ -181,7 +195,10 @@ function TripTypicalRow(props: {
   const { day, normals, needs } = props.day;
   const { unit } = props;
   return (
-    <li class="flex items-center gap-2 py-1.5" data-typical-day={day}>
+    <li
+      class="flex flex-wrap items-center gap-x-2 py-1.5"
+      data-typical-day={day}
+    >
       <span class="flex flex-col min-w-0 flex-1">
         <span class="text-sm">
           <span class="font-medium">{dayLabel(day)}</span>{' '}
@@ -200,7 +217,48 @@ function TripTypicalRow(props: {
       >
         {t('trips.DAY_IDEAS')}
       </a>
+      <OutfitWarnings
+        day={day}
+        outfits={props.day.outfitProblems}
+        typical={true}
+      />
     </li>
+  );
+}
+
+/**
+ * The day's planned outfits that do not suit it, under its row: each one's
+ * name, linking to the day's outfits above, and its problems. A typical
+ * day's say so: they are no forecast's.
+ */
+function OutfitWarnings(props: {
+  day: TripWeatherDay['forecast']['day'];
+  outfits: readonly TripOutfitProblems[];
+  typical: boolean;
+}) {
+  if (props.outfits.length === 0) return null;
+  return (
+    <ul class="flex flex-col gap-1 basis-full pt-1">
+      {props.outfits.map((outfit) => {
+        const name = outfit.name || t('UNTITLED_OUTFIT');
+        return (
+          <li
+            class="flex flex-wrap items-center gap-1"
+            data-outfit-warning={outfit.tripOutfitId}
+          >
+            <a
+              href={`#${dayAnchor(props.day)}`}
+              class="link text-xs min-w-0 break-words"
+            >
+              {props.typical
+                ? t('trips.OUTFIT_TYPICAL', { outfit: name })
+                : name}
+            </a>
+            <ChipList chips={outfit.problems.map(problemChip)} />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
