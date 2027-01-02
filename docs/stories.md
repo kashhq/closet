@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 289 stories, 284 proven, 5 with no test.**
+**Count: 290 stories, 285 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -181,6 +181,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | The reminder comes at that time and opens Today | Web Push | `test/integration/push-reminders.spec.ts` | `sends the morning reminder at its minute, to the devices that chose it, opening Today` |
 | I share a garment by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `a new garment has no public link until Share is tapped` |
 | I share an outfit by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `an outfit starts unshared and is shared and stopped by its owner alone` |
+| I open a public link that was stopped or deleted and it says it no longer works | Sharing | `test/integration/share-page.spec.ts` | `offers someone signed in the way home from a link that no longer works` |
 | I end a household member's share, and their access goes | Sharing | `test/integration/share-lifecycle.spec.ts` | `by the grantor: the MANAGE grantee loses read and write access` |
 | I lower a household member's edit access to view only | Sharing | `test/integration/share-lifecycle.spec.ts` | `by the grantor: the grantee still reads, but no edits, prices or notes, until a new edit link` |
 | I make an agent token after giving my password, and see it once with the command to connect | MCP server | `test/integration/access-tokens.spec.ts` | `shows a new token once, with the command that connects Claude Code` |

@@ -14,8 +14,8 @@ import {
 } from './share-page';
 import { publicShareUrl } from './urls';
 
-// Navigation state from a link, never a 400: a missing or unknown value
-// renders the empty page (a 404), as a link to a deleted or stopped item does.
+// Navigation state from a link, never a 400: a missing or unknown value says
+// the link no longer works (a 404), as a deleted or stopped item's does.
 const ShareQuery = Type.Object({
   shareableId: Type.Optional(Type.String({ maxLength: 255 })),
   type: Type.Optional(Type.String()),
@@ -94,8 +94,8 @@ export const shareRoutes: FastifyPluginCallbackTypebox<WebOptions> = (
         : undefined;
       const preview =
         shared && sharePreview(requestOrigin(request), shareableId, shared);
-      // Nothing shared under that id (never shared, stopped, deleted): the
-      // empty page as a 404, so a crawler drops the preview it kept (#669).
+      // Nothing shared under that id (never shared, stopped, deleted): a 404,
+      // so a crawler drops the preview it kept (#669).
       return renderPage(
         reply,
         <SharePage

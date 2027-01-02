@@ -2,8 +2,9 @@ import { Card } from '../card';
 import { imageUrl } from '../files/image-url';
 import { t } from '../i18n';
 import { PageShell } from '../layout/page-shell';
-import { GarmentThumb, HangerIcon } from '../layout/parts';
+import { EmptyState, GarmentThumb, HangerIcon } from '../layout/parts';
 import { FootMark } from '../outfits/collage';
+import { SECTION_HOME } from '../layout/sections';
 import { garmentMarks } from '../../wardrobe/marks';
 import { isPieceToBuy } from '../outfits/references';
 import type { ViewContext } from '../view-context';
@@ -33,8 +34,8 @@ export function sharedBy(owner: { firstName: string | null }) {
 
 /**
  * GET /share: the landing page of a garment or outfit share link, opened by
- * whoever the link was sent to and fetched by link-preview crawlers. An
- * unknown link renders the empty page, as it always has.
+ * whoever the link was sent to and fetched by link-preview crawlers. A link
+ * that finds nothing says it no longer works, whatever the reason.
  */
 export function SharePage(props: {
   ctx: ViewContext;
@@ -56,10 +57,18 @@ export function SharePage(props: {
       }
       bar={{ title: ctx.appName }}
     >
-      {shared && (
+      {shared ? (
         <div class="flex flex-col items-center gap-6">
           <SharedItem shared={shared} />
         </div>
+      ) : (
+        <EmptyState message={t('publicShare.LINK_GONE')}>
+          {ctx.user && (
+            <a href={SECTION_HOME.today} class="btn btn-outline">
+              {t('RETURN_TO_HOME')}
+            </a>
+          )}
+        </EmptyState>
       )}
     </PageShell>
   );
