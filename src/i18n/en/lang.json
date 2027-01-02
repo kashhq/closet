@@ -134,6 +134,8 @@
   "MASK_BRUSH_SIZE": "Brush size",
   "MASK_EDITOR_UNDO": "Undo",
   "MASK_EDITOR_SHOW_WHOLE": "Show whole photo",
+  "MASK_EDITOR_ZOOM_IN": "Zoom in",
+  "MASK_EDITOR_ZOOM_OUT": "Zoom out",
   "MASK_EDITOR_FAILED": "Not saved. Your changes are still here: try again.",
   "MASK_EDITOR_GONE": "Not saved: this photo was changed or removed. Close the editor and reopen the page.",
   "MASK_EDITOR_NOT_SAVED": "Your cutout changes were not saved.",

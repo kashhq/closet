@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 288 stories, 283 proven, 5 with no test.**
+**Count: 289 stories, 284 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -38,6 +38,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | The cutout appears by itself once it is made | Background removal | `test/integration/cutout-upload.spec.ts` | `swaps the cutout in once the queue has made it, and stops polling` |
 | A failed cutout offers Try again | Background removal | `test/integration/cutout-upload.spec.ts` | `shows a failed cutout with a native-post "Try again" that requeues it` |
 | I touch up a cutout by hand | Background removal | `test/integration/mask-edit.spec.ts` | `replaces the cutout, rewrites the thumb and bumps the version` |
+| I zoom into my cutout by pinch or by button to touch up a fine edge, and the pinch leaves no mark | Background removal | `test/mask-editor.spec.ts` | `a pinch zooms the cutout under a sheet that stays put, and paints nothing` |
 | I have the background removed again, replacing a spoiled cutout | Background removal | `test/integration/cutout-redo.spec.ts` | `redoes a touched-up cutout under a new version and deletes the old files` |
 | A save of my touched-up cutout that fails keeps the editor and my strokes | Background removal | `test/mask-editor.spec.ts` | `a save with no connection keeps the editor and its strokes, and the next one lands` |
 | I turn a photo a quarter turn | Images | `test/integration/photo-rotate.spec.ts` | `replaces the photo with a turned copy, queues its cutout and leaves no orphan` |

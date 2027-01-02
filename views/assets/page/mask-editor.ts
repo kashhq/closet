@@ -5,6 +5,7 @@
  * the edited cutout replaces the stored one (POST /wardrobe/:id/nobg); no
  * model runs here. The dialog stays open until the save has answered, so a
  * failed save loses no strokes; leaving it with unsaved ones asks first.
+ * One finger paints; two zoom and pan (mask-zoom.ts), as do the buttons.
  *
  * page-mount.ts binds it from the garment page's `pageModule('mask-editor')`
  * (garment-page.tsx), so a boosted navigation back to the page binds it
@@ -23,6 +24,7 @@ import {
   MASK_SAVE_URL,
   MASK_TEXT,
 } from '../../../src/web/page-contract';
+import { createZoom, type Point } from '../mask-zoom';
 
 type Brush = 'erase' | 'restore';
 
@@ -47,6 +49,11 @@ const GONE_STATUSES = [404, 409];
 // A stroke's or Show whole photo's worth of pixels each (4.6 MB at 1080 px).
 const UNDO_STEPS = 8;
 const TOAST_MS = 6_000;
+// A second finger turns a stroke into a pinch, and the stroke is taken back,
+// while the stroke is this young or has moved no further than this (screen
+// px). A stroke older and longer is painting: it goes on, the finger ignored.
+const PINCH_WITHIN_MS = 250;
+const PINCH_WITHIN_PX = 10;
 
 async function fetchBitmap(url: string): Promise<ImageBitmap> {
   const response = await fetch(url);
@@ -142,6 +149,8 @@ function editCutout(
   const sizeInput = byId(MASK_EDITOR_IDS.size, HTMLInputElement);
   const undoButton = byId(MASK_EDITOR_IDS.undo, HTMLButtonElement);
   const showWholeButton = byId(MASK_EDITOR_IDS.showWhole, HTMLButtonElement);
+  const zoomInButton = byId(MASK_EDITOR_IDS.zoomIn, HTMLButtonElement);
+  const zoomOutButton = byId(MASK_EDITOR_IDS.zoomOut, HTMLButtonElement);
   const acceptButton = byId(MASK_EDITOR_IDS.accept, HTMLButtonElement);
   const skipButton = byId(MASK_EDITOR_IDS.skip, HTMLButtonElement);
   const busy = byId(MASK_EDITOR_IDS.busy, HTMLElement);
@@ -158,13 +167,32 @@ function editCutout(
   const source = alignOriginal(original, size);
 
   let brush: Brush = 'erase';
-  // The stroke under way: the one pointer that owns it (a second finger is
-  // ignored until it ends, or its moves would paint a streak between the two)
-  // and where it last painted, in canvas pixels.
+  // The stroke under way: the one pointer that owns it (another finger never
+  // paints while it does, or its moves would paint a streak between the two),
+  // where it last painted, in canvas pixels, where and when it began, how far
+  // it has been since, and the undo step it pushed out of a full history.
   let stroke: {
     pointerId: number;
-    last: { x: number; y: number } | null;
+    touch: boolean;
+    last: Point | null;
+    start: Point;
+    startedAt: number;
+    travelled: number;
+    dropped: ImageData | undefined;
   } | null = null;
+  // Where each finger on the canvas is, in screen pixels.
+  const fingers = new Map<number, Point>();
+  // The two fingers zooming, and what their start set: their distance, the
+  // zoom, and the point of the canvas between them.
+  let pinch: {
+    ids: [number, number];
+    distance: number;
+    level: number;
+    anchor: Point;
+  } | null = null;
+  // Set by a pinch until every finger has lifted: the last one paints no dot.
+  let pinched = false;
+  const zoom = createZoom(canvas, zoomInButton, zoomOutButton);
   // The pixels before each of the last UNDO_STEPS changes, and how many
   // changes are unsaved (more than the history holds, maybe).
   const history: ImageData[] = [];
@@ -185,17 +213,29 @@ function editCutout(
     busy.hidden = !saving;
   };
 
+  /** Returns the step a full history dropped to make room. */
   const remember = () => {
     history.push(context.getImageData(0, 0, canvas.width, canvas.height));
-    if (history.length > UNDO_STEPS) history.shift();
+    const dropped = history.length > UNDO_STEPS ? history.shift() : undefined;
     changes += 1;
     render();
+    return dropped;
   };
-  const undo = () => {
-    const before = stroke ? undefined : history.pop();
+  const revert = () => {
+    const before = history.pop();
     if (!before) return;
     context.putImageData(before, 0, 0);
     changes -= 1;
+    render();
+  };
+  const undo = () => {
+    if (!stroke) revert();
+  };
+  /** As if the stroke never was: its pixels, its step and the step it cost. */
+  const takeBack = ({ dropped }: NonNullable<typeof stroke>) => {
+    stroke = null;
+    revert();
+    if (dropped) history.unshift(dropped);
     render();
   };
   const showWhole = () => {
@@ -212,6 +252,7 @@ function editCutout(
     restoreButton.setAttribute('aria-pressed', String(next === 'restore'));
   };
   selectBrush('erase');
+  zoom.reset();
   errorLine.textContent = '';
   render();
 
@@ -254,26 +295,99 @@ function editCutout(
   };
 
   const startStroke = (event: PointerEvent) => {
-    if (event.button !== 0 || stroke || saving) return;
+    if (event.button !== 0 || stroke || pinched || saving) return;
     canvas.setPointerCapture(event.pointerId);
-    remember();
-    stroke = { pointerId: event.pointerId, last: null };
+    const dropped = remember();
+    stroke = {
+      pointerId: event.pointerId,
+      touch: event.pointerType === 'touch',
+      last: null,
+      start: { x: event.clientX, y: event.clientY },
+      startedAt: event.timeStamp,
+      travelled: 0,
+      dropped,
+    };
     paintTo(stroke, event);
   };
   const continueStroke = (event: PointerEvent) => {
-    if (stroke?.pointerId === event.pointerId) paintTo(stroke, event);
+    if (stroke?.pointerId !== event.pointerId) return;
+    const { x, y } = stroke.start;
+    stroke.travelled = Math.max(
+      stroke.travelled,
+      Math.hypot(event.clientX - x, event.clientY - y),
+    );
+    paintTo(stroke, event);
   };
   const endStroke = (event: PointerEvent) => {
     if (stroke?.pointerId === event.pointerId) stroke = null;
   };
 
+  const between = ([a, b]: [number, number]) => {
+    const from = fingers.get(a)!;
+    const to = fingers.get(b)!;
+    return {
+      distance: Math.max(1, Math.hypot(to.x - from.x, to.y - from.y)),
+      middle: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+    };
+  };
+  const startPinch = () => {
+    const ids = [...fingers.keys()] as [number, number];
+    const { distance, middle } = between(ids);
+    const anchor = zoom.fractionAt(middle);
+    pinch = { ids, distance, level: zoom.level(), anchor };
+    pinched = true;
+  };
+
+  const pointerDown = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') return startStroke(event);
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (fingers.size === 2 && !saving) {
+      const early =
+        stroke?.touch === true &&
+        (event.timeStamp - stroke.startedAt < PINCH_WITHIN_MS ||
+          stroke.travelled < PINCH_WITHIN_PX);
+      // A finger back on the canvas after a pinch pinches again.
+      if (early || pinched) {
+        if (stroke) takeBack(stroke);
+        canvas.setPointerCapture(event.pointerId);
+        startPinch();
+        return;
+      }
+    }
+    startStroke(event);
+  };
+  const pointerMove = (event: PointerEvent) => {
+    if (fingers.has(event.pointerId)) {
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (pinch?.ids.includes(event.pointerId)) {
+      const { distance, middle } = between(pinch.ids);
+      zoom.zoomTo(
+        (pinch.level * distance) / pinch.distance,
+        pinch.anchor,
+        middle,
+      );
+      return;
+    }
+    continueStroke(event);
+  };
+  const pointerEnd = (event: PointerEvent) => {
+    fingers.delete(event.pointerId);
+    if (pinch?.ids.includes(event.pointerId)) pinch = null;
+    if (fingers.size === 0) pinched = false;
+    endStroke(event);
+  };
+
   const listeners = new AbortController();
   const { signal } = listeners;
-  canvas.addEventListener('pointerdown', startStroke, { signal });
-  canvas.addEventListener('pointermove', continueStroke, { signal });
-  canvas.addEventListener('pointerup', endStroke, { signal });
-  canvas.addEventListener('pointercancel', endStroke, { signal });
-  canvas.addEventListener('lostpointercapture', endStroke, { signal });
+  canvas.addEventListener('pointerdown', pointerDown, { signal });
+  canvas.addEventListener('pointermove', pointerMove, { signal });
+  canvas.addEventListener('pointerup', pointerEnd, { signal });
+  canvas.addEventListener('pointercancel', pointerEnd, { signal });
+  canvas.addEventListener('lostpointercapture', pointerEnd, { signal });
+  zoomInButton.addEventListener('click', () => zoom.step('in'), { signal });
+  zoomOutButton.addEventListener('click', () => zoom.step('out'), { signal });
+  window.addEventListener('resize', zoom.refit, { signal });
   eraseButton.addEventListener('click', () => selectBrush('erase'), { signal });
   restoreButton.addEventListener('click', () => selectBrush('restore'), {
     signal,

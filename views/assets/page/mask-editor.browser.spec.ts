@@ -105,8 +105,13 @@ function fakeServer(fake: {
 
 const ids = MASK_EDITOR_IDS;
 // The canvas is shown at half its pixels (40 px for an 80 px cutout), so a
-// screen offset is half a canvas one; touch-action none is the page's touch-none.
-const CANVAS_STYLE = 'display:block;width:40px;height:40px;touch-action:none';
+// screen offset is half a canvas one; the wrapper, max-width and touch-action
+// none are the page's overflow-auto, max-w-full and touch-none. A style sheet,
+// as the module sets and clears the element's own style to zoom.
+const CANVAS_STYLE = `<style>
+  #mask-wrapper { width: 40px; overflow: auto; }
+  #${ids.canvas} { display: block; width: 40px; max-width: 100%; touch-action: none; }
+</style>`;
 const TEXTS = {
   failed: 'Not saved, try again',
   gone: 'The photo was changed',
@@ -143,7 +148,10 @@ const MARKUP = `
       <input id="${ids.size}" type="range" min="4" max="80" value="10">
       <button id="${ids.undo}" type="button" disabled>Undo</button>
       <button id="${ids.showWhole}" type="button">Show whole photo</button>
-      <canvas id="${ids.canvas}" style="${CANVAS_STYLE}"></canvas>
+      <button id="${ids.zoomIn}" type="button">Zoom in</button>
+      <button id="${ids.zoomOut}" type="button" disabled>Zoom out</button>
+      ${CANVAS_STYLE}
+      <div id="mask-wrapper"><canvas id="${ids.canvas}"></canvas></div>
       <p id="${ids.error}" role="alert" ${textAttributes}></p>
       <button id="${ids.skip}" type="button">Skip</button>
       <button id="${ids.accept}" type="button"><span id="${ids.busy}" hidden>…</span>Accept</button>
@@ -833,42 +841,299 @@ describe('the brush', () => {
       await closePage(page);
     }
   });
+});
 
-  describe('with two fingers', () => {
-    // One CDP session: the browser's touch state belongs to it.
-    const touchOn = async (page: Page) => {
-      const session = await page.context().newCDPSession(page);
-      return (
-        type: 'touchStart' | 'touchMove' | 'touchEnd',
-        touchPoints: { id: number; x: number; y: number }[],
-      ) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
-    };
+type Touch = { id: number; x: number; y: number };
 
-    it('paints under the first finger only, never a streak between the two', async () => {
-      const { page, box } = await openOver(GREEN_CUTOUT, true);
+/** Touch events through one CDP session: the browser's touch state is its. */
+async function touchOn(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  // A touch sent before the new dialog has been drawn reaches nothing.
+  await nextFrame(page);
+  await nextFrame(page);
+  return (
+    type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+    touchPoints: Touch[],
+  ) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+}
+
+const canvasBox = async (page: Page) =>
+  (await page.locator(`#${ids.canvas}`).boundingBox())!;
+
+const dataUrl = (page: Page) =>
+  page.evaluate(
+    (id) => (document.getElementById(id) as HTMLCanvasElement).toDataURL(),
+    ids.canvas,
+  );
+
+/** How many canvas pixels are fully erased. */
+const erased = (page: Page) =>
+  page.evaluate((id) => {
+    const canvas = document.getElementById(id) as HTMLCanvasElement;
+    const { data } = canvas
+      .getContext('2d')!
+      .getImageData(0, 0, canvas.width, canvas.height);
+    let count = 0;
+    for (let at = 3; at < data.length; at += 4) if (data[at] === 0) count += 1;
+    return count;
+  }, ids.canvas);
+
+/** Fingers 10 px either side of the canvas's centre, spread to `to` px. */
+async function pinchTo(page: Page, to: number) {
+  const box = await canvasBox(page);
+  const touch = await touchOn(page);
+  const at = (half: number) => [
+    { id: 1, x: box.x + 20 - half, y: box.y + 20 },
+    { id: 2, x: box.x + 20 + half, y: box.y + 20 },
+  ];
+  await touch('touchStart', at(10).slice(0, 1));
+  await touch('touchStart', at(10));
+  await touch('touchMove', at(to));
+  await touch('touchEnd', []);
+}
+
+describe('with two fingers', () => {
+  const opened = () => openOver(GREEN_CUTOUT, true);
+
+  it("takes the first finger's stroke back and leaves nothing to discard", async () => {
+    const { page, box } = await opened();
+    try {
+      const before = await dataUrl(page);
+      const a = { id: 1, x: box.x + 5, y: box.y + 20 };
+      const b = { id: 2, x: box.x + 35, y: box.y + 20 };
+      const touch = await touchOn(page);
+      await touch('touchStart', [a]);
+      expect(await erased(page)).toBeGreaterThan(0);
+      await touch('touchStart', [a, b]);
+      await touch('touchMove', [{ ...a, x: a.x + 1 }, b]);
+      await touch('touchEnd', []);
+      expect(await dataUrl(page)).toBe(before);
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+      await page.click(`#${ids.skip}`);
+      await pencilEnabled(page);
+      expect(await isOpen(page, ids.dialog)).toBe(false);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('lets a late second finger neither zoom nor paint a streak', async () => {
+    const { page, box } = await opened();
+    try {
+      // Not at the canvas's top edge: Chromium's touch adjustment would give a
+      // touch there to the button above.
+      const a = { id: 1, x: box.x + 5, y: box.y + 20 };
+      const b = { id: 2, x: box.x + 35, y: box.y + 34 };
+      const touch = await touchOn(page);
+      await touch('touchStart', [a]);
+      expect(await erased(page)).toBeGreaterThan(0);
+      const moved = { ...a, x: a.x + 20 };
+      await touch('touchMove', [moved]);
+      await page.waitForTimeout(300);
+      await touch('touchStart', [moved, b]);
+      await touch('touchMove', [moved, { ...b, x: b.x - 4 }]);
+      await touch('touchEnd', []);
+      expect(
+        alphas(
+          await pixelsAt(page, [
+            [12, 40], // under finger A
+            [70, 68], // under finger B
+          ]),
+        ),
+      ).toEqual([0, 255]);
+      expect((await canvasBox(page)).width).toBe(40);
+      expect(await page.isEnabled(`#${ids.undo}`)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('zooms by their spread, up to six times, and paints nothing', async () => {
+    const { page } = await opened();
+    try {
+      const before = await dataUrl(page);
+      await pinchTo(page, 20);
+      expect((await canvasBox(page)).width).toBeCloseTo(80, 0);
+      expect(await page.isEnabled(`#${ids.zoomOut}`)).toBe(true);
+      expect(
+        await page.evaluate(
+          () => document.getElementById('mask-wrapper')!.offsetHeight,
+        ),
+      ).toBe(40);
+      expect(await dataUrl(page)).toBe(before);
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it.each(['touchEnd', 'touchCancel'] as const)(
+    'paints no dot with the finger left behind, then paints again (%s)',
+    async (end) => {
+      const { page, box } = await opened();
       try {
-        const a = { id: 1, x: box.x + 5, y: box.y + 20 };
-        const b = { id: 2, x: box.x + 35, y: box.y + 20 };
+        const a = { id: 1, x: box.x + 10, y: box.y + 20 };
+        const b = { id: 2, x: box.x + 30, y: box.y + 20 };
+        const c = { id: 3, x: box.x + 20, y: box.y + 30 };
         const touch = await touchOn(page);
         await touch('touchStart', [a]);
         await touch('touchStart', [a, b]);
-        // Each finger drifts in turn, as in an attempted pinch.
-        const a2 = { ...a, x: a.x + 1 };
-        await touch('touchMove', [a2, b]);
-        await touch('touchMove', [a2, { ...b, x: b.x - 1 }]);
+        // A third finger is ignored; then one lifts and the rest drift.
+        await touch('touchStart', [a, b, c]);
+        await touch('touchEnd', [b, c]);
+        await touch('touchMove', [{ ...a, y: a.y + 10 }]);
+        await touch(end, []);
+        expect(await erased(page)).toBe(0);
+        await touch('touchStart', [a]);
         await touch('touchEnd', []);
-        expect(
-          alphas(
-            await pixelsAt(page, [
-              [12, 40], // under finger A
-              [40, 40], // midway between the fingers
-              [68, 40], // under finger B
-            ]),
-          ),
-        ).toEqual([0, 255, 255]);
+        expect(await erased(page)).toBeGreaterThan(0);
       } finally {
         await closePage(page);
       }
-    });
+    },
+  );
+
+  it('pinches again with a finger put back, without painting', async () => {
+    const { page, box } = await opened();
+    try {
+      const a = { id: 1, x: box.x + 10, y: box.y + 20 };
+      const b = { id: 2, x: box.x + 30, y: box.y + 20 };
+      const touch = await touchOn(page);
+      await touch('touchStart', [a]);
+      await touch('touchStart', [a, b]);
+      await touch('touchEnd', [b]);
+      await touch('touchStart', [a, { ...b, id: 3 }]);
+      await touch('touchMove', [
+        { ...a, x: a.x - 10 },
+        { ...b, id: 3, x: b.x + 10 },
+      ]);
+      await touch('touchEnd', []);
+      expect((await canvasBox(page)).width).toBeCloseTo(80, 0);
+      expect(await erased(page)).toBe(0);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('costs no undo step when the history is full', async () => {
+    const { page, box } = await opened();
+    try {
+      for (let step = 0; step < 8; step += 1) {
+        await tap(page, box, 3 + step * 4, 5);
+      }
+      const painted = await dataUrl(page);
+      await pinchTo(page, 20);
+      expect(await dataUrl(page)).toBe(painted);
+      for (let step = 0; step < 8; step += 1) {
+        await page.click(`#${ids.undo}`);
+      }
+      expect(await erased(page)).toBe(0);
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('changes nothing while saving', async () => {
+    const { page } = await opened();
+    try {
+      await page.evaluate(() => (window.holdSaves = true));
+      const before = await dataUrl(page);
+      await page.click(`#${ids.accept}`);
+      await page.waitForFunction(() => window.saveCount === 1);
+      await pinchTo(page, 20);
+      expect(await dataUrl(page)).toBe(before);
+      await page.evaluate(() => window.releaseSave());
+    } finally {
+      await closePage(page);
+    }
+  });
+});
+
+describe('zoom', () => {
+  const widthAfter = async (page: Page, id: string) => {
+    await page.click(`#${id}`);
+    return Math.round((await canvasBox(page)).width);
+  };
+
+  it('steps from fitted to six times and back, each button off at its end', async () => {
+    const { page } = await openOver(GREEN_CUTOUT);
+    try {
+      expect(await page.isDisabled(`#${ids.zoomOut}`)).toBe(true);
+      const widths: number[] = [];
+      for (let press = 0; press < 5; press += 1) {
+        widths.push(await widthAfter(page, ids.zoomIn));
+      }
+      expect(widths).toEqual([60, 80, 120, 160, 240]);
+      expect(await page.isDisabled(`#${ids.zoomIn}`)).toBe(true);
+      for (let press = 0; press < 5; press += 1) {
+        await widthAfter(page, ids.zoomOut);
+      }
+      expect((await canvasBox(page)).width).toBe(40);
+      expect(await page.isDisabled(`#${ids.zoomOut}`)).toBe(true);
+      expect(await page.isEnabled(`#${ids.zoomIn}`)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('keeps the focus in the dialog when the button pressed turns off', async () => {
+    const { page } = await openOver(GREEN_CUTOUT);
+    try {
+      await page.focus(`#${ids.zoomIn}`);
+      for (let press = 0; press < 5; press += 1) {
+        await page.keyboard.press('Enter');
+      }
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+        ids.zoomOut,
+      );
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('paints under the pointer, the disc finer by the zoom', async () => {
+    const { page } = await openOver(GREEN_CUTOUT);
+    try {
+      await page.click(`#${ids.zoomIn}`);
+      await page.click(`#${ids.zoomIn}`);
+      // Twice zoomed about the middle: the wrapper shows canvas px 20..60,
+      // one to a screen px, so the 10 px brush is a 10 px radius, not 20.
+      const wrapper = (await page.locator('#mask-wrapper').boundingBox())!;
+      await tap(page, wrapper, 10, 30);
+      expect(
+        alphas(
+          await pixelsAt(page, [
+            [30, 50],
+            [30, 58],
+            [30, 63],
+            [43, 50],
+          ]),
+        ),
+      ).toEqual([0, 0, 255, 255]);
+      await page.click(`#${ids.undo}`);
+      expect(await erased(page)).toBe(0);
+      await page.click(`#${ids.showWhole}`);
+      expect((await canvasBox(page)).width).toBe(80);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('opens fitted again, and stays zoomed through a resize', async () => {
+    const { page } = await openOver(GREEN_CUTOUT);
+    try {
+      await page.click(`#${ids.zoomIn}`);
+      await page.setViewportSize({ width: 700, height: 400 });
+      await nextFrame(page);
+      expect((await canvasBox(page)).width).toBe(60);
+      await page.click(`#${ids.skip}`);
+      await pencilEnabled(page);
+      await openEditor(page);
+      expect((await canvasBox(page)).width).toBe(40);
+      expect(await page.isDisabled(`#${ids.zoomOut}`)).toBe(true);
+    } finally {
+      await closePage(page);
+    }
   });
 });

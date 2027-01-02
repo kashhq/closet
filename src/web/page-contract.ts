@@ -356,6 +356,8 @@ export const MASK_EDITOR_IDS = {
   skip: 'maskEditorSkip',
   undo: 'maskEditorUndo',
   showWhole: 'maskEditorShowWhole',
+  zoomIn: 'maskEditorZoomIn',
+  zoomOut: 'maskEditorZoomOut',
   busy: 'maskEditorBusy',
   error: 'maskEditorError',
 } as const;
