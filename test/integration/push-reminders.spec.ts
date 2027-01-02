@@ -12,7 +12,7 @@ import {
 } from 'vitest';
 import webpush, { type PushSubscription } from 'web-push';
 import { createDb, type Db } from '../../src/db/client';
-import { pushReminder, userDevice } from '../../src/db/schema';
+import { pushReminder, tripItem, userDevice } from '../../src/db/schema';
 import { type MinuteOfDay } from '../../src/push/reminders';
 import { addDays, instantAt, type IsoDate } from '../../src/calendar-date';
 import { parsePushPayload, type PushPayload } from '../../src/web/push/payload';
@@ -164,6 +164,7 @@ describe('push reminders', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('never runs in the harness: createApp schedules nothing', () => {
@@ -521,6 +522,75 @@ describe('push reminders', () => {
       });
       await sendDueReminders(deps, onTheMinute(today, 22, 5));
       expect(sentTo(phone)).toEqual([]);
+    });
+
+    it('says what is left to pack the evening before a trip, once, worn or not', async () => {
+      const today = addDays(DAY, 20);
+      // The "Wore today" below is of this day too.
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: instantAt(today, 12, t.timeZone),
+      });
+      const tomorrow = addDays(today, 1);
+      /** Someone with a trip tomorrow that has one extra. */
+      const packer = async (email: string, wornToday: boolean) => {
+        const cookie = await t.register(email);
+        const userId = await userIdOf(t, email);
+        const phone = await subscribe(cookie);
+        await remind(userId, phone, { evening: minute(22) });
+        const send = (url: string, payload: Record<string, string>) =>
+          t.inject({ method: 'POST', url, payload, headers: { cookie } });
+        const trip = await send('/trips', {
+          name: 'Lisbon',
+          destination: '',
+          startsOn: tomorrow,
+          endsOn: tomorrow,
+          notes: '',
+        });
+        const tripId = Number(
+          /\/trips\/(\d+)/.exec(String(trip.headers.location))![1],
+        );
+        await send(`/trips/${tripId}/items`, { label: 'Passport' });
+        if (wornToday) {
+          const tee = await createGarment(t, { name: 'Tee', cookie });
+          await send(`/wardrobe/${tee}/wear`, { worn: '1' });
+        }
+        return { phone, tripId, send };
+      };
+      const open = await packer('pack-open@example.com', false);
+      const worn = await packer('pack-worn@example.com', true);
+      const done = await packer('pack-done@example.com', true);
+      const [item] = await t.db
+        .select({ id: tripItem.id })
+        .from(tripItem)
+        .where(eq(tripItem.tripId, done.tripId));
+      await done.send(`/trips/${done.tripId}/items/packed`, {
+        packed: String(item.id),
+        shown: String(item.id),
+      });
+
+      await sendDueReminders(deps, onTheMinute(today, 22));
+      await sendDueReminders(deps, onTheMinute(today, 22, 5));
+
+      expect(sentTo(open.phone).map((s) => s.payload)).toEqual([
+        {
+          title: 'What did you wear?',
+          body: "Tap to note today's outfit. Pack for Lisbon: 0 of 1 packed.",
+          url: '/',
+          tag: 'today-evening',
+        },
+      ]);
+      expect(sentTo(worn.phone).map((s) => s.payload)).toEqual([
+        {
+          title: 'Your trip starts tomorrow',
+          body: 'Pack for Lisbon: 0 of 1 packed.',
+          url: `/trips/${worn.tripId}`,
+          tag: 'today-evening',
+        },
+      ]);
+      expect(sentTo(worn.phone)[0].ttl).toBe(60 * 60);
+      expect(sentTo(done.phone)).toEqual([]);
+      expect(t.logs.records.map((r) => r.msg).join()).not.toContain('Lisbon');
     });
 
     it('waits for tomorrow when the device chose a time already past today', async () => {

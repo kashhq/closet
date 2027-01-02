@@ -1957,6 +1957,14 @@
       "PROFILE_ONE": "Your agent suggests 1 change to your profile",
       "MANY": "{count} housekeeping suggestions"
     },
+    "pack": {
+      "FOR": "Pack for {place}",
+      "PROGRESS": " · {when} · {packed} of {total} packed",
+      "NOTHING": "Nothing planned for {place} yet",
+      "TODAY": "today",
+      "TOMORROW": "tomorrow",
+      "IN_DAYS": "in {days} days"
+    },
     "firstRun": {
       "WELCOME_TITLE": "Welcome to your closet",
       "WELCOME": "Photograph your clothes and the app suggests what to wear each day, checks the weather and plans your week. Start with one garment.",
@@ -1973,13 +1981,15 @@
       "MORNING_NOTHING": "Nothing planned yet. Open Today for ideas.",
       "SWAPPED": "Swapped in {garments}: {why}",
       "EVENING_PLANNED": "Planned: {outfits}. Tap to mark what you wore.",
-      "EVENING_NOTHING": "Tap to note today's outfit."
+      "EVENING_NOTHING": "Tap to note today's outfit.",
+      "PACK_TITLE": "Your trip starts tomorrow",
+      "PACK": "Pack for {place}: {packed} of {total} packed."
     },
     "reminders": {
       "HEADING": "Send to this device",
       "MORNING": "Morning: today's outfit",
       "EVENING": "Evening: what did you wear?",
-      "EVENING_HINT": "Not sent once something is marked worn that day.",
+      "EVENING_HINT": "Not sent once something is marked worn that day, unless a trip starting the next day still needs packing.",
       "TIME": "Time",
       "SAVED": "Saved.",
       "SAVED_TIMES": "Saved. A time already past today starts tomorrow.",

@@ -558,6 +558,32 @@ describe.each(ZONES)('"today" in $zone', ({ zone, instants }) => {
       ).toMatchObject({ day: today, wornToday: true });
     });
 
+    it('a trip asks to be packed from 3 days before its first day', async () => {
+      const token = await createAccessToken(t, {
+        cookie,
+        name: `Packing tool ${at}`,
+      });
+      const ids: string[] = [];
+      for (const ahead of [3, 4]) {
+        const day = addDays(today, ahead);
+        const res = await post('/trips', {
+          name: `In ${ahead}`,
+          destination: '',
+          startsOn: day,
+          endsOn: day,
+          notes: '',
+        });
+        ids.push(/\/trips\/(\d+)/.exec(String(res.headers.location))![1]);
+      }
+      expect(
+        await tool<{ tripsToPack: { name: string }[] }>(t, token, 'get_today'),
+      ).toMatchObject({ tripsToPack: [{ name: 'In 3' }] });
+      for (const id of ids) {
+        const url = `/trips/${id}`;
+        await t.inject({ method: 'DELETE', url, headers: { cookie } });
+      }
+    });
+
     it('"Plan my week" (#16) plans today and the six days after it', async () => {
       // A night out every day: its window (21 to 24) is still open at each
       // instant, so today is planned too.

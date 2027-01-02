@@ -17,7 +17,7 @@ export const todayTools = [
     name: 'get_today',
     title: 'Get today',
     description:
-      "Today as the app's home screen shows it: the date (the household's), whether anything is marked worn yet, and a row per occasion planned today with its outfits (entry and outfit ids, worn or not, garments). While nothing that dresses the day (all-day, work, daytime) is planned, an all-day row of three suggestions comes first (at home, outfit_ideas' page 1 for today): to wear one, plan it for today with pick_outfit (date: today) and mark that entry worn with mark_worn (get_today then lists it planned). With weather on and a location set, what today asks of an all-day outfit. On a trip, `tripOutfits` lists the outfits packed for today that are not on the calendar yet (a null occasion is all day): to mark one worn, schedule_outfit it (date: today, its occasion), then mark_worn that entry. On a trip the weather and suggestions follow the destination and the packing list (no row when it makes nothing new).",
+      "Today as the app's home screen shows it: the date (the household's), whether anything is marked worn yet, and a row per occasion planned today with its outfits (entry and outfit ids, worn or not, garments). While nothing that dresses the day (all-day, work, daytime) is planned, an all-day row of three suggestions comes first (at home, outfit_ideas' page 1 for today): to wear one, plan it for today with pick_outfit (date: today) and mark that entry worn with mark_worn (get_today then lists it planned). With weather on and a location set, what today asks of an all-day outfit. On a trip, `tripOutfits` lists the outfits packed for today that are not on the calendar yet (a null occasion is all day): to mark one worn, schedule_outfit it (date: today, its occasion), then mark_worn that entry. On a trip the weather and suggestions follow the destination and the packing list (no row when it makes nothing new). `tripsToPack`: trips starting within 3 days, not fully packed (both totals 0: nothing planned).",
     input: z.object({}),
     writes: false,
     async run(_args, ctx) {
@@ -54,6 +54,12 @@ export const todayTools = [
               category: g.category,
               ...awayOut(g),
             })),
+          })),
+        }),
+        ...(model.toPack.length > 0 && {
+          tripsToPack: model.toPack.map(({ id, ...trip }) => ({
+            tripId: id,
+            ...trip,
           })),
         }),
         rows: model.rows.map((row) =>

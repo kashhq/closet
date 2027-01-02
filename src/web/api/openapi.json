@@ -4472,6 +4472,51 @@
           }
         }
       },
+      "TodayTripToPack": {
+        "title": "TodayTripToPack",
+        "type": "object",
+        "required": [
+          "tripId",
+          "name",
+          "startsOn",
+          "garments",
+          "garmentsPacked",
+          "extras",
+          "extrasPacked"
+        ],
+        "properties": {
+          "tripId": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "startsOn": {
+            "format": "date",
+            "type": "string"
+          },
+          "garments": {
+            "minimum": 0,
+            "description": "Garments on its packing list",
+            "type": "integer"
+          },
+          "garmentsPacked": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "extras": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "extrasPacked": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      },
       "IdeaGarment": {
         "title": "IdeaGarment",
         "type": "object",
@@ -4701,6 +4746,13 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TodayTripOutfit"
+            }
+          },
+          "tripsToPack": {
+            "description": "Trips starting today or within 3 days with something left to pack, or nothing planned (garments and extras both 0); absent with none",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TodayTripToPack"
             }
           },
           "rows": {
