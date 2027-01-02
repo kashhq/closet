@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { garment, pendingPhoto } from '../../src/db/schema';
+import { garment, optionGroup, pendingPhoto } from '../../src/db/schema';
 import {
   GUARD_MAX_SETS,
   reconcileStorage,
@@ -13,9 +13,11 @@ import {
   unkeyedPhoto,
   variantFileName,
 } from '../../src/web/files/image-variant';
+import { ownerTransaction } from '../../src/web/auth/queries';
 import { MAX_PENDING_PER_USER } from '../../src/web/files/pending-photos';
 import { type StringKey, t as text } from '../../src/web/i18n';
 import { fakeRunner } from './cutouts';
+import { openSession } from './styling-session';
 import {
   createGarment,
   garmentRow,
@@ -909,6 +911,168 @@ describe('adding a garment from a link', () => {
         expect(await storedOriginals()).toEqual(before);
       },
     );
+  });
+
+  describe('a link the wardrobe already holds', () => {
+    let keeper: { cookie: string; id: number };
+    let link: string;
+
+    const noticeIn = (body: string) =>
+      /<div[^>]*id="garment-same-link".*?(?=<form)/s.exec(
+        unescapeHtml(body),
+      )?.[0] ?? '';
+    const add = async (
+      name: string,
+      fields: Record<string, string>,
+      as: { cookie: string; ownerId?: number } = keeper,
+    ) => {
+      const res = await save(
+        { name, product: '1', ...fields },
+        { cookie: as.cookie, ownerId: as.ownerId },
+      );
+      expect(res.statusCode).toBe(302);
+      return Number(/^\/wardrobe\/(\d+)/.exec(res.headers.location!)?.[1]);
+    };
+
+    /** The shop answers by path and query: each link fetched is served first. */
+    const served = (url: string): string => {
+      const { pathname, search } = new URL(url);
+      sites.serve(`${pathname}${search}`, html(PRODUCT_PAGE([])));
+      return url;
+    };
+    const importServed = (url: string) => importLink(served(url), keeper);
+
+    beforeAll(async () => {
+      keeper = await signUp('linkkeeper@example.com');
+      link = sites.url('/products/tee');
+    });
+
+    it('names a wishlist item with the same product link and offers "Bought it"', async () => {
+      const wished = await add('Wished tee', {
+        to: 'wishlist',
+        sourceUrl: `${link}?color=navy`,
+      });
+      const res = await importServed(`${link}?color=navy&utm_source=mail`);
+      const notice = noticeIn(res.body);
+      expect(notice).toContain(text('sameLink.ON_WISHLIST'));
+      expect(notice).toContain(`href="/wardrobe/${wished}"`);
+      expect(notice).toContain(`href="/wardrobe/${wished}/bought"`);
+
+      // The wishlist's own form names it, with nothing to buy.
+      const again = await t.inject({
+        method: 'POST',
+        url: '/wardrobe/new/from-link?to=wishlist',
+        payload: { url: served(`${link}?color=navy`) },
+        headers: { cookie: keeper.cookie },
+      });
+      expect(noticeIn(again.body)).toContain(
+        text('sameLink.ALREADY_ON_WISHLIST'),
+      );
+      expect(noticeIn(again.body)).not.toContain('/bought');
+
+      // Another colour of it is another product.
+      const other = await importServed(`${link}?color=red`);
+      expect(noticeIn(other.body)).toBe('');
+    });
+
+    it('names a closet match after wishlist ones, on a refused save too, and still saves', async () => {
+      const page = `${link}?size=m`;
+      const owned = await add('Owned tee', { sourceUrl: page });
+      const wished = await add('Second tee', {
+        to: 'wishlist',
+        sourceUrl: page,
+      });
+      const refused = await save(
+        { category: '', product: '1', sourceUrl: `${page}&fbclid=1` },
+        keeper,
+      );
+      expect(refused.statusCode).toBe(400);
+      const notice = noticeIn(refused.body);
+      expect(notice).toContain(text('sameLink.IN_CLOSET'));
+      expect(notice).toContain(`href="/wardrobe/${owned}"`);
+      expect(notice).not.toContain(`/wardrobe/${owned}/bought`);
+      expect(notice.indexOf(`/wardrobe/${wished}"`)).toBeLessThan(
+        notice.indexOf(`/wardrobe/${owned}"`),
+      );
+      await add('Owned tee, again', { sourceUrl: page });
+    });
+
+    it('leaves out what was set aside or archived', async () => {
+      const page = `${link}?fit=slim`;
+      const dismissed = await add('Turned down', {
+        to: 'wishlist',
+        sourceUrl: page,
+      });
+      const archived = await add('Given away', { sourceUrl: page });
+      // A pick of a need set aside is hidden with it, itself untouched.
+      const pick = await add('Hidden pick', {
+        to: 'wishlist',
+        sourceUrl: page,
+      });
+      const sessionId = await openSession(t.db, keeper.id);
+      await ownerTransaction(t.db, keeper.id, 'spec', async (tx) => {
+        const [need] = await tx
+          .insert(optionGroup)
+          .values({
+            ownerId: keeper.id,
+            sessionId,
+            name: 'A tee',
+            status: 'dismissed',
+            dismissedReason: 'not_now',
+            decidedAt: new Date(),
+          })
+          .returning({ id: optionGroup.id });
+        await tx
+          .update(garment)
+          .set({ suggestionGroupId: need.id, suggestedAt: new Date() })
+          .where(eq(garment.id, pick));
+        await tx
+          .update(garment)
+          .set({ dismissedAt: new Date(), dismissedReason: 'too_pricey' })
+          .where(eq(garment.id, dismissed));
+        await tx
+          .update(garment)
+          .set({ status: 'archived' })
+          .where(eq(garment.id, archived));
+      });
+      const res = await importServed(page);
+      expect(res.statusCode).toBe(200);
+      expect(noticeIn(res.body)).toBe('');
+    });
+
+    it("carries the owner on a MANAGE grantee's links", async () => {
+      const grantee = await signUp('helper@example.com');
+      const invite = await t.inject({
+        method: 'POST',
+        url: '/wardrobe-share/create-invite-link',
+        payload: { permission: 'MANAGE', currentPassword: TEST_PASSWORD },
+        headers: { cookie: keeper.cookie, 'hx-request': 'true' },
+      });
+      const token = /\/wardrobe-share\/invite\/([0-9a-f-]{36})/.exec(
+        invite.body,
+      )![1];
+      await t.inject({
+        method: 'POST',
+        url: `/wardrobe-share/invite/${token}/accept`,
+        headers: { cookie: grantee.cookie },
+      });
+      const page = `${link}?for=helper`;
+      const wished = await add('Shared wish', {
+        to: 'wishlist',
+        sourceUrl: page,
+      });
+      const res = await importLink(served(page), {
+        cookie: grantee.cookie,
+        ownerId: keeper.id,
+      });
+      const notice = noticeIn(res.body);
+      expect(notice).toContain(
+        `href="/wardrobe/${wished}?ownerId=${keeper.id}"`,
+      );
+      expect(notice).toContain(
+        `href="/wardrobe/${wished}/bought?ownerId=${keeper.id}"`,
+      );
+    });
   });
 
   describe('wardrobe shares', () => {

@@ -1776,6 +1776,12 @@
     "TOO_MANY": "That would be more than {max} copies, the most a garment holds",
     "NOT_IN_CLOSET": "Only a garment in the closet has copies to add"
   },
+  "sameLink": {
+    "ON_WISHLIST": "This is on your wishlist:",
+    "ALREADY_ON_WISHLIST": "Already on your wishlist:",
+    "IN_CLOSET": "Already in your closet:",
+    "ANOTHER_COLOR": "Adding another colour from the same link? That's fine: carry on and save."
+  },
   "merge": {
     "MENU": "Merge into…",
     "PICK_TITLE": "Merge into…",

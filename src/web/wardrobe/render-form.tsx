@@ -1,5 +1,6 @@
 import type { FastifyReply } from 'fastify';
 import type { Db } from '../../db/client';
+import { productUrlKey } from '../../wardrobe/suggestions';
 import { type PendingScope, pendingPhotoOf } from '../files/pending-photos';
 import { t } from '../i18n';
 import { NotFound } from '../refusals';
@@ -50,6 +51,7 @@ export interface GarmentFormRequest extends Omit<
   | 'replaceable'
   | 'brandSize'
   | 'lookalikes'
+  | 'sameLink'
   | 'repairs'
   | 'draft'
 > {
@@ -141,6 +143,8 @@ function contextParts(
   { mode, values, viewOwner }: FormModelRequest,
   { suggestionsFrom, lookalikesDismissed, repairs, pendingPhoto }: FormReads,
 ): FormContextParts {
+  const linkKey =
+    mode.kind === 'new' ? productUrlKey(values.sourceUrl) : undefined;
   return {
     categoriesOf: suggestionsFrom,
     replaceable: isWishlistForm(mode)
@@ -166,6 +170,16 @@ function contextParts(
           dismissed: lookalikesDismissed,
         }
       : undefined,
+    sameLink:
+      linkKey === undefined
+        ? undefined
+        : {
+            ownerId: suggestionsFrom,
+            key: linkKey,
+            // "Bought a different one" is not the wishlist item bought.
+            wishlist:
+              mode.kind !== 'new' || mode.destination.forNeed === undefined,
+          },
     repairsOf: repairs?.garmentId,
     pending: pendingPhoto && {
       fileName: pendingPhoto.fileName,
@@ -188,6 +202,7 @@ function formModel(
     errors: { ...model.errors, ...photo?.errors },
     replaceable: context.replaceable,
     brandSize: context.brandSize,
+    sameLink: context.sameLink,
     lookalikes: context.lookalikes && {
       matches: context.lookalikes,
       dismissed: lookalikesDismissed,

@@ -50,6 +50,8 @@ import {
 } from './lookalike-region';
 import { RepairEditor } from './repair-log';
 import type { RepairPanel } from './repairs';
+import type { SameLinkMatch } from './same-link';
+import { SameLinkNotice } from './same-link-notice';
 import {
   type Destination,
   destinationParams,
@@ -179,6 +181,11 @@ export interface GarmentFormModel {
    */
   lookalikes?: LookalikesPanel;
   /**
+   * The garments a new form's product link names already
+   * (renderGarmentForm reads them), said above the form.
+   */
+  sameLink?: SameLinkMatch[];
+  /**
    * A draft of a multi-photo batch (#200): its queue above the form, the
    * category asked first, and the save moving on to the next draft.
    */
@@ -261,6 +268,13 @@ export function GarmentFormPage(props: {
         <>
           {draft && <DraftQueueSection queue={draft} viewOwner={viewOwner} />}
           <DestinationBanner model={model} />
+          {model.sameLink && (
+            <SameLinkNotice
+              matches={model.sameLink}
+              toCloset={addsToCloset(mode)}
+              viewOwner={viewOwner}
+            />
+          )}
           {/* Something not found yet has no link to add it from. */}
           {mode.kind === 'new' && !link && !mode.destination.looking && (
             <a
