@@ -687,6 +687,13 @@
       "when": 1798859890425,
       "tag": "0097_request-outfit",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798869638455,
+      "tag": "0098_push-device-gone",
+      "breakpoints": true
     }
   ]
 }

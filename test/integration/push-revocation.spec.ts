@@ -218,6 +218,18 @@ describe('push subscriptions revoked with the sessions (PWA_ENABLED=true)', () =
       expect(await endpointsOf(userId)).toEqual([]);
     });
 
+    it('removes a gone device with the choices it kept', async () => {
+      const { userId, cookieA, endpointA, endpointB } =
+        await twoDevices('gone');
+      await t.db
+        .update(userDevice)
+        .set({ agentRounds: true, goneAt: new Date() })
+        .where(eq(userDevice.pushEndpoint, endpointB));
+      const res = await changePassword(cookieA, { pushEndpoint: endpointA });
+      expect(res.statusCode).toBe(302);
+      expect(await endpointsOf(userId)).toEqual([endpointA]);
+    });
+
     it("keeps nothing for another account's endpoint, and leaves that device alone", async () => {
       const { userId, cookieA } = await twoDevices('borrowed');
       const bystander = await subscribe(t.owner.cookie);
@@ -289,6 +301,30 @@ describe('push subscriptions revoked with the sessions (PWA_ENABLED=true)', () =
       expect(t.logs.messages('info', 'Web')).toContain(
         `User ${userId}'s push subscription refused: the session ended under it`,
       );
+    });
+
+    it('refuses a replacing subscribe that waited the same way, moving nothing', async () => {
+      const email = `race-replaced-${randomUUID()}@example.com`;
+      const cookie = await t.register(email);
+      const userId = await userIdOf(t, email);
+      const old = await subscribe(cookie);
+      const [, res] = await interleave(
+        t.db,
+        (tx) =>
+          tx
+            .update(user)
+            .set({ password: 'not-a-hash-moved' })
+            .where(eq(user.id, userId)),
+        () =>
+          t.inject({
+            method: 'POST',
+            url: '/push/subscribe',
+            payload: { ...subscription(), replaces: old },
+            headers: { cookie },
+          }),
+      );
+      expect(res.statusCode).toBe(401);
+      expect(await endpointsOf(userId)).toEqual([old]);
     });
   });
 

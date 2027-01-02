@@ -371,13 +371,14 @@ describe('background jobs: statements per run (#173)', () => {
       }
     });
 
-    it('costs one statement when nothing is due, and one to prune', async () => {
+    it('costs one statement when nothing is due, and two to prune', async () => {
       const idle = await recordQueries(() =>
         sendDueReminders(reminders, at(3 * 60)),
       );
       expect(idle.statements).toBe(1);
       const prune = await recordQueries(() => pruneReminders(reminders, TODAY));
-      expect(prune.statements).toBe(1);
+      // The past days' claims, and the devices long gone.
+      expect(prune.statements).toBe(2);
     });
   });
 

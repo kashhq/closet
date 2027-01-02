@@ -2,7 +2,7 @@ import type { Db } from '../../db/client';
 import type { Logger } from '../../logger';
 import { endWhole, JobInterrupted } from '../../metrics/partial-failure';
 import { dueReminders, type ReminderKind } from '../../push/reminders';
-import { hourIn, todayIn } from '../../calendar-date';
+import { addDays, hourIn, instantAt, todayIn } from '../../calendar-date';
 import { abortedBy, waitUnlessAborted } from '../abort';
 import { occasionLabel } from '../date-labels';
 import type { DayEntry } from '../calendar/queries';
@@ -31,6 +31,7 @@ import {
 import type { PushPayload } from './payload';
 import {
   claimReminders,
+  pruneGoneDevices,
   pruneReminderClaims,
   releaseReminderClaims,
   reminderDevices,
@@ -475,16 +476,31 @@ async function giveBack(
 }
 
 /**
- * Removes the claims of days before `before`: a claim only ever guards its
- * own day. server.ts calls it nightly with yesterday.
+ * How long a gone device's choices wait for the subscription that replaces
+ * it (retireDevice): a phone not opened for longer starts with them off.
+ */
+const GONE_DEVICE_DAYS = 90;
+
+/**
+ * Removes the claims of days before `before` (a claim only ever guards its
+ * own day) and the devices gone for more than GONE_DEVICE_DAYS by then.
+ * server.ts calls it nightly with yesterday.
  */
 export async function pruneReminders(
-  deps: Pick<ReminderDeps, 'db' | 'logger'>,
+  deps: Pick<ReminderDeps, 'db' | 'logger' | 'timeZone'>,
   before: string,
 ): Promise<void> {
   const pruned = await pruneReminderClaims(deps.db, before);
   if (pruned > 0) {
     deps.logger.info(`Pruned ${pruned} reminder claim(s) before ${before}`);
+  }
+  const goneBefore = addDays(before, -GONE_DEVICE_DAYS);
+  const gone = await pruneGoneDevices(
+    deps.db,
+    instantAt(goneBefore, 0, deps.timeZone),
+  );
+  if (gone > 0) {
+    deps.logger.info(`Pruned ${gone} push device(s) gone before ${goneBefore}`);
   }
 }
 

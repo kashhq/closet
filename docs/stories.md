@@ -2,7 +2,7 @@
 
 What Closet promises each person who uses it, one story a row, each tied to the test that proves it (#1513). Read on demand (not auto-loaded): an area doc holds invariants, not stories (`docs/conventions.md#what-an-area-doc-holds`).
 
-**Count: 278 stories, 273 proven, 5 with no test.**
+**Count: 279 stories, 274 proven, 5 with no test.**
 
 - **Area** is a name from the root `AGENTS.md` area index, where the behaviour's doc lives.
 - **Spec** and **Test** name the narrowest existing test that shows the story: an integration spec (`test/integration/`) for behaviour, a Playwright spec (`test/`) for what only a browser shows (offline, the service worker, swipes, layout at 390 px). **Test** is that test's title, whole or its first clause up to a `;`, copied exactly (a title never holds a `|` or a backtick). A story nothing proves says `none` in both cells: it is a promise without a test, listed so it is seen.
@@ -166,6 +166,7 @@ What Closet promises each person who uses it, one story a row, each tied to the 
 | I improve the agent's outfit in Styling, and saving it makes it mine | Outfits | `test/integration/agent-outfits.spec.ts` | `a garment swapped and saved: loved, on the Outfits tab, and the page says so` |
 | I confirm the agent's housekeeping proposal: archive what I tick, keep the rest | Housekeeping proposals | `test/integration/housekeeping-proposals.spec.ts` | `confirms on the page: the ticked archived as the owner, the unticked kept, once` |
 | I turn notifications on for this phone | Web Push | `test/integration/push.spec.ts` | `stores the subscription for the signed-in user` |
+| My phone replaces its push subscription and my reminders go on | Web Push | `test/integration/push.spec.ts` | `keeps the device’s row and choices at the new endpoint and keys` |
 | I choose a time for a morning outfit reminder | Web Push | `test/integration/push-reminders.spec.ts` | `starts off, and saves a time with its toggle; both are off by default` |
 | The reminder comes at that time and opens Today | Web Push | `test/integration/push-reminders.spec.ts` | `sends the morning reminder at its minute, to the devices that chose it, opening Today` |
 | I share a garment by public link and stop it | Sharing | `test/integration/share-page.spec.ts` | `a new garment has no public link until Share is tapped` |

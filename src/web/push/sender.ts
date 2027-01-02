@@ -9,6 +9,7 @@ import {
   type DeviceRow,
   devicesOf,
   devicesOfUsers,
+  retireDevice,
   type UserDeviceRow,
 } from './queries';
 
@@ -32,7 +33,7 @@ interface SendOptions {
 export interface SendReport {
   devices: number;
   delivered: number;
-  /** Devices the push service reported gone (404/410), now deleted. */
+  /** Devices the push service reported gone (404/410), never sent to again (retireDevice). */
   pruned: number;
   failed: number;
 }
@@ -172,9 +173,9 @@ export function createPushSender(options: {
         error instanceof webpush.WebPushError &&
         GONE_STATUSES.has(error.statusCode)
       ) {
-        await deleteDeviceById(db, device.id);
+        const kept = await retireDevice(db, device, new Date());
         logger.info(
-          `Push device ${device.id} of user ${userId} is gone (${error.statusCode}); removed`,
+          `Push device ${device.id} of user ${userId} is gone (${error.statusCode}); ${kept ? 'its reminders kept for its next subscription' : 'removed'}`,
         );
         return { outcome: 'pruned' };
       }
@@ -210,7 +211,7 @@ export function createPushSender(options: {
         metrics.countPushSend(result.value);
         return;
       }
-      // Only the prune can get here (a database error deleting the row).
+      // Only the prune can get here (a database error writing the row).
       report.failed += 1;
       metrics.countPushSend({ outcome: 'failed', error: result.reason });
       logger.error(

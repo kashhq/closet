@@ -1,4 +1,15 @@
-import { and, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  not,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Queryable } from '../../db/client';
 import { pushReminder, user, userDevice } from '../../db/schema';
@@ -28,6 +39,12 @@ export interface DeviceRow {
   keyP256dh: string;
   keyAuth: string;
 }
+
+/** The person chose something on this device: a reminder, or the agent's rounds. */
+const hasChoices = sql<boolean>`(${userDevice.morningReminder} is not null or ${userDevice.eveningReminder} is not null or ${userDevice.agentRounds})`;
+
+/** Its push service still knows it, as far as we do: the only rows sent to. */
+const isLive = isNull(userDevice.goneAt);
 
 /**
  * Stores the subscription for this user, keyed by its endpoint: a browser
@@ -77,9 +94,91 @@ export async function upsertDevice(
       morning_reminder = case when ${userDevice.userId} = excluded.user_id then ${userDevice.morningReminder} end,
       evening_reminder = case when ${userDevice.userId} = excluded.user_id then ${userDevice.eveningReminder} end,
       reminders_set_at = case when ${userDevice.userId} = excluded.user_id then ${userDevice.remindersSetAt} end,
-      agent_rounds = ${userDevice.userId} = excluded.user_id and ${userDevice.agentRounds}
+      agent_rounds = ${userDevice.userId} = excluded.user_id and ${userDevice.agentRounds},
+      gone_at = null
     returning id`);
   return rows[0]?.id;
+}
+
+/**
+ * Stores a subscription the browser made in place of the one at `replaces`:
+ * this user's row there moves to the new endpoint and keys, so the device
+ * keeps its choices. Moved, never copied: the row keeps its id and with it
+ * today's push_reminder claims, so no reminder goes out twice. A row this
+ * user already has at the new endpoint gives way, unless something was
+ * chosen on it since: then it stays and the old one goes.
+ *
+ * `replaces` is the browser's word, so only this user's rows are looked at:
+ * an endpoint that is unknown, another account's or the new one itself is
+ * an ordinary upsertDevice. So is a new endpoint that is another account's
+ * row, which that statement takes over with everything off.
+ *
+ * Undefined, storing nothing, when the session has ended: the user's row is
+ * locked and the session rechecked first, as upsertDevice does and for its
+ * reasons. Two tabs renewing at once take turns on the same lock.
+ */
+export async function replaceDevice(
+  db: Db,
+  userId: number,
+  session: SessionStamp,
+  subscription: SubscriptionInput,
+  userAgent: string | undefined,
+  replaces: string,
+): Promise<number | undefined> {
+  return db.transaction(async (tx) => {
+    const [open] = await tx
+      .select({ id: user.id })
+      .from(user)
+      .where(and(eq(user.id, userId), sessionStillOpenSql(session)))
+      .for('no key update');
+    if (!open) return undefined;
+    const rows = await tx
+      .select({
+        id: userDevice.id,
+        userId: userDevice.userId,
+        pushEndpoint: userDevice.pushEndpoint,
+        hasChoices,
+      })
+      .from(userDevice)
+      .where(
+        or(
+          eq(userDevice.pushEndpoint, subscription.endpoint),
+          and(
+            eq(userDevice.userId, userId),
+            eq(userDevice.pushEndpoint, replaces),
+          ),
+        ),
+      )
+      .orderBy(userDevice.id)
+      .for('update');
+    const current = rows.find(
+      (row) => row.pushEndpoint === subscription.endpoint,
+    );
+    const old = rows.find((row) => row !== current);
+    const moves =
+      old && (!current || (current.userId === userId && !current.hasChoices));
+    if (!moves) {
+      if (old && current?.userId === userId) {
+        await tx.delete(userDevice).where(eq(userDevice.id, old.id));
+      }
+      return upsertDevice(tx, userId, session, subscription, userAgent);
+    }
+    if (current) {
+      await tx.delete(userDevice).where(eq(userDevice.id, current.id));
+    }
+    await tx
+      .update(userDevice)
+      .set({
+        pushEndpoint: subscription.endpoint,
+        keyP256dh: subscription.keys.p256dh,
+        keyAuth: subscription.keys.auth,
+        userAgent: userAgent ?? null,
+        updatedAt: sql`now()`,
+        goneAt: null,
+      })
+      .where(eq(userDevice.id, old.id));
+    return old.id;
+  });
 }
 
 /**
@@ -111,7 +210,7 @@ export async function devicesOf(db: Db, userId: number): Promise<DeviceRow[]> {
       keyAuth: userDevice.keyAuth,
     })
     .from(userDevice)
-    .where(eq(userDevice.userId, userId))
+    .where(and(eq(userDevice.userId, userId), isLive))
     .orderBy(userDevice.id);
 }
 
@@ -146,7 +245,7 @@ export async function devicesOfUsers(
       agentRounds: userDevice.agentRounds,
     })
     .from(userDevice)
-    .where(inArray(userDevice.userId, [...new Set(userIds)]))
+    .where(and(inArray(userDevice.userId, [...new Set(userIds)]), isLive))
     .orderBy(userDevice.id);
 }
 
@@ -202,7 +301,42 @@ export async function usersWithDevices(tx: Queryable): Promise<number[]> {
   return rows.map((row) => row.userId);
 }
 
-/** Drops a device its push service reports gone (404/410). */
+/**
+ * A device its push service reports gone (404/410): deleted, unless
+ * something was chosen on it. That one is kept, marked gone at `now`, for
+ * the subscription that replaces it (replaceDevice). Only while the row is
+ * still at the endpoint that was sent to: it may have moved to a live one
+ * since. Returns whether it was kept.
+ */
+export async function retireDevice(
+  db: Db,
+  { id, pushEndpoint }: Pick<DeviceRow, 'id' | 'pushEndpoint'>,
+  now: Date,
+): Promise<boolean> {
+  const sentTo = and(
+    eq(userDevice.id, id),
+    eq(userDevice.pushEndpoint, pushEndpoint),
+  );
+  const kept = await db
+    .update(userDevice)
+    .set({ goneAt: now })
+    .where(and(sentTo, hasChoices))
+    .returning({ id: userDevice.id });
+  if (kept.length > 0) return true;
+  await db.delete(userDevice).where(and(sentTo, not(hasChoices)));
+  return false;
+}
+
+/** Deletes the devices gone since before `before`, their choices with them. */
+export async function pruneGoneDevices(db: Db, before: Date): Promise<number> {
+  const deleted = await db
+    .delete(userDevice)
+    .where(lt(userDevice.goneAt, before))
+    .returning({ id: userDevice.id });
+  return deleted.length;
+}
+
+/** Drops a device that must never be sent to (not on a push service). */
 export async function deleteDeviceById(db: Db, id: number): Promise<void> {
   await db.delete(userDevice).where(eq(userDevice.id, id));
 }
@@ -217,7 +351,7 @@ export interface ReminderSettings {
 /**
  * The reminders of this user's device at `endpoint` (the browser names its
  * own subscription), or undefined when the endpoint is not one of theirs:
- * never registered, removed, or signed in as someone else since.
+ * never registered, removed, gone, or signed in as someone else since.
  */
 export async function findReminderSettings(
   db: Db,
@@ -232,7 +366,11 @@ export async function findReminderSettings(
     })
     .from(userDevice)
     .where(
-      and(eq(userDevice.userId, userId), eq(userDevice.pushEndpoint, endpoint)),
+      and(
+        eq(userDevice.userId, userId),
+        eq(userDevice.pushEndpoint, endpoint),
+        isLive,
+      ),
     );
   return row;
 }
@@ -270,6 +408,7 @@ export async function saveReminderSettings(
         eq(deviceBefore.id, userDevice.id),
         eq(userDevice.userId, userId),
         eq(userDevice.pushEndpoint, endpoint),
+        isLive,
       ),
     )
     .returning({
@@ -279,7 +418,7 @@ export async function saveReminderSettings(
   return row;
 }
 
-/** Every device with a reminder on, for the scheduler (a household's handful: no index). */
+/** Every live device with a reminder on, for the scheduler (a household's handful: no index). */
 export function reminderDevices(db: Db): Promise<ReminderDevice[]> {
   return db
     .select({
@@ -291,9 +430,12 @@ export function reminderDevices(db: Db): Promise<ReminderDevice[]> {
     })
     .from(userDevice)
     .where(
-      or(
-        isNotNull(userDevice.morningReminder),
-        isNotNull(userDevice.eveningReminder),
+      and(
+        isLive,
+        or(
+          isNotNull(userDevice.morningReminder),
+          isNotNull(userDevice.eveningReminder),
+        ),
       ),
     );
 }
