@@ -30,11 +30,15 @@ const ORIGINAL_URL = `${ORIGIN}/file/original`;
 const CUTOUT_URL = `${ORIGIN}/file/nobg`;
 const FRAGMENT_URL = `${ORIGIN}/wardrobe/1/cutout?ownerId=2`;
 
-/** A stored photo the fake server draws: solid `fill`, or transparent without one. */
+/**
+ * A stored photo the fake server draws: solid `fill`, or transparent without
+ * one, its top left quarter `corner`.
+ */
 interface FakePhoto {
   width: number;
   height: number;
   fill?: string;
+  corner?: string;
 }
 
 /** What one save meets: a status, no connection, or the saved photo. */
@@ -45,6 +49,8 @@ declare global {
     /** The next saves' answers in turn; 'saved' once used up. */
     saveAnswers: SaveAnswer[];
     saveCount: number;
+    /** The width and height of the image the last save posted. */
+    savedSize: [number, number];
     /** Set by a spec to hold the next save until it calls it. */
     holdSaves: boolean;
     releaseSave: () => void;
@@ -69,6 +75,9 @@ function fakeServer(fake: {
     const url = String(input);
     if (url === fake.saveUrl && init?.method === 'POST') {
       window.saveCount += 1;
+      const posted = (init.body as FormData).get('nobgPhoto') as Blob;
+      const sent = await createImageBitmap(posted);
+      window.savedSize = [sent.width, sent.height];
       if (window.holdSaves) {
         await new Promise<void>((resolve) => (window.releaseSave = resolve));
       }
@@ -85,6 +94,10 @@ function fakeServer(fake: {
     if (photo.fill) {
       context.fillStyle = photo.fill;
       context.fillRect(0, 0, photo.width, photo.height);
+    }
+    if (photo.corner) {
+      context.fillStyle = photo.corner;
+      context.fillRect(0, 0, photo.width / 2, photo.height / 2);
     }
     return new Response(await canvas.convertToBlob({ type: 'image/png' }));
   };
@@ -581,6 +594,174 @@ describe('undo and show whole photo', () => {
       expect(alphas(await pixelsAt(page, points))).toEqual([255, 255, 0, 0]);
       await page.click(`#${ids.undo}`);
       expect(alphas(await pixelsAt(page, points))).toEqual([0, 0, 0, 0]);
+    } finally {
+      await closePage(page);
+    }
+  });
+});
+
+// A photo with no cutout: the cutout's URL answers the original itself, which
+// is seldom square (Photos getVariant).
+describe('a photo with no cutout yet', () => {
+  const RED = [255, 0, 0, 255];
+  const BLUE = [0, 0, 255, 255];
+  const CLEAR = [0, 0, 0, 0];
+
+  const canvasSize = (page: Page) =>
+    page.evaluate((id) => {
+      const canvas = document.getElementById(id) as HTMLCanvasElement;
+      return [canvas.width, canvas.height];
+    }, ids.canvas);
+
+  // The cutout red and the original blue tell which of the two a pixel is.
+  // On the 80 px square: the pixels just inside and outside each side.
+  const shapes: [string, number, number, [number, number][]][] = [
+    [
+      'portrait',
+      40,
+      80,
+      [
+        [20, 40],
+        [59, 40],
+        [19, 40],
+        [60, 40],
+      ],
+    ],
+    [
+      'landscape',
+      80,
+      40,
+      [
+        [40, 20],
+        [40, 59],
+        [40, 19],
+        [40, 60],
+      ],
+    ],
+    // 39 px to share: 19 on the left, 20 on the right, as the server pads.
+    [
+      'an odd difference',
+      41,
+      80,
+      [
+        [19, 40],
+        [59, 40],
+        [18, 40],
+        [60, 40],
+      ],
+    ],
+    [
+      'an odd height',
+      80,
+      41,
+      [
+        [40, 19],
+        [40, 59],
+        [40, 18],
+        [40, 60],
+      ],
+    ],
+  ];
+
+  it.each(shapes)(
+    'centres it on a square, where Show whole photo paints it (%s)',
+    async (_, width, height, points) => {
+      const { page } = await openOver({
+        [CUTOUT_URL]: { width, height, fill: 'rgb(255, 0, 0)' },
+        [ORIGINAL_URL]: { width, height, fill: 'rgb(0, 0, 255)' },
+      });
+      try {
+        expect(await canvasSize(page)).toEqual([80, 80]);
+        expect(await pixelsAt(page, points)).toEqual([RED, RED, CLEAR, CLEAR]);
+        await page.click(`#${ids.showWhole}`);
+        expect(await pixelsAt(page, points)).toEqual([
+          BLUE,
+          BLUE,
+          CLEAR,
+          CLEAR,
+        ]);
+      } finally {
+        await closePage(page);
+      }
+    },
+  );
+
+  it.each([
+    ['portrait', 40, 80, [22, 40], [18, 40]],
+    ['landscape', 80, 40, [40, 22], [40, 18]],
+  ] as const)(
+    'restores up to its edge and no further (%s)',
+    async (_, width, height, inside, outside) => {
+      const { page, box } = await openOver({
+        [CUTOUT_URL]: { width, height, fill: 'rgb(255, 0, 0)' },
+        [ORIGINAL_URL]: { width, height, fill: 'rgb(0, 0, 255)' },
+      });
+      try {
+        await page.click(`#${ids.restore}`);
+        await tap(page, box, inside[0] / 2, inside[1] / 2);
+        expect(await pixelsAt(page, [[...inside], [...outside]])).toEqual([
+          BLUE,
+          CLEAR,
+        ]);
+      } finally {
+        await closePage(page);
+      }
+    },
+  );
+
+  it('gives back the erased pixels where they were', async () => {
+    const photo = {
+      width: 40,
+      height: 80,
+      fill: 'rgb(0, 0, 255)',
+      corner: 'rgb(255, 0, 0)',
+    };
+    const { page, box } = await openOver({
+      [CUTOUT_URL]: photo,
+      [ORIGINAL_URL]: photo,
+    });
+    try {
+      // Either side of the corner's right edge, and of its lower one.
+      const points: [number, number][] = [
+        [39, 30],
+        [40, 30],
+        [30, 39],
+        [30, 40],
+      ];
+      const before = await pixelsAt(page, points);
+      expect(before).toEqual([RED, BLUE, RED, BLUE]);
+      await tap(page, box, 17, 17);
+      expect(alphas(await pixelsAt(page, points))).toEqual([0, 0, 0, 0]);
+      await page.click(`#${ids.restore}`);
+      await tap(page, box, 17, 17);
+      expect(await pixelsAt(page, points)).toEqual(before);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('saves a square image', async () => {
+    const { page } = await openOver({
+      [CUTOUT_URL]: { width: 40, height: 80, fill: 'rgb(255, 0, 0)' },
+    });
+    try {
+      await page.click(`#${ids.accept}`);
+      await pencilEnabled(page);
+      expect(await page.evaluate(() => window.savedSize)).toEqual([80, 80]);
+    } finally {
+      await closePage(page);
+    }
+  });
+
+  it('counts no change for being opened', async () => {
+    const { page } = await openOver({
+      [CUTOUT_URL]: { width: 40, height: 80, fill: 'rgb(255, 0, 0)' },
+    });
+    try {
+      expect(await page.isDisabled(`#${ids.undo}`)).toBe(true);
+      await page.click(`#${ids.skip}`);
+      await pencilEnabled(page);
+      expect(await isOpen(page, ids.dialog)).toBe(false);
     } finally {
       await closePage(page);
     }
