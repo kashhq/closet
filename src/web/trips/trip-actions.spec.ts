@@ -14,6 +14,7 @@ import {
   deleteTrip,
   findTrip,
   findTripOutfit,
+  moveTripOutfit,
   pickForTrip,
   removeTripItem,
   removeTripOutfit,
@@ -33,6 +34,8 @@ import {
   removeTrip,
   removeTripExtra,
   requireTrip,
+  requireTripOutfit,
+  rescheduleTripOutfit,
   requireTripModel,
   requireTripPage,
   takeOffTrip,
@@ -50,6 +53,7 @@ vi.mock('./queries', async (importOriginal) => ({
   deleteTrip: vi.fn(),
   findTrip: vi.fn(),
   findTripOutfit: vi.fn(),
+  moveTripOutfit: vi.fn(),
   pickForTrip: vi.fn(),
   removeTripItem: vi.fn(),
   removeTripOutfit: vi.fn(),
@@ -183,6 +187,24 @@ const paths: [string, (actor: Actor) => Promise<unknown>][] = [
     },
   ],
   [
+    'requireTripOutfit',
+    (actor) => {
+      vi.mocked(findTripOutfit).mockResolvedValue(undefined);
+      return requireTripOutfit(db, actor, { tripId: TRIP, tripOutfitId: 7 });
+    },
+  ],
+  [
+    'rescheduleTripOutfit',
+    (actor) => {
+      vi.mocked(moveTripOutfit).mockResolvedValue('not-found');
+      return rescheduleTripOutfit(deps, actor, {
+        tripId: TRIP,
+        tripOutfitId: 7,
+        day: TODAY,
+      });
+    },
+  ],
+  [
     'takeOffTrip',
     (actor) => {
       vi.mocked(removeTripOutfit).mockResolvedValue('not-found');
@@ -300,6 +322,12 @@ describe("another user's trip is not found, whatever they share", () => {
       origin: 'idea',
       madeBy: BY_PERSON,
     });
+    expect(moveTripOutfit).toHaveBeenCalledWith(db, {
+      tripId: TRIP,
+      tripOutfitId: 7,
+      day: TODAY,
+      ownerId: OTHER,
+    });
     expect(removeTripOutfit).toHaveBeenCalledWith(db, {
       tripId: TRIP,
       tripOutfitId: 7,
@@ -397,6 +425,7 @@ describe('the trip path for its owner', () => {
       );
     vi.mocked(findTripOutfit).mockResolvedValue({
       outfitId: 30,
+      name: null,
       day: '2026-11-14',
       occasion: null,
       trip: { startsOn: TODAY, endsOn: '2026-11-15' },
@@ -408,6 +437,7 @@ describe('the trip path for its owner', () => {
     });
     vi.mocked(findTripOutfit).mockResolvedValue({
       outfitId: 30,
+      name: null,
       day: null,
       occasion: null,
       trip: { startsOn: TODAY, endsOn: '2026-11-15' },
@@ -424,6 +454,7 @@ describe('the trip path for its owner', () => {
   it('logs "Wore it" as one trip.outfit.worn line naming its surface', async () => {
     vi.mocked(findTripOutfit).mockResolvedValue({
       outfitId: 30,
+      name: null,
       day: null,
       occasion: 'evening',
       trip: { startsOn: TODAY, endsOn: '2026-11-15' },

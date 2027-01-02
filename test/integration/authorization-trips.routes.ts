@@ -209,6 +209,50 @@ export const ROUTES: Route[] = [
     },
   },
   {
+    name: 'GET /trips/:id/outfits/:tripOutfitId/edit',
+    kind: 'read',
+    ok: 200,
+    secret: outfitName,
+    shows: true,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'GET',
+      url: `/trips/${f.tripId}/outfits/${f.tripOutfitId}/edit${q}`,
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+  },
+  {
+    name: 'POST /trips/:id/outfits/:tripOutfitId',
+    kind: 'write',
+    ok: 303,
+    secret: tripName,
+    vias: BOTH,
+    request: (f, q) => ({
+      method: 'POST',
+      url: `/trips/${f.tripId}/outfits/${f.tripOutfitId}${q}`,
+      payload: { day: '', occasion: 'evening' },
+    }),
+    expect: {
+      owner: 'ok',
+      manager: 'notFound',
+      viewer: 'notFound',
+      stranger: 'notFound',
+    },
+    api: {
+      ok: 200,
+      request: (f, q) => ({
+        method: 'PATCH',
+        url: `/api/v1/trips/${f.tripId}/outfits/${f.tripOutfitId}${q}`,
+        payload: { day: null, occasion: 'evening' },
+      }),
+    },
+  },
+  {
     name: 'POST /trips/:id/outfits/:tripOutfitId/delete',
     kind: 'write',
     ok: 303,

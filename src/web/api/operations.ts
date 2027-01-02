@@ -80,6 +80,7 @@ export const OPERATIONS = [
   'updateTrip',
   'deleteTrip',
   'addTripOutfit',
+  'moveTripOutfit',
   'removeTripOutfit',
   'wearTripOutfit',
   'setTripGarmentPacked',
@@ -446,6 +447,7 @@ export const PAGE_WRITES: Readonly<
   'DELETE /trips/:id': { api: 'deleteTrip' },
   'POST /trips/:id/destination': { api: 'setTripDestination' },
   'POST /trips/:id/outfits': { api: 'addTripOutfit' },
+  'POST /trips/:id/outfits/:tripOutfitId': { api: 'moveTripOutfit' },
   'POST /trips/:id/outfits/:tripOutfitId/delete': {
     api: 'removeTripOutfit',
   },

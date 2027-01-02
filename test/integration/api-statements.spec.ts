@@ -517,6 +517,11 @@ describe('API statements per route', () => {
           form: (s) => ({ outfitId: String(s.spareOutfitId), day: s.today }),
           json: (s) => ({ outfitId: s.spareOutfitId, day: s.today }),
         },
+        {
+          page: 'POST /trips/:id/outfits/:tripOutfitId',
+          form: () => ({ day: '', occasion: 'evening' }),
+          json: { day: null, occasion: 'evening' },
+        },
         { page: 'POST /trips/:id/outfits/:tripOutfitId/delete' },
         { page: 'POST /trips/:id/outfits/:tripOutfitId/wear' },
         {

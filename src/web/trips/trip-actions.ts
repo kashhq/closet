@@ -33,6 +33,7 @@ import {
   deleteTrip,
   findTrip,
   findTripOutfit,
+  moveTripOutfit,
   type NewTripPlace,
   type NotATripDay,
   ownTripSql,
@@ -45,6 +46,7 @@ import {
   type TripFields,
   type TripItemRow,
   type TripOutfitAdded,
+  type TripOutfitMoved,
   type TripOutfitDay,
   tripOutfitDaysSql,
   type TripRefusal,
@@ -384,6 +386,50 @@ export async function pickIdeaForTrip(
     outfitCreated: !outcome.outfit.alreadySaved,
   });
   return outcome;
+}
+
+/** One outfit of the actor's trip, as the form that moves it reads it. */
+export async function requireTripOutfit(
+  db: Queryable,
+  actor: Actor,
+  input: { tripId: number; tripOutfitId: number },
+) {
+  const found = await findTripOutfit(db, { ...input, ownerId: actor.userId });
+  if (!found) throw tripNotFound();
+  return found;
+}
+
+/**
+ * Moves an outfit of the actor's trip to another day or occasion (the
+ * outfit's Change form, the API's PATCH): moveTripOutfit. A day it is on
+ * already, dated or not, is a 409.
+ */
+export async function rescheduleTripOutfit(
+  { db, logger }: ActionDeps,
+  actor: Actor,
+  input: {
+    tripId: number;
+    tripOutfitId: number;
+    day?: IsoDate | null;
+    occasion?: Occasion | null;
+  },
+): Promise<TripOutfitMoved> {
+  const moved = await moveTripOutfit(db, { ...input, ownerId: actor.userId });
+  if (moved === 'not-found') throw tripNotFound();
+  if (moved === 'already') {
+    throw new HttpError(409, t('trips.ALREADY_ON_TRIP'), {
+      logDetail: `trip outfit ${input.tripOutfitId} not moved: its outfit is there for ${input.day ?? 'that day'}`,
+    });
+  }
+  if ('notATripDay' in moved) {
+    throw notATripDay(input.day ?? undefined, moved);
+  }
+  logOp(logger, actor, 'trip.outfit.moved', {
+    tripId: input.tripId,
+    tripOutfitId: input.tripOutfitId,
+    ...moved,
+  });
+  return moved;
 }
 
 /**

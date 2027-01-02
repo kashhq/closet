@@ -43,7 +43,7 @@ import { type AgentLabel, agentLabelSql, OWNER_READS } from '../write-origin';
  * missing one. They trust that id: a surface reaches them through
  * trip-actions.ts, which takes the Actor and throws the refusals. One writer per piece of state:
  * the trip (createTrip, createTripAt, updateTrip, setTripDestination,
- * deleteTrip), its outfits (addTripOutfit, pickForTrip, removeTripOutfit), its extras
+ * deleteTrip), its outfits (addTripOutfit, pickForTrip, moveTripOutfit, removeTripOutfit), its extras
  * (addTripItems, copyTripItems, setItemsPacked, removeTripItem); the
  * garments' packed marks are packed.ts's. Every write to a trip takes the
  * trip's row lock first (lockTrip), so they take turns.
@@ -427,7 +427,7 @@ async function moveTripDays(
  * is both deleted and undated, and no two undated rows collide.
  */
 export function updateTrip(
-  db: Db,
+  db: Queryable,
   id: number,
   ownerId: number,
   fields: TripFields,
@@ -734,6 +734,69 @@ export function pickForTrip(
   });
 }
 
+/** A trip outfit where a move left it. */
+export interface TripOutfitMoved {
+  outfitId: number;
+  day: IsoDate | null;
+  occasion: Occasion | null;
+  changed: boolean;
+}
+
+/**
+ * Moves an outfit of the owner's trip to another day or occasion (null: any
+ * day, any time; absent: as it is), the row kept, so nothing leaves the
+ * packing list and nothing is pruned. A change is the person's, whoever
+ * added the row: the agent's stamp goes, and unplan_outfit leaves it be.
+ * A save that changes nothing writes nothing. 'already' when the outfit has
+ * another row on that day (or without one): the two partial unique indexes'
+ * rule, asked in the update rather than caught from them.
+ *
+ * The row and the other rows are read in statements after the one that
+ * locks (lockedTripCte's rule), and every writer of trip outfits takes that
+ * lock, so neither the day nor the collision can change before the commit.
+ */
+export function moveTripOutfit(
+  db: Queryable,
+  input: {
+    tripId: number;
+    tripOutfitId: number;
+    ownerId: number;
+    day?: IsoDate | null;
+    occasion?: Occasion | null;
+  },
+): Promise<TripOutfitMoved | 'not-found' | 'already' | NotATripDay> {
+  return db.transaction(async (tx) => {
+    const locked = await lockTrip(tx, input.tripId, input.ownerId);
+    if (!locked) return 'not-found';
+    const row = await findTripOutfit(tx, input);
+    if (!row) return 'not-found';
+    const { outfitId } = row;
+    const day = input.day === undefined ? row.day : input.day;
+    const occasion =
+      input.occasion === undefined ? row.occasion : input.occasion;
+    if (!isTripDay(locked, day ?? undefined)) return notATripDay(locked);
+    if (day === row.day && occasion === row.occasion) {
+      return { outfitId, day, occasion, changed: false };
+    }
+    const { rowCount } = await tx
+      .update(tripOutfit)
+      .set({ day, occasion, plannedByTokenId: null })
+      .where(
+        and(
+          eq(tripOutfit.id, input.tripOutfitId),
+          sql`not exists (
+            select 1 from ${tripOutfit} o
+            where o.trip_id = ${input.tripId} and o.outfit_id = ${outfitId}
+            and o.day is not distinct from ${day}::date
+            and o.id <> ${input.tripOutfitId}
+          )`,
+        ),
+      );
+    if (!rowCount) return 'already';
+    return { outfitId, day, occasion, changed: true };
+  });
+}
+
 /**
  * Takes an outfit off the owner's trip (the outfit itself stays), and with
  * it the packed marks of garments no other outfit of the trip holds. Two
@@ -776,13 +839,14 @@ export function removeTripOutfit(
   });
 }
 
-/** A trip outfit, as its "Wore it" needs it: which outfit, and for which occasion. */
+/** A trip outfit, as its "Wore it" and its move need it: which outfit, where on the trip. */
 export async function findTripOutfit(
   db: Queryable,
   input: { tripId: number; tripOutfitId: number; ownerId: number },
 ): Promise<
   | {
       outfitId: number;
+      name: string | null;
       day: IsoDate | null;
       occasion: Occasion | null;
       trip: { startsOn: IsoDate; endsOn: IsoDate };
@@ -792,12 +856,14 @@ export async function findTripOutfit(
   const [row] = await db
     .select({
       outfitId: tripOutfit.outfitId,
+      name: outfit.name,
       day: tripOutfit.day,
       occasion: tripOutfit.occasion,
       startsOn: trip.startsOn,
       endsOn: trip.endsOn,
     })
     .from(tripOutfit)
+    .innerJoin(outfit, eq(outfit.id, tripOutfit.outfitId))
     .innerJoin(trip, eq(trip.id, tripOutfit.tripId))
     .where(
       and(
@@ -809,6 +875,7 @@ export async function findTripOutfit(
   return (
     row && {
       outfitId: row.outfitId,
+      name: row.name,
       day: row.day,
       occasion: row.occasion,
       trip: { startsOn: row.startsOn, endsOn: row.endsOn },
