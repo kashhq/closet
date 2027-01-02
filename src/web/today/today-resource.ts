@@ -143,6 +143,23 @@ const TodayTripOutfit = Type.Object(
   { title: 'TodayTripOutfit' },
 );
 
+const TodayTripToPack = Type.Object(
+  {
+    tripId: Type.Integer(),
+    name: Type.String(),
+    destination: Type.Optional(Type.String()),
+    startsOn: IsoDateSchema,
+    garments: Type.Integer({
+      minimum: 0,
+      description: 'Garments on its packing list',
+    }),
+    garmentsPacked: Type.Integer({ minimum: 0 }),
+    extras: Type.Integer({ minimum: 0 }),
+    extrasPacked: Type.Integer({ minimum: 0 }),
+  },
+  { title: 'TodayTripToPack' },
+);
+
 /** A packed outfit, nulls kept (asResource leaves them out). */
 function tripOutfitRecord(outfit: TodayModel['tripOutfits'][number]) {
   return {
@@ -164,6 +181,12 @@ export const TodayResource = Type.Object(
       Type.Array(TodayTripOutfit, {
         description:
           'On a trip, the outfits packed for today not on the calendar yet; absent with none. Worn: POST /calendar-entries (today, its outfit and occasion), then PUT /calendar-entries/{id}/worn',
+      }),
+    ),
+    tripsToPack: Type.Optional(
+      Type.Array(TodayTripToPack, {
+        description:
+          'Trips starting today or within 3 days with something left to pack, or nothing planned (garments and extras both 0); absent with none',
       }),
     ),
     rows: Type.Array(TodayRow),
@@ -254,6 +277,13 @@ export function toTodayResource(
       tripOutfits: model.tripOutfits.map((outfit) =>
         asResource(TodayTripOutfit, tripOutfitRecord(outfit)),
       ),
+    }),
+    ...(model.toPack.length > 0 && {
+      tripsToPack: model.toPack.map(({ id, destination, ...trip }) => ({
+        tripId: id,
+        ...trip,
+        ...withoutNulls({ destination }),
+      })),
     }),
     rows: model.rows.map((row) => toTodayRow(row, model)),
   };

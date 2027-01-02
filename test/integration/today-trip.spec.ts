@@ -12,8 +12,14 @@ import {
 } from 'vitest';
 import webpush from 'web-push';
 import { addDays, instantAt, type IsoDate } from '../../src/calendar-date';
-import { pushReminder, weatherForecast } from '../../src/db/schema';
+import {
+  pushReminder,
+  tripGarmentPacked,
+  tripItem,
+  weatherForecast,
+} from '../../src/db/schema';
 import { parsePushPayload } from '../../src/web/push/payload';
+import { ownerTransaction } from '../../src/web/auth/queries';
 import { saveReminderSettings } from '../../src/web/push/queries';
 import {
   type ReminderDeps,
@@ -26,7 +32,14 @@ import {
   type WeatherStub,
 } from '../support/weather-stub';
 import { deviceToken } from './api';
-import { createTestApp, PWA_ENV, type TestApp, unescapeHtml } from './harness';
+import { createGarment } from './garments';
+import {
+  createTestApp,
+  PWA_ENV,
+  type TestApp,
+  unescapeHtml,
+  userIdOf,
+} from './harness';
 import { createAccessToken, tool } from './mcp';
 
 /**
@@ -410,5 +423,139 @@ describe('Today on a trip', () => {
     const { run, bodies } = await running;
     expect(run.interrupted).toBe(true);
     expect(bodies).toEqual([]);
+  });
+
+  describe('what is left to pack before a trip', () => {
+    /** A person of their own, so no other trip of this spec is theirs. */
+    const packer = async (email: string) => {
+      const cookie = await t.register(email);
+      const send = (url: string, payload: Record<string, string | string[]>) =>
+        t.inject({ method: 'POST', url, payload, headers: { cookie } });
+      const garmentIds: number[] = [];
+      for (const category of ['tops', 'bottoms', 'footwear']) {
+        garmentIds.push(
+          await createGarment(t, { name: category, category, cookie }),
+        );
+      }
+      const outfit = await send('/outfits', {
+        name: 'Travel',
+        category: ['tops', 'bottoms'],
+        garmentId: garmentIds.slice(0, 2).map(String),
+      });
+      const outfitId = /\/outfits\/(\d+)/.exec(
+        String(outfit.headers.location),
+      )![1];
+      const trip = async (name: string, ahead: number) => {
+        const startsOn = addDays(today, ahead);
+        const res = await send('/trips', {
+          name,
+          destination: '',
+          startsOn,
+          endsOn: addDays(startsOn, 1),
+          notes: '',
+        });
+        return Number(/\/trips\/(\d+)/.exec(String(res.headers.location))![1]);
+      };
+      const page = async () =>
+        unescapeHtml(
+          (await t.inject({ method: 'GET', url: '/', headers: { cookie } }))
+            .body,
+        );
+      /** The packing lines as read: "Pack for X · tomorrow · …". */
+      const lines = async () =>
+        [...(await page()).matchAll(/data-pack="\d+"[^>]*>([^]*?)<\/a>/g)].map(
+          (m) => m[1].replace(/<[^>]+>/g, ''),
+        );
+      const { token } = await deviceToken(t, { email });
+      const api = async () =>
+        (
+          await t.inject({
+            method: 'GET',
+            url: '/api/v1/today',
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).json<{ tripsToPack?: object[] }>();
+      const userId = await userIdOf(t, email);
+      return { cookie, userId, send, garmentIds, outfitId, trip, lines, api };
+    };
+
+    it('says it from 3 days before, until everything is ticked', async () => {
+      const me = await packer('pack@example.com');
+      const tripId = await me.trip('Lisbon', 4);
+      await me.send(`/trips/${tripId}/outfits`, { outfitId: me.outfitId });
+      await me.send(`/trips/${tripId}/items`, { label: 'Passport' });
+      expect(await me.lines()).toEqual([]);
+      expect(await me.api()).not.toHaveProperty('tripsToPack');
+
+      // The same trip a day nearer.
+      await me.send(`/trips/${tripId}`, {
+        name: 'Lisbon',
+        destination: '',
+        startsOn: addDays(today, 3),
+        endsOn: addDays(today, 4),
+        notes: '',
+      });
+      expect(await me.lines()).toEqual([
+        'Pack for Lisbon · in 3 days · 0 of 3 packed',
+      ]);
+
+      // A mark on a garment that is not on the list (stale) counts for nothing.
+      const [top, bottom, shoes] = me.garmentIds;
+      // Written past the routes: every writer prunes, so only a race leaves one.
+      const mark = (garmentId: number) =>
+        ownerTransaction(t.db, me.userId, 'stale-mark', (tx) =>
+          tx.insert(tripGarmentPacked).values({ tripId, garmentId }),
+        );
+      await mark(top);
+      await mark(shoes);
+      expect(await me.lines()).toEqual([
+        'Pack for Lisbon · in 3 days · 1 of 3 packed',
+      ]);
+      expect((await me.api()).tripsToPack).toEqual([
+        {
+          tripId,
+          name: 'Lisbon',
+          startsOn: addDays(today, 3),
+          garments: 2,
+          garmentsPacked: 1,
+          extras: 1,
+          extrasPacked: 0,
+        },
+      ]);
+
+      await mark(bottom);
+      const [item] = await t.db
+        .select({ id: tripItem.id })
+        .from(tripItem)
+        .where(eq(tripItem.tripId, tripId));
+      await me.send(`/trips/${tripId}/items/packed`, {
+        packed: [String(item.id)],
+        shown: [String(item.id)],
+      });
+      expect(await me.lines()).toEqual([]);
+      expect(await me.api()).not.toHaveProperty('tripsToPack');
+    });
+
+    it('says an empty trip has nothing planned, first to start first, and only its owner’s', async () => {
+      const other = await packer('other-packer@example.com');
+      await other.trip('Elsewhere', 1);
+      const me = await packer('two-trips@example.com');
+      expect(await me.lines()).toEqual([]);
+      const later = await me.trip('Porto', 2);
+      await me.send(`/trips/${later}/items`, { label: 'Charger' });
+      await me.trip('Faro', 0);
+      expect(await me.lines()).toEqual([
+        'Nothing planned for Faro yet',
+        'Pack for Porto · in 2 days · 0 of 1 packed',
+      ]);
+
+      const agent = await createAccessToken(t, {
+        cookie: me.cookie,
+        name: 'Packing agent',
+      });
+      expect(
+        await tool<{ tripsToPack: { name: string }[] }>(t, agent, 'get_today'),
+      ).toMatchObject({ tripsToPack: [{ name: 'Faro' }, { name: 'Porto' }] });
+    });
   });
 });

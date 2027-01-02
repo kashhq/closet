@@ -17,6 +17,7 @@ import { t, type Translated } from '../i18n';
 import { agentName } from '../write-origin';
 import type { OutfitDestination } from '../outfits/destination';
 import { AwayLink } from '../trips/away-link';
+import { PackLink } from '../trips/pack-link';
 import { tripUrl } from '../trips/urls';
 import { IDEA_GRID } from '../layout/columns';
 import { PageShell } from '../layout/page-shell';
@@ -134,6 +135,14 @@ export function TodayPage(props: {
       {model.away.map((trip) => (
         <AwayLink trip={trip} class="self-start" />
       ))}
+      {model.toPack.length > 0 && (
+        // Their own stack, with no gap: each line is already a control high.
+        <div class="flex flex-col">
+          {model.toPack.map((trip) => (
+            <PackLink trip={trip} today={model.today} />
+          ))}
+        </div>
+      )}
       {model.tripOutfits.length > 0 && (
         <TripOutfits outfits={model.tripOutfits} />
       )}

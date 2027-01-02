@@ -4,7 +4,7 @@ import { garmentWear, outfitCalendar, user } from '../../db/schema';
 import type { Occasion } from '../../wardrobe/occasions';
 import { tripOutfitsForDay } from '../../wardrobe/packing';
 import { ownerTransaction } from '../auth/queries';
-import type { IsoDate } from '../../calendar-date';
+import { addDays, type IsoDate } from '../../calendar-date';
 import {
   type DayEntry,
   entriesOfDaySql,
@@ -13,6 +13,7 @@ import {
 } from '../calendar/queries';
 import { pickIdea, type PickResult } from '../outfits/pick';
 import { type TripDayOutfit, tripDayOutfitsSql } from '../trips/day-outfits';
+import { leftToPack, type TripToPack, tripsToPackSql } from '../trips/to-pack';
 import { BY_PERSON } from '../write-origin';
 
 /**
@@ -49,12 +50,14 @@ export function somethingWornSql(
  * not an interface: execute's row type needs its implicit index signature.
  */
 export type EveningDay = {
-  /** somethingWornSql: the reminder is skipped. */
+  /** somethingWornSql: the reminder is skipped, unless `toPack` has a trip. */
   worn: boolean;
   /** The day's entries, bare (entriesOfDaySql): what the reminder names. */
   entries: DayEntry[];
   /** A trip's outfits for the day (tripOutfitsForDay), bare. */
   tripOutfits: TripDayOutfit[];
+  /** The trips starting the day after with something left to pack. */
+  toPack: TripToPack[];
 };
 
 /**
@@ -69,17 +72,23 @@ export async function eveningDays(
   day: IsoDate,
 ): Promise<Map<number, EveningDay>> {
   if (ownerIds.length === 0) return new Map();
+  const next = addDays(day, 1);
   const { rows } = await db.execute<{ ownerId: number } & EveningDay>(sql`
     select ${user.id} as "ownerId",
       ${somethingWornSql(user.id, day)} as worn,
       ${entriesOfDaySql(user.id, day)} as entries,
-      ${tripDayOutfitsSql(user.id, day)} as "tripOutfits"
+      ${tripDayOutfitsSql(user.id, day)} as "tripOutfits",
+      ${tripsToPackSql(user.id, next, next)} as "toPack"
     from ${user}
     where ${inArray(user.id, [...new Set(ownerIds)])}`);
   return new Map(
-    rows.map(({ ownerId, tripOutfits, ...evening }) => [
+    rows.map(({ ownerId, tripOutfits, toPack, ...evening }) => [
       ownerId,
-      { ...evening, tripOutfits: tripOutfitsForDay(tripOutfits, day) },
+      {
+        ...evening,
+        tripOutfits: tripOutfitsForDay(tripOutfits, day),
+        toPack: toPack.filter(leftToPack),
+      },
     ]),
   );
 }

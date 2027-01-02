@@ -12,6 +12,8 @@ import { compareOccasions, DEFAULT_OCCASION } from '../../wardrobe/occasions';
 import { type EveningDay, eveningDays } from '../today/queries';
 import { todayFor, type TodayModel } from '../today/today';
 import type { TripDayOutfit } from '../trips/day-outfits';
+import { packingCount, type TripToPack } from '../trips/to-pack';
+import { tripUrl } from '../trips/urls';
 import { TODAY_PATH } from '../today/urls';
 import {
   refreshForecastsFor,
@@ -42,18 +44,20 @@ import type { DeviceMessage, PushSender, SendReport } from './sender';
  * The push reminders (#15; plan section 9, issue #5's answer): a morning
  * "Today's outfit" and an evening "What did you wear?", each at a time the
  * device chose (opt-in per device, the profile's settings). Both open
- * Today. sendDueReminders is one run: scheduled every minute by server.ts
- * (scheduleMinutely), never by createApp(), so the integration harness
- * and the CLIs send nothing on their own; a spec calls it with the instant
- * it wants.
+ * Today (but an evening one about packing alone). sendDueReminders is one
+ * run: scheduled every minute by server.ts (scheduleMinutely), never by
+ * createApp(), so the integration harness and the CLIs send nothing on
+ * their own; a spec calls it with the instant it wants.
  *
  * A run: what is due (dueReminders, pure: the time in APP_TIMEZONE, set
  * before it, at most LATE_LIMIT_MINUTES ago), claimed in the database
  * (claimReminders: push_reminder's primary key, so two servers overlapping
  * in a deploy never both send), then composed per person and sent to the
  * claiming devices only. The morning one is composed from the same Today
- * model the page shows; the evening one names what is planned and is
- * skipped when anything is marked worn today. A claim is taken before
+ * model the page shows; the evening one names what is planned, and what a
+ * trip starting tomorrow has left to pack. It is skipped when anything is
+ * marked worn today, unless there is such packing: then it says that alone
+ * and opens the trip. A claim is taken before
  * sending: a crash between the two loses that reminder rather than sending
  * it twice (the notification's tag would stack nothing, but a reminder is
  * not worth a second buzz).
@@ -589,30 +593,57 @@ async function morningPayload(
 }
 
 /**
- * The evening reminder, naming what is planned today; null when something
- * is already marked worn. Only the day's entries and the worn check: the
- * evening says neither the weather nor an idea, so it reads no forecast and
- * no pool (#173: Today's whole model was read for the outfits' names).
+ * The evening reminder, naming what is planned today and what a trip
+ * starting tomorrow has left to pack. Once something is marked worn it is
+ * about the packing alone, opening that trip, and null with none. Only the
+ * day's entries, the worn check and the packing counts: the evening says
+ * neither the weather nor an idea, so it reads no forecast and no pool
+ * (#173: Today's whole model was read for the outfits' names).
  */
 function eveningPayload(
   // Undefined for an account deleted since the claim: an empty day, whose
   // message finds no device (they went with the account).
-  day: EveningDay = { worn: false, entries: [], tripOutfits: [] },
+  day: EveningDay = {
+    worn: false,
+    entries: [],
+    tripOutfits: [],
+    toPack: [],
+  },
 ): PushPayload | null {
-  if (day.worn) return null;
+  const packing = day.toPack.map(packingSentence);
+  const tag = REMINDER_TAGS.evening;
+  if (day.worn) {
+    const [first] = day.toPack;
+    return first
+      ? {
+          title: t('today.push.PACK_TITLE'),
+          body: packing.join(' '),
+          url: tripUrl(first.id),
+          tag,
+        }
+      : null;
+  }
   const planned = dayLines(
     [...day.entries].sort((a, b) => a.id - b.id),
     day.tripOutfits,
   );
+  const wear =
+    planned.length > 0
+      ? t('today.push.EVENING_PLANNED', { outfits: planned.join(' · ') })
+      : t('today.push.EVENING_NOTHING');
   return {
     title: t('today.push.EVENING_TITLE'),
-    body:
-      planned.length > 0
-        ? t('today.push.EVENING_PLANNED', { outfits: planned.join(' · ') })
-        : t('today.push.EVENING_NOTHING'),
+    body: [wear, ...packing].join(' '),
     url: TODAY_PATH,
-    tag: REMINDER_TAGS.evening,
+    tag,
   };
+}
+
+function packingSentence(trip: TripToPack): string {
+  return t('today.push.PACK', {
+    place: trip.destination ?? trip.name,
+    ...packingCount(trip),
+  });
 }
 
 // "Work: Navy suit": a planned or packed outfit, as both reminders name it,

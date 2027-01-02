@@ -8,7 +8,7 @@ import {
   type Occasion,
 } from '../../wardrobe/occasions';
 import { tripOutfitsForDay } from '../../wardrobe/packing';
-import { type IsoDate, todayIn } from '../../calendar-date';
+import { addDays, type IsoDate, todayIn } from '../../calendar-date';
 import type { CalendarEntry } from '../calendar/calendar-view';
 import { entriesSql } from '../calendar/queries';
 import {
@@ -21,6 +21,12 @@ import {
   type TripDayOutfitView,
   tripDayOutfitViewsSql,
 } from '../trips/day-outfits';
+import {
+  leftToPack,
+  packingCount,
+  type TripToPack,
+  tripsToPackSql,
+} from '../trips/to-pack';
 import { dailySeed, ideasFor, type IdeasWeather } from '../gallery/ideas';
 import type { IdeasEmptyReason } from '../gallery/ideas';
 import {
@@ -59,6 +65,8 @@ import {
  * - The day's weather (settings and forecast), read once beside the
  *   entries: the page's line and the ideas' matching share it. On a trip it
  *   is the destination's and the ideas draw from the suitcase (dayContext).
+ * - A trip starting today or within PACK_AHEAD_DAYS says what is left to
+ *   pack (tripsToPackSql), until everything on it is ticked.
  *
  * Whether anything was worn today is read only when asked (`worn`, in the
  * same statement): the page never shows it (#158); get_today asks, and the
@@ -80,6 +88,9 @@ export const TODAY_IDEAS = 3;
 
 /** Refresh stops at this page and starts over. */
 export const MAX_TODAY_PAGE = 20;
+
+/** A trip starting this many days ahead or sooner asks to be packed. */
+const PACK_AHEAD_DAYS = 3;
 
 export interface PlannedRow {
   kind: 'planned';
@@ -137,6 +148,11 @@ export interface TodayModel {
   away: AwayTrip[];
   /** Their outfits for today (tripOutfitsForDay); none on the first-run path. */
   tripOutfits: TripDayOutfitView[];
+  /**
+   * The trips about to start with something left to pack, or nothing
+   * planned at all; none on the first-run path.
+   */
+  toPack: TripToPack[];
 }
 
 export interface TodayOptions {
@@ -207,6 +223,7 @@ async function readDay(
     away: awayTripsSql(ownerId, today, today),
     tripOutfits: tripDayOutfitViewsSql(ownerId, today),
     trip: dayTripSql(ownerId, today),
+    toPack: tripsToPackSql(ownerId, today, addDays(today, PACK_AHEAD_DAYS)),
   });
   const context = await dayContext(
     deps.weather,
@@ -258,6 +275,7 @@ export async function todayFor(
     housekeeping,
     away,
     tripOutfits: packed,
+    toPack: upcoming,
   } = await readDay(deps, ownerId, today, now, options);
   const firstRun = closet && firstRunOf(closet);
   // Occasion order, the calendar's; a stable sort keeps the planned first.
@@ -265,6 +283,10 @@ export async function todayFor(
   const rows: TodayRow[] = plannedRows(entries);
   // The first-run page offers adding garments and nothing else.
   const tripOutfits = firstRun ? [] : tripOutfitsForDay(packed, today);
+  // Kept with nothing on its lists too: there is all of the packing to do.
+  const toPack = firstRun
+    ? []
+    : upcoming.filter((t) => leftToPack(t) || packingCount(t).total === 0);
   const dressed = [...entries, ...tripOutfits].some((o) =>
     dressesDay(o.occasion),
   );
@@ -294,6 +316,7 @@ export async function todayFor(
     housekeeping,
     away,
     tripOutfits,
+    toPack,
   };
 }
 
