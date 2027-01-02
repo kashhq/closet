@@ -1,11 +1,14 @@
 import { type Page } from '@playwright/test';
 import { expect } from './support/fixtures';
+import { readFileSync } from 'node:fs';
 import sharp from 'sharp';
 import {
   SHARE_CONFIRM_PATH,
   SHARE_STASH_CACHE,
   SHARE_STASH_KEY_PREFIX,
   SHARED_AT_HEADER,
+  SHARED_COUNT_HEADER,
+  SHARED_LEFT_OUT_HEADER,
   SHARED_NAME_HEADER,
   SHARED_TITLE_HEADER,
   SHARED_URL_HEADER,
@@ -252,6 +255,63 @@ const photo = () =>
     .jpeg()
     .toBuffer();
 
+/** A stash entry written as the worker writes one (share-target.ts). */
+async function stashEntry(
+  page: Page,
+  url: string,
+  body: Buffer,
+  headers: Record<string, string>,
+) {
+  await page.evaluate(
+    async ({ cacheName, url, base64, headers }) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const cache = await caches.open(cacheName);
+      await cache.put(url, new Response(bytes, { headers }));
+    },
+    {
+      cacheName: SHARE_STASH_CACHE,
+      url,
+      base64: body.toString('base64'),
+      headers,
+    },
+  );
+}
+
+const stashedKeys = (page: Page) =>
+  page.evaluate(
+    async (cacheName) =>
+      (await (await caches.open(cacheName)).keys()).map((key) => key.url),
+    SHARE_STASH_CACHE,
+  );
+
+/** Three photos as one share, the middle one a HEIC Chromium cannot show. */
+async function stashThree(page: Page) {
+  const key = `${SHARE_STASH_KEY_PREFIX}shared-three`;
+  const shot = await photo();
+  const parts = [
+    { name: 'a.jpg', type: 'image/jpeg', body: shot },
+    {
+      name: 'b.heic',
+      type: 'image/heic',
+      body: readFileSync('test/fixtures/example.heic'),
+    },
+    { name: 'c.jpg', type: 'image/jpeg', body: shot },
+  ];
+  await page.goto('/');
+  for (const [index, part] of parts.entries()) {
+    await stashEntry(page, index ? `${key}/${index}` : key, part.body, {
+      'Content-Type': part.type,
+      [SHARED_NAME_HEADER]: part.name,
+      ...(index === 0 && {
+        [SHARED_AT_HEADER]: String(Date.now()),
+        [SHARED_COUNT_HEADER]: String(parts.length),
+        [SHARED_LEFT_OUT_HEADER]: '2',
+      }),
+    });
+  }
+  await page.goto(`${SHARE_CONFIRM_PATH}#shared-three`);
+}
+
 /**
  * A photo shared into the app, added to the closet: kept on the device as
  * the worker keeps one (share-target.ts), posted by the confirmation's
@@ -261,25 +321,14 @@ const photo = () =>
 async function checkSharedPhotoToCloset(page: Page) {
   const key = `${SHARE_STASH_KEY_PREFIX}shared-coat`;
   await page.goto('/');
-  await page.evaluate(
-    async ({ cacheName, url, base64, headers }) => {
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      const cache = await caches.open(cacheName);
-      await cache.put(url, new Response(bytes, { headers }));
-    },
-    {
-      cacheName: SHARE_STASH_CACHE,
-      url: key,
-      base64: (await photo()).toString('base64'),
-      headers: {
-        'Content-Type': 'image/jpeg',
-        [SHARED_AT_HEADER]: String(Date.now()),
-        [SHARED_NAME_HEADER]: 'coat.jpg',
-        [SHARED_URL_HEADER]: encodeURIComponent('https://shop.test/coat'),
-        [SHARED_TITLE_HEADER]: 'New%20coat',
-      },
-    },
-  );
+  // No count header: a single entry, as an earlier worker kept it.
+  await stashEntry(page, key, await photo(), {
+    'Content-Type': 'image/jpeg',
+    [SHARED_AT_HEADER]: String(Date.now()),
+    [SHARED_NAME_HEADER]: 'coat.jpg',
+    [SHARED_URL_HEADER]: encodeURIComponent('https://shop.test/coat'),
+    [SHARED_TITLE_HEADER]: 'New%20coat',
+  });
   const kept = () =>
     page.evaluate(
       async ({ cacheName, url }) =>
@@ -308,6 +357,50 @@ async function checkSharedPhotoToCloset(page: Page) {
   await expect(page.locator('#link-photo img')).toBeVisible();
   await expect.poll(kept).toBe(false);
 }
+
+test('several shared photos are added to the closet as drafts, and Cancel drops every one', async ({
+  page,
+}) => {
+  await signIn(page, 'share-several');
+  const add = page.getByRole('button', { name: 'Add to closet' });
+  const tiles = page.locator('[data-share-grid] > div');
+
+  await stashThree(page);
+  await expect(add).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Save look' })).toBeHidden();
+  await expect(tiles).toHaveCount(3);
+  await expect(tiles.locator('img')).toHaveCount(2);
+  await expect(tiles.nth(1)).toContainText('No preview');
+  await expect(page.getByText('Photos to add: 3')).toBeVisible();
+  await expect(page.getByText('until you tap Add to closet.')).toBeVisible();
+  await expect(page.getByText('Photos left out: 2.')).toBeVisible();
+  await expect(page.getByText('A saved look holds one photo')).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.locator('.form-actions > a').click();
+  await expect.poll(() => stashedKeys(page)).toEqual([]);
+
+  // A refused upload (the drafts' 409) keeps the share for going back.
+  await stashThree(page);
+  await expect(add).toBeEnabled();
+  await page.route('**/wardrobe/new/photo**', (route) =>
+    route.fulfill({ status: 409, contentType: 'text/html', body: 'full' }),
+  );
+  await add.click();
+  await expect(page.getByText('full')).toBeVisible();
+  await page.goBack();
+  await expect(add).toBeEnabled();
+  await expect(tiles).toHaveCount(3);
+  expect(await stashedKeys(page)).toHaveLength(3);
+
+  // Three `photo` parts: a draft of each, the first on the form.
+  await page.unroute('**/wardrobe/new/photo**');
+  await add.click();
+  await expect(page).toHaveURL(/\/wardrobe\/new\?photo=[0-9a-f-]+\.webp$/);
+  await expect(page.locator('#draft-queue img')).toHaveCount(3);
+  await expect.poll(() => stashedKeys(page)).toEqual([]);
+});
 
 test('the camera row takes a photo, the form opens with it, and saving lands on the garment with its cutout under way', async ({
   page,

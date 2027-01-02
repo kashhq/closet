@@ -187,7 +187,7 @@ navigationPreload.enable();
 //
 // The one navigation post it answers is the manifest's share target (#22d,
 // src/web/shell/manifest.ts), and on the device: receiveShare
-// (src/web/inspiration/share-target.ts) keeps a photo for the confirmation
+// (src/web/inspiration/share-target.ts) keeps photos for the confirmation
 // page's own same-origin post, or sends a link to the link page, a 303
 // either way and no fetch. With no worker in control the post reaches the
 // server's fallback, which writes nothing.

@@ -14,10 +14,13 @@
 
 const MARK = 'closet.share-saving';
 
-/** Where the shared photo is stashed (share-target.ts's stash). */
+/** Where the shared photos are stashed (share-target.ts's stash). */
 interface Stash {
   cache: string;
+  /** The first photo's entry. */
   key: string;
+  /** The others'; a mark left by an earlier version names none. */
+  more?: string[];
 }
 
 export function markSaving(stash: Stash) {
@@ -34,8 +37,9 @@ export async function forgetSavedShare() {
   if (!marked) return;
   sessionStorage.removeItem(MARK);
   try {
-    const { cache, key } = JSON.parse(marked) as Stash;
-    await (await caches.open(cache)).delete(key);
+    const { cache, key, more = [] } = JSON.parse(marked) as Stash;
+    const stash = await caches.open(cache);
+    await Promise.all([key, ...more].map((entry) => stash.delete(entry)));
     console.info('[share] the saved share was deleted from the device');
   } catch (err) {
     console.warn('[share] could not delete the saved share', err);

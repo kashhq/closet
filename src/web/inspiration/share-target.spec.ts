@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   receiveShare,
-  SHARE_BODY_MAX_BYTES,
+  SHARE_BATCH_MAX_BYTES,
   SHARE_PHOTO_MAX_BYTES,
+  SHARE_PHOTOS_MAX,
   SHARE_STASH_CACHE,
   SHARE_STASH_KEY_PREFIX,
   SHARED_AT_HEADER,
+  SHARED_COUNT_HEADER,
+  SHARED_LEFT_OUT_HEADER,
   SHARED_NAME_HEADER,
   SHARED_TITLE_HEADER,
   SHARED_URL_HEADER,
@@ -73,13 +76,12 @@ describe('receiveShare', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the first photo on the device and answers a 303 to the confirmation, its id the fragment', async () => {
+  it('keeps a photo on the device and answers a 303 to the confirmation, its id the fragment', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     const { storage, stashed, kept } = fakeCaches();
     const { outcome, response } = await receiveShare(
       shareRequest({ title: 'A look', text: 'https://shop.test/look' }, [
         jpeg('first look.jpg'),
-        jpeg('second.jpg'),
       ]),
       storage,
       NOW,
@@ -171,7 +173,7 @@ describe('receiveShare', () => {
   it('refuses a body declared past the cap before reading it', async () => {
     const { storage, caches } = fakeCaches();
     const declared = new Request(shareRequest({}, [jpeg()]), {
-      headers: { 'Content-Length': String(SHARE_BODY_MAX_BYTES + 1) },
+      headers: { 'Content-Length': String(SHARE_BATCH_MAX_BYTES + 1) },
     });
     const read = vi.spyOn(declared, 'formData');
     const { outcome, response } = await receiveShare(declared, storage, NOW);
@@ -186,6 +188,134 @@ describe('receiveShare', () => {
   it('keeps one share at a time: a new one replaces the last', async () => {
     const { storage, stashed } = fakeCaches();
     await receiveShare(shareRequest({}, [jpeg()]), storage, NOW);
+    const second = await receiveShare(shareRequest({}, [jpeg()]), storage, NOW);
+    expect(stashed()).toEqual([
+      `${SHARE_STASH_KEY_PREFIX}${idIn(second.response)}`,
+    ]);
+  });
+
+  /** The stash's entries in the order they were put, as [key, name]. */
+  const entries = (kept: ReturnType<typeof fakeCaches>) =>
+    kept
+      .stashed()
+      .map((key) => [
+        key.slice(SHARE_STASH_KEY_PREFIX.length),
+        decodeURIComponent(
+          kept.caches
+            .get(SHARE_STASH_CACHE)!
+            .get(key)!
+            .headers.get(SHARED_NAME_HEADER)!,
+        ),
+      ]);
+
+  it('keeps several photos in order, the share said on the first entry alone', async () => {
+    const fake = fakeCaches();
+    const { response } = await receiveShare(
+      shareRequest({ url: 'https://shop.test/look', title: 'Suit' }, [
+        jpeg('a.jpg'),
+        jpeg('b.jpg'),
+        jpeg('c.jpg'),
+      ]),
+      fake.storage,
+      NOW,
+    );
+    const id = idIn(response);
+    expect(entries(fake)).toEqual([
+      [id, 'a.jpg'],
+      [`${id}/1`, 'b.jpg'],
+      [`${id}/2`, 'c.jpg'],
+    ]);
+    const first = fake.kept(id)!.headers;
+    expect(first.get(SHARED_COUNT_HEADER)).toBe('3');
+    expect(first.has(SHARED_LEFT_OUT_HEADER)).toBe(false);
+    expect(first.get(SHARED_TITLE_HEADER)).toBe('Suit');
+    const second = fake.kept(`${id}/1`)!.headers;
+    expect(second.get('Content-Type')).toBe('image/jpeg');
+    expect(second.has(SHARED_URL_HEADER)).toBe(false);
+    expect(second.has(SHARED_COUNT_HEADER)).toBe(false);
+  });
+
+  it.each([
+    [
+      'a file that is not an image is no photo left out',
+      [
+        jpeg('a.jpg'),
+        new File(['%PDF'], 'x.pdf', { type: 'application/pdf' }),
+        jpeg('b.jpg'),
+      ],
+      ['a.jpg', 'b.jpg'],
+      null,
+    ],
+    [
+      'one too large among several is left out',
+      [
+        jpeg('a.jpg'),
+        jpeg('huge.jpg', SHARE_PHOTO_MAX_BYTES + 1),
+        jpeg('b.jpg'),
+      ],
+      ['a.jpg', 'b.jpg'],
+      '1',
+    ],
+    [
+      'the eleventh is left out',
+      Array.from({ length: SHARE_PHOTOS_MAX + 1 }, (_, i) => jpeg(`${i}.jpg`)),
+      Array.from({ length: SHARE_PHOTOS_MAX }, (_, i) => `${i}.jpg`),
+      '1',
+    ],
+  ])('keeps what it can: %s', async (_case, files, names, leftOut) => {
+    const fake = fakeCaches();
+    const { outcome, response } = await receiveShare(
+      shareRequest({}, files),
+      fake.storage,
+      NOW,
+    );
+    expect(outcome).toBe('stashed');
+    expect(entries(fake).map(([, name]) => name)).toEqual(names);
+    expect(fake.kept(idIn(response))!.headers.get(SHARED_LEFT_OUT_HEADER)).toBe(
+      leftOut,
+    );
+  });
+
+  it('reads a share of several declared past one photo’s cap', async () => {
+    const { storage } = fakeCaches();
+    const declared = shareRequest({}, [jpeg(), jpeg()]);
+    declared.headers.set('Content-Length', String(SHARE_BATCH_MAX_BYTES));
+    const { outcome } = await receiveShare(declared, storage, NOW);
+    expect(outcome).toBe('stashed');
+  });
+
+  it('leaves nothing behind when a put fails midway', async () => {
+    const { storage, stashed } = fakeCaches();
+    let puts = 0;
+    const filling: ShareStashStorage = {
+      ...storage,
+      open: async (name) => {
+        const cache = await storage.open(name);
+        return {
+          put: (key, response) =>
+            ++puts === 2
+              ? Promise.reject(new DOMException('full', 'QuotaExceededError'))
+              : cache.put(key, response),
+        };
+      },
+    };
+    const { outcome } = await receiveShare(
+      shareRequest({}, [jpeg(), jpeg(), jpeg()]),
+      filling,
+      NOW,
+    );
+    expect(outcome).toBe('unstored');
+    expect(puts).toBe(2);
+    expect(stashed()).toEqual([]);
+  });
+
+  it('replaces every entry of the last share', async () => {
+    const { storage, stashed } = fakeCaches();
+    await receiveShare(
+      shareRequest({}, [jpeg(), jpeg(), jpeg()]),
+      storage,
+      NOW,
+    );
     const second = await receiveShare(shareRequest({}, [jpeg()]), storage, NOW);
     expect(stashed()).toEqual([
       `${SHARE_STASH_KEY_PREFIX}${idIn(second.response)}`,
