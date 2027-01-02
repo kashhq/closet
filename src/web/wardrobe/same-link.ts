@@ -26,9 +26,13 @@ export type SameLinkCandidate = SameLinkMatch & { sourceUrl: string };
  * first, as a scalar subquery (a JSON array). Not narrowed by the link:
  * productUrlKey reads a host SQL cannot (punycode, percent escapes), and a
  * household's linked garments are few. offeredToStyle leaves out what was
- * set aside or found, and the options of a need set aside.
+ * set aside or found, and the options of a need set aside. Without
+ * `closet`, wishlist items alone (the order review list).
  */
-export function sameLinkSql(ownerId: number): SQL<SameLinkCandidate[]> {
+export function sameLinkSql(
+  ownerId: number,
+  { closet = true }: { closet?: boolean } = {},
+): SQL<SameLinkCandidate[]> {
   return sql<SameLinkCandidate[]>`(
     select coalesce(
       json_agg(
@@ -47,7 +51,7 @@ export function sameLinkSql(ownerId: number): SQL<SameLinkCandidate[]> {
     where ${and(
       eq(garment.ownerId, ownerId),
       isNotNull(garment.sourceUrl),
-      or(inCloset(), offeredToStyle()),
+      closet ? or(inCloset(), offeredToStyle()) : offeredToStyle(),
     )}
   )`;
 }

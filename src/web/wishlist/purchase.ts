@@ -16,7 +16,7 @@ import {
   garmentWardrobe,
 } from '../wardrobe/garment-access';
 import { buyGarment, type BuyOutcome, type Purchase } from '../wardrobe/status';
-import type { WardrobeDeps } from '../wardrobe/writes';
+import type { WardrobeDeps, WithGarment } from '../wardrobe/writes';
 import { decide, type DecideOutcome } from './decisions';
 
 /**
@@ -114,13 +114,16 @@ export function logGarmentBought(
  * by it, its other open picks set aside as chose_another, #333). The lock
  * is the wardrobe owner's, not necessarily the actor's: a MANAGE grantee
  * buys too. An id outside the wardrobe is a 404, an item no longer on the
- * wishlist a 409.
+ * wishlist a 409. `withGarment` writes what the purchase also settles (an
+ * order's item, #25) in the same transaction; what it throws rolls the
+ * purchase back.
  */
 export async function buyWishlistItem(
   { db, logger }: Pick<WardrobeDeps, 'db' | 'logger'>,
   actor: Actor,
   address: GarmentAddress,
   purchase: PurchaseChoice,
+  withGarment?: WithGarment,
 ): Promise<
   AuthorizedWardrobe & {
     archivedReplaced: number | null;
@@ -135,8 +138,15 @@ export async function buyWishlistItem(
   );
   const { ownerId } = wardrobe.access;
   const garmentId = address.id;
-  const outcome = await ownerTransaction(db, ownerId, 'buyWishlistItem', (tx) =>
-    purchaseIn(tx, ownerId, garmentId, purchase),
+  const outcome = await ownerTransaction(
+    db,
+    ownerId,
+    'buyWishlistItem',
+    async (tx) => {
+      const bought = await purchaseIn(tx, ownerId, garmentId, purchase);
+      if (bought.ok) await withGarment?.(tx, garmentId);
+      return bought;
+    },
   );
   if (!outcome.ok) throw purchaseRefusal(garmentId, outcome);
   logGarmentBought(logger, actor, { garmentId, ownerId, outcome });

@@ -1,6 +1,8 @@
-import { isCurrency } from '../../../wardrobe/money';
 import type { FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 import { Type } from '@sinclair/typebox';
+import type { Db } from '../../../db/client';
+import { selectScalars } from '../../../db/select-scalars';
+import { productUrlKey } from '../../../wardrobe/suggestions';
 import { sessionUserId } from '../../auth/require-session';
 import { t } from '../../i18n';
 import { loggableUrl } from '../../loggable-url';
@@ -13,10 +15,12 @@ import { importLink, LinkImportError } from '../link-import/import';
 import type { LinkImportView } from '../link-import/photo-choice';
 import { importedForm } from '../link-import/prefill';
 import { renderGarmentForm } from '../render-form';
+import { readSameLink, type SameLinkMatch, sameLinkSql } from '../same-link';
 import { BLANK_GARMENT_VALUES, type GarmentFormValues } from '../garment-input';
 import {
   decideOrderItem,
   findPendingOrderItem,
+  orderPricePaid,
   pendingOrderItems,
   type ReviewItem,
 } from './queries';
@@ -66,10 +70,15 @@ export const orderReviewRoutes: FastifyPluginCallbackTypebox<
   app.get(ORDERS_PATH, async (request, reply) => {
     const userId = sessionUserId(request);
     const items = await pendingOrderItems(db, userId);
+    const wished = await wishlistMatches(db, userId, items);
     logger.debug(`Order review for user ${userId}: ${items.length} pending`);
     return renderPage(
       reply,
-      <OrderReviewPage ctx={viewContext(reply)} items={items} />,
+      <OrderReviewPage
+        ctx={viewContext(reply)}
+        items={items}
+        wished={wished}
+      />,
     );
   });
 
@@ -175,14 +184,30 @@ export const orderReviewRoutes: FastifyPluginCallbackTypebox<
 };
 
 /**
- * The order as the form shows it: its price the price paid, in the order's
- * currency (none: the household's, the reader's default); a currency no
- * ISO 4217 list knows drops the price, which the form would refuse.
+ * The wishlist item each order item's link names already, by order item id
+ * (same-link.ts): one statement for the whole list, none for an empty one.
  */
+async function wishlistMatches(
+  db: Db,
+  ownerId: number,
+  items: readonly ReviewItem[],
+): Promise<Map<number, SameLinkMatch>> {
+  const matches = new Map<number, SameLinkMatch>();
+  if (items.length === 0) return matches;
+  const { wishlist } = await selectScalars(db, {
+    wishlist: sameLinkSql(ownerId, { closet: false }),
+  });
+  for (const item of items) {
+    const key = productUrlKey(item.productUrl);
+    if (key === undefined) continue;
+    const [match] = readSameLink(key, wishlist, { wishlist: true });
+    if (match) matches.set(item.id, match);
+  }
+  return matches;
+}
+
+/** The order as the form shows it, its price the price paid (orderPricePaid). */
 function storedValues(item: ReviewItem): GarmentFormValues {
-  const priced =
-    item.price !== null &&
-    (item.currency === null || isCurrency(item.currency));
   return {
     ...BLANK_GARMENT_VALUES,
     name: item.name ?? '',
@@ -190,10 +215,7 @@ function storedValues(item: ReviewItem): GarmentFormValues {
     sourceUrl: item.productUrl,
     prices: {
       ...BLANK_GARMENT_VALUES.prices,
-      ...(priced && {
-        pricePaid: item.price ?? '',
-        paidCurrency: item.currency ?? '',
-      }),
+      ...orderPricePaid(item),
     },
     dateAquired: item.orderedOn,
   };

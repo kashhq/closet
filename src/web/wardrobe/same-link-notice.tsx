@@ -19,8 +19,10 @@ export function SameLinkNotice(props: {
   matches: readonly SameLinkMatch[];
   toCloset: boolean;
   viewOwner: number | undefined;
+  /** The order item the form adds from (#25), which "Bought it" settles too. */
+  orderItem: number | undefined;
 }) {
-  const { matches, toCloset, viewOwner } = props;
+  const { matches, toCloset, viewOwner, orderItem } = props;
   if (matches.length === 0) return null;
   return (
     <div
@@ -43,7 +45,9 @@ export function SameLinkNotice(props: {
             </p>
             {buy && (
               <BoughtItLink
-                href={garmentUrl(match.id, viewOwner, '/bought')}
+                href={garmentUrl(match.id, viewOwner, '/bought', {
+                  order: orderItem,
+                })}
                 class="btn btn-primary btn-sm self-start"
               />
             )}

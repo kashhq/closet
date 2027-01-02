@@ -35,6 +35,8 @@ export interface BoughtModel {
    * the proposal, and its post (`?proposal=`) records the decision.
    */
   proposal?: number;
+  /** The order item the purchase settles (#25): its post (`?order=`) marks it added. */
+  order?: number;
   errors?: FieldErrors<BoughtField>;
 }
 
@@ -44,7 +46,8 @@ export interface BoughtModel {
  * it replaces a garment still in the closet, a checkbox to archive that one
  * too, unchecked: the old one is never archived without asking. From an
  * agent's bought proposal (`proposal`) the values are what it proposed,
- * the box ticked if it asked, and the post confirms the proposal. In the
+ * the box ticked if it asked, and the post confirms the proposal. From an
+ * order (`order`) they are its day and price. In the
  * shared add/edit frame (`FormPage`: a native post, disabled offline, #411);
  * a refusal re-renders this page with a 400.
  */
@@ -63,6 +66,7 @@ export function BoughtPage(props: { ctx: ViewContext; model: BoughtModel }) {
       }
       action={garmentUrl(garment.id, model.viewOwner, '/bought', {
         proposal: model.proposal,
+        order: model.order,
       })}
       submitLabel={t('wishlist.MOVE_TO_CLOSET')}
       intro={

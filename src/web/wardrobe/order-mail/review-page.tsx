@@ -2,11 +2,14 @@ import { isCurrency } from '../../../wardrobe/money';
 import { Card } from '../../card';
 import { PostForm } from '../../form';
 import { shortDayLabel } from '../../date-labels';
+import { BoughtItLink } from '../../wishlist/bought-it';
 import { t } from '../../i18n';
 import { PageShell } from '../../layout/page-shell';
 import { EmptyState } from '../../layout/parts';
 import type { ViewContext } from '../../view-context';
-import { priceLabel } from '../garment';
+import { categoryLabel, priceLabel } from '../garment';
+import type { SameLinkMatch } from '../same-link';
+import { garmentUrl } from '../urls';
 import type { ReviewItem } from './queries';
 import { orderItemUrl } from './urls';
 
@@ -20,8 +23,10 @@ import { orderItemUrl } from './urls';
 export function OrderReviewPage(props: {
   ctx: ViewContext;
   items: ReviewItem[];
+  /** The wishlist item an order item's link names, by order item id. */
+  wished: ReadonlyMap<number, SameLinkMatch>;
 }) {
-  const { ctx, items } = props;
+  const { ctx, items, wished } = props;
   return (
     <PageShell
       ctx={ctx}
@@ -39,7 +44,7 @@ export function OrderReviewPage(props: {
       ) : (
         <ul class="flex flex-col gap-3" id="order-items">
           {items.map((item) => (
-            <OrderItemCard item={item} />
+            <OrderItemCard item={item} wished={wished.get(item.id)} />
           ))}
         </ul>
       )}
@@ -47,7 +52,13 @@ export function OrderReviewPage(props: {
   );
 }
 
-function OrderItemCard({ item }: { item: ReviewItem }) {
+function OrderItemCard({
+  item,
+  wished,
+}: {
+  item: ReviewItem;
+  wished: SameLinkMatch | undefined;
+}) {
   const store = new URL(item.productUrl).hostname.replace(/^www\./, '');
   return (
     <Card
@@ -66,6 +77,17 @@ function OrderItemCard({ item }: { item: ReviewItem }) {
           .filter(Boolean)
           .join(' · ')}
       </p>
+      {wished && (
+        <p class="text-sm">
+          {t('orders.ON_WISHLIST')}{' '}
+          <a
+            href={garmentUrl(wished.id, undefined)}
+            class="link font-medium break-words"
+          >
+            {wished.name ?? categoryLabel(wished.category)}
+          </a>
+        </p>
+      )}
       <div class="flex flex-wrap items-center gap-2 mt-1">
         {item.price && (
           <span class="font-medium text-sm">
@@ -83,17 +105,29 @@ function OrderItemCard({ item }: { item: ReviewItem }) {
         >
           {t('VIEW_PRODUCT')}
         </a>
-        <div class="flex gap-2 ml-auto">
+        <div class="flex flex-wrap justify-end gap-2 ml-auto">
           <PostForm action={orderItemUrl(item.id, 'dismiss')}>
             <button type="submit" class="btn btn-sm btn-ghost">
               {t('orders.DISMISS')}
             </button>
           </PostForm>
           <PostForm action={orderItemUrl(item.id, 'add')}>
-            <button type="submit" class="btn btn-sm btn-primary">
+            <button
+              type="submit"
+              class={`btn btn-sm ${wished ? 'btn-outline' : 'btn-primary'}`}
+            >
               {t('orders.ADD_TO_CLOSET')}
             </button>
           </PostForm>
+          {wished && (
+            <BoughtItLink
+              href={garmentUrl(wished.id, undefined, '/bought', {
+                order: item.id,
+              })}
+              class="btn btn-sm btn-primary"
+              noteClass="basis-full"
+            />
+          )}
         </div>
       </div>
     </Card>
