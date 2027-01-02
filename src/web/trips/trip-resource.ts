@@ -117,10 +117,25 @@ const PackingWarningResource = Type.Union(
       { description: 'The trip needs `short` more copies than you own' },
     ),
     Type.Object(
-      { kind: Type.Literal('wash'), clean: Type.Integer({ minimum: 0 }) },
+      {
+        kind: Type.Literal('wash'),
+        clean: Type.Integer({
+          minimum: 0,
+          description: 'Copies clean now, perhaps enough to pack',
+        }),
+        wearsLeft: Type.Integer({
+          minimum: 0,
+          description: 'Wears the best `pack` copies can still give',
+        }),
+        wearsWanted: Type.Integer({
+          minimum: 1,
+          description:
+            "The garment's `wears`, up to what `pack` fresh copies give",
+        }),
+      },
       {
         description:
-          'Before departure: only `clean` copies are clean now, fewer than to pack',
+          'Before departure: wash first, `wearsLeft` is short of `wearsWanted`',
       },
     ),
     Type.Object(

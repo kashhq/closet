@@ -603,7 +603,7 @@ function PackingRowView(props: {
 
 function warningText(
   warning: PackingWarning,
-  row: { needed: number; garment: { quantity: number } },
+  row: { needed: number; pack: number; garment: { quantity: number } },
 ): string {
   switch (warning.kind) {
     case 'too-few':
@@ -612,7 +612,15 @@ function warningText(
         needed: row.needed,
       });
     case 'wash':
-      return t('trips.warning.WASH', { clean: warning.clean });
+      if (warning.clean < row.pack) {
+        return t('trips.warning.WASH', { clean: warning.clean });
+      }
+      return t(
+        warning.wearsLeft === 1
+          ? 'trips.warning.WASH_ONE_WEAR'
+          : 'trips.warning.WASH_WEARS',
+        { left: warning.wearsLeft, wanted: warning.wearsWanted },
+      );
     case 'away':
       return t(`trips.warning.away.${warning.reason}`);
     case 'archived':

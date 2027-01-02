@@ -5423,11 +5423,13 @@
             }
           },
           {
-            "description": "Before departure: only `clean` copies are clean now, fewer than to pack",
+            "description": "Before departure: wash first, `wearsLeft` is short of `wearsWanted`",
             "type": "object",
             "required": [
               "kind",
-              "clean"
+              "clean",
+              "wearsLeft",
+              "wearsWanted"
             ],
             "properties": {
               "kind": {
@@ -5438,6 +5440,17 @@
               },
               "clean": {
                 "minimum": 0,
+                "description": "Copies clean now, perhaps enough to pack",
+                "type": "integer"
+              },
+              "wearsLeft": {
+                "minimum": 0,
+                "description": "Wears the best `pack` copies can still give",
+                "type": "integer"
+              },
+              "wearsWanted": {
+                "minimum": 1,
+                "description": "The garment's `wears`, up to what `pack` fresh copies give",
                 "type": "integer"
               }
             }

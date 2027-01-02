@@ -2183,6 +2183,8 @@
     "warning": {
       "TOO_FEW": "You own {owned}, the trip needs {needed}",
       "WASH": "Wash before you pack: {clean} clean",
+      "WASH_ONE_WEAR": "Wash before you pack: 1 wear left, the trip needs {wanted}",
+      "WASH_WEARS": "Wash before you pack: {left} wears left, the trip needs {wanted}",
       "away": {
         "lent": "Lent out",
         "repair": "At the repair shop"
